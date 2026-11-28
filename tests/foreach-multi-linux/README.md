@@ -33,3 +33,22 @@ ORIGINAL diagnostic "cannot assign to the `for` loop variable", so
 every pre-existing negative (t483, t40 family) keeps its exact
 message; see the t340 posneg row. Explicit `x:__enumvalue(v)` syntax
 keeps its own richer diagnostics.
+
+Write-back ownership: array cells and hash entries differ.
+- ARRAYS free old payloads of tags 2 AND 4 before the store: in a
+  string-holding dynamic array a tag-2 cell is an OWNED copy the array
+  made (the all-strings literal and the AAdd string arm, hk254, store
+  {tag 2, hbc_strcpy copy}); tag 4 is the generic owned string.
+- HASHES free tag 4 only. Every hash-writing path was audited:
+  * hash literal with a string value stores hbc_strcpy's copy as TAG 4
+    (own source, the HashLit codegen: `call hbc_strcpy; mov $4, %eax`);
+  * hb_HSet / h[k] := v take integer, NIL, a Dyn (which MOVES in as-is),
+    or a string literal stored as tag 4;
+  * hb_HFill and the hb_HSetDef default are integer/NIL only.
+  A tag 2 can reach a hash entry only as a Dyn that MOVED in while
+  holding the global tag-2 BORROWED view (for example a `for each`
+  variable over a string array); borrowed views are never freed, so the
+  write-back must skip tag 2 - freeing it would free the string array's
+  cell. Fixture enumvalue_hash_tag2_borrowed (own probe h_tag2) stores
+  exactly such a value and overwrites it; the borrowed string survives.
+  No path stores an OWNED tag 2 in a hash, so nothing leaks.
