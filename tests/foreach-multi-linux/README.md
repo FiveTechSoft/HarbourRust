@@ -24,3 +24,12 @@ Run against a built compiler from the repository root:
 
     python3 tests/foreach-multi-linux/check.py ./hbc
 - plain `x := v` on a `for each` variable writes through to the element, as in Harbour (`assign_writeback`); on arrays of strings the write-back stays rejected (`assign_string_array_rejected`, now via explicit `:__enumvalue(v)`), because string write-back needs an ownership clone, and the plain `x := v` form there keeps the original loop-variable diagnostic.
+
+Per-target note: `x := v` on a `for each` variable is lowered to the
+write-back only when the collection can take it (a plain variable of a
+writable kind, Linux native). Everywhere else - Windows/Mac, borrowed
+or indexed collections, unsupported shapes - the assignment keeps the
+ORIGINAL diagnostic "cannot assign to the `for` loop variable", so
+every pre-existing negative (t483, t40 family) keeps its exact
+message; see the t340 posneg row. Explicit `x:__enumvalue(v)` syntax
+keeps its own richer diagnostics.
