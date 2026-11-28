@@ -23,7 +23,7 @@ stdout for the same sources.
 Run against a built compiler from the repository root:
 
     python3 tests/foreach-multi-linux/check.py ./hbc
-- plain `x := v` on a `for each` variable writes through to the element, as in Harbour (`assign_writeback`); on arrays of strings the write-back stays rejected (`assign_string_array_rejected`, now via explicit `:__enumvalue(v)`), because string write-back needs an ownership clone, and the plain `x := v` form there keeps the original loop-variable diagnostic.
+- plain `x := v` on a `for each` variable writes through to the element, as in Harbour (`assign_writeback`); on arrays of strings a statically-known string value writes through via an ownership clone (`assign_string_array`), while a non-string value there keeps the ORIGINAL loop-variable diagnostic (`assign_string_scalar_rejected`).
 
 Per-target note: `x := v` on a `for each` variable is lowered to the
 write-back only when the collection can take it (a plain variable of a
@@ -52,3 +52,13 @@ Write-back ownership: array cells and hash entries differ.
   cell. Fixture enumvalue_hash_tag2_borrowed (own probe h_tag2) stores
   exactly such a value and overwrites it; the borrowed string survives.
   No path stores an OWNED tag 2 in a hash, so nothing leaks.
+- STRING write-back (own probes s_lit/s_rw): the value must be a
+  statically-known string (Ty::Str/StrOwn); scalars would break the
+  all-strings invariant (enumvalue_write_stringarray_rejected). The RHS
+  is cloned with hbc_strcpy BEFORE the old cell payload is freed, so
+  `x := upper(x)` can read the very cell it overwrites, and the cell
+  stores {tag 2, owned copy} - the string-array convention the indexed
+  overwrite frees on the next store. The write-back also refreshes the
+  loop variable's own slot: Harbour prints the NEW value for `? x`
+  right after `x := v` (own oracle probe xa2), and x holds a borrowed
+  view of the new cell, exactly what the loop head loads.

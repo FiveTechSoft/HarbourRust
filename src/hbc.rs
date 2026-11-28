@@ -11082,30 +11082,34 @@ fn type_expr(e: &Expr, env: &mut [Local], sigs: &mut Vec<Sig>, n: usize) -> Resu
             }
             if (name.eq_ignore_ascii_case("__enumvalue") || name == "@fe_assign") && CURDIR_LINUX_NATIVE.with(|v|v.get()) && DECIMAL_LOCAL_PROFILE.with(|v|v.get()) && !MACRO_CONTEXT.with(|v|v.get())
                 && !IN_BLOCK.with(|v|v.get()) && !shared_local::active()
-                && matches!(recv.as_ref(),Expr::Var(id) if ENUM_VALUE_CHECK.with(|v|v.borrow().iter().rev().find(|(n,_,_)|n==id).map_or(false,|(_,ok,_)|*ok)) && env.iter().rev().find(|v|v.name==*id).map_or(false,|v|v.ty==Ty::Dyn && v.ro)) {
+                && matches!(recv.as_ref(),Expr::Var(id) if ENUM_VALUE_CHECK.with(|v|v.borrow().iter().rev().find(|(n,_,_,_)|n==id).map_or(false,|(_,ok,_,_)|*ok)) && env.iter().rev().find(|v|v.name==*id).map_or(false,|v|v.ty==Ty::Dyn && v.ro)) {
                 // Oracle hk_ev/hk_evset (pinned 694428e1): read returns the
                 // current element; one argument writes back INTO the
-                // container. Write-back takes scalars only in this
-                // increment (string payloads would need an ownership clone).
+                // container. Scalars write into plain arrays and hashes;
+                // strings write into string arrays via an ownership clone
+                // (own probes s_lit/s_rw/s_cat).
                 if args.len()>1 {return Err(format!("line {}: __enumValue takes zero arguments (read) or one (write back)",n));}
                 if args.len()==1 {
-                    // Write-back only on a PLAIN dynamic array: string
-                    // arrays (DArrS, or DArrU holding tag-2 cells) keep
-                    // an all-strings invariant their indexed overwrite
-                    // relies on, so an int store there is rejected.
-                    let writable = matches!(recv.as_ref(),Expr::Var(id) if ENUM_VALUE_CHECK.with(|v|v.borrow().iter().rev().find(|(n,_,_)|n==id).map_or(false,|(_,_,w)|*w)));
+                    let wid = if let Expr::Var(id) = recv.as_ref() { id } else { unreachable!("checked iterator") };
+                    let (writable, skind) = ENUM_VALUE_CHECK.with(|v| v.borrow().iter().rev().find(|(n,_,_,_)| n == wid).map(|(_,_,w,k)| (*w,*k))).unwrap_or((false, 0));
                     if !writable {
                         if name == "@fe_assign" {
-                            let id = if let Expr::Var(id) = recv.as_ref() { id } else { unreachable!("rewritten assign") };
-                            return Err(format!("line {}: cannot assign to the `for` loop variable `{}` (it advances only via the loop itself)", n, id));
+                            return Err(format!("line {}: cannot assign to the `for` loop variable `{}` (it advances only via the loop itself)", n, wid));
                         }
-                        return Err(format!("line {}: __enumValue write-back iterates only plain dynamic arrays or hashes in this increment (not arrays of strings)",n));
+                        return Err(format!("line {}: __enumValue write-back iterates only dynamic arrays or hashes in this increment (a borrowed or static one is out)",n));
                     }
                     let at = type_expr(&args[0], env, sigs, n)?;
-                    if !matches!(at, Ty::I64|Ty::Bool) {
+                    // Kind 2 (DArrS / DArrU string arrays) takes a
+                    // statically-known string only: a scalar would break
+                    // the all-strings invariant the indexed overwrite of
+                    // such an array relies on. Kinds 0/1 stay scalar-only.
+                    let arg_bad = if skind == 2 { !matches!(at, Ty::Str | Ty::StrOwn) } else { !matches!(at, Ty::I64 | Ty::Bool) };
+                    if arg_bad {
                         if name == "@fe_assign" {
-                            let id = if let Expr::Var(id) = recv.as_ref() { id } else { unreachable!("rewritten assign") };
-                            return Err(format!("line {}: cannot assign to the `for` loop variable `{}` (it advances only via the loop itself)", n, id));
+                            return Err(format!("line {}: cannot assign to the `for` loop variable `{}` (it advances only via the loop itself)", n, wid));
+                        }
+                        if skind == 2 {
+                            return Err(format!("line {}: __enumValue write-back into an array of strings takes a string value (scalars keep the all-strings invariant)",n));
                         }
                         return Err(format!("line {}: __enumValue write-back supports integer or logical values in this increment",n));
                     }
@@ -11768,13 +11772,13 @@ fn foreach_lv_int_ok(stmts: &[Stmt], name: &str) -> bool {
 // captured block values can also be readonly and have no hidden loop slot.
 thread_local! {
     static ENUM_KEY_CHECK: std::cell::RefCell<Vec<(String,bool)>> = const { std::cell::RefCell::new(Vec::new()) };
-    static ENUM_VALUE_CHECK: std::cell::RefCell<Vec<(String,bool,bool)>> = const { std::cell::RefCell::new(Vec::new()) };
+    static ENUM_VALUE_CHECK: std::cell::RefCell<Vec<(String,bool,bool,u8)>> = const { std::cell::RefCell::new(Vec::new()) };
     static ENUM_KEY_EMIT: std::cell::RefCell<Vec<(String,usize,usize,bool)>> = const { std::cell::RefCell::new(Vec::new()) };
     static ENUM_INDEX_CHECK: std::cell::RefCell<Vec<String>> = const { std::cell::RefCell::new(Vec::new()) };
     // Iterator index plus static length or dynamic saved-length slot.
     static ENUM_END_EMIT: std::cell::RefCell<Vec<(String,usize,bool,usize)>> = const { std::cell::RefCell::new(Vec::new()) };
     static ENUM_INDEX_EMIT: std::cell::RefCell<Vec<(String,usize)>> = const { std::cell::RefCell::new(Vec::new()) };
-    static ENUM_VALUE_EMIT: std::cell::RefCell<Vec<(String,usize,usize,bool)>> = const { std::cell::RefCell::new(Vec::new()) };
+    static ENUM_VALUE_EMIT: std::cell::RefCell<Vec<(String,usize,usize,u8)>> = const { std::cell::RefCell::new(Vec::new()) };
 }
 fn foreach_lv_readonly(stmts: &[Stmt], name: &str) -> bool {
     fn mentions(e: &Expr, name: &str) -> bool {
@@ -13016,7 +13020,7 @@ fn check_stmts(stmts: &[Stmt], env: &mut Vec<Local>, sigs: &mut Vec<Sig>, ret: &
                 let hash_key_iter=ct==Ty::Hash;
                 ENUM_KEY_CHECK.with(|v|v.borrow_mut().push((var.clone(),hash_key_iter)));
                 ENUM_INDEX_CHECK.with(|v|v.borrow_mut().push(var.clone()));
-                ENUM_VALUE_CHECK.with(|v|v.borrow_mut().push((var.clone(),matches!(ct, Ty::DArr | Ty::DArrU | Ty::DArrS | Ty::Hash) && !sub_mid, (ct == Ty::DArr || ct == Ty::Hash) && !sub_mid)));
+                ENUM_VALUE_CHECK.with(|v|v.borrow_mut().push((var.clone(),matches!(ct, Ty::DArr | Ty::DArrU | Ty::DArrS | Ty::Hash) && !sub_mid, matches!(ct, Ty::DArr | Ty::DArrU | Ty::DArrS | Ty::Hash) && !sub_mid, if ct == Ty::Hash { 1 } else if matches!(ct, Ty::DArrS | Ty::DArrU) { 2 } else { 0 })));
                 let checked = check_stmts(body, &mut env_body, sigs, ret, ctxs, dyn_names, byref_names, mixed_finally_line);
                 ENUM_INDEX_CHECK.with(|v|{v.borrow_mut().pop();});
                 ENUM_KEY_CHECK.with(|v|{v.borrow_mut().pop();});
@@ -13122,7 +13126,7 @@ fn check_stmts(stmts: &[Stmt], env: &mut Vec<Local>, sigs: &mut Vec<Sig>, ret: &
                 for (var, ct) in vars.iter().zip(cts.iter()) {
                     ENUM_KEY_CHECK.with(|v|v.borrow_mut().push((var.clone(),*ct==Ty::Hash)));
                     ENUM_INDEX_CHECK.with(|v|v.borrow_mut().push(var.clone()));
-                    ENUM_VALUE_CHECK.with(|v|v.borrow_mut().push((var.clone(),matches!(ct, Ty::DArr | Ty::DArrU | Ty::DArrS | Ty::Hash), *ct == Ty::DArr || *ct == Ty::Hash)));
+                    ENUM_VALUE_CHECK.with(|v|v.borrow_mut().push((var.clone(),matches!(ct, Ty::DArr | Ty::DArrU | Ty::DArrS | Ty::Hash), matches!(ct, Ty::DArr | Ty::DArrU | Ty::DArrS | Ty::Hash), if *ct == Ty::Hash { 1 } else if matches!(ct, Ty::DArrS | Ty::DArrU) { 2 } else { 0 })));
                 }
                 let checked = check_stmts(body, &mut env_body, sigs, ret, ctxs, dyn_names, byref_names, mixed_finally_line);
                 for _ in vars.iter() {
@@ -17447,11 +17451,12 @@ fn cg_expr_inner(e: &Expr, env: &[CgLocal], sigs: &[Sig], strs: &mut Vec<String>
             }
             if (name.eq_ignore_ascii_case("__enumvalue") || name == "@fe_assign") && matches!(recv.as_ref(),Expr::Var(id) if ENUM_VALUE_EMIT.with(|v|v.borrow().iter().any(|(n,_,_,_)|n==id))) && matches!(expr_ty(recv,env,sigs),Ty::Dyn) {
                 let id=if let Expr::Var(id)=recv.as_ref(){id}else{unreachable!("checked iterator")};
-                let (coll,index,is_hash)=ENUM_VALUE_EMIT.with(|v|v.borrow().iter().rev().find(|(n,_,_,_)|n==id).map(|(_,c,i,h)|(*c,*i,*h))).expect("checked active iterator");
+                let (coll,index,ekind)=ENUM_VALUE_EMIT.with(|v|v.borrow().iter().rev().find(|(n,_,_,_)|n==id).map(|(_,c,i,h)|(*c,*i,*h))).expect("checked active iterator");
+                let lv_off = env.iter().rev().find(|v| v.name == *id).map(|v| v.off).expect("checked iterator local");
                 if args.is_empty() {
                     // Read: the container element pair, as the loop head
                     // loads it (hk_ev: the value survives loop-var reuse).
-                    if is_hash {
+                    if ekind == 1 {
                         // Hash entry: [key 16][value 16] (own probe h_write).
                         out.push_str(&format!("    mov -{}(%rbp), %rax\n    dec %rax\n    shl $5, %rax\n    add -{}(%rbp), %rax\n    mov 16(%rax), %rcx\n    mov 24(%rax), %rdx\n    mov %rcx, %rax\n",index,coll));return;
                     }
@@ -17461,9 +17466,29 @@ fn cg_expr_inner(e: &Expr, env: &[CgLocal], sigs: &[Sig], strs: &mut Vec<String>
                 // element; the expression evaluates once. The OLD
                 // element's tag-4 payload is freed once, before the
                 // store - the same protocol as `a[i] := v` (ains P2).
-                cg_data_value(&args[0],env,sigs,strs,out,target);
-                out.push_str("    mov %rax, %r10\n    mov %rdx, %r11\n");
-                if is_hash {
+                if ekind == 2 {
+                    // String write-back (s_lit/s_rw), the indexed
+                    // a[i] := v protocol (DArrS ArrSet): a borrowed or
+                    // rodata value - and any Var, whose slot keeps its
+                    // value - is hbc_strcpy-copied; an OWNED TEMPORARY
+                    // (upper(x), x + "z") MOVES in, tag 2 with the moved
+                    // buffer (cloning it would leak the temporary;
+                    // hb_memcheck probe: 100000 iterations, allocation
+                    // balance flat). The value exists BEFORE the old
+                    // cell payload is freed, so x := upper(x) can read
+                    // the very cell it overwrites, and the {tag 2,
+                    // owned} cell is the convention the overwrite frees
+                    // on the next store.
+                    cg_value(&args[0], env, sigs, strs, out, target);
+                    if expr_ty(&args[0], env, sigs) == Ty::Str || matches!(&args[0], Expr::Var(_)) {
+                        out.push_str("    mov %rax, %rdi\n    mov %rdx, %rsi\n    call hbc_strcpy\n");
+                    }
+                    out.push_str("    mov %rax, %r11\n    mov $2, %r10\n");
+                } else {
+                    cg_data_value(&args[0],env,sigs,strs,out,target);
+                    out.push_str("    mov %rax, %r10\n    mov %rdx, %r11\n");
+                }
+                if ekind == 1 {
                     // Hash write-back: an entry can hold a TAG-4 OWNED
                     // string (a hash literal with a Str value stores
                     // hbc_strcpy's copy as tag 4). Free it once before
@@ -17473,12 +17498,12 @@ fn cg_expr_inner(e: &Expr, env: &[CgLocal], sigs: &[Sig], strs: &mut Vec<String>
                     out.push_str(&format!("    mov -{}(%rbp), %rax\n    dec %rax\n    shl $5, %rax\n    add -{}(%rbp), %rax\n",index,coll));
                     let k = fresh_lbl();
                     out.push_str(&format!("    @HBC_TAG_KIND@cmpq $4, 16(%rax)@HBC_TAG_END@\n    jne .Lhvwn{}\n    mov 24(%rax), %rdi\n    test %rdi, %rdi\n    jz .Lhvwn{}\n    sub $16, %rsp\n    mov %rax, (%rsp)\n    call hbc_freestr\n    mov (%rsp), %rax\n    add $16, %rsp\n.Lhvwn{}:\n    mov (%rsp), %r10\n    mov 8(%rsp), %r11\n    add $16, %rsp\n    mov %r10, 16(%rax)\n    mov %r11, 24(%rax)\n",k,k,k));
-                    out.push_str("    mov %r10, %rax\n    mov %r11, %rdx\n");return;
+                    out.push_str(&format!("    mov %r10, -{}(%rbp)\n    mov %r11, -{}(%rbp)\n    mov %r10, %rax\n    mov %r11, %rdx\n", lv_off, lv_off - 8));return;
                 }
                 out.push_str(&format!("    mov -{}(%rbp), %rax\n    dec %rax\n    shl $4, %rax\n    add -{}(%rbp), %rax\n",index,coll));
                 let k = fresh_lbl();
                 out.push_str(&format!("    sub $16, %rsp\n    mov %r10, (%rsp)\n    mov %r11, 8(%rsp)\n    cmpq $2, (%rax)\n    je .Levwf{}\n    cmpq $4, (%rax)\n    jne .Levwn{}\n.Levwf{}:\n    mov 8(%rax), %rdi\n    test %rdi, %rdi\n    jz .Levwn{}\n    sub $16, %rsp\n    mov %rax, (%rsp)\n    call hbc_freestr\n    mov (%rsp), %rax\n    add $16, %rsp\n.Levwn{}:\n    mov (%rsp), %r10\n    mov 8(%rsp), %r11\n    add $16, %rsp\n    mov %r10, (%rax)\n    mov %r11, 8(%rax)\n",k,k,k,k,k));
-                out.push_str("    mov %r10, %rax\n    mov %r11, %rdx\n");return;
+                out.push_str(&format!("    mov %r10, -{}(%rbp)\n    mov %r11, -{}(%rbp)\n    mov %r10, %rax\n    mov %r11, %rdx\n", lv_off, lv_off - 8));return;
             }
 
             if method_results::send(e){method_results::emit(e,env,sigs,strs,out,target);return;}
@@ -17848,7 +17873,17 @@ fn cg_expr_inner(e: &Expr, env: &[CgLocal], sigs: &[Sig], strs: &mut Vec<String>
                     // Owned-string unification (63zf): a borrowed side is
                     // cloned here, on its own (taken) path only, so the
                     // unified result is a valid owned string.
-                    if to_strown && expr_ty(a, env, sigs) != Ty::StrOwn {
+                    // A by-reference string parameter side TYPES as StrOwn
+                    // (expr_ty maps RefStrOwn to it, hk216) but READS as a
+                    // borrow of the caller's buffer (the Var arm loads the
+                    // pointee pair without copying and the move-null below
+                    // only matches plain StrOwn slots): clone it too, or the
+                    // unified result aliases the caller's buffer and a
+                    // consumer that frees it (any StrOwn store, the for-each
+                    // string write-back) frees the caller's value - a double
+                    // free (found in the C2 write-back audit).
+                    let ref_borrow = matches!(a, Expr::Var(v) if env.iter().rev().any(|x| x.name == *v && x.ty == Ty::RefStrOwn));
+                    if to_strown && (expr_ty(a, env, sigs) != Ty::StrOwn || ref_borrow) {
                         out.push_str("    sub $16, %rsp\n    mov %rdx, (%rsp)\n    mov %rax, %rdi\n    mov %rdx, %rsi\n    call hbc_strcpy\n    mov (%rsp), %rdx\n    add $16, %rsp\n");
                     }
                     // An owned-variable side MOVES on this (taken) path:
@@ -26529,9 +26564,9 @@ fn cg_stmts(stmts: &[Stmt], env: &mut Vec<CgLocal>, frame: &mut usize, sigs: &[S
                 ENUM_KEY_EMIT.with(|v|v.borrow_mut().push((var.clone(),coll_off,idx_off,ct==Ty::Hash)));
                 ENUM_END_EMIT.with(|v|v.borrow_mut().push((var.clone(),idx_off,static_arr,if static_arr {static_len} else {coll_off-8})));
                 ENUM_INDEX_EMIT.with(|v|v.borrow_mut().push((var.clone(),idx_off)));
-                if matches!(ct, Ty::DArr | Ty::DArrU | Ty::DArrS | Ty::Hash) && !lv_borrow && !static_arr { ENUM_VALUE_EMIT.with(|v|v.borrow_mut().push((var.clone(),coll_off,idx_off,ct==Ty::Hash))); }
+                if matches!(ct, Ty::DArr | Ty::DArrU | Ty::DArrS | Ty::Hash) && !lv_borrow && !static_arr { ENUM_VALUE_EMIT.with(|v|v.borrow_mut().push((var.clone(),coll_off,idx_off,if ct==Ty::Hash { 1 } else if matches!(ct, Ty::DArrS | Ty::DArrU) { 2 } else { 0 }))); }
                 cg_stmts(body, env, frame, sigs, strs, out, target, fname, label, &inner, slots, dyn_names, byref_names);
-                if matches!(ct, Ty::DArr | Ty::DArrU | Ty::DArrS) && !lv_borrow && !static_arr { ENUM_VALUE_EMIT.with(|v|{v.borrow_mut().pop();}); }
+                if matches!(ct, Ty::DArr | Ty::DArrU | Ty::DArrS | Ty::Hash) && !lv_borrow && !static_arr { ENUM_VALUE_EMIT.with(|v|{v.borrow_mut().pop();}); }
                 ENUM_INDEX_EMIT.with(|v|{v.borrow_mut().pop();});
                 ENUM_KEY_EMIT.with(|v|{v.borrow_mut().pop();});
                 ENUM_END_EMIT.with(|v|{v.borrow_mut().pop();});
@@ -26653,7 +26688,7 @@ fn cg_stmts(stmts: &[Stmt], env: &mut Vec<CgLocal>, frame: &mut usize, sigs: &[S
                     ENUM_KEY_EMIT.with(|v|v.borrow_mut().push((vars[i].clone(),coll_offs[i],idx_off,ct==Ty::Hash)));
                     ENUM_END_EMIT.with(|v|v.borrow_mut().push((vars[i].clone(),idx_off,static_lens[i]>0,if static_lens[i]>0 {static_lens[i]} else {coll_offs[i]-8})));
                     ENUM_INDEX_EMIT.with(|v|v.borrow_mut().push((vars[i].clone(),idx_off)));
-                    if matches!(ct, Ty::DArr | Ty::DArrU | Ty::DArrS | Ty::Hash) && static_lens[i] == 0 { ENUM_VALUE_EMIT.with(|v|v.borrow_mut().push((vars[i].clone(),coll_offs[i],idx_off,ct==Ty::Hash))); }
+                    if matches!(ct, Ty::DArr | Ty::DArrU | Ty::DArrS | Ty::Hash) && static_lens[i] == 0 { ENUM_VALUE_EMIT.with(|v|v.borrow_mut().push((vars[i].clone(),coll_offs[i],idx_off,if ct==Ty::Hash { 1 } else if matches!(ct, Ty::DArrS | Ty::DArrU) { 2 } else { 0 }))); }
                 }
                 cg_stmts(body, env, frame, sigs, strs, out, target, fname, label, &inner, slots, dyn_names, byref_names);
                 for i in 0..vars.len() {
