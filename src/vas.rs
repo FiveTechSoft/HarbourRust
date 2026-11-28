@@ -14,7 +14,7 @@ fn persistent(ss: &[Stmt]) -> bool {
     ss.iter().any(|s| match s {
         Stmt::Static(..) => true,
         Stmt::If(_,_,a,b) => persistent(a)||persistent(b),
-        Stmt::While(_,_,b)|Stmt::For(_,_,_,_,_,b)|Stmt::ForEach(_,_,_,b) => persistent(b),
+        Stmt::While(_,_,b)|Stmt::For(_,_,_,_,_,b)|Stmt::ForEach(_,_,_,b, _) => persistent(b),
         Stmt::Switch(_,_,arms,other) => arms.iter().any(|(_,_,b)|persistent(b)) || other.as_ref().map_or(false,|(_,b)|persistent(b)),
         _ => false,
     })

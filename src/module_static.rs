@@ -40,7 +40,7 @@ pub fn discover_objects(funcs: &[Func], methods: &[crate::MethodDef], classes: &
                 *found=Some(ci);
             },
             Stmt::If(_,_,a,b)=>{scan(a,name,classes,found)?;scan(b,name,classes,found)?;},
-            Stmt::While(_,_,b)|Stmt::For(_,_,_,_,_,b)|Stmt::ForEach(_,_,_,b)=>scan(b,name,classes,found)?,
+            Stmt::While(_,_,b)|Stmt::For(_,_,_,_,_,b)|Stmt::ForEach(_,_,_,b, _)=>scan(b,name,classes,found)?,
             Stmt::Try(_,b,c,f)=>{scan(b,name,classes,found)?;if let Some((_,b))=c{scan(b,name,classes,found)?;}if let Some(b)=f{scan(b,name,classes,found)?;}},
             Stmt::Switch(_,_,arms,other)=>{for(_,_,b)in arms{scan(b,name,classes,found)?;}if let Some((_,b))=other{scan(b,name,classes,found)?;}},
             _=>{}
@@ -148,7 +148,7 @@ fn declaration(ss: &[Stmt], name: &str, nested: bool) -> Result<bool, String> {
             Stmt::CatchBind(line, id) if id == name =>
                 return Err(format!("line {}: module STATIC catch binding shadow is not in this increment", line)),
             Stmt::If(_, _, a, b) => { shadow |= declaration(a, name, true)?; shadow |= declaration(b, name, true)?; }
-            Stmt::While(_, _, b) | Stmt::For(_, _, _, _, _, b) | Stmt::ForEach(_, _, _, b) => shadow |= declaration(b, name, true)?,
+            Stmt::While(_, _, b) | Stmt::For(_, _, _, _, _, b) | Stmt::ForEach(_, _, _, b, _) => shadow |= declaration(b, name, true)?,
             Stmt::Try(line, b, c, f) => {
                 shadow |= declaration(b, name, true)?;
                 if let Some((id, body)) = c {
@@ -176,7 +176,7 @@ fn check_counters(ss: &[Stmt], name: &str) -> Result<(), String> {
             Stmt::For(line, id, ..) | Stmt::ForEach(line, id, ..) if id == name =>
                 return Err(format!("line {}: STATIC loop counters require persistent counter lowering and are not in this increment", line)),
             Stmt::If(_, _, a, b) => { check_counters(a, name)?; check_counters(b, name)?; }
-            Stmt::While(_, _, b) | Stmt::For(_, _, _, _, _, b) | Stmt::ForEach(_, _, _, b) => check_counters(b, name)?,
+            Stmt::While(_, _, b) | Stmt::For(_, _, _, _, _, b) | Stmt::ForEach(_, _, _, b, _) => check_counters(b, name)?,
             Stmt::Try(_, b, c, f) => {
                 check_counters(b, name)?;
                 if let Some((_, body)) = c { check_counters(body, name)?; }
@@ -269,7 +269,7 @@ fn check_payload_uses(f: &Func, name: &str, ty: Ty) -> Result<(), String> {
             Stmt::While(_,e,b)=>expr(e,name,ty)&&walk(b,name,ty),
             Stmt::Try(_,b,c,f)=>walk(b,name,ty)&&c.as_ref().map_or(true,|(_,b)|walk(b,name,ty))&&f.as_ref().map_or(true,|b|walk(b,name,ty)),
             Stmt::For(_,_,a,b,c,body)=>expr(a,name,ty)&&expr(b,name,ty)&&expr(c,name,ty)&&walk(body,name,ty),
-            Stmt::ForEach(_,_,e,body)=>expr(e,name,ty)&&walk(body,name,ty),
+            Stmt::ForEach(_,_,e,body, _)=>expr(e,name,ty)&&walk(body,name,ty),
             Stmt::Switch(_,e,arms,other)=>expr(e,name,ty)&&arms.iter().all(|(_,_,b)|walk(b,name,ty))&&other.as_ref().map_or(true,|(_,b)|walk(b,name,ty)),
             Stmt::SendSet(_,o,_,e) if matches!(ty,Ty::Obj(_)) => expr(o,name,ty) && expr(e,name,ty) && !(crate::expr_mentions(o,name) && may_mutate(e)),
             Stmt::Static(..)|Stmt::Ret(_,None)|Stmt::Exit(_)|Stmt::Loop(_)=>true,
@@ -336,7 +336,7 @@ fn check_array_uses(f: &Func, name: &str) -> Result<(), String> {
             Stmt::While(_, e, b) => expr(e, name) && walk(b, name),
             Stmt::Try(_, b, c, f) => walk(b, name) && c.as_ref().map_or(true, |(_, b)| walk(b, name)) && f.as_ref().map_or(true, |b| walk(b, name)),
             Stmt::For(_, _, a, b, c, body) => expr(a, name) && expr(b, name) && expr(c,name) && walk(body, name),
-            Stmt::ForEach(_, _, e, body) => expr(e, name) && walk(body, name),
+            Stmt::ForEach(_, _, e, body, _) => expr(e, name) && walk(body, name),
             Stmt::Switch(_, e, arms, other) => expr(e, name) && arms.iter().all(|(_, _, b)| walk(b, name)) && other.as_ref().map_or(true, |(_, b)| walk(b, name)),
             Stmt::Static(..) | Stmt::Ret(_, None) | Stmt::Exit(_) | Stmt::Loop(_) => true,
             _ => !crate::stmt_mentions(s, name),
@@ -414,7 +414,7 @@ fn check_shared_array_uses(f: &Func, name: &str) -> Result<(), String> {
             Stmt::While(_, e, b) => !matches!(e, Expr::Var(v) if v == name) && expr(e, name) && walk(b, name),
             Stmt::Try(_, b, c, f) => walk(b, name) && c.as_ref().map_or(true, |(_, b)| walk(b, name)) && f.as_ref().map_or(true, |b| walk(b, name)),
             Stmt::For(_, _, a, b, c, body) => expr(a, name) && expr(b, name) && expr(c,name) && walk(body, name),
-            Stmt::ForEach(_, _, e, body) => !matches!(e, Expr::Var(v) if v == name) && expr(e, name) && walk(body, name),
+            Stmt::ForEach(_, _, e, body, _) => !matches!(e, Expr::Var(v) if v == name) && expr(e, name) && walk(body, name),
             Stmt::Switch(_, e, arms, other) => expr(e, name) && arms.iter().all(|(_, _, b)| walk(b, name)) && other.as_ref().map_or(true, |(_, b)| walk(b, name)),
             Stmt::Static(..) | Stmt::Ret(_, None) | Stmt::Exit(_) | Stmt::Loop(_) => true,
             _ => !crate::stmt_mentions(s, name),

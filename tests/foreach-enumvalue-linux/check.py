@@ -2,7 +2,7 @@ import subprocess, sys, os, tempfile
 hbc = os.path.abspath(sys.argv[1]); here = os.path.dirname(os.path.abspath(__file__))
 root = os.path.dirname(os.path.dirname(here)); fail = 0
 with tempfile.TemporaryDirectory() as t:
-    for n in ('enumvalue_read', 'enumvalue_write'):
+    for n in ('enumvalue_read', 'enumvalue_write', 'descend'):
         exe = os.path.join(t, n)
         r = subprocess.run([hbc, os.path.join(here, n + '.prg'), exe, '-I', os.path.join(root, 'tests')], capture_output=True)
         if r.returncode: print('FAIL', n, 'compile', r.stderr[:200]); fail = 1; continue

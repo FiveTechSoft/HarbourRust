@@ -1394,7 +1394,7 @@ enum Stmt {
     Exit(usize),                 // exit: leave the innermost loop
     Loop(usize),                 // loop: jump to the next iteration of the innermost loop
     For(usize, String, Expr, Expr, Expr, Vec<Stmt>), // line, var, start, end, step expression, body
-    ForEach(usize, String, Expr, Vec<Stmt>), // line, var, collection (borrowed), body
+    ForEach(usize, String, Expr, Vec<Stmt>, bool), // line, var, collection (borrowed), body
     Switch(usize, Expr, Vec<(usize, CaseLit, Vec<Stmt>)>, Option<(usize, Vec<Stmt>)>), // line, selector, case arms, otherwise
     Try(usize, Vec<Stmt>, Option<(Option<String>, Vec<Stmt>)>, Option<Vec<Stmt>>), // TRY body, CATCH (var, body), FINALLY body (Harbour BEGIN SEQUENCE semantics)
     CatchBind(usize, String), // first statement of a CATCH body: bind the pending exception value into the catch variable (a Dyn slot)
@@ -2224,7 +2224,7 @@ fn visit_stmts_mut(ss: &mut [Stmt], f: &mut dyn FnMut(&mut Expr, usize)) {
             Stmt::ArrSet4(_, _, a, b, c, d, g) => { visit_expr_mut(a, ln, f); visit_expr_mut(b, ln, f); visit_expr_mut(c, ln, f); visit_expr_mut(d, ln, f); visit_expr_mut(g, ln, f); }
             Stmt::AFill(_, _, v, a, b) => { visit_expr_mut(v, ln, f); if let Some(a) = a { visit_expr_mut(a, ln, f); } if let Some(b) = b { visit_expr_mut(b, ln, f); } }
             Stmt::For(_, _, a, b, step, body) => { visit_expr_mut(a, ln, f); visit_expr_mut(b, ln, f); visit_expr_mut(step, ln, f); visit_stmts_mut(body, f); }
-            Stmt::ForEach(_, _, c, body) => { visit_expr_mut(c, ln, f); visit_stmts_mut(body, f); }
+            Stmt::ForEach(_, _, c, body, _) => { visit_expr_mut(c, ln, f); visit_stmts_mut(body, f); }
             Stmt::Switch(_, sel, arms, other) => { visit_expr_mut(sel, ln, f); for (_, _, b) in arms.iter_mut() { visit_stmts_mut(b, f); } if let Some((_, b)) = other { visit_stmts_mut(b, f); } }
             Stmt::Try(_, b, c, fin) => { visit_stmts_mut(b, f); if let Some((_, cb)) = c { visit_stmts_mut(cb, f); } if let Some(fb) = fin { visit_stmts_mut(fb, f); } }
             _ => {}
@@ -2268,7 +2268,7 @@ fn visit_stmts_ref(ss: &[Stmt], fs: &mut dyn FnMut(&Stmt), f: &mut dyn FnMut(&Ex
             Stmt::ArrSet4(_, _, a, b, c, d, g) => { visit_expr_ref(a, f); visit_expr_ref(b, f); visit_expr_ref(c, f); visit_expr_ref(d, f); visit_expr_ref(g, f); }
             Stmt::AFill(_, _, v, a, b) => { visit_expr_ref(v, f); if let Some(a) = a { visit_expr_ref(a, f); } if let Some(b) = b { visit_expr_ref(b, f); } }
             Stmt::For(_, _, a, b, step, body) => { visit_expr_ref(a, f); visit_expr_ref(b, f); visit_expr_ref(step, f); visit_stmts_ref(body, fs, f); }
-            Stmt::ForEach(_, _, c, body) => { visit_expr_ref(c, f); visit_stmts_ref(body, fs, f); }
+            Stmt::ForEach(_, _, c, body, _) => { visit_expr_ref(c, f); visit_stmts_ref(body, fs, f); }
             Stmt::Switch(_, sel, arms, other) => { visit_expr_ref(sel, f); for (_, _, b) in arms.iter() { visit_stmts_ref(b, fs, f); } if let Some((_, b)) = other { visit_stmts_ref(b, fs, f); } }
             Stmt::Try(_, b, c, fin) => { visit_stmts_ref(b, fs, f); if let Some((_, cb)) = c { visit_stmts_ref(cb, fs, f); } if let Some(fb) = fin { visit_stmts_ref(fb, fs, f); } }
             _ => {}
@@ -2633,7 +2633,13 @@ fn parse_stmts(lines: &[(usize, Vec<Tok>)], i: &mut usize, out: &mut Vec<Stmt>, 
                     if toks.get(3) != Some(&Tok::KwIn) || toks.len() < 5 {
                         return Err(format!("line {}: expected `for each <var> in <collection>`", n));
                     }
-                    let coll = parse_expr_tokens(toks[4..].to_vec(), n)?;
+                    // Trailing DESCEND iterates last-to-first (own probe
+                    // fe_desc2, oracle-pinned: indices stay real, so
+                    // __enumisfirst/islast remain index-based).
+                    let mut ctoks = toks[4..].to_vec();
+                    let desc = matches!(ctoks.last(), Some(Tok::Ident(w)) if w.eq_ignore_ascii_case("descend"));
+                    if desc { ctoks.pop(); }
+                    let coll = parse_expr_tokens(ctoks, n)?;
                     *i += 1;
                     let mut body = Vec::new();
                     parse_stmts(lines, i, &mut body, depth + 1)?;
@@ -2644,7 +2650,7 @@ fn parse_stmts(lines: &[(usize, Vec<Tok>)], i: &mut usize, out: &mut Vec<Stmt>, 
                         return Err(format!("line {}: `next` takes no expression", n));
                     }
                     *i += 1;
-                    out.push(Stmt::ForEach(n, id, coll, body));
+                    out.push(Stmt::ForEach(n, id, coll, body, desc));
                     continue;
                 }
                 if toks.iter().any(|t| *t == Tok::KwIn) {
@@ -4551,7 +4557,7 @@ fn parse(src: &str) -> Result<Prog, String> {
                     Stmt::Ret(_, None | Some(Expr::Nil)) => true,
                     Stmt::Ret(..) => false,
                     Stmt::If(_, _, a, b) => check_init(a) && check_init(b),
-                    Stmt::While(_, _, b) | Stmt::For(_, _, _, _, _, b) | Stmt::ForEach(_, _, _, b) => check_init(b),
+                    Stmt::While(_, _, b) | Stmt::For(_, _, _, _, _, b) | Stmt::ForEach(_, _, _, b, _) => check_init(b),
                     Stmt::Switch(_, _, arms, other) => arms.iter().all(|(_,_,b)| check_init(b)) && other.as_ref().map_or(true, |(_,b)| check_init(b)),
                     _ => true,
                 })
@@ -6127,7 +6133,7 @@ fn pin_params(f: &Func, sigs: &[Sig]) -> Result<(Vec<Option<Ty>>, Option<String>
                     walk(f, a, sigs, lit, pin, printed, *n)?; walk(f, b, sigs, lit, pin, printed, *n)?;
                     walk_stmts(f, body, sigs, lit, pin, printed, nil_ret)?;
                 }
-                Stmt::ForEach(n, lv, c, body) => {
+                Stmt::ForEach(n, lv, c, body, _) => {
                     // ASC of the iterator supplies string evidence for an
                     // otherwise unconstrained collection parameter. It is
                     // not a caller-shape guess: incompatible callers reject.
@@ -6378,7 +6384,7 @@ fn pin_params(f: &Func, sigs: &[Sig]) -> Result<(Vec<Option<Ty>>, Option<String>
         stmts.iter().any(|s| match s {
             Stmt::Ret(_, None) => true,
             Stmt::If(_, _, a, b) => any_nil_ret(a) || any_nil_ret(b),
-            Stmt::While(_, _, b) | Stmt::For(_, _, _, _, _, b) | Stmt::ForEach(_, _, _, b) => any_nil_ret(b),
+            Stmt::While(_, _, b) | Stmt::For(_, _, _, _, _, b) | Stmt::ForEach(_, _, _, b, _) => any_nil_ret(b),
             _ => false,
         })
     }
@@ -6719,7 +6725,7 @@ fn stmts_use_dbf(stmts: &[Stmt]) -> bool {
         Stmt::If(_, c, t, el) => expr_uses_dbf(c) || stmts_use_dbf(t) || stmts_use_dbf(el),
         Stmt::While(_, c, b) => expr_uses_dbf(c) || stmts_use_dbf(b),
         Stmt::For(_, _, a, b, c, body) => expr_uses_dbf(a) || expr_uses_dbf(b) || expr_uses_dbf(c) || stmts_use_dbf(body),
-        Stmt::ForEach(_, _, c, body) => expr_uses_dbf(c) || stmts_use_dbf(body),
+        Stmt::ForEach(_, _, c, body, _) => expr_uses_dbf(c) || stmts_use_dbf(body),
         Stmt::Switch(_, sel, arms, otherwise) => expr_uses_dbf(sel) || arms.iter().any(|(_, _, b)| stmts_use_dbf(b)) || otherwise.as_ref().is_some_and(|(_, b)| stmts_use_dbf(b)),
         Stmt::Try(_, body, catch, finally) => stmts_use_dbf(body) || catch.as_ref().is_some_and(|(_, b)| stmts_use_dbf(b)) || finally.as_ref().is_some_and(|b| stmts_use_dbf(b)),
         Stmt::HMerge(..) | Stmt::HClear(..) | Stmt::MemvarDecl(..) | Stmt::Exit(_) | Stmt::Loop(_) | Stmt::CatchBind(..) => false,
@@ -6729,12 +6735,12 @@ fn collect_declared(stmts: &[Stmt], out: &mut std::collections::HashSet<String>)
     for s in stmts {
         match s {
             Stmt::Local(_, id, _) | Stmt::Static(_, id, _) | Stmt::MemvarSet(_, _, id, _) | Stmt::MemvarDecl(_, _, id)
-            | Stmt::For(_, id, ..) | Stmt::ForEach(_, id, _, _) | Stmt::CatchBind(_, id) => { out.insert(id.clone()); }
+            | Stmt::For(_, id, ..) | Stmt::ForEach(_, id, _, _, _) | Stmt::CatchBind(_, id) => { out.insert(id.clone()); }
             _ => {}
         }
         match s {
             Stmt::If(_, _, t, el) => { collect_declared(t, out); collect_declared(el, out); }
-            Stmt::While(_, _, b) | Stmt::For(_, _, _, _, _, b) | Stmt::ForEach(_, _, _, b) => collect_declared(b, out),
+            Stmt::While(_, _, b) | Stmt::For(_, _, _, _, _, b) | Stmt::ForEach(_, _, _, b, _) => collect_declared(b, out),
             Stmt::Switch(_, _, arms, otherwise) => { for (_, _, b) in arms { collect_declared(b, out); } if let Some((_, b)) = otherwise { collect_declared(b, out); } }
             Stmt::Try(_, body, catch, finally) => {
                 collect_declared(body, out);
@@ -6807,7 +6813,7 @@ fn rewrite_field_stmts(stmts: &mut [Stmt], declared: &std::collections::HashSet<
             Stmt::If(_, c, t, el) => { rewrite_field_expr(c, declared, shadows); rewrite_field_stmts(t, declared, shadows); rewrite_field_stmts(el, declared, shadows); }
             Stmt::While(_, c, b) => { rewrite_field_expr(c, declared, shadows); rewrite_field_stmts(b, declared, shadows); }
             Stmt::For(_, _, a, b, c, body) => { rewrite_field_expr(a, declared, shadows); rewrite_field_expr(b, declared, shadows); rewrite_field_expr(c, declared, shadows); rewrite_field_stmts(body, declared, shadows); }
-            Stmt::ForEach(_, _, c, body) => { rewrite_field_expr(c, declared, shadows); rewrite_field_stmts(body, declared, shadows); }
+            Stmt::ForEach(_, _, c, body, _) => { rewrite_field_expr(c, declared, shadows); rewrite_field_stmts(body, declared, shadows); }
             Stmt::Switch(_, sel, arms, otherwise) => { rewrite_field_expr(sel, declared, shadows); for (_, _, b) in arms { rewrite_field_stmts(b, declared, shadows); } if let Some((_, b)) = otherwise { rewrite_field_stmts(b, declared, shadows); } }
             Stmt::Try(_, body, catch, finally) => { rewrite_field_stmts(body, declared, shadows); if let Some((_, b)) = catch { rewrite_field_stmts(b, declared, shadows); } if let Some(b) = finally { rewrite_field_stmts(b, declared, shadows); } }
             Stmt::HMerge(..) | Stmt::HClear(..) | Stmt::MemvarDecl(..) | Stmt::Exit(_) | Stmt::Loop(_) | Stmt::CatchBind(..) => {}
@@ -6915,7 +6921,7 @@ fn borrow_stmts_ok(stmts: &[Stmt], pname: &str) -> Option<usize> {
                 if lv == pname || !borrow_expr_ok(a, pname) || !borrow_expr_ok(b, pname) || !borrow_expr_ok(c,pname) { Some(*n) }
                 else { borrow_stmts_ok(body, pname) }
             }
-            Stmt::ForEach(n, lv, coll, body) => {
+            Stmt::ForEach(n, lv, coll, body, _) => {
                 // FOR EACH over (or into) a borrowed parameter: deferred.
                 if lv == pname || !borrow_expr_ok(coll, pname) { Some(*n) }
                 else { borrow_stmts_ok(body, pname) }
@@ -11287,7 +11293,7 @@ fn has_value_return(stmts: &[Stmt]) -> bool {
         Stmt::Ret(_, Some(_)) => true,
         Stmt::If(_, _, t, e) => has_value_return(t) || has_value_return(e),
         Stmt::While(_, _, b) => has_value_return(b),
-        Stmt::For(_, _, _, _, _, b) | Stmt::ForEach(_, _, _, b) => has_value_return(b),
+        Stmt::For(_, _, _, _, _, b) | Stmt::ForEach(_, _, _, b, _) => has_value_return(b),
         _ => false,
     })
 }
@@ -11315,7 +11321,7 @@ fn prescan_dyn(f: &Func, sigs: &[Sig], ptys: &[Ty]) -> std::collections::HashSet
                 Stmt::Local(_, id, Expr::ArrLit(es)) if es.iter().any(|e| matches!(e, Expr::ArrLit(_) | Expr::DArrNew)) => { darr.insert(id.clone()); }
                 Stmt::If(_, _, t, e) => { scan_darr(t, darr); scan_darr(e, darr); }
                 Stmt::While(_, _, b) => scan_darr(b, darr),
-                Stmt::For(_, _, _, _, _, b) | Stmt::ForEach(_, _, _, b) => scan_darr(b, darr),
+                Stmt::For(_, _, _, _, _, b) | Stmt::ForEach(_, _, _, b, _) => scan_darr(b, darr),
                 Stmt::Switch(_, _, arms, otherwise) => { for (_, _, b) in arms { scan_darr(b, darr); } if let Some((_, ob)) = otherwise { scan_darr(ob, darr); } }
                 _ => {}
             }
@@ -11329,7 +11335,7 @@ fn prescan_dyn(f: &Func, sigs: &[Sig], ptys: &[Ty]) -> std::collections::HashSet
                 Stmt::Local(_, id, e) | Stmt::Static(_, id, e) | Stmt::Assign(_, id, e) => out.push((id, e)),
                 Stmt::If(_, _, t, e) => { collect(t, out); collect(e, out); }
                 Stmt::While(_, _, b) => collect(b, out),
-                Stmt::For(_, _, _, _, _, b) | Stmt::ForEach(_, _, _, b) => collect(b, out),
+                Stmt::For(_, _, _, _, _, b) | Stmt::ForEach(_, _, _, b, _) => collect(b, out),
                 Stmt::Switch(_, _, arms, otherwise) => { for (_, _, b) in arms { collect(b, out); } if let Some((_, ob)) = otherwise { collect(ob, out); } }
                 _ => {}
             }
@@ -11477,7 +11483,7 @@ fn foreach_coll_untouched(stmts: &[Stmt], name: &str) -> bool {
         Stmt::If(_, c, a, b) => expr_ok(c, name) && foreach_coll_untouched(a, name) && foreach_coll_untouched(b, name),
         Stmt::While(_, c, b) => expr_ok(c, name) && foreach_coll_untouched(b, name),
         Stmt::For(_, _, a, b, c, body) => expr_ok(a, name) && expr_ok(b, name) && expr_ok(c,name) && foreach_coll_untouched(body, name),
-        Stmt::ForEach(_, _, c, body) => expr_ok(c, name) && foreach_coll_untouched(body, name),
+        Stmt::ForEach(_, _, c, body, _) => expr_ok(c, name) && foreach_coll_untouched(body, name),
         Stmt::Print(_, items, _) => items.iter().all(|i| expr_ok(i, name)),
         Stmt::Ret(_, Some(e)) => expr_ok(e, name),
         Stmt::CallStmt(_, e) => expr_ok(e, name),
@@ -11549,7 +11555,7 @@ fn foreach_barr_lv_ok(stmts: &[Stmt], name: &str) -> bool {
         Stmt::Local(_, _, e) | Stmt::Static(_, _, e) => !mentions(e, name),
         Stmt::If(_, _, a, b) => foreach_barr_lv_ok(a, name) && foreach_barr_lv_ok(b, name),
         Stmt::While(_, _, b) => foreach_barr_lv_ok(b, name),
-        Stmt::For(_, _, _, _, _, b) | Stmt::ForEach(_, _, _, b) => foreach_barr_lv_ok(b, name),
+        Stmt::For(_, _, _, _, _, b) | Stmt::ForEach(_, _, _, b, _) => foreach_barr_lv_ok(b, name),
         _ => true,
     })
 }
@@ -11562,7 +11568,7 @@ fn string_iterator_observer(f: &Func, p: &str) -> bool {
     let mut seen = false;
     f.params.len() == 1 && f.stmts.iter().all(|s| match s {
         Stmt::Local(_, id, Expr::Nil) => id != p,
-        Stmt::ForEach(_, lv, Expr::Var(c), body) if c == p && lv != p => {
+        Stmt::ForEach(_, lv, Expr::Var(c), body, _) if c == p && lv != p => {
             seen = true;
             foreach_string_asc_evidence(body, lv) && foreach_string_body_safe(body, lv)
         },
@@ -11642,7 +11648,7 @@ fn foreach_lv_int_ok(stmts: &[Stmt], name: &str) -> bool {
         Stmt::If(_, c, a, b) => !targets(c, name) && foreach_lv_int_ok(a, name) && foreach_lv_int_ok(b, name),
         Stmt::While(_, c, b) => !targets(c, name) && foreach_lv_int_ok(b, name),
         Stmt::For(_, lv, a, bnd, c, b) => lv != name && !targets(a, name) && !targets(bnd, name) && !targets(c,name) && foreach_lv_int_ok(b, name),
-        Stmt::ForEach(_, lv, _, b) => lv != name && foreach_lv_int_ok(b, name),
+        Stmt::ForEach(_, lv, _, b, _) => lv != name && foreach_lv_int_ok(b, name),
         Stmt::Print(_, es, _) => es.iter().all(|e| !targets(e, name)),
         Stmt::Ret(_, Some(e)) => !targets(e, name),
         Stmt::CallStmt(_, e) => !targets(e, name),
@@ -11728,7 +11734,7 @@ fn foreach_lv_readonly(stmts: &[Stmt], name: &str) -> bool {
         Stmt::Local(_, _, e) | Stmt::Static(_, _, e) => !mentions(e, name),
         Stmt::If(_, _, a, b) => foreach_lv_readonly(a, name) && foreach_lv_readonly(b, name),
         Stmt::While(_, _, b) => foreach_lv_readonly(b, name),
-        Stmt::For(_, _, _, _, _, b) | Stmt::ForEach(_, _, _, b) => foreach_lv_readonly(b, name),
+        Stmt::For(_, _, _, _, _, b) | Stmt::ForEach(_, _, _, b, _) => foreach_lv_readonly(b, name),
         _ => true,
     })
 }
@@ -12100,7 +12106,7 @@ fn bare_local_is_tokens(stmts:&[Stmt],idx:usize,name:&str)->bool {
                 if id==name || (!ready&&(expr_mentions(a,name)||expr_mentions(b,name)||expr_mentions(c,name))){return None;}
                 walk(body,name,ready,saw)?;
             },
-            Stmt::ForEach(_,id,c,body)=> {
+            Stmt::ForEach(_,id,c,body, _)=> {
                 if id==name || (!ready&&expr_mentions(c,name)){return None;}
                 walk(body,name,ready,saw)?;
             },
@@ -12127,7 +12133,7 @@ fn dyn_for_reads_only(body:&[Stmt],end:&Expr,name:&str)->bool {
     let mut targets=true;
     visit_stmts_ref(body,&mut |st| {match st {
         Stmt::Assign(_,v,_)|Stmt::Local(_,v,_)|Stmt::Static(_,v,_)=>if v==name{targets=false;},
-        Stmt::For(_,v,_,_,_,_)|Stmt::ForEach(_,v,_,_)=>if v==name{targets=false;},
+        Stmt::For(_,v,_,_,_,_)|Stmt::ForEach(_,v,_,_, _)=>if v==name{targets=false;},
         Stmt::Print(..)|Stmt::Ret(..)|Stmt::If(..)|Stmt::While(..)|Stmt::Exit(..)|Stmt::Loop(..)|Stmt::CallStmt(..)=>{},
         Stmt::ArrSet(_,v,_,_)=>if v==name{targets=false;},
         _=>if stmt_mentions(st,name){targets=false;},
@@ -12271,7 +12277,7 @@ fn stmt_mentions(s: &Stmt, name: &str) -> bool {
                 || expr_mentions(b, name)
                 || stmts_mention(body, name)
         }
-        Stmt::ForEach(_, lv, c, body) => {
+        Stmt::ForEach(_, lv, c, body, _) => {
             lv == name || expr_mentions(c, name) || stmts_mention(body, name)
         }
     }
@@ -12732,7 +12738,7 @@ fn check_stmts(stmts: &[Stmt], env: &mut Vec<Local>, sigs: &mut Vec<Sig>, ret: &
                 }
                 env.truncate(if reuse { outer } else { outer - 1 });
             }
-            Stmt::ForEach(n, var, coll, body) => {
+            Stmt::ForEach(n, var, coll, body, _) => {
                 // FOR EACH (oracles hk17-hk32): the collection is a
                 // VARIABLE, borrowed for the loop and alive afterwards
                 // (hk26). The loop variable must already exist - Harbour
@@ -14794,7 +14800,7 @@ impl<'a> EscPass<'a> {
                     self.ensure_scratch(v);
                     self.walk(body, depth + 1, true);
                 }
-                Stmt::ForEach(_, v, coll, body) => {
+                Stmt::ForEach(_, v, coll, body, _) => {
                     self.process_expr(coll, &EscCtx::Observe, false, depth);
                     self.note(v);
                     if !self.decl.contains_key(v) { self.loop_decl.insert(v.clone()); }
@@ -15219,7 +15225,7 @@ impl<'a> EligW<'a> {
                     self.walk(body, loop_stack);
                     loop_stack.pop();
                 }
-                Stmt::ForEach(_, v, coll, body) => {
+                Stmt::ForEach(_, v, coll, body, _) => {
                     self.note_expr(coll, line);
                     let end = max_line(body);
                     let frame = (line, end);
@@ -15294,7 +15300,7 @@ fn max_line(stmts: &[Stmt]) -> usize {
         m = m.max(stmt_line(s));
         match s {
             Stmt::If(_, _, t, el) => { m = m.max(max_line(t)); m = m.max(max_line(el)); }
-            Stmt::While(_, _, b) | Stmt::For(_, _, _, _, _, b) | Stmt::ForEach(_, _, _, b) => { m = m.max(max_line(b)); }
+            Stmt::While(_, _, b) | Stmt::For(_, _, _, _, _, b) | Stmt::ForEach(_, _, _, b, _) => { m = m.max(max_line(b)); }
             Stmt::Switch(_, _, arms, oth) => {
                 for (_, _, b) in arms { m = m.max(max_line(b)); }
                 if let Some((_, b)) = oth { m = m.max(max_line(b)); }
@@ -23173,7 +23179,7 @@ fn byref_names_in(stmts: &[Stmt]) -> std::collections::HashSet<String> {
                 Stmt::If(_, c, t, el) => { ex(c, out); st(t, out); st(el, out); }
                 Stmt::While(_, c, b) => { ex(c, out); st(b, out); }
                 Stmt::For(_, _, a, b, c, body) => { ex(a, out); ex(b, out); ex(c,out); st(body, out); }
-                Stmt::ForEach(_, _, c, body) => { ex(c, out); st(body, out); }
+                Stmt::ForEach(_, _, c, body, _) => { ex(c, out); st(body, out); }
                 Stmt::Switch(_, sel, arms, otherwise) => { ex(sel, out); for (_, _, b) in arms { st(b, out); } if let Some((_, ob)) = otherwise { st(ob, out); } }
                 _ => {}
             }
@@ -23207,7 +23213,7 @@ fn concat_assigned_in(stmts: &[Stmt]) -> std::collections::HashSet<String> {
             match s {
                 Stmt::Assign(_, id, e) if owned_assign(e) => { out.insert(id.clone()); }
                 Stmt::If(_, _, t, el) => { st(t, out); st(el, out); }
-                Stmt::While(_, _, b) | Stmt::For(_, _, _, _, _, b) | Stmt::ForEach(_, _, _, b) => st(b, out),
+                Stmt::While(_, _, b) | Stmt::For(_, _, _, _, _, b) | Stmt::ForEach(_, _, _, b, _) => st(b, out),
                 Stmt::Switch(_, _, arms, otherwise) => { for (_, _, b) in arms { st(b, out); } if let Some((_, ob)) = otherwise { st(ob, out); } }
                 Stmt::Try(_, b, c, f) => { st(b, out); if let Some((_, cb)) = c { st(cb, out); } if let Some(fb) = f { st(fb, out); } }
                 _ => {}
@@ -23256,7 +23262,7 @@ fn collect_byref_variants(funcs: &[Func]) -> std::collections::BTreeSet<(String,
                 Stmt::If(_, c, t, el) => { ex(c, out); st(t, out); st(el, out); }
                 Stmt::While(_, c, b) => { ex(c, out); st(b, out); }
                 Stmt::For(_, _, a, b, c, body) => { ex(a, out); ex(b, out); ex(c,out); st(body, out); }
-                Stmt::ForEach(_, _, c, body) => { ex(c, out); st(body, out); }
+                Stmt::ForEach(_, _, c, body, _) => { ex(c, out); st(body, out); }
                 Stmt::Switch(_, sel, arms, otherwise) => { ex(sel, out); for (_, _, b) in arms { st(b, out); } if let Some((_, ob)) = otherwise { st(ob, out); } }
                 _ => {}
             }
@@ -23783,7 +23789,7 @@ fn layout_locals(stmts: &[Stmt], env: &mut Vec<CgLocal>, sigs: &[Sig], frame: &m
                 }
             }
             Stmt::CatchBind(..) | Stmt::Break(..) => {}
-            Stmt::ForEach(n, var, coll, body) => {
+            Stmt::ForEach(n, var, coll, body, _) => {
                 // No shadow push: several codegen lookups take the FIRST
                 // name match, so the existing local is RETYPED to Dyn and
                 // pointed at the hidden element slot for the body, then
@@ -25892,7 +25898,7 @@ fn cg_stmts(stmts: &[Stmt], env: &mut Vec<CgLocal>, frame: &mut usize, sigs: &[S
                 out.push_str(&format!("    jmp .Lforc_{}_{}\n", fname, id));
                 out.push_str(&format!(".Lfore_{}_{}:\n", fname, id));
             }
-            Stmt::ForEach(n, var, coll, body) => {
+            Stmt::ForEach(n, var, coll, body, ref desc) => {
                 let id = *label;
                 *label += 1;
                 let amem = arena_loop_members(*n);
@@ -26137,8 +26143,16 @@ fn cg_stmts(stmts: &[Stmt], env: &mut Vec<CgLocal>, frame: &mut usize, sigs: &[S
                 }
                 *frame += 8;
                 let idx_off = *frame;
+                if *desc {
+                    if static_arr {
+                        out.push_str(&format!("    movq ${}, -{}(%rbp)\n", static_len, idx_off));
+                    } else {
+                        out.push_str(&format!("    mov -{}(%rbp), %rax\n    mov %rax, -{}(%rbp)\n", coll_off - 8, idx_off));
+                    }
+                } else {
                 out.push_str(&format!("    movq $1, -{}(%rbp)
 ", idx_off));
+                }
                 *frame += 16;
                 let lv_off = *frame;
                 let ct = expr_ty(coll, env, sigs);
@@ -26155,7 +26169,12 @@ fn cg_stmts(stmts: &[Stmt], env: &mut Vec<CgLocal>, frame: &mut usize, sigs: &[S
                 out.push_str(&format!(".Lfec_{}_{}:
 ", fname, id));
                 trace_location(fname.split("__br").next().unwrap_or(fname), stmt_line(s), strs, out);
-                if static_arr {
+                if *desc {
+                    out.push_str(&format!("    mov -{}(%rbp), %rax
+    cmp $1, %rax
+    jl .Lfee_{}_{}
+", idx_off, fname, id));
+                } else if static_arr {
                     out.push_str(&format!("    mov -{}(%rbp), %rax
     cmp ${}, %rax
     jg .Lfee_{}_{}
@@ -26227,9 +26246,15 @@ fn cg_stmts(stmts: &[Stmt], env: &mut Vec<CgLocal>, frame: &mut usize, sigs: &[S
                     }
                 }
                 env.truncate(mark);
-                out.push_str(&format!("    incq -{}(%rbp)
+                if *desc {
+                    out.push_str(&format!("    decq -{}(%rbp)
     jmp .Lfec_{}_{}
 ", idx_off, fname, id));
+                } else {
+                    out.push_str(&format!("    incq -{}(%rbp)
+    jmp .Lfec_{}_{}
+", idx_off, fname, id));
+                }
                 out.push_str(&format!(".Lfee_{}_{}:
 ", fname, id));
             }
@@ -28332,7 +28357,7 @@ fn collect_blocks_stmts(stmts: &[Stmt], out: &mut Vec<(usize, Vec<String>, Vec<E
             Stmt::If(_, c, a, b) => { collect_blocks_expr(c, out); collect_blocks_stmts(a, out); collect_blocks_stmts(b, out); }
             Stmt::While(_, c, body) => { collect_blocks_expr(c, out); collect_blocks_stmts(body, out); }
             Stmt::For(_, _, a, b, c, body) => { collect_blocks_expr(a, out); collect_blocks_expr(b, out); collect_blocks_expr(c,out); collect_blocks_stmts(body, out); }
-            Stmt::ForEach(_, _, c, body) => { collect_blocks_expr(c, out); collect_blocks_stmts(body, out); }
+            Stmt::ForEach(_, _, c, body, _) => { collect_blocks_expr(c, out); collect_blocks_stmts(body, out); }
             Stmt::Switch(_, sel, arms, otherwise) => { collect_blocks_expr(sel, out); for (_, _, b) in arms { collect_blocks_stmts(b, out); } if let Some((_, ob)) = otherwise { collect_blocks_stmts(ob, out); } }
         }
     }
@@ -40617,7 +40642,7 @@ fn discover_root_params(fs:&[Func]) {
         Stmt::HCopy(_,_,_,a,b)=>for e in [a,b].into_iter().flatten(){ex(e,out);},
         Stmt::AFill(_,_,a,b,c)=>{ex(a,out);for e in [b,c].into_iter().flatten(){ex(e,out);}},
         Stmt::If(_,c,a,b)=>{ex(c,out);st(a,out);st(b,out);},
-        Stmt::While(_,c,b)|Stmt::ForEach(_,_,c,b)=>{ex(c,out);st(b,out);},
+        Stmt::While(_,c,b)|Stmt::ForEach(_,_,c,b, _)=>{ex(c,out);st(b,out);},
         Stmt::For(_,_,a,b,c,ss)=>{ex(a,out);ex(b,out);ex(c,out);st(ss,out);},
         Stmt::Switch(_,c,arms,other)=>{ex(c,out);for(_,_,b)in arms{st(b,out);}if let Some((_,b))=other{st(b,out);}},
         _=>{},
@@ -40841,9 +40866,9 @@ fn main() {
         let statics: std::collections::HashSet<&String> = f.stmts.iter().filter_map(|s| if let Stmt::Static(_,id,_) = s {Some(id)}else{None}).collect();
         fn validate(ss: &[Stmt], names: &std::collections::HashSet<&String>) -> Result<(), String> {
             for st in ss { match st {
-                Stmt::For(n,id,_,_,_,_) | Stmt::ForEach(n,id,_,_) if names.contains(id) => return Err(format!("line {}: STATIC loop counters require persistent counter lowering and are not in this increment",n)),
+                Stmt::For(n,id,_,_,_,_) | Stmt::ForEach(n,id,_,_, _) if names.contains(id) => return Err(format!("line {}: STATIC loop counters require persistent counter lowering and are not in this increment",n)),
                 Stmt::If(_,_,a,b) => {validate(a,names)?;validate(b,names)?;},
-                Stmt::While(_,_,b) | Stmt::For(_,_,_,_,_,b) | Stmt::ForEach(_,_,_,b) => validate(b,names)?,
+                Stmt::While(_,_,b) | Stmt::For(_,_,_,_,_,b) | Stmt::ForEach(_,_,_,b, _) => validate(b,names)?,
                 Stmt::Switch(_,_,arms,other) => {for (_,_,b) in arms {validate(b,names)?;} if let Some((_,b))=other {validate(b,names)?;}},
                 _ => {}
             }} Ok(())
@@ -41053,7 +41078,7 @@ fn main() {
                 Stmt::If(_, c, t, el) => { scan_byref_expr(c, cur, params, names, variants); scan_byref_stmts(t, cur, params, names, variants); scan_byref_stmts(el, cur, params, names, variants); }
                 Stmt::While(_, c, b) => { scan_byref_expr(c, cur, params, names, variants); scan_byref_stmts(b, cur, params, names, variants); }
                 Stmt::For(_, _, a, b, c, body) => { scan_byref_expr(c,cur,params,names,variants); scan_byref_expr(a, cur, params, names, variants); scan_byref_expr(b, cur, params, names, variants); scan_byref_stmts(body, cur, params, names, variants); }
-                Stmt::ForEach(_, _, c, body) => { scan_byref_expr(c, cur, params, names, variants); scan_byref_stmts(body, cur, params, names, variants); }
+                Stmt::ForEach(_, _, c, body, _) => { scan_byref_expr(c, cur, params, names, variants); scan_byref_stmts(body, cur, params, names, variants); }
                 Stmt::Switch(_, sel, arms, otherwise) => { scan_byref_expr(sel, cur, params, names, variants); for (_, _, b) in arms { scan_byref_stmts(b, cur, params, names, variants); } if let Some((_, ob)) = otherwise { scan_byref_stmts(ob, cur, params, names, variants); } }
                 _ => {}
             }
@@ -41113,7 +41138,7 @@ fn main() {
                 match s {
                     Stmt::Ret(..) => out.push(s),
                     Stmt::If(_, _, a, b) => { rs(a, out); rs(b, out); }
-                    Stmt::While(_, _, b) | Stmt::For(_, _, _, _, _, b) | Stmt::ForEach(_, _, _, b) => rs(b, out),
+                    Stmt::While(_, _, b) | Stmt::For(_, _, _, _, _, b) | Stmt::ForEach(_, _, _, b, _) => rs(b, out),
                     Stmt::Switch(_, _, arms, otherwise) => { for (_, _, b) in arms { rs(b, out); } if let Some((_, ob)) = otherwise { rs(ob, out); } }
                     _ => {}
                 }
@@ -41139,7 +41164,7 @@ fn main() {
                 match s {
                     Stmt::Ret(_, e) => out.push(e.as_ref()),
                     Stmt::If(_, _, a, b) => { collect(a, out); collect(b, out); }
-                    Stmt::While(_, _, b) | Stmt::For(_, _, _, _, _, b) | Stmt::ForEach(_, _, _, b) => collect(b, out),
+                    Stmt::While(_, _, b) | Stmt::For(_, _, _, _, _, b) | Stmt::ForEach(_, _, _, b, _) => collect(b, out),
                     _ => {}
                 }
             }

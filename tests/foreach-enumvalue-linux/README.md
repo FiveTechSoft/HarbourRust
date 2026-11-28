@@ -4,3 +4,5 @@ inside FOR EACH over a dynamic array, Linux native target only.
 hbmk2 -gtstd) for the same program. Run: `python3 tests/foreach-enumvalue-linux/check.py ./hbc`.
 Not wired into CI or run_battery.sh. Deferred: __enumbase, string payload write-back,
 hash containers, DESCEND (own probe fe_desc2: Harbour iterates last-to-first).
+descend.prg pins FOR EACH ... DESCEND (own probe fe_desc2): Harbour iterates
+last-to-first with real indices; __enumisfirst/islast are index-based.
