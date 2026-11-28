@@ -4230,3 +4230,14 @@ whether the four Linux-stale rows change the manifest or the Linux gate,
 (b) the 9 CurDir rows either get battery-level known-mismatch treatment or
 stay as named debt, and (c) the full positive battery runs on an x86-64 host
 (or Wine stack) so the 1308-row positive/execution set is checked.
+
+Known divergence (and_or GTSTD fatal line, 2026-11-28): the Linux GTSTD
+runtime now terminates an open console line before a fatal diagnostic, as
+Harbour does (pinned oracle 694428e1, own probes). The Windows and Mac
+targets do NOT carry this change: their output still glues the diagnostic
+to the open line (for example `UArgument error: PARAM`), which differs from
+Harbour. The per-target expectations record both: the seven qout rows have
+separate linux/windows files, and t1468/t1469 are `posx2` rows
+(linux.out has the LF, windows.out keeps the glued stream). The Mac
+runner reads the linux expectation of a `posx2` row, so the Mac result for
+these nine rows is unverified here (no Mac host).

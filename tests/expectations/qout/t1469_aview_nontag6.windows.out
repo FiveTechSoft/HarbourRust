@@ -1,0 +1,4 @@
+NArgument error: PARAM
+Callstack:
+  at show (tests/t1469_aview_nontag6.prg:8)
+  at main (tests/t1469_aview_nontag6.prg:4)
