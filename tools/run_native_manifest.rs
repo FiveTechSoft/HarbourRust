@@ -78,9 +78,13 @@ fn main_work() -> Result<bool, String> {
         if kind!="neg" {c.args(["-I","tests"]);}
         let (compile_rc,compile_timeout)=run(c,&case.join("compile"),60)?;
         let mut run_rc=None;let pass;let detail;
-        if kind=="neg" {
+        if kind=="neg" || (kind=="posneg" && target.as_deref()==Some("windows")) {
+            // posneg on the Windows target exercises its compile-rejection
+            // half; the substring is the row's last field (after rc and
+            // linux.out). The Linux positive half runs in the match below.
+            let wspec=if kind=="posneg" {spec.splitn(3,' ').nth(2).ok_or("posneg missing windows substring")?} else {spec};
             let err=bytes(&case.join("compile.stderr"))?;
-            pass=compile_rc!=0 && !compile_timeout && !spec.is_empty() && err.windows(spec.len()).any(|x|x==spec.as_bytes());
+            pass=compile_rc!=0 && !compile_timeout && !wspec.is_empty() && err.windows(wspec.len()).any(|x|x==wspec.as_bytes());
             detail="expected compile rejection";
         } else if compile_rc!=0 {
             pass=false;detail=if compile_timeout {"compiler timeout"}else{"compile rejection (not a skip)"};
@@ -100,6 +104,10 @@ fn main_work() -> Result<bool, String> {
                 "posx2"=>{let(r,rest)=spec.split_once(' ').ok_or("posx2 missing rc")?;let(a,b)=rest.split_once(' ').ok_or("posx2 missing files")?;(r.parse().map_err(|_|"invalid posx2 rc")?,bytes(Path::new(if target.as_deref()==Some("windows") {b} else {a}))?,Vec::new(),false)},
                 // streams2: per-target stdout plus one shared exact stderr file.
                 "streams2"=>{let(a,rest)=spec.split_once(' ').ok_or("streams2 missing files")?;let(b,e)=rest.split_once(' ').ok_or("streams2 missing stderr file")?;(0,bytes(Path::new(if target.as_deref()==Some("windows") {b} else {a}))?,bytes(Path::new(e))?,false)},
+                // posneg: on Linux/host this runner executes the positive
+                // half with exact rc and bytes; the Windows compile-rejection
+                // half is handled above and by tests/ci/compile_pe.py.
+                "posneg"=>{let(r,rest)=spec.split_once(' ').ok_or("posneg missing rc")?;let(a,_)=rest.split_once(' ').ok_or("posneg missing linux.out")?;(r.parse().map_err(|_|"invalid posneg rc")?,bytes(Path::new(a))?,Vec::new(),false)},
                 _=>return Err(format!("unknown manifest kind {}",kind)),
             };
             fs::write(case.join("expected.stdout"),&expected).map_err(|e|e.to_string())?;

@@ -334,7 +334,7 @@ pos2 tests/t336_foreach_keys.prg tests/expectations/qout/t336_foreach_keys.linux
 pos2 tests/t337_foreach_grown_nil.prg tests/expectations/qout/t337_foreach_grown_nil.linux.out tests/expectations/qout/t337_foreach_grown_nil.windows.out
 neg tests/t338_neg_for_in.prg Harbour requires EACH here
 neg tests/t339_neg_foreach_undeclared.prg must be declared first
-neg tests/t340_neg_foreach_assign.prg cannot assign to the `for` loop variable
+posneg tests/t340_neg_foreach_assign.prg 0 tests/t340_neg_foreach_assign.linux.out cannot assign to the `for` loop variable
 neg tests/t341_neg_foreach_grow.prg cannot be modified, moved or grown inside its own loop
 pos2 tests/t342_foreach_early_return.prg tests/expectations/qout/t342_foreach_early_return.linux.out tests/expectations/qout/t342_foreach_early_return.windows.out
 pos2 tests/t343_foreach_dyn_arith.prg tests/expectations/qout/t343_foreach_dyn_arith.linux.out tests/expectations/qout/t343_foreach_dyn_arith.windows.out

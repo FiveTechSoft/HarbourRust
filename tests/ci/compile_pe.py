@@ -11,7 +11,7 @@ import subprocess
 import sys
 
 ROOT = Path(__file__).resolve().parents[2]
-KINDS = {'pos', 'pos2', 'posx', 'posx2', 'streams', 'streams2', 'neg', 'cli'}
+KINDS = {'pos', 'pos2', 'posx', 'posx2', 'streams', 'streams2', 'neg', 'posneg', 'cli'}
 
 
 def digest(path):
@@ -46,6 +46,14 @@ def main():
         # Same logical-retag source is compiled on PE, whose profile guard fires first.
         if kind == 'neg' and source == 'tests/t1613_startup_neg_static.prg':
             rest = 'INIT STATIC platform guard'
+        if kind == 'posneg':
+            # posneg file rc linux.out substr: the Linux positive half is
+            # validated by the battery runners; the PE compile here is the
+            # Windows half and must fail with substr.
+            wparts = rest.split(maxsplit=2)
+            if len(wparts) != 3:
+                raise ValueError(f'unknown or malformed manifest row {number}: {line}')
+            rest = wparts[2]
         key = (kind, source)
         if key in seen:
             raise ValueError(f'duplicate manifest key at {number}: {key}')
@@ -69,7 +77,7 @@ def main():
         fatal = p.returncode not in (0, 1) or 'panicked' in err.lower()
         if kind == 'cli':
             ok = p.returncode == 0 and not p.stderr and p.stdout == src.read_bytes()
-        elif kind == 'neg':
+        elif kind in ('neg', 'posneg'):
             ok = p.returncode == 1 and p.stderr.startswith(b'error:') and rest.encode('utf-8') in p.stderr
         else:
             ok = p.returncode == 0 and asm.is_file() and asm.stat().st_size > 0
