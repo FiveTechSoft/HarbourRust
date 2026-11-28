@@ -171,7 +171,7 @@ pub fn validate(ff:&[Func])->Result<(),String> {
  let mut allowed=HashSet::new();
  for f in ff {visit_stmts_ref(&f.stmts,&mut |_|{},&mut |e|{if let Expr::Call(id,aa)=e{if is_builtin(id,"asort"){if let Some(Expr::BlockLit(id,_,_))=aa.get(3){allowed.insert(*id);}}}});}
  let mut bad=false;
- for f in ff {visit_stmts_ref(&f.stmts,&mut |s|{if matches!(s,Stmt::MemvarDecl(..)|Stmt::MemvarSet(..)|Stmt::ForEach(..)){bad=true;}},&mut |_|{});
+ for f in ff {visit_stmts_ref(&f.stmts,&mut |s|{if matches!(s,Stmt::MemvarDecl(..)|Stmt::MemvarSet(..)|Stmt::ForEach(..)|Stmt::ForEachMulti(..)){bad=true;}},&mut |_|{});
  visit_stmts_ref(&f.stmts,&mut |_|{},&mut |e|{if matches!(e,Expr::HashLit(_)|Expr::FuncRef(_)|Expr::ByRef(_)){bad=true;}
  if matches!(e,Expr::BlockLit(id,..) if !allowed.contains(id)){bad=true;}
  if matches!(e,Expr::Call(id,_) if (is_builtin(id,"array")&&constructor(e).is_none())||is_builtin(id,"hb_hkeys")||is_builtin(id,"hb_hvalues")){bad=true;}

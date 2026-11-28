@@ -981,7 +981,7 @@ fn stmt_line(s: &Stmt) -> usize {
         Stmt::ASizeSub(n,..) | Stmt::AAddSub2(n,..) | Stmt::ASizeSub2(n,..) |
         Stmt::AAddSub3(n,..) | Stmt::ASizeSub3(n,..) | Stmt::ASize(n,..) |
         Stmt::AIns(n,..) | Stmt::ADel(n,..) | Stmt::AFill(n,..) |
-        Stmt::Exit(n) | Stmt::Loop(n) | Stmt::For(n,..) | Stmt::ForEach(n,..) | Stmt::Switch(n,..) => *n,
+        Stmt::Exit(n) | Stmt::Loop(n) | Stmt::For(n,..) | Stmt::ForEach(n,..) | Stmt::ForEachMulti(n,..) | Stmt::Switch(n,..) => *n,
         Stmt::Try(n,..) | Stmt::CatchBind(n,..) | Stmt::Break(n,..) => *n,
     }
 }
@@ -1395,6 +1395,7 @@ enum Stmt {
     Loop(usize),                 // loop: jump to the next iteration of the innermost loop
     For(usize, String, Expr, Expr, Expr, Vec<Stmt>), // line, var, start, end, step expression, body
     ForEach(usize, String, Expr, Vec<Stmt>, bool), // line, var, collection (borrowed), body
+    ForEachMulti(usize, Vec<String>, Vec<Expr>, Vec<Stmt>, bool), // line, vars, collections (borrowed), body: Harbour lockstep multi-enumeration (own probes m_*)
     Switch(usize, Expr, Vec<(usize, CaseLit, Vec<Stmt>)>, Option<(usize, Vec<Stmt>)>), // line, selector, case arms, otherwise
     Try(usize, Vec<Stmt>, Option<(Option<String>, Vec<Stmt>)>, Option<Vec<Stmt>>), // TRY body, CATCH (var, body), FINALLY body (Harbour BEGIN SEQUENCE semantics)
     CatchBind(usize, String), // first statement of a CATCH body: bind the pending exception value into the catch variable (a Dyn slot)
@@ -2225,6 +2226,7 @@ fn visit_stmts_mut(ss: &mut [Stmt], f: &mut dyn FnMut(&mut Expr, usize)) {
             Stmt::AFill(_, _, v, a, b) => { visit_expr_mut(v, ln, f); if let Some(a) = a { visit_expr_mut(a, ln, f); } if let Some(b) = b { visit_expr_mut(b, ln, f); } }
             Stmt::For(_, _, a, b, step, body) => { visit_expr_mut(a, ln, f); visit_expr_mut(b, ln, f); visit_expr_mut(step, ln, f); visit_stmts_mut(body, f); }
             Stmt::ForEach(_, _, c, body, _) => { visit_expr_mut(c, ln, f); visit_stmts_mut(body, f); }
+            Stmt::ForEachMulti(_, _, cs, body, _) => { for c in cs { visit_expr_mut(c, ln, f); } visit_stmts_mut(body, f); }
             Stmt::Switch(_, sel, arms, other) => { visit_expr_mut(sel, ln, f); for (_, _, b) in arms.iter_mut() { visit_stmts_mut(b, f); } if let Some((_, b)) = other { visit_stmts_mut(b, f); } }
             Stmt::Try(_, b, c, fin) => { visit_stmts_mut(b, f); if let Some((_, cb)) = c { visit_stmts_mut(cb, f); } if let Some(fb) = fin { visit_stmts_mut(fb, f); } }
             _ => {}
@@ -2269,6 +2271,7 @@ fn visit_stmts_ref(ss: &[Stmt], fs: &mut dyn FnMut(&Stmt), f: &mut dyn FnMut(&Ex
             Stmt::AFill(_, _, v, a, b) => { visit_expr_ref(v, f); if let Some(a) = a { visit_expr_ref(a, f); } if let Some(b) = b { visit_expr_ref(b, f); } }
             Stmt::For(_, _, a, b, step, body) => { visit_expr_ref(a, f); visit_expr_ref(b, f); visit_expr_ref(step, f); visit_stmts_ref(body, fs, f); }
             Stmt::ForEach(_, _, c, body, _) => { visit_expr_ref(c, f); visit_stmts_ref(body, fs, f); }
+            Stmt::ForEachMulti(_, _, cs, body, _) => { for c in cs { visit_expr_ref(c, f); } visit_stmts_ref(body, fs, f); }
             Stmt::Switch(_, sel, arms, other) => { visit_expr_ref(sel, f); for (_, _, b) in arms.iter() { visit_stmts_ref(b, fs, f); } if let Some((_, b)) = other { visit_stmts_ref(b, fs, f); } }
             Stmt::Try(_, b, c, fin) => { visit_stmts_ref(b, fs, f); if let Some((_, cb)) = c { visit_stmts_ref(cb, fs, f); } if let Some(fb) = fin { visit_stmts_ref(fb, fs, f); } }
             _ => {}
@@ -2626,20 +2629,49 @@ fn parse_stmts(lines: &[(usize, Vec<Tok>)], i: &mut usize, out: &mut Vec<Stmt>, 
                 // (oracle hk17). Iterates array elements and hash VALUES
                 // (hk17/hk18/hk26).
                 if toks.get(1) == Some(&Tok::KwEach) {
-                    let id = match toks.get(2) {
-                        Some(Tok::Ident(id)) => { check_ident(id, n)?; id.clone() }
-                        _ => return Err(format!("line {}: expected `for each <var> in <collection>`", n)),
-                    };
-                    if toks.get(3) != Some(&Tok::KwIn) || toks.len() < 5 {
+                    // Harbour admits several enumerate variables over as
+                    // many collections (own probes m_*): the iteration is
+                    // lockstep over ONE shared index and stops at the
+                    // shortest collection; a count mismatch is its E0054.
+                    let mut vars = Vec::new();
+                    let mut vi = 2;
+                    loop {
+                        match toks.get(vi) {
+                            Some(Tok::Ident(id)) => { check_ident(id, n)?; vars.push(id.clone()); }
+                            _ => return Err(format!("line {}: expected `for each <var> in <collection>`", n)),
+                        }
+                        if toks.get(vi + 1) == Some(&Tok::Comma) { vi += 2; } else { break; }
+                    }
+                    if toks.get(vi + 1) != Some(&Tok::KwIn) || toks.len() < vi + 3 {
                         return Err(format!("line {}: expected `for each <var> in <collection>`", n));
                     }
                     // Trailing DESCEND iterates last-to-first (own probe
                     // fe_desc2, oracle-pinned: indices stay real, so
                     // __enumisfirst/islast remain index-based).
-                    let mut ctoks = toks[4..].to_vec();
+                    let mut ctoks = toks[vi + 2..].to_vec();
                     let desc = matches!(ctoks.last(), Some(Tok::Ident(w)) if w.eq_ignore_ascii_case("descend"));
                     if desc { ctoks.pop(); }
-                    let coll = parse_expr_tokens(ctoks, n)?;
+                    // Split the collection list on top-level commas.
+                    let mut parts: Vec<Vec<Tok>> = Vec::new();
+                    let mut cur: Vec<Tok> = Vec::new();
+                    let mut cdepth = 0i32;
+                    for t in ctoks {
+                        match t {
+                            Tok::LParen | Tok::LBracket | Tok::LBrace => cdepth += 1,
+                            Tok::RParen | Tok::RBracket | Tok::RBrace => cdepth -= 1,
+                            Tok::Comma if cdepth == 0 => { parts.push(std::mem::take(&mut cur)); continue; }
+                            _ => {}
+                        }
+                        cur.push(t);
+                    }
+                    parts.push(cur);
+                    if parts.iter().any(|p| p.is_empty()) {
+                        return Err(format!("line {}: expected `for each <var> in <collection>`", n));
+                    }
+                    if vars.len() != parts.len() {
+                        return Err(format!("line {}: incorrect number of enumerate variables (Harbour E0054: one variable per collection)", n));
+                    }
+                    let id = vars[0].clone();
                     *i += 1;
                     let mut body = Vec::new();
                     parse_stmts(lines, i, &mut body, depth + 1)?;
@@ -2650,7 +2682,13 @@ fn parse_stmts(lines: &[(usize, Vec<Tok>)], i: &mut usize, out: &mut Vec<Stmt>, 
                         return Err(format!("line {}: `next` takes no expression", n));
                     }
                     *i += 1;
-                    out.push(Stmt::ForEach(n, id, coll, body, desc));
+                    if vars.len() > 1 {
+                        let mut colls = Vec::new();
+                        for p in parts { colls.push(parse_expr_tokens(p, n)?); }
+                        out.push(Stmt::ForEachMulti(n, vars, colls, body, desc));
+                    } else {
+                        out.push(Stmt::ForEach(n, id, parse_expr_tokens(parts.into_iter().next().unwrap(), n)?, body, desc));
+                    }
                     continue;
                 }
                 if toks.iter().any(|t| *t == Tok::KwIn) {
@@ -4557,7 +4595,7 @@ fn parse(src: &str) -> Result<Prog, String> {
                     Stmt::Ret(_, None | Some(Expr::Nil)) => true,
                     Stmt::Ret(..) => false,
                     Stmt::If(_, _, a, b) => check_init(a) && check_init(b),
-                    Stmt::While(_, _, b) | Stmt::For(_, _, _, _, _, b) | Stmt::ForEach(_, _, _, b, _) => check_init(b),
+                    Stmt::While(_, _, b) | Stmt::For(_, _, _, _, _, b) | Stmt::ForEach(_, _, _, b, _) | Stmt::ForEachMulti(_, _, _, b, _) => check_init(b),
                     Stmt::Switch(_, _, arms, other) => arms.iter().all(|(_,_,b)| check_init(b)) && other.as_ref().map_or(true, |(_,b)| check_init(b)),
                     _ => true,
                 })
@@ -4965,6 +5003,7 @@ fn set_numeric(f: &Func) {
     visit_stmts_ref(&f.stmts,&mut |st|match st {
         Stmt::Assign(_,v,e)|Stmt::Local(_,v,e) if !scalar_literal(e)=>{scalar.remove(v);},
         Stmt::For(_,v,..)|Stmt::ForEach(_,v,..)=>{scalar.remove(v);},
+        Stmt::ForEachMulti(_,vs,..)=>{for v in vs {scalar.remove(v);}},
         _=>{}
     },&mut |_|{});
     visit_stmts_ref(&f.stmts,&mut |_|{},&mut |e|match e {
@@ -6133,6 +6172,10 @@ fn pin_params(f: &Func, sigs: &[Sig]) -> Result<(Vec<Option<Ty>>, Option<String>
                     walk(f, a, sigs, lit, pin, printed, *n)?; walk(f, b, sigs, lit, pin, printed, *n)?;
                     walk_stmts(f, body, sigs, lit, pin, printed, nil_ret)?;
                 }
+                Stmt::ForEachMulti(n, _, cs, body, _) => {
+                    for c in cs { walk(f, c, sigs, lit, pin, printed, *n)?; }
+                    walk_stmts(f, body, sigs, lit, pin, printed, nil_ret)?;
+                }
                 Stmt::ForEach(n, lv, c, body, _) => {
                     // ASC of the iterator supplies string evidence for an
                     // otherwise unconstrained collection parameter. It is
@@ -6384,7 +6427,7 @@ fn pin_params(f: &Func, sigs: &[Sig]) -> Result<(Vec<Option<Ty>>, Option<String>
         stmts.iter().any(|s| match s {
             Stmt::Ret(_, None) => true,
             Stmt::If(_, _, a, b) => any_nil_ret(a) || any_nil_ret(b),
-            Stmt::While(_, _, b) | Stmt::For(_, _, _, _, _, b) | Stmt::ForEach(_, _, _, b, _) => any_nil_ret(b),
+            Stmt::While(_, _, b) | Stmt::For(_, _, _, _, _, b) | Stmt::ForEach(_, _, _, b, _) | Stmt::ForEachMulti(_, _, _, b, _) => any_nil_ret(b),
             _ => false,
         })
     }
@@ -6726,6 +6769,7 @@ fn stmts_use_dbf(stmts: &[Stmt]) -> bool {
         Stmt::While(_, c, b) => expr_uses_dbf(c) || stmts_use_dbf(b),
         Stmt::For(_, _, a, b, c, body) => expr_uses_dbf(a) || expr_uses_dbf(b) || expr_uses_dbf(c) || stmts_use_dbf(body),
         Stmt::ForEach(_, _, c, body, _) => expr_uses_dbf(c) || stmts_use_dbf(body),
+        Stmt::ForEachMulti(_, _, cs, body, _) => cs.iter().any(|c| expr_uses_dbf(c)) || stmts_use_dbf(body),
         Stmt::Switch(_, sel, arms, otherwise) => expr_uses_dbf(sel) || arms.iter().any(|(_, _, b)| stmts_use_dbf(b)) || otherwise.as_ref().is_some_and(|(_, b)| stmts_use_dbf(b)),
         Stmt::Try(_, body, catch, finally) => stmts_use_dbf(body) || catch.as_ref().is_some_and(|(_, b)| stmts_use_dbf(b)) || finally.as_ref().is_some_and(|b| stmts_use_dbf(b)),
         Stmt::HMerge(..) | Stmt::HClear(..) | Stmt::MemvarDecl(..) | Stmt::Exit(_) | Stmt::Loop(_) | Stmt::CatchBind(..) => false,
@@ -6736,11 +6780,12 @@ fn collect_declared(stmts: &[Stmt], out: &mut std::collections::HashSet<String>)
         match s {
             Stmt::Local(_, id, _) | Stmt::Static(_, id, _) | Stmt::MemvarSet(_, _, id, _) | Stmt::MemvarDecl(_, _, id)
             | Stmt::For(_, id, ..) | Stmt::ForEach(_, id, _, _, _) | Stmt::CatchBind(_, id) => { out.insert(id.clone()); }
+            Stmt::ForEachMulti(_, vs, _, _, _) => { for id in vs { out.insert(id.clone()); } }
             _ => {}
         }
         match s {
             Stmt::If(_, _, t, el) => { collect_declared(t, out); collect_declared(el, out); }
-            Stmt::While(_, _, b) | Stmt::For(_, _, _, _, _, b) | Stmt::ForEach(_, _, _, b, _) => collect_declared(b, out),
+            Stmt::While(_, _, b) | Stmt::For(_, _, _, _, _, b) | Stmt::ForEach(_, _, _, b, _) | Stmt::ForEachMulti(_, _, _, b, _) => collect_declared(b, out),
             Stmt::Switch(_, _, arms, otherwise) => { for (_, _, b) in arms { collect_declared(b, out); } if let Some((_, b)) = otherwise { collect_declared(b, out); } }
             Stmt::Try(_, body, catch, finally) => {
                 collect_declared(body, out);
@@ -6814,6 +6859,7 @@ fn rewrite_field_stmts(stmts: &mut [Stmt], declared: &std::collections::HashSet<
             Stmt::While(_, c, b) => { rewrite_field_expr(c, declared, shadows); rewrite_field_stmts(b, declared, shadows); }
             Stmt::For(_, _, a, b, c, body) => { rewrite_field_expr(a, declared, shadows); rewrite_field_expr(b, declared, shadows); rewrite_field_expr(c, declared, shadows); rewrite_field_stmts(body, declared, shadows); }
             Stmt::ForEach(_, _, c, body, _) => { rewrite_field_expr(c, declared, shadows); rewrite_field_stmts(body, declared, shadows); }
+            Stmt::ForEachMulti(_, _, cs, body, _) => { for c in cs { rewrite_field_expr(c, declared, shadows); } rewrite_field_stmts(body, declared, shadows); }
             Stmt::Switch(_, sel, arms, otherwise) => { rewrite_field_expr(sel, declared, shadows); for (_, _, b) in arms { rewrite_field_stmts(b, declared, shadows); } if let Some((_, b)) = otherwise { rewrite_field_stmts(b, declared, shadows); } }
             Stmt::Try(_, body, catch, finally) => { rewrite_field_stmts(body, declared, shadows); if let Some((_, b)) = catch { rewrite_field_stmts(b, declared, shadows); } if let Some(b) = finally { rewrite_field_stmts(b, declared, shadows); } }
             Stmt::HMerge(..) | Stmt::HClear(..) | Stmt::MemvarDecl(..) | Stmt::Exit(_) | Stmt::Loop(_) | Stmt::CatchBind(..) => {}
@@ -6924,6 +6970,10 @@ fn borrow_stmts_ok(stmts: &[Stmt], pname: &str) -> Option<usize> {
             Stmt::ForEach(n, lv, coll, body, _) => {
                 // FOR EACH over (or into) a borrowed parameter: deferred.
                 if lv == pname || !borrow_expr_ok(coll, pname) { Some(*n) }
+                else { borrow_stmts_ok(body, pname) }
+            }
+            Stmt::ForEachMulti(n, vs, colls, body, _) => {
+                if vs.iter().any(|lv| lv == pname) || colls.iter().any(|c| !borrow_expr_ok(c, pname)) { Some(*n) }
                 else { borrow_stmts_ok(body, pname) }
             }
             _ => None,
@@ -11301,7 +11351,7 @@ fn has_value_return(stmts: &[Stmt]) -> bool {
         Stmt::Ret(_, Some(_)) => true,
         Stmt::If(_, _, t, e) => has_value_return(t) || has_value_return(e),
         Stmt::While(_, _, b) => has_value_return(b),
-        Stmt::For(_, _, _, _, _, b) | Stmt::ForEach(_, _, _, b, _) => has_value_return(b),
+        Stmt::For(_, _, _, _, _, b) | Stmt::ForEach(_, _, _, b, _) | Stmt::ForEachMulti(_, _, _, b, _) => has_value_return(b),
         _ => false,
     })
 }
@@ -11329,7 +11379,7 @@ fn prescan_dyn(f: &Func, sigs: &[Sig], ptys: &[Ty]) -> std::collections::HashSet
                 Stmt::Local(_, id, Expr::ArrLit(es)) if es.iter().any(|e| matches!(e, Expr::ArrLit(_) | Expr::DArrNew)) => { darr.insert(id.clone()); }
                 Stmt::If(_, _, t, e) => { scan_darr(t, darr); scan_darr(e, darr); }
                 Stmt::While(_, _, b) => scan_darr(b, darr),
-                Stmt::For(_, _, _, _, _, b) | Stmt::ForEach(_, _, _, b, _) => scan_darr(b, darr),
+                Stmt::For(_, _, _, _, _, b) | Stmt::ForEach(_, _, _, b, _) | Stmt::ForEachMulti(_, _, _, b, _) => scan_darr(b, darr),
                 Stmt::Switch(_, _, arms, otherwise) => { for (_, _, b) in arms { scan_darr(b, darr); } if let Some((_, ob)) = otherwise { scan_darr(ob, darr); } }
                 _ => {}
             }
@@ -11343,7 +11393,7 @@ fn prescan_dyn(f: &Func, sigs: &[Sig], ptys: &[Ty]) -> std::collections::HashSet
                 Stmt::Local(_, id, e) | Stmt::Static(_, id, e) | Stmt::Assign(_, id, e) => out.push((id, e)),
                 Stmt::If(_, _, t, e) => { collect(t, out); collect(e, out); }
                 Stmt::While(_, _, b) => collect(b, out),
-                Stmt::For(_, _, _, _, _, b) | Stmt::ForEach(_, _, _, b, _) => collect(b, out),
+                Stmt::For(_, _, _, _, _, b) | Stmt::ForEach(_, _, _, b, _) | Stmt::ForEachMulti(_, _, _, b, _) => collect(b, out),
                 Stmt::Switch(_, _, arms, otherwise) => { for (_, _, b) in arms { collect(b, out); } if let Some((_, ob)) = otherwise { collect(ob, out); } }
                 _ => {}
             }
@@ -11492,6 +11542,7 @@ fn foreach_coll_untouched(stmts: &[Stmt], name: &str) -> bool {
         Stmt::While(_, c, b) => expr_ok(c, name) && foreach_coll_untouched(b, name),
         Stmt::For(_, _, a, b, c, body) => expr_ok(a, name) && expr_ok(b, name) && expr_ok(c,name) && foreach_coll_untouched(body, name),
         Stmt::ForEach(_, _, c, body, _) => expr_ok(c, name) && foreach_coll_untouched(body, name),
+        Stmt::ForEachMulti(_, _, cs, body, _) => cs.iter().all(|c| expr_ok(c, name)) && foreach_coll_untouched(body, name),
         Stmt::Print(_, items, _) => items.iter().all(|i| expr_ok(i, name)),
         Stmt::Ret(_, Some(e)) => expr_ok(e, name),
         Stmt::CallStmt(_, e) => expr_ok(e, name),
@@ -11563,7 +11614,7 @@ fn foreach_barr_lv_ok(stmts: &[Stmt], name: &str) -> bool {
         Stmt::Local(_, _, e) | Stmt::Static(_, _, e) => !mentions(e, name),
         Stmt::If(_, _, a, b) => foreach_barr_lv_ok(a, name) && foreach_barr_lv_ok(b, name),
         Stmt::While(_, _, b) => foreach_barr_lv_ok(b, name),
-        Stmt::For(_, _, _, _, _, b) | Stmt::ForEach(_, _, _, b, _) => foreach_barr_lv_ok(b, name),
+        Stmt::For(_, _, _, _, _, b) | Stmt::ForEach(_, _, _, b, _) | Stmt::ForEachMulti(_, _, _, b, _) => foreach_barr_lv_ok(b, name),
         _ => true,
     })
 }
@@ -11657,6 +11708,7 @@ fn foreach_lv_int_ok(stmts: &[Stmt], name: &str) -> bool {
         Stmt::While(_, c, b) => !targets(c, name) && foreach_lv_int_ok(b, name),
         Stmt::For(_, lv, a, bnd, c, b) => lv != name && !targets(a, name) && !targets(bnd, name) && !targets(c,name) && foreach_lv_int_ok(b, name),
         Stmt::ForEach(_, lv, _, b, _) => lv != name && foreach_lv_int_ok(b, name),
+        Stmt::ForEachMulti(_, vs, _, b, _) => vs.iter().all(|lv| lv != name) && foreach_lv_int_ok(b, name),
         Stmt::Print(_, es, _) => es.iter().all(|e| !targets(e, name)),
         Stmt::Ret(_, Some(e)) => !targets(e, name),
         Stmt::CallStmt(_, e) => !targets(e, name),
@@ -11742,7 +11794,7 @@ fn foreach_lv_readonly(stmts: &[Stmt], name: &str) -> bool {
         Stmt::Local(_, _, e) | Stmt::Static(_, _, e) => !mentions(e, name),
         Stmt::If(_, _, a, b) => foreach_lv_readonly(a, name) && foreach_lv_readonly(b, name),
         Stmt::While(_, _, b) => foreach_lv_readonly(b, name),
-        Stmt::For(_, _, _, _, _, b) | Stmt::ForEach(_, _, _, b, _) => foreach_lv_readonly(b, name),
+        Stmt::For(_, _, _, _, _, b) | Stmt::ForEach(_, _, _, b, _) | Stmt::ForEachMulti(_, _, _, b, _) => foreach_lv_readonly(b, name),
         _ => true,
     })
 }
@@ -12118,6 +12170,10 @@ fn bare_local_is_tokens(stmts:&[Stmt],idx:usize,name:&str)->bool {
                 if id==name || (!ready&&expr_mentions(c,name)){return None;}
                 walk(body,name,ready,saw)?;
             },
+            Stmt::ForEachMulti(_,vs,cs,body, _)=> {
+                if vs.iter().any(|id| id==name) || (!ready&&cs.iter().any(|c| expr_mentions(c,name))){return None;}
+                walk(body,name,ready,saw)?;
+            },
             // Exception paths, switch flow and dynamic storage are not
             // a definite-initialization proof in this bounded analysis.
             Stmt::Try(..)|Stmt::Switch(..)|Stmt::MemvarDecl(..)|Stmt::MemvarSet(..)|Stmt::CatchBind(..) if stmt_mentions(st,name)=>return None,
@@ -12142,6 +12198,7 @@ fn dyn_for_reads_only(body:&[Stmt],end:&Expr,name:&str)->bool {
     visit_stmts_ref(body,&mut |st| {match st {
         Stmt::Assign(_,v,_)|Stmt::Local(_,v,_)|Stmt::Static(_,v,_)=>if v==name{targets=false;},
         Stmt::For(_,v,_,_,_,_)|Stmt::ForEach(_,v,_,_, _)=>if v==name{targets=false;},
+        Stmt::ForEachMulti(_,vs,_,_, _)=>if vs.iter().any(|v| v==name){targets=false;},
         Stmt::Print(..)|Stmt::Ret(..)|Stmt::If(..)|Stmt::While(..)|Stmt::Exit(..)|Stmt::Loop(..)|Stmt::CallStmt(..)=>{},
         Stmt::ArrSet(_,v,_,_)=>if v==name{targets=false;},
         _=>if stmt_mentions(st,name){targets=false;},
@@ -12287,6 +12344,9 @@ fn stmt_mentions(s: &Stmt, name: &str) -> bool {
         }
         Stmt::ForEach(_, lv, c, body, _) => {
             lv == name || expr_mentions(c, name) || stmts_mention(body, name)
+        }
+        Stmt::ForEachMulti(_, vs, cs, body, _) => {
+            vs.iter().any(|lv| lv == name) || cs.iter().any(|c| expr_mentions(c, name)) || stmts_mention(body, name)
         }
     }
 }
@@ -12954,6 +13014,116 @@ fn check_stmts(stmts: &[Stmt], env: &mut Vec<Local>, sigs: &mut Vec<Sig>, ret: &
                 }
                 env[kp].ty = saved.0;
                 env[kp].ro = saved.1;
+            }
+            Stmt::ForEachMulti(n, vars, colls, body, _) => {
+                // Lockstep multi-enumeration (own probes m_len/m_desc/
+                // m_write/m_islast/m_mixed, oracle 694428e1): ONE shared
+                // 1-based index over as many collections as variables,
+                // stopping at the SHORTEST; __enumindex is shared,
+                // __enumisfirst/islast compare against each variable's
+                // OWN collection length. A count mismatch is Harbour's
+                // E0054, rejected by the parser. In this increment every
+                // collection is a plain variable of the usual iterable
+                // types.
+                {
+                    let mut seen = std::collections::HashSet::new();
+                    for v in vars {
+                        if !seen.insert(v) {
+                            return Err(format!("line {}: duplicate `for each` variable in this increment", n));
+                        }
+                    }
+                }
+                let mut cts = Vec::with_capacity(colls.len());
+                for coll in colls.iter() {
+                    if !matches!(coll, Expr::Var(_)) {
+                        return Err(format!("line {}: `for each` with several collections iterates plain variables in this increment (assign the expression to a variable first)", n));
+                    }
+                    let ct = type_expr(coll, env, sigs, *n)?;
+                    apply_moves(coll, env, sigs, false);
+                    if !matches!(ct, Ty::DArr | Ty::DArrU | Ty::DArrS | Ty::Hash | Ty::Str | Ty::StrOwn | Ty::Arr(_)) {
+                        return Err(format!("line {}: `for each` needs a flat or string array or a hash in this increment", n));
+                    }
+                    cts.push(ct);
+                }
+                for (var, coll) in vars.iter().zip(colls.iter()) {
+                    if let Expr::Var(cn) = coll {
+                        if cn == var {
+                            return Err(format!("line {}: `for each` loop variable cannot be the collection itself", n));
+                        }
+                    }
+                }
+                let mut saved: Vec<(Ty, bool)> = Vec::with_capacity(vars.len());
+                for (var, ct) in vars.iter().zip(cts.iter()) {
+                    let kp = match env.iter().position(|v| v.name == *var) {
+                        Some(k) => k,
+                        None => return Err(format!("line {}: `for each` loop variable `{}` must be declared first (Harbour errors BASE/1003 on an undeclared one)", n, var)),
+                    };
+                    saved.push((env[kp].ty.clone(), env[kp].ro));
+                    env[kp].ty = if matches!(ct, Ty::Str | Ty::StrOwn) { Ty::Str } else { Ty::Dyn };
+                    env[kp].ro = true;
+                }
+                for (var, ct) in vars.iter().zip(cts.iter()) {
+                    if matches!(ct, Ty::Str | Ty::StrOwn) && !foreach_string_body_safe(body, var) {
+                        return Err(format!("line {}: string `for each` requires an observation-only body (print, pure string/scalar observations, if, exit, loop or bare return) in this increment", n));
+                    }
+                }
+                let outer = env.len();
+                let pre: Vec<bool> = env.iter().map(|v| v.moved).collect();
+                let mut env_body = env.clone();
+                ctxs.push(ChkCtx { is_loop: true, is_try: false, is_fin: false, pre, exits: Vec::new() });
+                for (var, ct) in vars.iter().zip(cts.iter()) {
+                    ENUM_KEY_CHECK.with(|v|v.borrow_mut().push((var.clone(),*ct==Ty::Hash)));
+                    ENUM_INDEX_CHECK.with(|v|v.borrow_mut().push(var.clone()));
+                    ENUM_VALUE_CHECK.with(|v|v.borrow_mut().push((var.clone(),matches!(ct, Ty::DArr | Ty::DArrU | Ty::DArrS), *ct == Ty::DArr)));
+                }
+                let checked = check_stmts(body, &mut env_body, sigs, ret, ctxs, dyn_names, byref_names, mixed_finally_line);
+                for _ in vars.iter() {
+                    ENUM_INDEX_CHECK.with(|v|{v.borrow_mut().pop();});
+                    ENUM_KEY_CHECK.with(|v|{v.borrow_mut().pop();});
+                    ENUM_VALUE_CHECK.with(|v|{v.borrow_mut().pop();});
+                }
+                let fb = checked?;
+                let fctx = ctxs.pop().expect("frame pushed above");
+                let pre = fctx.pre;
+                let fexits = fctx.exits;
+                for coll in colls.iter() {
+                    if let Expr::Var(cn) = coll {
+                        let kc = env.iter().position(|v| v.name == *cn).expect("collection exists");
+                        if env_body[kc].moved || !foreach_coll_untouched(body, cn) {
+                            return Err(format!("line {}: the `for each` collection `{}` cannot be modified, moved or grown inside its own loop in this increment (the loop borrows it)", n, cn));
+                        }
+                    }
+                }
+                for (var, ct) in vars.iter().zip(cts.iter()) {
+                    let lv_ok = if matches!(ct, Ty::Str | Ty::StrOwn) {
+                        true
+                    } else if matches!(ct, Ty::Arr(_)) {
+                        foreach_lv_int_ok(body, var)
+                    } else {
+                        foreach_lv_readonly(body, var)
+                    };
+                    if !lv_ok {
+                        return Err(format!("line {}: the `for each` variable `{}` can only be printed, compared or used in arithmetic in this increment - its value borrows from the collection, so it cannot be returned, assigned, passed to a function or stored (registered limitation)", n, var));
+                    }
+                }
+                if fb {
+                    for k in 0..outer {
+                        if !pre[k] && env_body[k].moved {
+                            return Err(format!("line {}: `{}` is moved inside the `for each` body and not reassigned before `next` (the next iteration would use a moved value)", n, env[k].name));
+                        }
+                    }
+                }
+                for k in 0..outer {
+                    env[k].moved = pre[k] || (fb && env_body[k].moved) || fexits.iter().any(|xs| xs[k]);
+                    if env[k].ty == Ty::DArrU && matches!(env_body[k].ty, Ty::DArr | Ty::DArr2 | Ty::DArrDyn) {
+                        env[k].ty = env_body[k].ty;
+                    }
+                }
+                for (var, sv) in vars.iter().zip(saved.into_iter()) {
+                    let kp = env.iter().position(|v| v.name == *var).expect("checker found the local");
+                    env[kp].ty = sv.0;
+                    env[kp].ro = sv.1;
+                }
             }
             Stmt::Switch(n, sel, arms, otherwise) => {
                 let st = type_expr(sel, env, sigs, *n)?;
@@ -14816,6 +14986,16 @@ impl<'a> EscPass<'a> {
                     self.ensure_scratch(v);
                     self.walk(body, depth + 1, true);
                 }
+                Stmt::ForEachMulti(_, vs, colls, body, _) => {
+                    for coll in colls { self.process_expr(coll, &EscCtx::Observe, false, depth); }
+                    for v in vs {
+                        self.note(v);
+                        if !self.decl.contains_key(v) { self.loop_decl.insert(v.clone()); }
+                        self.decl.entry(v.clone()).or_insert((depth + 1, true));
+                        self.ensure_scratch(v);
+                    }
+                    self.walk(body, depth + 1, true);
+                }
                 Stmt::Switch(_, sel, arms, oth) => {
                     self.process_expr(sel, &EscCtx::Observe, false, depth);
                     for (_, _, b) in arms { self.walk(b, depth + 1, in_loop); }
@@ -15243,6 +15423,18 @@ impl<'a> EligW<'a> {
                     self.walk(body, loop_stack);
                     loop_stack.pop();
                 }
+                Stmt::ForEachMulti(_, vs, colls, body, _) => {
+                    for coll in colls { self.note_expr(coll, line); }
+                    let end = max_line(body);
+                    let frame = (line, end);
+                    for v in vs {
+                        self.loop_vars.insert(v.clone());
+                        self.declare(v, Some(frame));
+                    }
+                    loop_stack.push(frame);
+                    self.walk(body, loop_stack);
+                    loop_stack.pop();
+                }
                 Stmt::Switch(_, sel, arms, oth) => {
                     self.note_expr(sel, line);
                     for (_, _, b) in arms { self.walk(b, loop_stack); }
@@ -15308,7 +15500,7 @@ fn max_line(stmts: &[Stmt]) -> usize {
         m = m.max(stmt_line(s));
         match s {
             Stmt::If(_, _, t, el) => { m = m.max(max_line(t)); m = m.max(max_line(el)); }
-            Stmt::While(_, _, b) | Stmt::For(_, _, _, _, _, b) | Stmt::ForEach(_, _, _, b, _) => { m = m.max(max_line(b)); }
+            Stmt::While(_, _, b) | Stmt::For(_, _, _, _, _, b) | Stmt::ForEach(_, _, _, b, _) | Stmt::ForEachMulti(_, _, _, b, _) => { m = m.max(max_line(b)); }
             Stmt::Switch(_, _, arms, oth) => {
                 for (_, _, b) in arms { m = m.max(max_line(b)); }
                 if let Some((_, b)) = oth { m = m.max(max_line(b)); }
@@ -23192,6 +23384,7 @@ fn byref_names_in(stmts: &[Stmt]) -> std::collections::HashSet<String> {
                 Stmt::While(_, c, b) => { ex(c, out); st(b, out); }
                 Stmt::For(_, _, a, b, c, body) => { ex(a, out); ex(b, out); ex(c,out); st(body, out); }
                 Stmt::ForEach(_, _, c, body, _) => { ex(c, out); st(body, out); }
+                Stmt::ForEachMulti(_, _, cs, body, _) => { for c in cs { ex(c, out); } st(body, out); }
                 Stmt::Switch(_, sel, arms, otherwise) => { ex(sel, out); for (_, _, b) in arms { st(b, out); } if let Some((_, ob)) = otherwise { st(ob, out); } }
                 _ => {}
             }
@@ -23225,7 +23418,7 @@ fn concat_assigned_in(stmts: &[Stmt]) -> std::collections::HashSet<String> {
             match s {
                 Stmt::Assign(_, id, e) if owned_assign(e) => { out.insert(id.clone()); }
                 Stmt::If(_, _, t, el) => { st(t, out); st(el, out); }
-                Stmt::While(_, _, b) | Stmt::For(_, _, _, _, _, b) | Stmt::ForEach(_, _, _, b, _) => st(b, out),
+                Stmt::While(_, _, b) | Stmt::For(_, _, _, _, _, b) | Stmt::ForEach(_, _, _, b, _) | Stmt::ForEachMulti(_, _, _, b, _) => st(b, out),
                 Stmt::Switch(_, _, arms, otherwise) => { for (_, _, b) in arms { st(b, out); } if let Some((_, ob)) = otherwise { st(ob, out); } }
                 Stmt::Try(_, b, c, f) => { st(b, out); if let Some((_, cb)) = c { st(cb, out); } if let Some(fb) = f { st(fb, out); } }
                 _ => {}
@@ -23275,6 +23468,7 @@ fn collect_byref_variants(funcs: &[Func]) -> std::collections::BTreeSet<(String,
                 Stmt::While(_, c, b) => { ex(c, out); st(b, out); }
                 Stmt::For(_, _, a, b, c, body) => { ex(a, out); ex(b, out); ex(c,out); st(body, out); }
                 Stmt::ForEach(_, _, c, body, _) => { ex(c, out); st(body, out); }
+                Stmt::ForEachMulti(_, _, cs, body, _) => { for c in cs { ex(c, out); } st(body, out); }
                 Stmt::Switch(_, sel, arms, otherwise) => { ex(sel, out); for (_, _, b) in arms { st(b, out); } if let Some((_, ob)) = otherwise { st(ob, out); } }
                 _ => {}
             }
@@ -23829,6 +24023,29 @@ fn layout_locals(stmts: &[Stmt], env: &mut Vec<CgLocal>, sigs: &[Sig], frame: &m
                 layout_locals(body, env, sigs, frame, darr_slots, dyn_names, byref_names, slot_names);
                 env[kl].ty = saved.0;
                 env[kl].off = saved.1;
+            }
+            Stmt::ForEachMulti(_, vars, colls, body, _) => {
+                // Lockstep with the codegen arm: one hidden pair per
+                // collection (reserved even for static arrays), one
+                // bound slot, one shared index slot, one element slot
+                // per variable.
+                for _ in colls { *frame += 16; }
+                *frame += 8; // bound: the shortest collection's length
+                *frame += 8; // shared 1-based index
+                let mut saved = Vec::with_capacity(vars.len());
+                for (var, coll) in vars.iter().zip(colls.iter()) {
+                    *frame += 16;
+                    let kl = env.iter().position(|v| v.name == *var).expect("checker found the local");
+                    saved.push((env[kl].ty.clone(), env[kl].off));
+                    env[kl].ty = if matches!(expr_ty(coll, env, sigs), Ty::Str | Ty::StrOwn) { Ty::Str } else { Ty::Dyn };
+                    env[kl].off = *frame;
+                }
+                layout_locals(body, env, sigs, frame, darr_slots, dyn_names, byref_names, slot_names);
+                for (var, sv) in vars.iter().zip(saved.into_iter()) {
+                    let kl = env.iter().position(|v| v.name == *var).expect("checker found the local");
+                    env[kl].ty = sv.0;
+                    env[kl].off = sv.1;
+                }
             }
             _ => {}
         }
@@ -26278,6 +26495,132 @@ fn cg_stmts(stmts: &[Stmt], env: &mut Vec<CgLocal>, frame: &mut usize, sigs: &[S
                 out.push_str(&format!(".Lfee_{}_{}:
 ", fname, id));
             }
+            Stmt::ForEachMulti(n, vars, colls, body, ref desc) => {
+                // Lockstep multi-enumeration (own probes m_*): one hidden
+                // pair per collection, one bound slot holding the
+                // SHORTEST length, one shared 1-based index, one element
+                // slot per variable. DESCEND runs the shared index from
+                // the bound down to 1. All collections are plain
+                // variables (checker), so nothing owned is taken here.
+                let id = *label;
+                *label += 1;
+                let amem = arena_loop_members(*n);
+                let mark = env.len();
+                let mut coll_offs = Vec::with_capacity(colls.len());
+                let mut static_lens = Vec::with_capacity(colls.len());
+                for coll in colls.iter() {
+                    let sa = matches!(coll, Expr::Var(ref cn) if matches!(env.iter().rev().find(|v| v.name == *cn).map(|v| v.ty), Some(Ty::Arr(_))));
+                    if sa {
+                        static_lens.push(match env.iter().rev().find(|v| match coll { Expr::Var(cn) => v.name == *cn, _ => false }).map(|v| v.ty) { Some(Ty::Arr(k)) => k, _ => unreachable!("static_arr") });
+                    } else {
+                        static_lens.push(0);
+                    }
+                    *frame += 16;
+                    let co = if sa {
+                        match coll { Expr::Var(cn) => env.iter().rev().find(|v| v.name == *cn).expect("checked").off, _ => unreachable!("static_arr") }
+                    } else { *frame };
+                    coll_offs.push(co);
+                    if !sa {
+                        cg_value(coll, env, sigs, strs, out, target);
+                        out.push_str(&format!("    mov %rax, -{}(%rbp)\n    mov %rdx, -{}(%rbp)\n", co, co - 8));
+                    }
+                }
+                *frame += 8;
+                let bound_off = *frame;
+                for i in 0..colls.len() {
+                    if static_lens[i] > 0 {
+                        out.push_str(&format!("    mov ${}, %rax\n", static_lens[i]));
+                    } else {
+                        out.push_str(&format!("    mov -{}(%rbp), %rax\n", coll_offs[i] - 8));
+                    }
+                    if i == 0 {
+                        out.push_str(&format!("    mov %rax, -{}(%rbp)\n", bound_off));
+                    } else {
+                        let k = fresh_lbl();
+                        out.push_str(&format!("    cmp -{}(%rbp), %rax\n    jge .Lfem{}\n    mov %rax, -{}(%rbp)\n.Lfem{}:\n", bound_off, k, bound_off, k));
+                    }
+                }
+                *frame += 8;
+                let idx_off = *frame;
+                if *desc {
+                    out.push_str(&format!("    mov -{}(%rbp), %rax\n    mov %rax, -{}(%rbp)\n", bound_off, idx_off));
+                } else {
+                    out.push_str(&format!("    movq $1, -{}(%rbp)\n", idx_off));
+                }
+                let mut lv_offs = Vec::with_capacity(vars.len());
+                let mut saved_lv = Vec::with_capacity(vars.len());
+                for (var, coll) in vars.iter().zip(colls.iter()) {
+                    *frame += 16;
+                    lv_offs.push(*frame);
+                    let ct = expr_ty(coll, env, sigs);
+                    let kl = env.iter().position(|v| v.name == *var).expect("checker found the local");
+                    saved_lv.push((env[kl].ty.clone(), env[kl].off));
+                    env[kl].ty = if matches!(ct, Ty::Str | Ty::StrOwn) { Ty::Str } else { Ty::Dyn };
+                    env[kl].off = *frame;
+                }
+                out.push_str(&format!(".Lfec_{}_{}:\n", fname, id));
+                trace_location(fname.split("__br").next().unwrap_or(fname), stmt_line(s), strs, out);
+                if *desc {
+                    out.push_str(&format!("    mov -{}(%rbp), %rax\n    cmp $1, %rax\n    jl .Lfee_{}_{}\n", idx_off, fname, id));
+                } else {
+                    out.push_str(&format!("    mov -{}(%rbp), %rax\n    cmp -{}(%rbp), %rax\n    jg .Lfee_{}_{}\n", idx_off, bound_off, fname, id));
+                }
+                if amem.is_some() { out.push_str("    call hbc_arena_mark\n"); }
+                for i in 0..vars.len() {
+                    let co = coll_offs[i];
+                    let lo = lv_offs[i];
+                    if static_lens[i] > 0 {
+                        out.push_str(&format!("    mov -{}(%rbp), %rax\n    dec %rax\n    shl $3, %rax\n    lea -{}(%rbp), %r11\n    add %r11, %rax\n    mov (%rax), %rdx\n    xor %eax, %eax\n", idx_off, co));
+                    } else {
+                        let ct = expr_ty(&colls[i], env, sigs);
+                        out.push_str(&format!("    mov -{}(%rbp), %r11\n    mov -{}(%rbp), %rax\n    dec %rax\n", co, idx_off));
+                        match ct {
+                            Ty::Str | Ty::StrOwn => out.push_str("    add %r11, %rax\n    mov $1, %edx\n"),
+                            Ty::Hash => out.push_str("    shl $5, %rax\n    add %r11, %rax\n    mov 16(%rax), %rcx\n    mov 24(%rax), %rdx\n    mov %rcx, %rax\n"),
+                            _ => out.push_str("    shl $4, %rax\n    add %r11, %rax\n    mov (%rax), %rcx\n    mov 8(%rax), %rdx\n    mov %rcx, %rax\n"),
+                        }
+                    }
+                    out.push_str(&format!("    mov %rax, -{}(%rbp)\n    mov %rdx, -{}(%rbp)\n", lo, lo - 8));
+                }
+                let mut inner = flow.to_vec();
+                inner.push(CgFrame::Loop(format!(".Lfen_{}_{}", fname, id), format!(".Lfee_{}_{}", fname, id), amem.as_ref().map(|_| (*n, true))));
+                for i in 0..vars.len() {
+                    let ct = expr_ty(&colls[i], env, sigs);
+                    ENUM_KEY_EMIT.with(|v|v.borrow_mut().push((vars[i].clone(),coll_offs[i],idx_off,ct==Ty::Hash)));
+                    ENUM_END_EMIT.with(|v|v.borrow_mut().push((vars[i].clone(),idx_off,static_lens[i]>0,if static_lens[i]>0 {static_lens[i]} else {coll_offs[i]-8})));
+                    ENUM_INDEX_EMIT.with(|v|v.borrow_mut().push((vars[i].clone(),idx_off)));
+                    if matches!(ct, Ty::DArr | Ty::DArrU | Ty::DArrS) && static_lens[i] == 0 { ENUM_VALUE_EMIT.with(|v|v.borrow_mut().push((vars[i].clone(),coll_offs[i],idx_off))); }
+                }
+                cg_stmts(body, env, frame, sigs, strs, out, target, fname, label, &inner, slots, dyn_names, byref_names);
+                for i in 0..vars.len() {
+                    let ct = expr_ty(&colls[i], env, sigs);
+                    if matches!(ct, Ty::DArr | Ty::DArrU | Ty::DArrS) && static_lens[i] == 0 { ENUM_VALUE_EMIT.with(|v|{v.borrow_mut().pop();}); }
+                    ENUM_INDEX_EMIT.with(|v|{v.borrow_mut().pop();});
+                    ENUM_KEY_EMIT.with(|v|{v.borrow_mut().pop();});
+                    ENUM_END_EMIT.with(|v|{v.borrow_mut().pop();});
+                }
+                for (var, sv) in vars.iter().zip(saved_lv.into_iter()) {
+                    let kl = env.iter().position(|v| v.name == *var).expect("checker found the local");
+                    env[kl].ty = sv.0;
+                    env[kl].off = sv.1;
+                }
+                out.push_str(&format!(".Lfen_{}_{}:\n", fname, id));
+                if let Some(mems) = &amem {
+                    out.push_str("    call hbc_arena_rewind\n");
+                    for m in mems {
+                        if let Some(v) = env.iter().rev().find(|v| v.name == *m) {
+                            out.push_str(&format!("    movq $0, -{}(%rbp)\n", v.off));
+                        }
+                    }
+                }
+                env.truncate(mark);
+                if *desc {
+                    out.push_str(&format!("    decq -{}(%rbp)\n    jmp .Lfec_{}_{}\n", idx_off, fname, id));
+                } else {
+                    out.push_str(&format!("    incq -{}(%rbp)\n    jmp .Lfec_{}_{}\n", idx_off, fname, id));
+                }
+                out.push_str(&format!(".Lfee_{}_{}:\n", fname, id));
+            }
             Stmt::Try(_, body, catch, finally) => {
                 // TRY/CATCH/FINALLY on a runtime sequence stack (Harbour
                 // BEGIN SEQUENCE semantics, oracle-measured): hbc_seq_push
@@ -28378,6 +28721,7 @@ fn collect_blocks_stmts(stmts: &[Stmt], out: &mut Vec<(usize, Vec<String>, Vec<E
             Stmt::While(_, c, body) => { collect_blocks_expr(c, out); collect_blocks_stmts(body, out); }
             Stmt::For(_, _, a, b, c, body) => { collect_blocks_expr(a, out); collect_blocks_expr(b, out); collect_blocks_expr(c,out); collect_blocks_stmts(body, out); }
             Stmt::ForEach(_, _, c, body, _) => { collect_blocks_expr(c, out); collect_blocks_stmts(body, out); }
+            Stmt::ForEachMulti(_, _, cs, body, _) => { for c in cs { collect_blocks_expr(c, out); } collect_blocks_stmts(body, out); }
             Stmt::Switch(_, sel, arms, otherwise) => { collect_blocks_expr(sel, out); for (_, _, b) in arms { collect_blocks_stmts(b, out); } if let Some((_, ob)) = otherwise { collect_blocks_stmts(ob, out); } }
         }
     }
@@ -40663,6 +41007,7 @@ fn discover_root_params(fs:&[Func]) {
         Stmt::AFill(_,_,a,b,c)=>{ex(a,out);for e in [b,c].into_iter().flatten(){ex(e,out);}},
         Stmt::If(_,c,a,b)=>{ex(c,out);st(a,out);st(b,out);},
         Stmt::While(_,c,b)|Stmt::ForEach(_,_,c,b, _)=>{ex(c,out);st(b,out);},
+        Stmt::ForEachMulti(_,_,cs,b, _)=>{for c in cs {ex(c,out);}st(b,out);},
         Stmt::For(_,_,a,b,c,ss)=>{ex(a,out);ex(b,out);ex(c,out);st(ss,out);},
         Stmt::Switch(_,c,arms,other)=>{ex(c,out);for(_,_,b)in arms{st(b,out);}if let Some((_,b))=other{st(b,out);}},
         _=>{},
@@ -40887,8 +41232,9 @@ fn main() {
         fn validate(ss: &[Stmt], names: &std::collections::HashSet<&String>) -> Result<(), String> {
             for st in ss { match st {
                 Stmt::For(n,id,_,_,_,_) | Stmt::ForEach(n,id,_,_, _) if names.contains(id) => return Err(format!("line {}: STATIC loop counters require persistent counter lowering and are not in this increment",n)),
+                Stmt::ForEachMulti(n,vs,_,_, _) if vs.iter().any(|id| names.contains(id)) => return Err(format!("line {}: STATIC loop counters require persistent counter lowering and are not in this increment",n)),
                 Stmt::If(_,_,a,b) => {validate(a,names)?;validate(b,names)?;},
-                Stmt::While(_,_,b) | Stmt::For(_,_,_,_,_,b) | Stmt::ForEach(_,_,_,b, _) => validate(b,names)?,
+                Stmt::While(_,_,b) | Stmt::For(_,_,_,_,_,b) | Stmt::ForEach(_,_,_,b, _) | Stmt::ForEachMulti(_,_,_,b, _) => validate(b,names)?,
                 Stmt::Switch(_,_,arms,other) => {for (_,_,b) in arms {validate(b,names)?;} if let Some((_,b))=other {validate(b,names)?;}},
                 _ => {}
             }} Ok(())
@@ -41099,6 +41445,7 @@ fn main() {
                 Stmt::While(_, c, b) => { scan_byref_expr(c, cur, params, names, variants); scan_byref_stmts(b, cur, params, names, variants); }
                 Stmt::For(_, _, a, b, c, body) => { scan_byref_expr(c,cur,params,names,variants); scan_byref_expr(a, cur, params, names, variants); scan_byref_expr(b, cur, params, names, variants); scan_byref_stmts(body, cur, params, names, variants); }
                 Stmt::ForEach(_, _, c, body, _) => { scan_byref_expr(c, cur, params, names, variants); scan_byref_stmts(body, cur, params, names, variants); }
+                Stmt::ForEachMulti(_, _, cs, body, _) => { for c in cs { scan_byref_expr(c, cur, params, names, variants); } scan_byref_stmts(body, cur, params, names, variants); }
                 Stmt::Switch(_, sel, arms, otherwise) => { scan_byref_expr(sel, cur, params, names, variants); for (_, _, b) in arms { scan_byref_stmts(b, cur, params, names, variants); } if let Some((_, ob)) = otherwise { scan_byref_stmts(ob, cur, params, names, variants); } }
                 _ => {}
             }
@@ -41158,7 +41505,7 @@ fn main() {
                 match s {
                     Stmt::Ret(..) => out.push(s),
                     Stmt::If(_, _, a, b) => { rs(a, out); rs(b, out); }
-                    Stmt::While(_, _, b) | Stmt::For(_, _, _, _, _, b) | Stmt::ForEach(_, _, _, b, _) => rs(b, out),
+                    Stmt::While(_, _, b) | Stmt::For(_, _, _, _, _, b) | Stmt::ForEach(_, _, _, b, _) | Stmt::ForEachMulti(_, _, _, b, _) => rs(b, out),
                     Stmt::Switch(_, _, arms, otherwise) => { for (_, _, b) in arms { rs(b, out); } if let Some((_, ob)) = otherwise { rs(ob, out); } }
                     _ => {}
                 }
@@ -41184,7 +41531,7 @@ fn main() {
                 match s {
                     Stmt::Ret(_, e) => out.push(e.as_ref()),
                     Stmt::If(_, _, a, b) => { collect(a, out); collect(b, out); }
-                    Stmt::While(_, _, b) | Stmt::For(_, _, _, _, _, b) | Stmt::ForEach(_, _, _, b, _) => collect(b, out),
+                    Stmt::While(_, _, b) | Stmt::For(_, _, _, _, _, b) | Stmt::ForEach(_, _, _, b, _) | Stmt::ForEachMulti(_, _, _, b, _) => collect(b, out),
                     _ => {}
                 }
             }

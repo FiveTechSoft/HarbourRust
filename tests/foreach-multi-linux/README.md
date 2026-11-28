@@ -1,0 +1,25 @@
+# FOR EACH multi-variable fixtures (Linux native)
+
+Own fixtures for the lockstep multi-enumeration form
+`for each x, y in a, b` (Harbour 3.2 semantics pinned by binary-oracle
+probes against harbour/core 694428e1c12f726675b19324d62167fa77d68185;
+no Harbour sources were consulted):
+
+- one shared 1-based index over as many collections as variables;
+- the loop stops at the SHORTEST collection (`multi_shortest`);
+- a different number of variables and collections is Harbour E0054,
+  rejected at parse time (`multi_count_mismatch_rejected`);
+- `descend` walks every collection last-to-first (`multi_descend`);
+- `__enumindex` is the shared index; `__enumisfirst`/`__enumislast`
+  compare against each variable's OWN collection length
+  (`multi_isfirst_islast`);
+- arrays, strings and hashes mix freely (`multi_mixed`);
+- `x:__enumvalue(v)` writes back into each variable's own dynamic
+  array (`multi_write`).
+
+The `.expected` files are raw byte captures of the oracle binary's
+stdout for the same sources.
+
+Run against a built compiler from the repository root:
+
+    python3 tests/foreach-multi-linux/check.py ./hbc
