@@ -23,3 +23,4 @@ stdout for the same sources.
 Run against a built compiler from the repository root:
 
     python3 tests/foreach-multi-linux/check.py ./hbc
+- plain `x := v` on a `for each` variable writes through to the element, as in Harbour (`assign_writeback`); on arrays of strings the write-back stays rejected (`assign_string_array_rejected`, now via explicit `:__enumvalue(v)`), because string write-back needs an ownership clone, and the plain `x := v` form there keeps the original loop-variable diagnostic.
