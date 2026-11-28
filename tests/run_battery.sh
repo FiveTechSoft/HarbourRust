@@ -164,19 +164,6 @@ while IFS= read -r line; do
            cmp -s "$lexp" "gen/${base}_l.actual" && cmp -s "$wexp" "gen/${base}_w.actual"; then echo "PASS $file"
         else echo "FAIL $file (posx2 rc lin=$rc_l win=$rc_w want=$want_rc / exact bytes)"; fail=1; fi
       else echo "FAIL $file (build)"; fail=1; fi;;
-    posneg)
-      # posneg file rc linux.out substr: Linux-native feature kept as a
-      # registered limitation on Windows. Linux: build, run, exact rc and
-      # combined bytes; Windows: the COMPILE must fail with substr.
-      base=$(basename "$file" .prg)
-      want_rc=$(echo "$line"|awk '{print $3}'); lexp=$(echo "$line"|awk '{print $4}'); wexp=$(echo "$line"|cut -d' ' -f5-)
-      rc_l=x
-      if build_linux "$file"; then timeout 15 "./gen/$base" > "gen/${base}_l.actual" 2>&1; rc_l=$?; fi
-      ./hbc "$file" gen/neg_w.s --target=windows > gen/"$base".neg-win.out 2>&1; we=$?
-      w=$(cat gen/"$base".neg-win.out)
-      if [ "$rc_l" = "$want_rc" ] && cmp -s "$lexp" "gen/${base}_l.actual" && [ $we -eq 1 ] && [[ "$w" == *"$wexp"* ]]; then
-        echo "PASS $file"
-      else echo "FAIL $file (posneg rc lin=$rc_l want=$want_rc win-compile=$we)"; echo "  win: $w"; fail=1; fi;;
     neg)  run_neg "$file" "$(echo "$line"|cut -d' ' -f3-)";;
     cli)
       efile=$(echo "$line"|awk '{print $2}'); cargs=$(echo "$line"|cut -d' ' -f3-)

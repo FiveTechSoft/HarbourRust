@@ -123,16 +123,6 @@ while IFS= read -r line; do
         if cmp -s "$sexp" ""$GENDIR"/${base}_w.stdout" && cmp -s "$eexp" ""$GENDIR"/${base}_w.stderr"; then echo "PASS $file"
         else echo "FAIL $file (separate stdout/stderr bytes)"; fail=1; fi
       else echo "FAIL $file (separate stdout/stderr bytes)"; fail=1; fi;;
-    posneg)
-      # posneg file rc linux.out substr: on this runner only the Windows
-      # side is checked: the compile must fail with substr (the Linux
-      # positive half is validated by the Linux/Wine runner).
-      wexp=$(echo "$line"|cut -d' ' -f5-)
-      n=$((n+1))
-      wout=$(./hbc "$file" "$GENDIR"/neg_w.s --target=windows 2>&1); we=$?
-      if [ $we -eq 1 ] && [[ "$wout" == *"$wexp"* ]]; then echo "PASS $file"; else
-        echo "FAIL $file we=$we"; echo "  win: $wout"; fail=1
-      fi;;
     neg)  run_neg "$file" "$(echo "$line"|cut -d' ' -f3-)";;
     '') ;;
     \#*) ;;
