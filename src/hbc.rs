@@ -2205,6 +2205,25 @@ fn visit_expr_mut(e: &mut Expr, ln: usize, f: &mut dyn FnMut(&mut Expr, usize)) 
     }
     f(e, ln);
 }
+// Harbour: assigning a `for each` variable writes through to the enumerated
+// element (own oracle probes a_assign/a_assign_str). Lowered to the
+// `:__enumvalue(v)` write-back, which keeps the checker's container rules.
+fn foreach_assign_to_writeback(body: &mut Vec<Stmt>, vars: &[String]) {
+    for st in body.iter_mut() {
+        match st {
+            Stmt::Assign(n, id, e) if vars.iter().any(|v| v == id) => {
+                let n = *n;
+                let recv = Expr::Var(id.clone());
+                let val = std::mem::replace(e, Expr::Nil);
+                *st = Stmt::SendStmt(n, Expr::Send(Box::new(recv), "@fe_assign".to_string(), vec![val]));
+            }
+            Stmt::If(_, _, a, b) => { foreach_assign_to_writeback(a, vars); foreach_assign_to_writeback(b, vars); }
+            Stmt::While(_, _, b) => foreach_assign_to_writeback(b, vars),
+            _ => {}
+        }
+    }
+}
+
 fn visit_stmts_mut(ss: &mut [Stmt], f: &mut dyn FnMut(&mut Expr, usize)) {
     for s in ss.iter_mut() {
         let ln = stmt_line(s);
@@ -2685,9 +2704,18 @@ fn parse_stmts(lines: &[(usize, Vec<Tok>)], i: &mut usize, out: &mut Vec<Stmt>, 
                     if vars.len() > 1 {
                         let mut colls = Vec::new();
                         for p in parts { colls.push(parse_expr_tokens(p, n)?); }
+                        let mut body = body;
+                        if colls.iter().all(|c| matches!(c, Expr::Var(_))) {
+                            foreach_assign_to_writeback(&mut body, &vars);
+                        }
                         out.push(Stmt::ForEachMulti(n, vars, colls, body, desc));
                     } else {
-                        out.push(Stmt::ForEach(n, id, parse_expr_tokens(parts.into_iter().next().unwrap(), n)?, body, desc));
+                        let coll = parse_expr_tokens(parts.into_iter().next().unwrap(), n)?;
+                        let mut body = body;
+                        if matches!(coll, Expr::Var(_)) {
+                            foreach_assign_to_writeback(&mut body, std::slice::from_ref(&id));
+                        }
+                        out.push(Stmt::ForEach(n, id, coll, body, desc));
                     }
                     continue;
                 }
@@ -11052,7 +11080,7 @@ fn type_expr(e: &Expr, env: &mut [Local], sigs: &mut Vec<Sig>, n: usize) -> Resu
                 if !args.is_empty(){return Err(format!("line {}: __enumIndex only supports the active iterator getter without arguments",n));}
                 return Ok(Ty::I64);
             }
-            if name.eq_ignore_ascii_case("__enumvalue") && CURDIR_LINUX_NATIVE.with(|v|v.get()) && DECIMAL_LOCAL_PROFILE.with(|v|v.get()) && !MACRO_CONTEXT.with(|v|v.get())
+            if (name.eq_ignore_ascii_case("__enumvalue") || name == "@fe_assign") && CURDIR_LINUX_NATIVE.with(|v|v.get()) && DECIMAL_LOCAL_PROFILE.with(|v|v.get()) && !MACRO_CONTEXT.with(|v|v.get())
                 && !IN_BLOCK.with(|v|v.get()) && !shared_local::active()
                 && matches!(recv.as_ref(),Expr::Var(id) if ENUM_VALUE_CHECK.with(|v|v.borrow().iter().rev().find(|(n,_,_)|n==id).map_or(false,|(_,ok,_)|*ok)) && env.iter().rev().find(|v|v.name==*id).map_or(false,|v|v.ty==Ty::Dyn && v.ro)) {
                 // Oracle hk_ev/hk_evset (pinned 694428e1): read returns the
@@ -11067,14 +11095,34 @@ fn type_expr(e: &Expr, env: &mut [Local], sigs: &mut Vec<Sig>, n: usize) -> Resu
                     // relies on, so an int store there is rejected.
                     let writable = matches!(recv.as_ref(),Expr::Var(id) if ENUM_VALUE_CHECK.with(|v|v.borrow().iter().rev().find(|(n,_,_)|n==id).map_or(false,|(_,_,w)|*w)));
                     if !writable {
+                        if name == "@fe_assign" {
+                            let id = if let Expr::Var(id) = recv.as_ref() { id } else { unreachable!("rewritten assign") };
+                            return Err(format!("line {}: cannot assign to the `for` loop variable `{}` (it advances only via the loop itself)", n, id));
+                        }
                         return Err(format!("line {}: __enumValue write-back iterates only plain dynamic arrays in this increment (not arrays of strings)",n));
                     }
                     let at = type_expr(&args[0], env, sigs, n)?;
                     if !matches!(at, Ty::I64|Ty::Bool) {
+                        if name == "@fe_assign" {
+                            let id = if let Expr::Var(id) = recv.as_ref() { id } else { unreachable!("rewritten assign") };
+                            return Err(format!("line {}: cannot assign to the `for` loop variable `{}` (it advances only via the loop itself)", n, id));
+                        }
                         return Err(format!("line {}: __enumValue write-back supports integer or logical values in this increment",n));
                     }
                 }
                 return Ok(Ty::Dyn);
+            }
+            if name == "@fe_assign" {
+                // Parser-lowered `x := v` on a `for each` variable: any
+                // shape the write-back intercept did not accept (other
+                // targets, borrowed or unsupported collections) keeps the
+                // original loop-variable diagnostic, so existing
+                // negatives keep their exact message (t483 family).
+                if let Expr::Var(id) = recv.as_ref() {
+                    if env.iter().rev().find(|v| v.name == *id).map_or(false, |v| v.ro) {
+                        return Err(format!("line {}: cannot assign to the `for` loop variable `{}` (it advances only via the loop itself)", n, id));
+                    }
+                }
             }
 
             if method_results::send(e){return method_results::check(e,env,sigs,n);}
@@ -17397,7 +17445,7 @@ fn cg_expr_inner(e: &Expr, env: &[CgLocal], sigs: &[Sig], strs: &mut Vec<String>
                 let off=ENUM_INDEX_EMIT.with(|v|v.borrow().iter().rev().find(|(n,_)|n==id).map(|(_,o)|*o)).expect("checked active iterator");
                 out.push_str(&format!("    mov -{}(%rbp), %rax\n    xor %edx, %edx\n",off));return;
             }
-            if name.eq_ignore_ascii_case("__enumvalue") && matches!(recv.as_ref(),Expr::Var(id) if ENUM_VALUE_EMIT.with(|v|v.borrow().iter().any(|(n,_,_)|n==id))) && matches!(expr_ty(recv,env,sigs),Ty::Dyn) {
+            if (name.eq_ignore_ascii_case("__enumvalue") || name == "@fe_assign") && matches!(recv.as_ref(),Expr::Var(id) if ENUM_VALUE_EMIT.with(|v|v.borrow().iter().any(|(n,_,_)|n==id))) && matches!(expr_ty(recv,env,sigs),Ty::Dyn) {
                 let id=if let Expr::Var(id)=recv.as_ref(){id}else{unreachable!("checked iterator")};
                 let (coll,index)=ENUM_VALUE_EMIT.with(|v|v.borrow().iter().rev().find(|(n,_,_)|n==id).map(|(_,c,i)|(*c,*i))).expect("checked active iterator");
                 if args.is_empty() {
@@ -23144,7 +23192,7 @@ fn expr_ty(e: &Expr, env: &[CgLocal], sigs: &[Sig]) -> Ty {
             if (name.eq_ignore_ascii_case("__enumisfirst")||name.eq_ignore_ascii_case("__enumislast")) && matches!(recv.as_ref(),Expr::Var(id) if ENUM_END_EMIT.with(|v|v.borrow().iter().any(|(n,_,_,_)|n==id))) && matches!(expr_ty(recv,env,sigs),Ty::Dyn|Ty::Str) {return Ty::Bool;}
             if name.eq_ignore_ascii_case("__enumkey") && matches!(recv.as_ref(),Expr::Var(id) if ENUM_KEY_EMIT.with(|v|v.borrow().iter().rev().find(|(n,_,_,_)|n==id).map_or(false,|(_,_,_,hash)|*hash))) && expr_ty(recv,env,sigs)==Ty::Dyn {return Ty::StrOwn;}
             if name.eq_ignore_ascii_case("__enumindex") && matches!(recv.as_ref(),Expr::Var(id) if ENUM_INDEX_EMIT.with(|v|v.borrow().iter().any(|(n,_)|n==id))) && matches!(expr_ty(recv,env,sigs),Ty::Dyn|Ty::Str) {return Ty::I64;}
-            if name.eq_ignore_ascii_case("__enumvalue") && matches!(recv.as_ref(),Expr::Var(id) if ENUM_VALUE_EMIT.with(|v|v.borrow().iter().any(|(n,_,_)|n==id))) && matches!(expr_ty(recv,env,sigs),Ty::Dyn) {return Ty::Dyn;}
+            if (name.eq_ignore_ascii_case("__enumvalue") || name == "@fe_assign") && matches!(recv.as_ref(),Expr::Var(id) if ENUM_VALUE_EMIT.with(|v|v.borrow().iter().any(|(n,_,_)|n==id))) && matches!(expr_ty(recv,env,sigs),Ty::Dyn) {return Ty::Dyn;}
 
             if method_results::send(e){return Ty::Dyn;}
             if let Ty::Obj(ci) = expr_ty(recv, env, sigs) {
