@@ -2,7 +2,7 @@ import subprocess, sys, os, tempfile
 hbc = os.path.abspath(sys.argv[1]); here = os.path.dirname(os.path.abspath(__file__))
 root = os.path.dirname(os.path.dirname(here)); fail = 0
 with tempfile.TemporaryDirectory() as t:
-    for n in ('multi_basic', 'multi_shortest', 'multi_descend', 'multi_isfirst_islast', 'multi_mixed', 'multi_write', 'assign_writeback'):
+    for n in ('multi_basic', 'multi_shortest', 'multi_descend', 'multi_isfirst_islast', 'multi_mixed', 'multi_write', 'assign_writeback', 'multi_empty', 'multi_flow', 'multi_same_collection', 'multi_three', 'multi_hash_writeback'):
         exe = os.path.join(t, n)
         r = subprocess.run([hbc, os.path.join(here, n + '.prg'), exe, '-I', os.path.join(root, 'tests')], capture_output=True)
         if r.returncode: print('FAIL', n, 'compile', r.stderr[:200]); fail = 1; continue
