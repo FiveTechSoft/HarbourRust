@@ -36468,7 +36468,10 @@ hbc_free_lists: .skip 10240
         let write = "    mov $1, %eax\n    mov $1, %edi\n    syscall";
         out=out.split("\nhbc_").map(|block| {
             if block.contains(exit) {
-                block.replace(write, &format!("    call hbc_gtstd_before_fatal\n{}",write))
+                // exit(1) blocks are the fatal helpers: terminate an open
+                // console line before their diagnostic write (Harbour's
+                // pre-dialog LF, own probes f_line/f_partial).
+                block.replace(write, &format!("    call hbc_gtstd_before_fatal_line\n{}",write))
             } else {block.to_string()}
         }).collect::<Vec<_>>().join("\nhbc_");
     }
@@ -37002,8 +37005,12 @@ fn gtstd_terminal_boundaries(out: String) -> String {
     // Include late fixed-message handlers as well as the early runtime.
     // A final exit guard alone cannot preserve message-vs-pending-LF order.
     let out=out.split("\nhbc_").map(|block| {
-        if block.contains("jmp hbc_panic_exit") || block.contains("mov $60, %eax") {
-            let write="    mov $1, %eax\n    mov $1, %edi\n    syscall";
+        let write="    mov $1, %eax\n    mov $1, %edi\n    syscall";
+        if block.contains("jmp hbc_panic_exit") {
+            // Fatal helpers that only appear after the early pass: same
+            // open-line LF as the exit(1) blocks above.
+            block.replace(write,&format!("    call hbc_gtstd_before_fatal_line\n{}",write))
+        } else if block.contains("mov $60, %eax") {
             block.replace(write,&format!("    call hbc_gtstd_before_fatal\n{}",write))
         } else {block.to_string()}
     }).collect::<Vec<_>>().join("\nhbc_");

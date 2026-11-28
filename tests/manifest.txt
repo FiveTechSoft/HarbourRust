@@ -1464,8 +1464,8 @@ neg tests/t1464_aview_moved.prg use of moved value
 neg tests/t1465_aview_children.prg no other argument of the same call may mention it
 posx tests/t1466_aview_low.prg 1 Bound error: array access\nCallstack:\n  at show (tests/t1466_aview_low.prg:7)\n  at main (tests/t1466_aview_low.prg:4)\n
 posx tests/t1467_aview_high.prg 1 Bound error: array access\nCallstack:\n  at show (tests/t1467_aview_high.prg:7)\n  at main (tests/t1467_aview_high.prg:4)\n
-posx tests/t1468_aview_nilpass.prg 1 UArgument error: PARAM\nCallstack:\n  at show (tests/t1468_aview_nilpass.prg:9)\n  at main (tests/t1468_aview_nilpass.prg:5)\n
-posx tests/t1469_aview_nontag6.prg 1 NArgument error: PARAM\nCallstack:\n  at show (tests/t1469_aview_nontag6.prg:8)\n  at main (tests/t1469_aview_nontag6.prg:4)\n
+posx tests/t1468_aview_nilpass.prg 1 U\nArgument error: PARAM\nCallstack:\n  at show (tests/t1468_aview_nilpass.prg:9)\n  at main (tests/t1468_aview_nilpass.prg:5)\n
+posx tests/t1469_aview_nontag6.prg 1 N\nArgument error: PARAM\nCallstack:\n  at show (tests/t1469_aview_nontag6.prg:8)\n  at main (tests/t1469_aview_nontag6.prg:4)\n
 
 neg tests/t1470_aview_outputcell.prg array-view
 neg tests/t1471_aview_outstdcell.prg array-view

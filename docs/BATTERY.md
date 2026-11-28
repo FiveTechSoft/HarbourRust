@@ -4193,6 +4193,17 @@ compile and run, output `1 2 3`. The rows are left in the manifest as-is
 for the same sign-off path as the others (option 3). PE-side enforcement
 verified 2026-11-24 for all nine rows (rc=1 with manifest substring).
 
+Update 2026-11-28: the nine rows above are converted to positive tests on
+main (80033505 "Convert nine obsolete negative manifest rows"): eight `pos`
+rows with pinned measured stdout, t1043 as `streams2` with versioned
+fixtures. The Linux instrumented battery reads 1939/1939. The PE-side
+rejections recorded here are registered as nine known-mismatch debt entries
+in tests/ci/pe-known-mismatches.json (70b42f14), and the same nine named
+diagnostics are registered for both Mac targets in
+tests/run_macho_arm64.py CONVERTED_LINUX_REJ (c8b5f90e). The "stale rows"
+narrative above is kept as the historical record of the 2026-11-24/26
+state.
+
 Nine `neg` rows are the known-mismatch PE CurDir debt (same source state as
 the known-mismatches file). Linux rejects with the manifest substring -
 the audit above confirms all `neg` rows still reject on Linux
