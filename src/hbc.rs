@@ -4213,6 +4213,20 @@ fn parse_stmts(lines: &[(usize, Vec<Tok>)], i: &mut usize, out: &mut Vec<Stmt>, 
                         out.push(Stmt::SelfSet(n, mname.clone(), e));
                         *i += 1;
                     }
+                    [Tok::ColonColon, Tok::Ident(mname), op_tok @ (Tok::Plus | Tok::Minus | Tok::Star), Tok::Eq, rest @ ..] => {
+                        // ::name op= e (S10, foreach2 line 86): desugars to
+                        // `::name := ::name op e`, same as the local form
+                        // (oracle hk246). `rest` must be non-empty; an empty
+                        // right side falls to parse_expr_tokens' named error.
+                        let op = match op_tok { Tok::Plus => '+', Tok::Minus => '-', _ => '*' };
+                        check_ident(mname, n)?;
+                        let e = parse_expr_tokens(rest.to_vec(), n)?;
+                        out.push(Stmt::SelfSet(n, mname.clone(), Expr::Bin(op, Box::new(Expr::SelfGet(mname.clone())), Box::new(e))));
+                        *i += 1;
+                    }
+                    [Tok::ColonColon, Tok::Ident(_), Tok::Slash, Tok::Eq, ..] => {
+                        return Err(format!("line {}: `::name /= e` is not in this increment: Harbour division yields decimals (oracle hk246) and the float/decimal design is parked (hk226-hk233)", n));
+                    }
                     _ => {
                         let e = parse_expr_tokens(toks.to_vec(), n)?;
                         match e {
