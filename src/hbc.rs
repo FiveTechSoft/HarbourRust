@@ -42357,6 +42357,31 @@ fn validate_persistent(f:&Func)->Result<(),String> {
     walk(&f.stmts,&roots)
 }
 
+// Memory(n): oracle (harbour/core 694428e1, gtstd build) table, measured for
+// n in -2..2100 plus edge types: non-numeric -> 0; numbers truncate toward
+// zero; 0..4 and 101..104 = 9999; 1003 = 200; 1004 = 6400; 1005 = 10; else 0.
+fn memory_builtin_source(src: &str) -> Option<String> {
+    let mut called = false;
+    for (idx, raw) in src.lines().enumerate() {
+        let low = raw.to_ascii_lowercase();
+        if !low.contains("memory") { continue; }
+        // a definition line: [STATIC|INIT|EXIT] FUNCTION|PROCEDURE Memory
+        let words: Vec<&str> = low.split(|c: char| !(c.is_ascii_alphanumeric() || c == '_')).filter(|w| !w.is_empty()).collect();
+        let kw = words.iter().position(|w| *w == "function" || *w == "procedure");
+        if let Some(k) = kw {
+            if k <= 1 && words.get(k + 1) == Some(&"memory") { return None; }
+        }
+        let toks = match tokenize(raw, idx + 1) { Ok(t) => t, Err(_) => continue };
+        for (i, t) in toks.iter().enumerate() {
+            if let Tok::Ident(id) = t {
+                if id.eq_ignore_ascii_case("memory") && matches!(toks.get(i + 1), Some(Tok::LParen)) { called = true; }
+            }
+        }
+    }
+    if !called { return None; }
+    Some("\nFUNCTION Memory(n, a2, a3, a4, a5)\n   LOCAL m := 0\n   IF ValType(n) == \"N\"\n      m := Int(n)\n   ENDIF\n   IF m >= 0 .AND. m <= 4\n      RETURN 9999\n   ENDIF\n   IF m >= 101 .AND. m <= 104\n      RETURN 9999\n   ENDIF\n   IF m == 1003\n      RETURN 200\n   ENDIF\n   IF m == 1004\n      RETURN 6400\n   ENDIF\n   IF m == 1005\n      RETURN 10\n   ENDIF\nRETURN 0\n".to_string())
+}
+
 fn main() {
     let args: Vec<String> = env::args().collect();
     let mut pos: Vec<&String> = Vec::new();
@@ -42484,6 +42509,10 @@ fn main() {
         process::exit(1);
     }
 
+    // S16: Memory(n) is the pinned build's constant table (oracle probes m1/m2).
+    // Appended as an ordinary user FUNCTION only when the program calls
+    // Memory( and does not define its own, so every other program is unchanged.
+    if let Some(extra) = memory_builtin_source(&src) { src.push_str(&extra); }
     TRACE_ORIGINS.with(|m| *m.borrow_mut() = pre.origins.clone());
     PROC_LINES.with(|m| *m.borrow_mut() = pre.end_lines.clone());
     let mut prog = match parse(&src) {
