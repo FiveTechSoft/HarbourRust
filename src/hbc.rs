@@ -1797,7 +1797,27 @@ impl P {
                             return Ok(Expr::Cmp(CmpOp::EqEq, Box::new(Expr::Call(INTERNAL_VALTYPE.to_string(), args)), Box::new(Expr::Str(letter.to_string()))));
                         }
                     }
-                    Ok(Expr::Call(id, args))
+                    // `f(args)[i]` (S17): the call result is indexed. Lowered to a
+                    // call of the appended helper `__hbc_aidx(call, i)` (a plain
+                    // user function `RETURN a[i]`, so the existing array-parameter
+                    // and ownership rules apply to the temporary).
+                    let mut call = Expr::Call(id, args);
+                    while self.peek() == Some(&Tok::LBracket) {
+                        self.pos += 1;
+                        let mut idx = self.expr()?;
+                        // `f()[i, j]` is the same nested access as `f()[i][j]` (oracle probe ci_nested).
+                        loop {
+                            AIDX_USED.with(|c| c.set(true));
+                            let hn = AIDX_NAME.with(|c| c.borrow().clone());
+                            call = Expr::Call(hn, vec![call, idx]);
+                            match self.bump() {
+                                Some(Tok::RBracket) => break,
+                                Some(Tok::Comma) => { idx = self.expr()?; }
+                                _ => return Err(format!("line {}: expected `]` after the index of a call result", self.n)),
+                            }
+                        }
+                    }
+                    Ok(call)
                 } else if self.peek() == Some(&Tok::LBracket) {
                     // a[i], a[i][j] and a[i,j] (probe m2: the comma form
                     // is the same nested access in Harbour)
@@ -5223,6 +5243,8 @@ struct ClassInfo {
     inits: Vec<(u32, Expr)>,         // own DATA INIT: (flat offset, scalar expr)
 }
 thread_local! {
+    static AIDX_USED: std::cell::Cell<bool> = std::cell::Cell::new(false);
+    static AIDX_NAME: std::cell::RefCell<String> = std::cell::RefCell::new(String::from("__hbc_aidx"));
     static CLASSES: std::cell::RefCell<Vec<ClassInfo>> = std::cell::RefCell::new(Vec::new());
     static THREADS: std::cell::Cell<bool> = std::cell::Cell::new(false);
     static MUTEX: std::cell::Cell<bool> = std::cell::Cell::new(false);
@@ -42519,10 +42541,29 @@ fn main() {
     if let Some(extra) = memory_builtin_source(&src) { src.push_str(&extra); }
     TRACE_ORIGINS.with(|m| *m.borrow_mut() = pre.origins.clone());
     PROC_LINES.with(|m| *m.borrow_mut() = pre.end_lines.clone());
+    AIDX_USED.with(|c| c.set(false));
+    // The helper name must not collide with a user symbol: pick the first
+    // `__hbc_aidx[_N]` that does not occur anywhere in the source text.
+    let aidx_name = {
+        let low = src.to_ascii_lowercase();
+        let mut nm = String::from("__hbc_aidx");
+        let mut k = 0u32;
+        while low.contains(&nm) { k += 1; nm = format!("__hbc_aidx_{}", k); }
+        nm
+    };
+    AIDX_NAME.with(|c| *c.borrow_mut() = aidx_name.clone());
     let mut prog = match parse(&src) {
         Ok(p) => p,
         Err(msg) => { eprintln!("error: {}", msg); process::exit(1); }
     };
+    if AIDX_USED.with(|c| c.get()) {
+        src.push_str(&format!("\nFUNCTION {}(a, i)\nRETURN a[i]\n", aidx_name));
+        AIDX_USED.with(|c| c.set(false));
+        prog = match parse(&src) {
+            Ok(p) => p,
+            Err(msg) => { eprintln!("error: {}", msg); process::exit(1); }
+        };
+    }
     if let Err(msg)=prepare_variadic_headers(&mut prog, !macho && !macho_arm64 && !llvm && matches!(target,Target::Linux) && !MACRO_CONTEXT.with(|v|v.get())) {eprintln!("error: {}",msg);process::exit(1);}
     main_params_as_nil_locals(&mut prog.funcs, !macho && !macho_arm64 && !llvm);
     // Extend-System bridge (docs/EXTEND-BRIDGE.md): deduped EXTERNAL

@@ -1,0 +1,6 @@
+FUNCTION F()
+   LOCAL a := {10, 20, 30}
+RETURN a
+FUNCTION Main()
+   ? F()[2.0]
+RETURN NIL
