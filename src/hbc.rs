@@ -42367,6 +42367,8 @@ fn memory_builtin_source(src: &str) -> Option<String> {
         if !low.contains("memory") { continue; }
         // a definition line: [STATIC|INIT|EXIT] FUNCTION|PROCEDURE Memory
         let words: Vec<&str> = low.split(|c: char| !(c.is_ascii_alphanumeric() || c == '_')).filter(|w| !w.is_empty()).collect();
+        // METHOD Memory(...) declares/defines a class member, not a call (S16b).
+        if words.iter().take(2).any(|w| *w == "method") { continue; }
         let kw = words.iter().position(|w| *w == "function" || *w == "procedure");
         if let Some(k) = kw {
             if k <= 1 && words.get(k + 1) == Some(&"memory") { return None; }
@@ -42374,7 +42376,9 @@ fn memory_builtin_source(src: &str) -> Option<String> {
         let toks = match tokenize(raw, idx + 1) { Ok(t) => t, Err(_) => continue };
         for (i, t) in toks.iter().enumerate() {
             if let Tok::Ident(id) = t {
-                if id.eq_ignore_ascii_case("memory") && matches!(toks.get(i + 1), Some(Tok::LParen)) { called = true; }
+                // `o:Memory(` is a message send, not the function (S16b).
+                if id.eq_ignore_ascii_case("memory") && matches!(toks.get(i + 1), Some(Tok::LParen))
+                    && !(i > 0 && toks[i - 1] == Tok::Colon) { called = true; }
             }
         }
     }

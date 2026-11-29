@@ -10,8 +10,13 @@ extra arguments are ignored, huge integers give 0.
 
 Implementation: when a program calls `Memory(` and defines no function of that name, the
 compiler appends an ordinary Harbour-source FUNCTION Memory to the program before parsing
-(no new codegen). A user-defined Memory wins (`memory_user`; no oracle capture for this one, its .expected is pinned from the implementation - only memory_table and memory_edge are oracle-checked); programs that
+(no new codegen). A user-defined Memory wins (`memory_user`, oracle-checked); programs that
 do not mention a Memory call are byte-identical to the base (asm gate).
+
+S16b: only a call `Memory(` counts. `o:Memory(` (preceded by a colon) and `METHOD Memory(...)`
+lines do not; `memory_method` and `memory_both` (class member Memory plus the free function)
+are oracle captures. `memory_user` has an oracle capture too (expected bytes from the oracle run). Oracle-capture positives: 5
+(memory_table, memory_edge, memory_user, memory_method, memory_both).
 
 Declared limits (oracle accepts, we reject with existing named messages): more than 5
 arguments (`memory_rej_args`), and an array or other argument kinds the user-function
