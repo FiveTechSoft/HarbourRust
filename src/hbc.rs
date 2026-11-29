@@ -972,7 +972,7 @@ fn trace_unlink(off: usize, out: &mut String) {
 fn stmt_line(s: &Stmt) -> usize {
     match s {
         Stmt::Local(n,..) | Stmt::Static(n,..) | Stmt::Print(n,..) | Stmt::Ret(n,..) | Stmt::If(n,..) |
-        Stmt::While(n,..) | Stmt::Assign(n,..) | Stmt::MemvarSet(n,..) | Stmt::MemvarDecl(n,..) | Stmt::HDel(n,..) | Stmt::HDelAt(n,..) |
+        Stmt::While(n,..) | Stmt::Assign(n,..) | Stmt::MemvarSet(n,..) | Stmt::MemvarDecl(n,..) | Stmt::MemvarUse(n,..) | Stmt::HDel(n,..) | Stmt::HDelAt(n,..) |
         Stmt::HClear(n,..) | Stmt::HFill(n,..) | Stmt::HMerge(n,..) | Stmt::HCopy(n,..) |
         Stmt::HSet(n,..) | Stmt::HSetCaseMatch(n,..) | Stmt::ArrSet(n,..) |
         Stmt::ArrSet2(n,..) | Stmt::ArrSet3(n,..) | Stmt::ArrSet4(n,..) |
@@ -1365,6 +1365,7 @@ enum Stmt {
     Assign(usize, String, Expr),   // x := expr on an already-declared local
     MemvarSet(usize, bool, String, Expr), // real scoped declaration followed by put
     MemvarDecl(usize, bool, String), // declaration only, preserve prior/default value
+    MemvarUse(usize, String), // bare MEMVAR: register the runtime memvar slot (Dyn, off==0) but CREATE nothing (oracle mm6: a never-created name is BASE/1003 at runtime)
     HDel(usize, String, Expr), // hb_HDel(h, key) statement: remove the key's entry (hk155/hk156)
     HDelAt(usize, String, Expr), // hb_HDelAt(h, n) statement: remove the entry at the 1-based position (hk187/hk190)
     HClear(usize, String), // hb_HClear(h) statement: empty the hash, resetting the CaseMatch flag (hk191/hk193)
@@ -2582,6 +2583,23 @@ const MAX_DEPTH: usize = 64;
 // Parses statements until a line starting with else / endif / return /
 // function (left unconsumed) or the end of input. Branch bodies recurse;
 // locals declared inside a branch are scoped to that branch.
+fn bare_memvar_decl_shape(toks: &[Tok]) -> bool {
+    // `MEMVAR a, b, c`: at least one name, comma-separated single
+    // identifiers only. Anything else (`memvar := 1`, `memvar[1] := x`,
+    // `memvar()`, `memvar++`, trailing comma) is NOT the declaration -
+    // `memvar` is an ordinary identifier in Harbour (oracle mm1-mm4).
+    if toks.len() < 2 { return false; }
+    let mut expect_ident = true;
+    for t in &toks[1..] {
+        match (expect_ident, t) {
+            (true, Tok::Ident(_)) => expect_ident = false,
+            (false, Tok::Comma) => expect_ident = true,
+            _ => return false,
+        }
+    }
+    !expect_ident
+}
+
 fn parse_stmts(lines: &[(usize, Vec<Tok>)], i: &mut usize, out: &mut Vec<Stmt>, depth: usize) -> Result<(), String> {
     if depth > MAX_DEPTH {
         return Err("nesting too deep (64 levels max)".to_string());
@@ -3338,6 +3356,48 @@ fn parse_stmts(lines: &[(usize, Vec<Tok>)], i: &mut usize, out: &mut Vec<Stmt>, 
                 out.push(Stmt::CallStmt(n, Expr::Call("dbffieldput".to_string(), vec![Expr::Str(f), Expr::Str(alias), e])));
                 *i += 1;
                 continue;
+            }
+            Tok::Ident(id) if id.eq_ignore_ascii_case("memvar")
+                && (bare_memvar_decl_shape(&toks) || matches!(toks.get(1), Some(Tok::Ident(_)))) => {
+                // Bare `MEMVAR a, b, c` declaration statement (S13; census:
+                // codebl2/get/getblock/menuto/omacro/speedstr/switch).
+                // Routing: `memvar` followed by an identifier is always an
+                // attempted declaration - a well-formed list declares, a
+                // malformed one (`MEMVAR m_c := 5`) takes the named
+                // rejection below. Any other second token (`memvar := 1`,
+                // `memvar[1] := x`, `memvar()`, `memvar++`, `MEMVAR ,`,
+                // bare `MEMVAR`) is the ordinary identifier `memvar` and
+                // belongs to the generic ident arm (oracle mm1-mm4,mm9,mm10).
+                // Declaration only - no privatization, no initializer;
+                // names join the same memvar-resolution set PRIVATE uses.
+                // MACRO_CONTEXT matches the PRIVATE arm: it pulls the
+                // memvar runtime support (hrmacro_declare et al.) into
+                // the emitted binary.
+                // Harbour rejects a MEMVAR declaration after an executable
+                // statement (E0004; oracle mm8). Declarations are LOCAL,
+                // STATIC and the memvar statements.
+                // Only LOCAL and STATIC (compile-time declarations) and
+                // earlier bare MEMVAR statements may precede it: PRIVATE
+                // and PUBLIC are executable in Harbour (oracle mb1-mb3:
+                // E0004 even for a bare `PRIVATE x`).
+                if out.iter().any(|s| !matches!(s, Stmt::Local(..) | Stmt::Static(..) | Stmt::MemvarUse(..))) {
+                    return Err(format!("line {}: MEMVAR declaration follows executable statement (Harbour E0004; oracle mm8/mb1-mb3)", n));
+                }
+                MACRO_CONTEXT.with(|c|c.set(true));
+                let rest=&toks[1..];let mut depth=0i32;let mut start=0;let mut spans=Vec::new();
+                for(k,t)in rest.iter().enumerate(){match t {Tok::LParen|Tok::LBracket|Tok::LBrace=>depth+=1,Tok::RParen|Tok::RBracket|Tok::RBrace=>depth-=1,Tok::Comma if depth==0=>{spans.push(&rest[start..k]);start=k+1;},_=>{}}}spans.push(&rest[start..]);
+                for it in spans {
+                    let id=match it {[Tok::Ident(id)]=>{check_global_ident(id,n)?;id.clone()},_=>return Err(format!("line {}: MEMVAR declaration expects an identifier",n))};
+                    PARSE_MEMVARS.with(|c| c.borrow_mut().insert(id.to_ascii_uppercase()));
+                    // MemvarUse registers the name as a runtime memvar
+                    // slot but CREATES nothing (oracle mm6: reading a
+                    // never-created name raises BASE/1003 at runtime;
+                    // oracle ma1/ma2: a name another function created
+                    // with PRIVATE/PUBLIC resolves through the dynamic
+                    // memvar scope - that is the real MEMVAR pattern).
+                    out.push(Stmt::MemvarUse(n, id.clone()));
+                }
+                *i+=1;
             }
             Tok::Ident(id) => {
                 // DO CASE body terminators (oracles hk374-hk376): inside a
@@ -6179,7 +6239,7 @@ fn pin_params(f: &Func, sigs: &[Sig]) -> Result<(Vec<Option<Ty>>, Option<String>
     fn walk_stmts(f: &Func, stmts: &[Stmt], sigs: &[Sig], lit: &mut Vec<(String, Ty)>, pin: &mut Vec<Option<Ty>>, printed: &mut Vec<ParamUse>, nil_ret: bool) -> Result<(), String> {
         for st in stmts {
             match st {
-                Stmt::MemvarDecl(..)=>{},
+                Stmt::MemvarDecl(..)|Stmt::MemvarUse(..)=>{},
                 Stmt::Local(n, name, e) | Stmt::Static(n, name, e) => {
                     walk(f, e, sigs, lit, pin, printed, *n)?;
                     if date_typed(e, lit, sigs, f, pin) { lit.push((name.clone(), Ty::Date)); }
@@ -6856,13 +6916,13 @@ fn stmts_use_dbf(stmts: &[Stmt]) -> bool {
         Stmt::ForEachMulti(_, _, cs, body, _) => cs.iter().any(|c| expr_uses_dbf(c)) || stmts_use_dbf(body),
         Stmt::Switch(_, sel, arms, otherwise) => expr_uses_dbf(sel) || arms.iter().any(|(_, _, b)| stmts_use_dbf(b)) || otherwise.as_ref().is_some_and(|(_, b)| stmts_use_dbf(b)),
         Stmt::Try(_, body, catch, finally) => stmts_use_dbf(body) || catch.as_ref().is_some_and(|(_, b)| stmts_use_dbf(b)) || finally.as_ref().is_some_and(|b| stmts_use_dbf(b)),
-        Stmt::HMerge(..) | Stmt::HClear(..) | Stmt::MemvarDecl(..) | Stmt::Exit(_) | Stmt::Loop(_) | Stmt::CatchBind(..) => false,
+        Stmt::HMerge(..) | Stmt::HClear(..) | Stmt::MemvarDecl(..) | Stmt::MemvarUse(..) | Stmt::Exit(_) | Stmt::Loop(_) | Stmt::CatchBind(..) => false,
     })
 }
 fn collect_declared(stmts: &[Stmt], out: &mut std::collections::HashSet<String>) {
     for s in stmts {
         match s {
-            Stmt::Local(_, id, _) | Stmt::Static(_, id, _) | Stmt::MemvarSet(_, _, id, _) | Stmt::MemvarDecl(_, _, id)
+            Stmt::Local(_, id, _) | Stmt::Static(_, id, _) | Stmt::MemvarSet(_, _, id, _) | Stmt::MemvarDecl(_, _, id) | Stmt::MemvarUse(_, id)
             | Stmt::For(_, id, ..) | Stmt::ForEach(_, id, _, _, _) | Stmt::CatchBind(_, id) => { out.insert(id.clone()); }
             Stmt::ForEachMulti(_, vs, _, _, _) => { for id in vs { out.insert(id.clone()); } }
             _ => {}
@@ -6950,7 +7010,7 @@ fn rewrite_field_stmts(stmts: &mut [Stmt], declared: &std::collections::HashSet<
             Stmt::ForEachMulti(_, _, cs, body, _) => { for c in cs { rewrite_field_expr(c, declared, shadows); } rewrite_field_stmts(body, declared, shadows); }
             Stmt::Switch(_, sel, arms, otherwise) => { rewrite_field_expr(sel, declared, shadows); for (_, _, b) in arms { rewrite_field_stmts(b, declared, shadows); } if let Some((_, b)) = otherwise { rewrite_field_stmts(b, declared, shadows); } }
             Stmt::Try(_, body, catch, finally) => { rewrite_field_stmts(body, declared, shadows); if let Some((_, b)) = catch { rewrite_field_stmts(b, declared, shadows); } if let Some(b) = finally { rewrite_field_stmts(b, declared, shadows); } }
-            Stmt::HMerge(..) | Stmt::HClear(..) | Stmt::MemvarDecl(..) | Stmt::Exit(_) | Stmt::Loop(_) | Stmt::CatchBind(..) => {}
+            Stmt::HMerge(..) | Stmt::HClear(..) | Stmt::MemvarDecl(..) | Stmt::MemvarUse(..) | Stmt::Exit(_) | Stmt::Loop(_) | Stmt::CatchBind(..) => {}
         }
     }
 }
@@ -12398,7 +12458,7 @@ fn stmts_mention(stmts: &[Stmt], name: &str) -> bool {
 
 fn stmt_mentions(s: &Stmt, name: &str) -> bool {
     match s {
-        Stmt::MemvarDecl(_,_,id)=>id==name,
+        Stmt::MemvarDecl(_,_,id)|Stmt::MemvarUse(_,id)=>id==name,
         Stmt::Local(_, id, e) | Stmt::Static(_, id, e) => id == name || expr_mentions(e, name),
         Stmt::Print(_, items, _) => items.iter().any(|e| expr_mentions(e, name)),
         Stmt::Ret(_, Some(e)) => expr_mentions(e, name),
@@ -14293,6 +14353,17 @@ fn check_stmts(stmts: &[Stmt], env: &mut Vec<Local>, sigs: &mut Vec<Sig>, ret: &
                 }
                 }
             }
+            Stmt::MemvarUse(n,id) => {
+                // Bare MEMVAR: the name resolves through the runtime
+                // memvar scope (Dyn, off==0 slot; reads hrmacro_lookup,
+                // writes cg_memvar_put). Nothing is created here - a
+                // caller's PRIVATE/PUBLIC supplies the value (oracle
+                // ma1/ma2); if none exists the read is Harbour's
+                // BASE/1003 at runtime (oracle mm6).
+                MACRO_CONTEXT.with(|c|c.set(true));
+                if let Some(old)=env.iter().find(|v|v.name==*id){if old.ty!=Ty::Dyn{return Err(format!("line {}: LOCAL/MEMVAR same-name direct access is outside this stage",n));}}
+                else {env.push(Local{name:id.clone(),ty:Ty::Dyn,moved:false,ro:false,byref:false});}
+            }
             Stmt::MemvarDecl(n,_,id) | Stmt::MemvarSet(n,_,id,_) => {
                 if let Stmt::MemvarSet(_,_,_,e)=s {
                     let t=type_expr(e,env,sigs,*n)?;
@@ -15073,7 +15144,7 @@ impl<'a> EscPass<'a> {
     fn walk(&mut self, stmts: &[Stmt], depth: usize, in_loop: bool) {
         for s in stmts {
             match s {
-                Stmt::MemvarDecl(_,_,id)=>{self.note(id);self.esc(id,"MEMVAR resolver binding");},
+                Stmt::MemvarDecl(_,_,id)|Stmt::MemvarUse(_,id)=>{self.note(id);self.esc(id,"MEMVAR resolver binding");},
                 Stmt::Try(_, b, c, f) => {
                     // Bodies are ordinary branches for escape purposes; the
                     // pending exception binds a Dyn the runtime produced.
@@ -15532,7 +15603,7 @@ impl<'a> EligW<'a> {
         for s in stmts {
             let line = stmt_line(s);
             match s {
-                Stmt::MemvarDecl(_,_,id)=>{self.mentions.push((id.clone(),line));},
+                Stmt::MemvarDecl(_,_,id)|Stmt::MemvarUse(_,id)=>{self.mentions.push((id.clone(),line));},
                 Stmt::Try(_, b, c, f) => {
                     self.walk(b, loop_stack);
                     if let Some((v, cb)) = c {
@@ -24063,7 +24134,7 @@ fn const_array_init(e: &Expr) -> bool {
 fn layout_locals(stmts: &[Stmt], env: &mut Vec<CgLocal>, sigs: &[Sig], frame: &mut usize, darr_slots: &mut Vec<(usize, u8)>, dyn_names: &std::collections::HashSet<String>, byref_names: &std::collections::HashSet<String>, slot_names: &mut std::collections::HashMap<usize, String>) {
     for (si, s) in stmts.iter().enumerate() {
         match s {
-            Stmt::MemvarDecl(_,_,id)|Stmt::MemvarSet(_,_,id,_)=>{
+            Stmt::MemvarDecl(_,_,id)|Stmt::MemvarSet(_,_,id,_)|Stmt::MemvarUse(_,id)=>{
                 if !env.iter().any(|v|v.name==*id){env.push(CgLocal{name:id.clone(),ty:Ty::Dyn,off:0});}
             }
             Stmt::Static(_, id, _) => {
@@ -27104,6 +27175,11 @@ fn cg_stmts(stmts: &[Stmt], env: &mut Vec<CgLocal>, frame: &mut usize, sigs: &[S
                 }
                 out.push_str(&format!("    jmp {}\n", c));
             }
+            Stmt::MemvarUse(_,id)=>{
+                // Slot registration only - no hrmacro_declare, nothing is
+                // created (oracle mm6/ma1).
+                if !env.iter().any(|v|v.name==*id){env.push(CgLocal{name:id.clone(),ty:Ty::Dyn,off:0});}
+            }
             Stmt::MemvarDecl(_,private,id)|Stmt::MemvarSet(_,private,id,_)=>{
                 if !env.iter().any(|v|v.name==*id){env.push(CgLocal{name:id.clone(),ty:Ty::Dyn,off:0});}
                 let ix=strs.len();strs.push(id.clone());cg_memvar_context(out);
@@ -28915,7 +28991,7 @@ fn collect_blocks_expr(e: &Expr, out: &mut Vec<(usize, Vec<String>, Vec<Expr>)>)
 fn collect_blocks_stmts(stmts: &[Stmt], out: &mut Vec<(usize, Vec<String>, Vec<Expr>)>) {
     for s in stmts {
         match s {
-            Stmt::MemvarDecl(..)=>{},
+            Stmt::MemvarDecl(..)|Stmt::MemvarUse(..)=>{},
             Stmt::Try(_, b, c, f) => {
                 collect_blocks_stmts(b, out);
                 if let Some((_, cb)) = c { collect_blocks_stmts(cb, out); }
