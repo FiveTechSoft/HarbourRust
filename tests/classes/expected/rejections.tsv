@@ -17,3 +17,5 @@ p21_multi_inherit	error: line 13: multiple inheritance is not in this increment 
 neg16_qual_datacoll	error: line 17: `:get` on a Dyn value (its class is not known at compile time) is not in this increment (in function `c__go`; callers only see a never-returns-a-value symptom)
 neg17_qual_nonancestor	error: line 15: class `c` has no member `d` (in function `c__go`; callers only see a never-returns-a-value symptom)
 p33_var_as_date	error: line 2: `AS date` is not in this increment (only NUMERIC, CHARACTER, STRING, LOGICAL)
+neg20_var_init_noexpr	error: line 2: missing expression
+neg21_exported_nocolon	error: line 2: class scopes (exported:, ...) are not in this increment - Harbour enforces them at runtime (oracle cl8)
