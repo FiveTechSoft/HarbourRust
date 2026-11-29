@@ -37,3 +37,12 @@ have no effect in our runtime (DBF, DBFNTX, DBFCDX, DBFFPT, HB_GT_STD, HB_GT_STD
 Any other name keeps the named rejection (codepage, lang, other GT, preprocessor names). `negative/request_unknown` (code `LINK`):
 the oracle fails at link time with an undefined reference, and ours rejects at compile time. HB_GT_XWC_DEFAULT and HB_GT_WIN_DEFAULT also fail
 to link on this oracle build, so they stay rejected. Declared: the oracle fails an unknown REQUEST at link time, ours at compile time.
+
+## D4: GO / GOTO / SKIP
+
+`GO|GOTO TOP`, `GO|GOTO BOTTOM`, `GO|GOTO <expr>` and `SKIP [<expr>]` are desugared onto dbGoTop / dbGoBottom / dbGoto / dbSkip (no runtime change).
+Probes d4_go_forms, d4_skip_forms, d4_go_empty (empty table) and d4_go_var_names (variables named go/skip) execute identically to the oracle,
+including the end sentinels (GO 0, GO -1, GO 99 and GO LastRec()+1 give RecNo = LastRec+1 with Eof and Bof true as the oracle; SKIP past the end and before the top).
+Measured: `GO TO ...` / `GOTO TO ...` are Harbour syntax errors (E0030; negative/go_to, negative/goto_to_top) and are rejected by name.
+Not covered (named rejection, declared): the parenthesized spelling `go(n)` / `skip(n)` / `GO (n)`, which the oracle also accepts as a command
+(parked/d4_paren_forms: kept out because it collides with a user function of that name), `GO RECORD`, `SKIP ... ALIAS/IN` (single work area until D6).

@@ -3411,6 +3411,51 @@ fn parse_stmts(lines: &[(usize, Vec<Tok>)], i: &mut usize, out: &mut Vec<Stmt>, 
                 *i += 1;
                 continue;
             }
+            Tok::Ident(id) if (id.eq_ignore_ascii_case("go") || id.eq_ignore_ascii_case("goto"))
+                && matches!(toks.get(1), Some(Tok::Ident(_)) | Some(Tok::Int(_)) | Some(Tok::Minus) | Some(Tok::KwTo)) => {
+                // GO / GOTO command (D4), desugared onto dbGoTop/dbGoBottom/dbGoto.
+                // Measured on the pinned oracle (probes d4_go_forms, d4_go_empty,
+                // d4_go_var_names, negative/go_to, negative/goto_to_top): the forms
+                // are GO|GOTO TOP, GO|GOTO BOTTOM and GO|GOTO <expr>; a TO word is a
+                // Harbour syntax error (E0030); TOP/BOTTOM as the only operand
+                // wins over a variable of that name only for the keyword spelling.
+                if matches!(toks.get(1), Some(Tok::KwTo)) {
+                    return Err(format!("line {}: GO/GOTO TO is a syntax error in Harbour (E0030; oracle probes go_to, goto_to_top); write GO <n>, GO TOP or GO BOTTOM", n));
+                }
+                if toks.len() == 2 {
+                    if let Some(Tok::Ident(w)) = toks.get(1) {
+                        if w.eq_ignore_ascii_case("top") || w.eq_ignore_ascii_case("bottom") {
+                            let f = if w.eq_ignore_ascii_case("top") { "dbgotop" } else { "dbgobottom" };
+                            out.push(Stmt::CallStmt(n, Expr::Call(f.to_string(), vec![])));
+                            *i += 1;
+                            continue;
+                        }
+                    }
+                }
+                if matches!(toks.get(1), Some(Tok::Ident(w)) if w.eq_ignore_ascii_case("record")) {
+                    return Err(format!("line {}: GO RECORD is outside this increment (use GO <n>)", n));
+                }
+                let e = parse_expr_tokens(toks[1..].to_vec(), n)?;
+                out.push(Stmt::CallStmt(n, Expr::Call("dbgoto".to_string(), vec![e])));
+                *i += 1;
+                continue;
+            }
+            Tok::Ident(id) if id.eq_ignore_ascii_case("skip")
+                && (toks.len() == 1 || matches!(toks.get(1), Some(Tok::Ident(_)) | Some(Tok::Int(_)) | Some(Tok::Minus))) => {
+                // SKIP command (D4): SKIP [<expr>] over dbSkip. ALIAS/IN forms are not covered.
+                if toks.len() == 1 {
+                    out.push(Stmt::CallStmt(n, Expr::Call("dbskip".to_string(), vec![])));
+                    *i += 1;
+                    continue;
+                }
+                if toks.iter().skip(1).any(|t| matches!(t, Tok::Ident(w) if w.eq_ignore_ascii_case("alias") || w.eq_ignore_ascii_case("in"))) || toks.iter().skip(1).any(|t| matches!(t, Tok::KwIn)) {
+                    return Err(format!("line {}: SKIP ... ALIAS/IN is outside this increment (single work area)", n));
+                }
+                let e = parse_expr_tokens(toks[1..].to_vec(), n)?;
+                out.push(Stmt::CallStmt(n, Expr::Call("dbskip".to_string(), vec![e])));
+                *i += 1;
+                continue;
+            }
             Tok::Ident(id) if id.eq_ignore_ascii_case("replace") => {
                 // REPLACE field WITH expr (D2 write increment): the unscoped
                 // single-field form over the current record, lowered to the
