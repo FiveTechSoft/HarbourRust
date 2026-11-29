@@ -10,8 +10,8 @@ Run it (Linux x86-64, needs GNU binutils and a real Harbour `hbmk2`):
         --compiler ./hbc \
         --hbmk2 /path/to/real/harbour/bin/hbmk2
 
-Expected result: `classes gate: 44/44 pass (28 differential, 3 declared
-limits, 13 named negatives)`, exit status 0. Per-probe evidence (both
+Expected result: `classes gate: 61/61 pass (38 differential, 6 declared
+limits, 17 named negatives)`, exit status 0. Per-probe evidence (both
 build logs, both run outputs) is written to the evidence directory the
 gate prints.
 

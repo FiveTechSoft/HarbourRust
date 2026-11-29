@@ -15,6 +15,8 @@ POSITIVE = ["p01_defaults","p02_nil_default","p04_method_ret","p05_method_over_d
     "p22_nodata","p23_print_obj","p24_param_virtual","p25_stress","p_sep","neg4",
     "t1","t1b","t2","t3","t4","neg15_dyn_concat","p26_qual_base","p27_qual_grand","p28_qual_data","p29_qual_ctor","p30_qual_inline","p31_var_as_export","p32_var_as_init_mismatch","p34_var_list_as","p35_var_as_case","p36_qual_base_typed_data","p37_var_list_as_only"]
 DECLARED_LIMITS = {
+    "p79_override_param_types_differ": "overrides of one message whose parameter representations differ (integer vs string) reached by one forwarding send are a named rejection; Harbour prints 101 sx",
+    "p88_return_types_differ": "overrides of one message that return different representations (integer vs string) reached by one send are a named rejection; Harbour prints 7 text",
     "p03_readwrite":     "compound assignment `+=` is outside the supported expression subset",
     "p07_self_chain":    "the T():New():Bump() send chain as a statement is outside the supported subset (the `::a += 10` member compound is accepted since the ::name op= e increment)",
     "p21_multi_inherit": "multiple inheritance is a named compile-time rejection",
