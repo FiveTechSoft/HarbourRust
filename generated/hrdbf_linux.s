@@ -6139,7 +6139,7 @@ hrv_valtype:
 	movl	$63, %eax
 	cmpb	$12, %dil
 	ja	.Lhrdbf_1316
-	movzbl	hrdbf_local_CSWTCH.596(%rdx), %eax
+	movzbl	hrdbf_local_CSWTCH.597(%rdx), %eax
 .Lhrdbf_1316:
 	ret
 	.size	hrv_valtype, .-hrv_valtype
@@ -7082,7 +7082,7 @@ hrv_error_name:
 	cmpl	$5, %edi
 	ja	.Lhrdbf_1525
 	movl	%edi, %edi
-	movq	hrdbf_local_CSWTCH.623(,%rdi,8), %rax
+	movq	hrdbf_local_CSWTCH.624(,%rdi,8), %rax
 .Lhrdbf_1525:
 	ret
 	.size	hrv_error_name, .-hrv_error_name
@@ -7701,7 +7701,7 @@ hrdbf_write_date:
 	.p2align 4,,10
 	.p2align 3
 .Lhrdbf_1670:
-	movl	hrdbf_local_CSWTCH.632(,%rcx,4), %r10d
+	movl	hrdbf_local_CSWTCH.633(,%rcx,4), %r10d
 	jmp	.Lhrdbf_1658
 	.p2align 4,,10
 	.p2align 3
@@ -8679,7 +8679,7 @@ hrdbf_app_open_impl:
 	movl	$.Lhrdbf_C61, %r8d
 	cmpl	$6, %eax
 	ja	.Lhrdbf_1802
-	movq	hrdbf_local_CSWTCH.660(,%rax,8), %r8
+	movq	hrdbf_local_CSWTCH.661(,%rax,8), %r8
 .Lhrdbf_1802:
 	xorl	%edx, %edx
 .Lhrdbf_1803:
@@ -10634,6 +10634,22 @@ hrdbf_app_select_alias:
 	call .Lhrdbf_entry_hrdbf_app_fail
 	.size	hrdbf_app_select_alias, .-hrdbf_app_select_alias
 	.p2align 4
+	.globl	hrdbf_app_alias_enter
+	.type	hrdbf_app_alias_enter, @function
+hrdbf_app_alias_enter:
+.Lhrdbf_entry_hrdbf_app_alias_enter:
+	endbr64
+	call .Lhrdbf_entry_hrdbf_app_alias_area
+	testq	%rax, %rax
+	je	.Lhrdbf_2227
+	movl	hrdbf_wa_cur(%rip), %edx
+	subl	$1, %eax
+	movl	%eax, hrdbf_wa_cur(%rip)
+	leaq	1(%rdx), %rax
+.Lhrdbf_2227:
+	ret
+	.size	hrdbf_app_alias_enter, .-hrdbf_app_alias_enter
+	.p2align 4
 	.globl	hrdbf_app_selected
 	.type	hrdbf_app_selected, @function
 hrdbf_app_selected:
@@ -10674,38 +10690,38 @@ hrdbf_app_alias:
 	movq	%rsi, %rdx
 	movl	hrdbf_wa_cur(%rip), %eax
 	testq	%rdi, %rdi
-	jne	.Lhrdbf_2230
+	jne	.Lhrdbf_2235
 	movl	%eax, %edi
 	imulq	$41520, %rdi, %rdi
 	addq	$hrdbf_wa_tab, %rdi
 	cmpb	$0, 40(%rdi)
-	jne	.Lhrdbf_2237
-.Lhrdbf_2235:
+	jne	.Lhrdbf_2242
+.Lhrdbf_2240:
 	xorl	%esi, %esi
 	movl	$.Lhrdbf_C76, %edi
-.Lhrdbf_2232:
+.Lhrdbf_2237:
 	call	*%rdx
 	movq	%rax, %rdx
 	testq	%rax, %rax
-	je	.Lhrdbf_2238
+	je	.Lhrdbf_2243
 	movl	$4, %eax
 	addq	$8, %rsp
 	ret
 	.p2align 4,,10
 	.p2align 3
-.Lhrdbf_2230:
+.Lhrdbf_2235:
 	subq	$1, %rdi
 	cmpq	$7, %rdi
-	ja	.Lhrdbf_2235
+	ja	.Lhrdbf_2240
 	imulq	$41520, %rdi, %rdi
 	addq	$hrdbf_wa_tab, %rdi
 	cmpb	$0, 40(%rdi)
-	je	.Lhrdbf_2235
-.Lhrdbf_2237:
+	je	.Lhrdbf_2240
+.Lhrdbf_2242:
 	movq	41512(%rdi), %rsi
 	addq	$41448, %rdi
-	jmp	.Lhrdbf_2232
-.Lhrdbf_2238:
+	jmp	.Lhrdbf_2237
+.Lhrdbf_2243:
 	movl	$.Lhrdbf_C77, %edi
 	call .Lhrdbf_entry_hrdbf_app_fail
 	.size	hrdbf_app_alias, .-hrdbf_app_alias
@@ -10719,14 +10735,14 @@ hrdbf_app_top:
 	imulq	$41520, %rax, %rdx
 	cmpb	$0, hrdbf_wa_tab+40(%rdx)
 	leaq	hrdbf_wa_tab(%rdx), %rdi
-	je	.Lhrdbf_2244
+	je	.Lhrdbf_2249
 	cmpq	$0, 33144(%rdi)
 	movl	$0, 33224(%rdi)
-	je	.Lhrdbf_2241
+	je	.Lhrdbf_2246
 	movl	33228(%rdi), %ecx
 	testl	%ecx, %ecx
-	jne	.Lhrdbf_2242
-.Lhrdbf_2241:
+	jne	.Lhrdbf_2247
+.Lhrdbf_2246:
 	imulq	$41520, %rax, %rax
 	movq	$1, hrdbf_wa_tab+24(%rax)
 	addq	$hrdbf_wa_tab, %rax
@@ -10738,14 +10754,14 @@ hrdbf_app_top:
 	ret
 	.p2align 4,,10
 	.p2align 3
-.Lhrdbf_2242:
+.Lhrdbf_2247:
 	movq	$0, 33216(%rdi)
 	call .Lhrdbf_entry_hrdbf_app_order_sync
 	movl	33168(%rdi), %eax
 	testl	%eax, %eax
 	sete	38(%rdi)
 	ret
-.Lhrdbf_2244:
+.Lhrdbf_2249:
 	movl	$.Lhrdbf_C3, %edi
 	call .Lhrdbf_entry_hrdbf_app_fail
 	.size	hrdbf_app_top, .-hrdbf_app_top
@@ -10759,13 +10775,13 @@ hrdbf_app_bottom:
 	imulq	$41520, %rdi, %rdx
 	cmpb	$0, hrdbf_wa_tab+40(%rdx)
 	leaq	hrdbf_wa_tab(%rdx), %rax
-	je	.Lhrdbf_2252
+	je	.Lhrdbf_2257
 	cmpq	$0, 33144(%rax)
 	movl	$0, 33224(%rax)
-	je	.Lhrdbf_2247
+	je	.Lhrdbf_2252
 	movl	33228(%rax), %edx
 	testl	%edx, %edx
-	je	.Lhrdbf_2247
+	je	.Lhrdbf_2252
 	movl	33168(%rax), %r8d
 	xorl	%ecx, %ecx
 	leal	-1(%r8), %edx
@@ -10780,7 +10796,7 @@ hrdbf_app_bottom:
 	ret
 	.p2align 4,,10
 	.p2align 3
-.Lhrdbf_2247:
+.Lhrdbf_2252:
 	imulq	$41520, %rdi, %rax
 	movl	$1, %ecx
 	movl	hrdbf_wa_tab+16(%rax), %edx
@@ -10794,7 +10810,7 @@ hrdbf_app_bottom:
 	movq	%rsi, 24(%rax)
 	movb	%dl, hrdbf_wa_tab+38(%rdi)
 	ret
-.Lhrdbf_2252:
+.Lhrdbf_2257:
 	movl	$.Lhrdbf_C3, %edi
 	call .Lhrdbf_entry_hrdbf_app_fail
 	.size	hrdbf_app_bottom, .-hrdbf_app_bottom
@@ -10809,17 +10825,17 @@ hrdbf_app_skip:
 	imulq	$41520, %rdi, %rdx
 	cmpb	$0, hrdbf_wa_tab+40(%rdx)
 	leaq	hrdbf_wa_tab(%rdx), %rax
-	je	.Lhrdbf_2262
+	je	.Lhrdbf_2267
 	cmpq	$0, 33144(%rax)
 	movl	$0, 33224(%rax)
-	je	.Lhrdbf_2255
+	je	.Lhrdbf_2260
 	movl	33228(%rax), %edx
 	testl	%edx, %edx
-	je	.Lhrdbf_2255
+	je	.Lhrdbf_2260
 	testq	%rsi, %rsi
-	je	.Lhrdbf_2253
+	je	.Lhrdbf_2258
 	movb	$0, 38(%rax)
-	jle	.Lhrdbf_2258
+	jle	.Lhrdbf_2263
 	movl	33168(%rax), %edx
 	movq	33216(%rax), %rcx
 	movq	%rdx, %rdi
@@ -10828,36 +10844,36 @@ hrdbf_app_skip:
 	cmpq	%rsi, %rdi
 	cmovnb	%rcx, %rdx
 	movq	%rdx, 33216(%rax)
-.Lhrdbf_2260:
+.Lhrdbf_2265:
 	jmp .Lhrdbf_entry_hrdbf_app_order_sync
 	.p2align 4,,10
 	.p2align 3
-.Lhrdbf_2253:
+.Lhrdbf_2258:
 	ret
 	.p2align 4,,10
 	.p2align 3
-.Lhrdbf_2255:
+.Lhrdbf_2260:
 	imulq	$41520, %rdi, %rdi
 	addq	$hrdbf_wa_tab, %rdi
 	jmp .Lhrdbf_entry_hrdbf_skip
 	.p2align 4,,10
 	.p2align 3
-.Lhrdbf_2258:
+.Lhrdbf_2263:
 	movq	%rsi, %rcx
 	movq	33216(%rax), %rdx
 	negq	%rcx
 	cmpq	%rcx, %rdx
-	jnb	.Lhrdbf_2261
+	jnb	.Lhrdbf_2266
 	movq	$0, 33216(%rax)
 	movb	$1, 38(%rax)
-	jmp	.Lhrdbf_2260
+	jmp	.Lhrdbf_2265
 	.p2align 4,,10
 	.p2align 3
-.Lhrdbf_2261:
+.Lhrdbf_2266:
 	addq	%rsi, %rdx
 	movq	%rdx, 33216(%rax)
-	jmp	.Lhrdbf_2260
-.Lhrdbf_2262:
+	jmp	.Lhrdbf_2265
+.Lhrdbf_2267:
 	movl	$.Lhrdbf_C3, %edi
 	call .Lhrdbf_entry_hrdbf_app_fail
 	.size	hrdbf_app_skip, .-hrdbf_app_skip
@@ -10906,55 +10922,55 @@ hrdbf_app_order_add:
 	movl	hrdbf_wa_cur(%rip), %r8d
 	imulq	$41520, %r8, %rax
 	cmpb	$0, hrdbf_wa_tab+40(%rax)
-	je	.Lhrdbf_2327
+	je	.Lhrdbf_2332
 	leaq	-1(%rsi), %rax
 	movq	%rsi, %rbx
 	cmpq	$4090, %rax
-	ja	.Lhrdbf_2328
+	ja	.Lhrdbf_2333
 	xorl	%edx, %edx
 	xorl	%eax, %eax
 	.p2align 4,,10
 	.p2align 3
-.Lhrdbf_2265:
+.Lhrdbf_2270:
 	movzbl	(%rdi,%rax), %ecx
 	testb	%cl, %cl
-	je	.Lhrdbf_2329
+	je	.Lhrdbf_2334
 	movb	%cl, (%rsp,%rax)
 	addq	$1, %rax
 	cmpb	$47, %cl
 	cmove	%rax, %rdx
 	cmpq	%rbx, %rax
-	jne	.Lhrdbf_2265
+	jne	.Lhrdbf_2270
 	movq	%rbx, %rax
 	xorl	%ecx, %ecx
 	cmpq	%rbx, %rdx
-	jnb	.Lhrdbf_2268
+	jnb	.Lhrdbf_2273
 	movl	$1, %esi
 	.p2align 4,,10
 	.p2align 3
-.Lhrdbf_2270:
+.Lhrdbf_2275:
 	cmpb	$46, (%rdi,%rdx)
 	cmove	%rdx, %rax
 	cmove	%esi, %ecx
 	addq	$1, %rdx
 	cmpq	%rdx, %rbx
-	jne	.Lhrdbf_2270
-.Lhrdbf_2268:
+	jne	.Lhrdbf_2275
+.Lhrdbf_2273:
 	imulq	$41520, %r8, %r10
 	movl	hrdbf_wa_tab+33232(%r10), %r9d
 	testl	%r9d, %r9d
-	jne	.Lhrdbf_2330
-.Lhrdbf_2271:
+	jne	.Lhrdbf_2335
+.Lhrdbf_2276:
 	imulq	$41520, %r8, %rax
 	movl	hrdbf_wa_tab+41444(%rax), %esi
 	leaq	hrdbf_wa_tab(%rax), %rdx
 	testl	%esi, %esi
-	jne	.Lhrdbf_2331
+	jne	.Lhrdbf_2336
 	cmpq	$0, 33144(%rdx)
-	jne	.Lhrdbf_2332
+	jne	.Lhrdbf_2337
 	testl	%ecx, %ecx
-	je	.Lhrdbf_2333
-.Lhrdbf_2282:
+	je	.Lhrdbf_2338
+.Lhrdbf_2287:
 	imulq	$41520, %r8, %r8
 	movb	$0, (%rsp,%rbx)
 	leaq	hrdbf_wa_tab+33144(%r8), %rbp
@@ -10965,7 +10981,7 @@ hrdbf_app_order_add:
 	movq	$0, 24(%rbp)
 	movq	33176(%r10), %r12
 	testq	%r12, %r12
-	je	.Lhrdbf_2284
+	je	.Lhrdbf_2289
 	movl	$11, %r8d
 	movq	33192(%r10), %rsi
 	xorl	%edx, %edx
@@ -10973,49 +10989,49 @@ hrdbf_app_order_add:
 	movq	%r8, %rax
 	syscall
 	testq	%rax, %rax
-	js	.Lhrdbf_2334
+	js	.Lhrdbf_2339
 	movq	33184(%r10), %rdi
 	movq	$0, 33176(%r10)
 	movq	$0, 33192(%r10)
 	testq	%rdi, %rdi
-	je	.Lhrdbf_2289
+	je	.Lhrdbf_2294
 	movq	33200(%r10), %rsi
 	movq	%r8, %rax
 	syscall
 	testq	%rax, %rax
-	js	.Lhrdbf_2292
-.Lhrdbf_2326:
+	js	.Lhrdbf_2297
+.Lhrdbf_2331:
 	movq	$0, 33184(%r10)
 	movq	$0, 33200(%r10)
-.Lhrdbf_2289:
+.Lhrdbf_2294:
 	movl	%r9d, %ecx
 	movq	%r10, %rdx
 	movq	%rsp, %rsi
 	movq	%rbp, %rdi
 	call .Lhrdbf_entry_hrntx_file_open.part.0
 	testl	%eax, %eax
-	jne	.Lhrdbf_2335
+	jne	.Lhrdbf_2340
 	movl	hrdbf_wa_cur(%rip), %esi
 	imulq	$41520, %rsi, %rcx
 	movl	hrdbf_wa_tab+33232(%rcx), %edx
 	leaq	hrdbf_wa_tab(%rcx), %rax
 	testl	%edx, %edx
-	jne	.Lhrdbf_2293
+	jne	.Lhrdbf_2298
 	xorl	%eax, %eax
 	.p2align 4,,10
 	.p2align 3
-.Lhrdbf_2294:
+.Lhrdbf_2299:
 	movzbl	(%rsp,%rax), %edx
 	movb	%dl, hrdbf_wa_tab+37344(%rcx,%rax)
 	movq	%rax, %rdx
 	addq	$1, %rax
 	cmpq	%rdx, %rbx
-	jne	.Lhrdbf_2294
-.Lhrdbf_2295:
+	jne	.Lhrdbf_2299
+.Lhrdbf_2300:
 	imulq	$41520, %rsi, %rsi
 	movl	$1, hrdbf_wa_tab+33228(%rsi)
 	call .Lhrdbf_entry_hrdbf_app_top
-.Lhrdbf_2324:
+.Lhrdbf_2329:
 	addq	$4104, %rsp
 	movl	$1, %eax
 	popq	%rbx
@@ -11025,17 +11041,17 @@ hrdbf_app_order_add:
 	ret
 	.p2align 4,,10
 	.p2align 3
-.Lhrdbf_2330:
+.Lhrdbf_2335:
 	cmpq	%rax, hrdbf_wa_tab+37336(%r10)
-	jne	.Lhrdbf_2271
+	jne	.Lhrdbf_2276
 	testq	%rax, %rax
-	je	.Lhrdbf_2272
+	je	.Lhrdbf_2277
 	movl	$1, %r11d
 	xorl	%esi, %esi
 	xorl	%r13d, %r13d
 	.p2align 4,,10
 	.p2align 3
-.Lhrdbf_2275:
+.Lhrdbf_2280:
 	movzbl	(%rdi,%rsi), %edx
 	leal	-97(%rdx), %r12d
 	leal	-32(%rdx), %ebp
@@ -11045,26 +11061,26 @@ hrdbf_app_order_add:
 	cmovne	%r13d, %r11d
 	addq	$1, %rsi
 	cmpq	%rax, %rsi
-	jne	.Lhrdbf_2275
+	jne	.Lhrdbf_2280
 	testl	%r11d, %r11d
-	je	.Lhrdbf_2271
-.Lhrdbf_2272:
+	je	.Lhrdbf_2276
+.Lhrdbf_2277:
 	imulq	$41520, %r8, %rdx
 	movl	hrdbf_wa_tab+41440(%rdx), %eax
 	addq	$hrdbf_wa_tab, %rdx
 	cmpl	$1, %eax
-	je	.Lhrdbf_2336
+	je	.Lhrdbf_2341
 	cmpl	$2, %eax
-	je	.Lhrdbf_2337
+	je	.Lhrdbf_2342
 	cmpl	$3, %eax
-	je	.Lhrdbf_2338
+	je	.Lhrdbf_2343
 	cmpl	$4, %eax
-	jne	.Lhrdbf_2271
+	jne	.Lhrdbf_2276
 	movl	$.Lhrdbf_C84, %edi
 	call .Lhrdbf_entry_hrdbf_app_fail
 	.p2align 4,,10
 	.p2align 3
-.Lhrdbf_2333:
+.Lhrdbf_2338:
 	cmpl	$1, %r9d
 	movb	$46, (%rsp,%rbx)
 	sbbl	%edx, %edx
@@ -11079,77 +11095,77 @@ hrdbf_app_order_add:
 	movb	%al, 2(%rsp,%rbx)
 	addq	$4, %rbx
 	movb	$120, (%rsp,%rdx)
-	jmp	.Lhrdbf_2282
+	jmp	.Lhrdbf_2287
 	.p2align 4,,10
 	.p2align 3
-.Lhrdbf_2334:
+.Lhrdbf_2339:
 	movq	33184(%r10), %rdi
 	testq	%rdi, %rdi
-	je	.Lhrdbf_2292
+	je	.Lhrdbf_2297
 	movq	33200(%r10), %rsi
 	movq	%r8, %rax
 	syscall
 	testq	%rax, %rax
-	js	.Lhrdbf_2292
+	js	.Lhrdbf_2297
 	movq	$0, 33184(%r10)
 	movl	$.Lhrdbf_C79, %edi
 	movq	$0, 33200(%r10)
-.Lhrdbf_2287:
+.Lhrdbf_2292:
 	call .Lhrdbf_entry_hrdbf_app_fail
 	.p2align 4,,10
 	.p2align 3
-.Lhrdbf_2293:
+.Lhrdbf_2298:
 	movb	$0, 37344(%rax)
-	jmp	.Lhrdbf_2295
+	jmp	.Lhrdbf_2300
 	.p2align 4,,10
 	.p2align 3
-.Lhrdbf_2284:
+.Lhrdbf_2289:
 	movq	33184(%r10), %rdi
 	testq	%rdi, %rdi
-	je	.Lhrdbf_2289
+	je	.Lhrdbf_2294
 	movq	33200(%r10), %rsi
 	movl	$11, %eax
 	movq	%r12, %rdx
 	syscall
 	testq	%rax, %rax
-	jns	.Lhrdbf_2326
-.Lhrdbf_2292:
+	jns	.Lhrdbf_2331
+.Lhrdbf_2297:
 	movl	$.Lhrdbf_C79, %edi
-	jmp	.Lhrdbf_2287
+	jmp	.Lhrdbf_2292
 	.p2align 4,,10
 	.p2align 3
-.Lhrdbf_2336:
+.Lhrdbf_2341:
 	movl	$1, 33228(%rdx)
 	call .Lhrdbf_entry_hrdbf_app_top
-	jmp	.Lhrdbf_2324
-.Lhrdbf_2329:
+	jmp	.Lhrdbf_2329
+.Lhrdbf_2334:
 	movl	$.Lhrdbf_C81, %edi
 	call .Lhrdbf_entry_hrdbf_app_fail
-.Lhrdbf_2337:
+.Lhrdbf_2342:
 	movl	$.Lhrdbf_C82, %edi
 	call .Lhrdbf_entry_hrdbf_app_fail
-.Lhrdbf_2328:
+.Lhrdbf_2333:
 	movl	$.Lhrdbf_C80, %edi
 	call .Lhrdbf_entry_hrdbf_app_fail
-.Lhrdbf_2335:
+.Lhrdbf_2340:
 	movl	hrdbf_wa_cur(%rip), %edx
 	imulq	$41520, %rdx, %rdx
 	cmpl	$0, hrdbf_wa_tab+33232(%rdx)
-	je	.Lhrdbf_2292
+	je	.Lhrdbf_2297
 	cmpl	$3, %eax
-	jne	.Lhrdbf_2292
+	jne	.Lhrdbf_2297
 	movl	$.Lhrdbf_C78, %edi
-	jmp	.Lhrdbf_2287
-.Lhrdbf_2331:
+	jmp	.Lhrdbf_2292
+.Lhrdbf_2336:
 	movl	$.Lhrdbf_C85, %edi
 	call .Lhrdbf_entry_hrdbf_app_fail
-.Lhrdbf_2338:
+.Lhrdbf_2343:
 	movl	$.Lhrdbf_C83, %edi
 	call .Lhrdbf_entry_hrdbf_app_fail
-.Lhrdbf_2327:
+.Lhrdbf_2332:
 	movl	$.Lhrdbf_C3, %edi
 	call .Lhrdbf_entry_hrdbf_app_fail
-.Lhrdbf_2332:
+.Lhrdbf_2337:
 	movl	$.Lhrdbf_C86, %edi
 	call .Lhrdbf_entry_hrdbf_app_fail
 	.size	hrdbf_app_order_add, .-hrdbf_app_order_add
@@ -11165,23 +11181,23 @@ hrdbf_app_order_clear:
 	movl	hrdbf_wa_cur(%rip), %ebx
 	imulq	$41520, %rbx, %rsi
 	cmpb	$0, hrdbf_wa_tab+40(%rsi)
-	je	.Lhrdbf_2359
+	je	.Lhrdbf_2364
 	leaq	hrdbf_wa_tab(%rsi), %rax
 	leaq	33144(%rsi), %r12
 	movl	33208(%rax), %edx
 	leaq	hrdbf_wa_tab+33144(%rsi), %rbp
 	testl	%edx, %edx
-	je	.Lhrdbf_2341
+	je	.Lhrdbf_2346
 	cmpq	$0, 33176(%rax)
-	je	.Lhrdbf_2341
+	je	.Lhrdbf_2346
 	cmpq	$0, 33192(%rax)
-	je	.Lhrdbf_2341
+	je	.Lhrdbf_2346
 	addq	$hrdbf_wa_tab+37344, %rsi
 	movq	%rbp, %rdi
 	call .Lhrdbf_entry_hrntx_file_flush.part.0
 	testl	%eax, %eax
-	jne	.Lhrdbf_2360
-.Lhrdbf_2341:
+	jne	.Lhrdbf_2365
+.Lhrdbf_2346:
 	imulq	$41520, %rbx, %r8
 	movq	$0, hrdbf_wa_tab(%r12)
 	movq	$0, 8(%rbp)
@@ -11190,7 +11206,7 @@ hrdbf_app_order_clear:
 	movq	$0, 24(%rbp)
 	movq	33176(%r8), %r10
 	testq	%r10, %r10
-	je	.Lhrdbf_2342
+	je	.Lhrdbf_2347
 	movl	$11, %r9d
 	movq	33192(%r8), %rsi
 	xorl	%edx, %edx
@@ -11198,22 +11214,22 @@ hrdbf_app_order_clear:
 	movq	%r9, %rax
 	syscall
 	testq	%rax, %rax
-	js	.Lhrdbf_2343
+	js	.Lhrdbf_2348
 	movq	33184(%r8), %rdi
 	movq	$0, 33176(%r8)
 	movq	$0, 33192(%r8)
 	testq	%rdi, %rdi
-	je	.Lhrdbf_2361
+	je	.Lhrdbf_2366
 	movq	33200(%r8), %rsi
 	movq	%r9, %rax
 	syscall
 	testq	%rax, %rax
-	js	.Lhrdbf_2349
-.Lhrdbf_2358:
+	js	.Lhrdbf_2354
+.Lhrdbf_2363:
 	movq	$0, 33184(%r8)
 	movl	hrdbf_wa_cur(%rip), %ebx
 	movq	$0, 33200(%r8)
-.Lhrdbf_2348:
+.Lhrdbf_2353:
 	imulq	$41520, %rbx, %rbx
 	movl	$0, hrdbf_wa_tab+33228(%rbx)
 	movq	$0, hrdbf_wa_tab+33216(%rbx)
@@ -11224,42 +11240,42 @@ hrdbf_app_order_clear:
 	ret
 	.p2align 4,,10
 	.p2align 3
-.Lhrdbf_2343:
+.Lhrdbf_2348:
 	movq	33184(%r8), %rdi
 	testq	%rdi, %rdi
-	je	.Lhrdbf_2349
+	je	.Lhrdbf_2354
 	movq	33200(%r8), %rsi
 	movq	%r9, %rax
 	syscall
 	testq	%rax, %rax
-	js	.Lhrdbf_2349
+	js	.Lhrdbf_2354
 	movq	$0, 33184(%r8)
 	movq	$0, 33200(%r8)
-.Lhrdbf_2349:
+.Lhrdbf_2354:
 	movl	$.Lhrdbf_C64, %edi
 	call .Lhrdbf_entry_hrdbf_app_fail
 	.p2align 4,,10
 	.p2align 3
-.Lhrdbf_2342:
+.Lhrdbf_2347:
 	movq	33184(%r8), %rdi
 	testq	%rdi, %rdi
-	je	.Lhrdbf_2348
+	je	.Lhrdbf_2353
 	movq	33200(%r8), %rsi
 	movl	$11, %eax
 	movq	%r10, %rdx
 	syscall
 	testq	%rax, %rax
-	jns	.Lhrdbf_2358
-	jmp	.Lhrdbf_2349
+	jns	.Lhrdbf_2363
+	jmp	.Lhrdbf_2354
 	.p2align 4,,10
 	.p2align 3
-.Lhrdbf_2361:
+.Lhrdbf_2366:
 	movl	hrdbf_wa_cur(%rip), %ebx
-	jmp	.Lhrdbf_2348
-.Lhrdbf_2360:
+	jmp	.Lhrdbf_2353
+.Lhrdbf_2365:
 	movl	$.Lhrdbf_C71, %edi
 	call .Lhrdbf_entry_hrdbf_app_fail
-.Lhrdbf_2359:
+.Lhrdbf_2364:
 	movl	$.Lhrdbf_C3, %edi
 	call .Lhrdbf_entry_hrdbf_app_fail
 	.size	hrdbf_app_order_clear, .-hrdbf_app_order_clear
@@ -11273,10 +11289,10 @@ hrdbf_app_found:
 	imulq	$41520, %rax, %rax
 	cmpb	$0, hrdbf_wa_tab+40(%rax)
 	leaq	hrdbf_wa_tab(%rax), %rdx
-	je	.Lhrdbf_2364
+	je	.Lhrdbf_2369
 	movl	33224(%rdx), %eax
 	ret
-.Lhrdbf_2364:
+.Lhrdbf_2369:
 	movl	$.Lhrdbf_C3, %edi
 	call .Lhrdbf_entry_hrdbf_app_fail
 	.size	hrdbf_app_found, .-hrdbf_app_found
@@ -11297,13 +11313,13 @@ hrdbf_app_seek:
 	movl	hrdbf_wa_cur(%rip), %ebp
 	imulq	$41520, %rbp, %rax
 	cmpb	$0, hrdbf_wa_tab+40(%rax)
-	je	.Lhrdbf_2372
+	je	.Lhrdbf_2377
 	leaq	hrdbf_wa_tab(%rax), %rbx
 	cmpq	$0, 33144(%rbx)
-	je	.Lhrdbf_2367
+	je	.Lhrdbf_2372
 	movl	33228(%rbx), %r8d
 	testl	%r8d, %r8d
-	je	.Lhrdbf_2367
+	je	.Lhrdbf_2372
 	xorl	%r8d, %r8d
 	testq	%rcx, %rcx
 	leaq	hrdbf_wa_tab+33144(%rax), %r10
@@ -11324,11 +11340,11 @@ hrdbf_app_seek:
 	movl	33232(%rbx), %edx
 	xorl	%eax, %eax
 	testl	%edx, %edx
-	jne	.Lhrdbf_2369
+	jne	.Lhrdbf_2374
 	movl	33168(%rbx), %eax
 	testl	%eax, %eax
 	sete	%al
-.Lhrdbf_2369:
+.Lhrdbf_2374:
 	imulq	$41520, %rbp, %rbp
 	movb	%al, hrdbf_wa_tab+38(%rbp)
 	movslq	12(%rsp), %rax
@@ -11336,10 +11352,10 @@ hrdbf_app_seek:
 	popq	%rbx
 	popq	%rbp
 	ret
-.Lhrdbf_2367:
+.Lhrdbf_2372:
 	movl	$.Lhrdbf_C87, %edi
 	call .Lhrdbf_entry_hrdbf_app_fail
-.Lhrdbf_2372:
+.Lhrdbf_2377:
 	movl	$.Lhrdbf_C3, %edi
 	call .Lhrdbf_entry_hrdbf_app_fail
 	.size	hrdbf_app_seek, .-hrdbf_app_seek
@@ -11363,26 +11379,26 @@ hrdbf_app_seek_dyn:
 	movl	hrdbf_wa_cur(%rip), %esi
 	imulq	$41520, %rsi, %rcx
 	cmpb	$0, hrdbf_wa_tab+40(%rcx)
-	je	.Lhrdbf_2411
+	je	.Lhrdbf_2416
 	leaq	hrdbf_wa_tab(%rcx), %r8
 	cmpq	$0, 33144(%r8)
-	je	.Lhrdbf_2375
+	je	.Lhrdbf_2380
 	movl	33228(%r8), %r9d
 	testl	%r9d, %r9d
-	je	.Lhrdbf_2375
+	je	.Lhrdbf_2380
 	movq	%rdx, %r12
 	movzbl	%al, %edx
 	leal	-2(%rdx), %r9d
 	andl	$-3, %r9d
-	je	.Lhrdbf_2412
+	je	.Lhrdbf_2417
 	testl	%edx, %edx
-	je	.Lhrdbf_2390
+	je	.Lhrdbf_2395
 	cmpl	$9, %edx
-	je	.Lhrdbf_2390
+	je	.Lhrdbf_2395
 	cmpl	$5, %edx
-	je	.Lhrdbf_2413
+	je	.Lhrdbf_2418
 	cmpl	$12, %edx
-	je	.Lhrdbf_2414
+	je	.Lhrdbf_2419
 	movl	hrdbf_wa_tab+33168(%rcx), %eax
 	movl	$0, 33224(%r8)
 	movq	%rax, 33216(%r8)
@@ -11397,9 +11413,9 @@ hrdbf_app_seek_dyn:
 	ret
 	.p2align 4,,10
 	.p2align 3
-.Lhrdbf_2412:
+.Lhrdbf_2417:
 	testq	%rdi, %rdi
-	je	.Lhrdbf_2415
+	je	.Lhrdbf_2420
 	movq	-8(%rdi), %rsi
 	addq	$296, %rsp
 	movq	%r13, %rcx
@@ -11409,30 +11425,30 @@ hrdbf_app_seek_dyn:
 	jmp .Lhrdbf_entry_hrdbf_app_seek
 	.p2align 4,,10
 	.p2align 3
-.Lhrdbf_2414:
+.Lhrdbf_2419:
 	movzbl	%ah, %eax
 	pxor	%xmm0, %xmm0
 	cvtsi2sdq	%rdi, %xmm0
 	leal	-1(%rax), %edx
 	testl	%eax, %eax
-	je	.Lhrdbf_2388
+	je	.Lhrdbf_2393
 	movsd	.Lhrdbf_C0(%rip), %xmm1
 	.p2align 4,,10
 	.p2align 3
-.Lhrdbf_2389:
+.Lhrdbf_2394:
 	divsd	%xmm1, %xmm0
 	subl	$1, %edx
-	jnb	.Lhrdbf_2389
-.Lhrdbf_2388:
+	jnb	.Lhrdbf_2394
+.Lhrdbf_2393:
 	comisd	.Lhrdbf_C89(%rip), %xmm0
 	movabs	$9223372036854775807, %rdi
-	ja	.Lhrdbf_2390
-.Lhrdbf_2410:
+	ja	.Lhrdbf_2395
+.Lhrdbf_2415:
 	movsd	.Lhrdbf_C90(%rip), %xmm1
 	addq	$1, %rdi
 	comisd	%xmm0, %xmm1
-	jbe	.Lhrdbf_2416
-.Lhrdbf_2390:
+	jbe	.Lhrdbf_2421
+.Lhrdbf_2395:
 	imulq	$41520, %rsi, %rsi
 	movq	%rsp, %rdx
 	movzwl	hrdbf_wa_tab+33172(%rsi), %esi
@@ -11448,42 +11464,42 @@ hrdbf_app_seek_dyn:
 	ret
 	.p2align 4,,10
 	.p2align 3
-.Lhrdbf_2413:
+.Lhrdbf_2418:
 	testq	%rax, %rax
-	js	.Lhrdbf_2417
-.Lhrdbf_2383:
+	js	.Lhrdbf_2422
+.Lhrdbf_2388:
 	movq	%rdi, %xmm0
 	comisd	.Lhrdbf_C89(%rip), %xmm0
 	movabs	$9223372036854775807, %rdi
-	ja	.Lhrdbf_2390
-	jmp	.Lhrdbf_2410
+	ja	.Lhrdbf_2395
+	jmp	.Lhrdbf_2415
 	.p2align 4,,10
 	.p2align 3
-.Lhrdbf_2416:
+.Lhrdbf_2421:
 	pxor	%xmm1, %xmm1
 	comisd	%xmm0, %xmm1
-	ja	.Lhrdbf_2418
+	ja	.Lhrdbf_2423
 	addsd	.Lhrdbf_C91(%rip), %xmm0
 	cvttsd2siq	%xmm0, %rdi
-	jmp	.Lhrdbf_2390
+	jmp	.Lhrdbf_2395
 	.p2align 4,,10
 	.p2align 3
-.Lhrdbf_2417:
+.Lhrdbf_2422:
 	movq	(%rdi), %rdi
-	jmp	.Lhrdbf_2383
+	jmp	.Lhrdbf_2388
 	.p2align 4,,10
 	.p2align 3
-.Lhrdbf_2418:
+.Lhrdbf_2423:
 	subsd	.Lhrdbf_C91(%rip), %xmm0
 	cvttsd2siq	%xmm0, %rdi
-	jmp	.Lhrdbf_2390
-.Lhrdbf_2375:
+	jmp	.Lhrdbf_2395
+.Lhrdbf_2380:
 	movl	$.Lhrdbf_C87, %edi
 	call .Lhrdbf_entry_hrdbf_app_fail
-.Lhrdbf_2411:
+.Lhrdbf_2416:
 	movl	$.Lhrdbf_C3, %edi
 	call .Lhrdbf_entry_hrdbf_app_fail
-.Lhrdbf_2415:
+.Lhrdbf_2420:
 	movl	$.Lhrdbf_C88, %edi
 	call .Lhrdbf_entry_hrdbf_app_fail
 	.size	hrdbf_app_seek_dyn, .-hrdbf_app_seek_dyn
@@ -11497,10 +11513,10 @@ hrdbf_app_recno:
 	imulq	$41520, %rax, %rax
 	cmpb	$0, hrdbf_wa_tab+40(%rax)
 	leaq	hrdbf_wa_tab(%rax), %rdx
-	je	.Lhrdbf_2421
+	je	.Lhrdbf_2426
 	movq	24(%rdx), %rax
 	ret
-.Lhrdbf_2421:
+.Lhrdbf_2426:
 	movl	$.Lhrdbf_C3, %edi
 	call .Lhrdbf_entry_hrdbf_app_fail
 	.size	hrdbf_app_recno, .-hrdbf_app_recno
@@ -11514,10 +11530,10 @@ hrdbf_app_lastrec:
 	imulq	$41520, %rax, %rax
 	cmpb	$0, hrdbf_wa_tab+40(%rax)
 	leaq	hrdbf_wa_tab(%rax), %rdx
-	je	.Lhrdbf_2424
+	je	.Lhrdbf_2429
 	movl	16(%rdx), %eax
 	ret
-.Lhrdbf_2424:
+.Lhrdbf_2429:
 	movl	$.Lhrdbf_C3, %edi
 	call .Lhrdbf_entry_hrdbf_app_fail
 	.size	hrdbf_app_lastrec, .-hrdbf_app_lastrec
@@ -11531,10 +11547,10 @@ hrdbf_app_fcount:
 	imulq	$41520, %rax, %rax
 	cmpb	$0, hrdbf_wa_tab+40(%rax)
 	leaq	hrdbf_wa_tab(%rax), %rdx
-	je	.Lhrdbf_2427
+	je	.Lhrdbf_2432
 	movzwl	36(%rdx), %eax
 	ret
-.Lhrdbf_2427:
+.Lhrdbf_2432:
 	movl	$.Lhrdbf_C3, %edi
 	call .Lhrdbf_entry_hrdbf_app_fail
 	.size	hrdbf_app_fcount, .-hrdbf_app_fcount
@@ -11548,40 +11564,40 @@ hrdbf_app_goto:
 	imulq	$41520, %rax, %rdx
 	cmpb	$0, hrdbf_wa_tab+40(%rdx)
 	leaq	hrdbf_wa_tab(%rdx), %rcx
-	je	.Lhrdbf_2434
+	je	.Lhrdbf_2439
 	movl	$0, 33224(%rcx)
 	testq	%rdi, %rdi
-	jle	.Lhrdbf_2430
+	jle	.Lhrdbf_2435
 	movl	16(%rcx), %ecx
 	xorl	%edx, %edx
 	cmpq	%rdi, %rcx
-	jb	.Lhrdbf_2430
-.Lhrdbf_2431:
+	jb	.Lhrdbf_2435
+.Lhrdbf_2436:
 	imulq	$41520, %rax, %rax
 	addq	$hrdbf_wa_tab, %rax
 	cmpq	$0, 33144(%rax)
 	movq	%rdi, 24(%rax)
 	movb	%dl, 39(%rax)
 	movb	%dl, 38(%rax)
-	je	.Lhrdbf_2428
+	je	.Lhrdbf_2433
 	movl	33228(%rax), %eax
 	testl	%eax, %eax
-	jne	.Lhrdbf_2435
-.Lhrdbf_2428:
+	jne	.Lhrdbf_2440
+.Lhrdbf_2433:
 	ret
 	.p2align 4,,10
 	.p2align 3
-.Lhrdbf_2430:
+.Lhrdbf_2435:
 	imulq	$41520, %rax, %rdx
 	movl	hrdbf_wa_tab+16(%rdx), %edi
 	movl	$1, %edx
 	addq	$1, %rdi
-	jmp	.Lhrdbf_2431
+	jmp	.Lhrdbf_2436
 	.p2align 4,,10
 	.p2align 3
-.Lhrdbf_2435:
+.Lhrdbf_2440:
 	jmp .Lhrdbf_entry_hrdbf_app_cursor_replant
-.Lhrdbf_2434:
+.Lhrdbf_2439:
 	movl	$.Lhrdbf_C3, %edi
 	call .Lhrdbf_entry_hrdbf_app_fail
 	.size	hrdbf_app_goto, .-hrdbf_app_goto
@@ -11595,40 +11611,40 @@ hrdbf_app_ordselect:
 	imulq	$41520, %rax, %rdx
 	cmpb	$0, hrdbf_wa_tab+40(%rdx)
 	leaq	hrdbf_wa_tab(%rdx), %rcx
-	je	.Lhrdbf_2445
+	je	.Lhrdbf_2450
 	testq	%rdi, %rdi
-	jle	.Lhrdbf_2438
+	jle	.Lhrdbf_2443
 	cmpq	$0, 33144(%rcx)
-	je	.Lhrdbf_2446
+	je	.Lhrdbf_2451
 	cmpq	$1, %rdi
-	jne	.Lhrdbf_2438
+	jne	.Lhrdbf_2443
 	movl	$1, 33228(%rcx)
 	movq	24(%rcx), %rdi
 	jmp .Lhrdbf_entry_hrdbf_app_cursor_replant
 	.p2align 4,,10
 	.p2align 3
-.Lhrdbf_2446:
+.Lhrdbf_2451:
 	movl	41440(%rcx), %edx
 	cmpl	$2, %edx
-	je	.Lhrdbf_2447
+	je	.Lhrdbf_2452
 	cmpl	$3, %edx
-	je	.Lhrdbf_2448
+	je	.Lhrdbf_2453
 	cmpl	$4, %edx
-	je	.Lhrdbf_2449
-.Lhrdbf_2438:
+	je	.Lhrdbf_2454
+.Lhrdbf_2443:
 	imulq	$41520, %rax, %rax
 	movl	$0, hrdbf_wa_tab+33228(%rax)
 	ret
-.Lhrdbf_2445:
+.Lhrdbf_2450:
 	movl	$.Lhrdbf_C3, %edi
 	call .Lhrdbf_entry_hrdbf_app_fail
-.Lhrdbf_2449:
+.Lhrdbf_2454:
 	movl	$.Lhrdbf_C84, %edi
 	call .Lhrdbf_entry_hrdbf_app_fail
-.Lhrdbf_2448:
+.Lhrdbf_2453:
 	movl	$.Lhrdbf_C83, %edi
 	call .Lhrdbf_entry_hrdbf_app_fail
-.Lhrdbf_2447:
+.Lhrdbf_2452:
 	movl	$.Lhrdbf_C82, %edi
 	call .Lhrdbf_entry_hrdbf_app_fail
 	.size	hrdbf_app_ordselect, .-hrdbf_app_ordselect
@@ -11642,10 +11658,10 @@ hrdbf_app_bof:
 	imulq	$41520, %rax, %rax
 	cmpb	$0, hrdbf_wa_tab+40(%rax)
 	leaq	hrdbf_wa_tab(%rax), %rdx
-	je	.Lhrdbf_2452
+	je	.Lhrdbf_2457
 	movzbl	38(%rdx), %eax
 	ret
-.Lhrdbf_2452:
+.Lhrdbf_2457:
 	movl	$.Lhrdbf_C3, %edi
 	call .Lhrdbf_entry_hrdbf_app_fail
 	.size	hrdbf_app_bof, .-hrdbf_app_bof
@@ -11659,10 +11675,10 @@ hrdbf_app_eof:
 	imulq	$41520, %rax, %rax
 	cmpb	$0, hrdbf_wa_tab+40(%rax)
 	leaq	hrdbf_wa_tab(%rax), %rdx
-	je	.Lhrdbf_2455
+	je	.Lhrdbf_2460
 	movzbl	39(%rdx), %eax
 	ret
-.Lhrdbf_2455:
+.Lhrdbf_2460:
 	movl	$.Lhrdbf_C3, %edi
 	call .Lhrdbf_entry_hrdbf_app_fail
 	.size	hrdbf_app_eof, .-hrdbf_app_eof
@@ -11676,12 +11692,12 @@ hrdbf_app_deleted:
 	imulq	$41520, %rax, %rax
 	cmpb	$0, hrdbf_wa_tab+40(%rax)
 	leaq	hrdbf_wa_tab(%rax), %rcx
-	je	.Lhrdbf_2460
+	je	.Lhrdbf_2465
 	movq	24(%rcx), %rdx
 	movl	16(%rcx), %esi
 	xorl	%r8d, %r8d
 	cmpq	%rsi, %rdx
-	ja	.Lhrdbf_2456
+	ja	.Lhrdbf_2461
 	movzwl	34(%rcx), %esi
 	subq	$1, %rdx
 	movzwl	32(%rcx), %ecx
@@ -11690,10 +11706,10 @@ hrdbf_app_deleted:
 	addq	hrdbf_wa_tab(%rax), %rdx
 	cmpb	$42, (%rdx,%rcx)
 	sete	%r8b
-.Lhrdbf_2456:
+.Lhrdbf_2461:
 	movq	%r8, %rax
 	ret
-.Lhrdbf_2460:
+.Lhrdbf_2465:
 	movl	$.Lhrdbf_C3, %edi
 	call .Lhrdbf_entry_hrdbf_app_fail
 	.size	hrdbf_app_deleted, .-hrdbf_app_deleted
@@ -11718,54 +11734,54 @@ hrdbf_app_get_name:
 	movl	hrdbf_wa_cur(%rip), %eax
 	imulq	$41520, %rax, %rdx
 	cmpb	$0, hrdbf_wa_tab+40(%rdx)
-	je	.Lhrdbf_2463
+	je	.Lhrdbf_2468
 	movzwl	hrdbf_wa_tab+36(%rdx), %r11d
 	movq	%rdi, %r10
 	movq	%rsi, %r9
 	testl	%r11d, %r11d
-	je	.Lhrdbf_2465
+	je	.Lhrdbf_2470
 	imulq	$2595, %rax, %rsi
 	xorl	%ebx, %ebx
 	salq	$4, %rsi
 	addq	$hrdbf_wa_tab+42, %rsi
 	.p2align 4,,10
 	.p2align 3
-.Lhrdbf_2475:
+.Lhrdbf_2480:
 	xorl	%eax, %eax
 	.p2align 4,,10
 	.p2align 3
-.Lhrdbf_2466:
+.Lhrdbf_2471:
 	cmpb	$0, (%rsi,%rax)
-	je	.Lhrdbf_2467
+	je	.Lhrdbf_2472
 	addq	$1, %rax
 	cmpq	$11, %rax
-	jne	.Lhrdbf_2466
-.Lhrdbf_2467:
+	jne	.Lhrdbf_2471
+.Lhrdbf_2472:
 	cmpq	%rax, %r9
-	je	.Lhrdbf_2485
-.Lhrdbf_2469:
+	je	.Lhrdbf_2490
+.Lhrdbf_2474:
 	addl	$1, %ebx
 	addq	$16, %rsi
 	cmpl	%ebx, %r11d
-	jne	.Lhrdbf_2475
-.Lhrdbf_2465:
+	jne	.Lhrdbf_2480
+.Lhrdbf_2470:
 	movq	%r9, %rsi
 	movq	%r10, %rdi
 	call .Lhrdbf_entry_hrdbf_app_field_missing
 	.p2align 4,,10
 	.p2align 3
-.Lhrdbf_2485:
+.Lhrdbf_2490:
 	testq	%r9, %r9
-	je	.Lhrdbf_2470
+	je	.Lhrdbf_2475
 	xorl	%ecx, %ecx
-	jmp	.Lhrdbf_2474
+	jmp	.Lhrdbf_2479
 	.p2align 4,,10
 	.p2align 3
-.Lhrdbf_2486:
+.Lhrdbf_2491:
 	addq	$1, %rcx
 	cmpq	%rcx, %r9
-	je	.Lhrdbf_2470
-.Lhrdbf_2474:
+	je	.Lhrdbf_2475
+.Lhrdbf_2479:
 	movzbl	(%r10,%rcx), %eax
 	leal	-97(%rax), %edi
 	leal	-32(%rax), %edx
@@ -11777,17 +11793,17 @@ hrdbf_app_get_name:
 	cmpb	$26, %r8b
 	cmovb	%edi, %edx
 	cmpb	%al, %dl
-	je	.Lhrdbf_2486
+	je	.Lhrdbf_2491
 	cmpq	%rcx, %r9
-	jne	.Lhrdbf_2469
-.Lhrdbf_2470:
+	jne	.Lhrdbf_2474
+.Lhrdbf_2475:
 	addq	$8, %rsp
 	leal	1(%rbx), %edi
 	movq	%rbp, %rsi
 	popq	%rbx
 	popq	%rbp
 	jmp .Lhrdbf_entry_hrdbf_app_get_ord
-.Lhrdbf_2463:
+.Lhrdbf_2468:
 	movl	$.Lhrdbf_C3, %edi
 	call .Lhrdbf_entry_hrdbf_app_fail
 	.size	hrdbf_app_get_name, .-hrdbf_app_get_name
@@ -11820,17 +11836,17 @@ hrdbf_app_fieldput:
 	pushq	%rbx
 	imulq	$41520, %rbp, %rax
 	cmpb	$0, hrdbf_wa_tab+40(%rax)
-	je	.Lhrdbf_2552
+	je	.Lhrdbf_2557
 	leaq	hrdbf_wa_tab(%rax), %r12
 	movl	32960(%r12), %eax
 	testl	%eax, %eax
-	je	.Lhrdbf_2553
+	je	.Lhrdbf_2558
 	movq	%rdi, %rbx
 	testq	%rdi, %rdi
-	jle	.Lhrdbf_2490
+	jle	.Lhrdbf_2495
 	movzwl	36(%r12), %eax
 	cmpq	%rdi, %rax
-	jl	.Lhrdbf_2490
+	jl	.Lhrdbf_2495
 	movq	24(%r12), %r9
 	movq	%rdx, %r8
 	movq	%rsi, %rcx
@@ -11851,124 +11867,77 @@ hrdbf_app_fieldput:
 	movzbl	21(%rax), %edx
 	addq	32944(%r12), %rdi
 	cmpb	$76, %dl
-	je	.Lhrdbf_2492
-	ja	.Lhrdbf_2493
+	je	.Lhrdbf_2497
+	ja	.Lhrdbf_2498
 	cmpb	$67, %dl
-	je	.Lhrdbf_2494
+	je	.Lhrdbf_2499
 	cmpb	$68, %dl
-	jne	.Lhrdbf_2496
+	jne	.Lhrdbf_2501
 	cmpl	$11, %r11d
-	je	.Lhrdbf_2554
+	je	.Lhrdbf_2559
 	cmpl	$1, %r11d
-	jne	.Lhrdbf_2496
+	jne	.Lhrdbf_2501
 	imulq	$2595, %rbp, %rax
 	leaq	2(%r10,%rax), %rax
 	salq	$4, %rax
 	movzbl	hrdbf_wa_tab+22(%rax), %ecx
 	movzwl	hrdbf_wa_tab+24(%rax), %edx
 	testl	%ecx, %ecx
-	je	.Lhrdbf_2505
+	je	.Lhrdbf_2510
 	leaq	(%rdi,%rdx), %rax
 	subl	$1, %ecx
 	leaq	1(%rdi,%rdx), %rdx
 	addq	%rcx, %rdx
 	.p2align 4,,10
 	.p2align 3
-.Lhrdbf_2516:
+.Lhrdbf_2521:
 	movb	$32, (%rax)
 	addq	$1, %rax
 	cmpq	%rdx, %rax
-	jne	.Lhrdbf_2516
-.Lhrdbf_2501:
+	jne	.Lhrdbf_2521
+.Lhrdbf_2506:
 	imulq	$41520, %rbp, %rax
 	movq	hrdbf_wa_tab+24(%rax), %r9
-.Lhrdbf_2505:
+.Lhrdbf_2510:
 	movq	%r9, %rsi
 	movq	%r12, %rdi
 	call .Lhrdbf_entry_hrdbf_file_write_record
 	testl	%eax, %eax
-	jne	.Lhrdbf_2555
+	jne	.Lhrdbf_2560
 	imulq	$41520, %rbp, %rbp
 	cmpq	$0, hrdbf_wa_tab+33144(%rbp)
-	je	.Lhrdbf_2487
+	je	.Lhrdbf_2492
 	movzwl	hrdbf_wa_tab+33174(%rbp), %eax
 	addq	$1, %rax
 	cmpq	%rbx, %rax
-	je	.Lhrdbf_2556
-.Lhrdbf_2487:
+	je	.Lhrdbf_2561
+.Lhrdbf_2492:
 	popq	%rbx
 	popq	%rbp
 	popq	%r12
 	ret
 	.p2align 4,,10
 	.p2align 3
-.Lhrdbf_2493:
+.Lhrdbf_2498:
 	cmpb	$78, %dl
-	jne	.Lhrdbf_2496
+	jne	.Lhrdbf_2501
 	cmpl	$12, %r11d
-	je	.Lhrdbf_2557
+	je	.Lhrdbf_2562
 	testl	%r11d, %r11d
-	je	.Lhrdbf_2525
+	je	.Lhrdbf_2530
 	cmpl	$9, %r11d
-	je	.Lhrdbf_2525
+	je	.Lhrdbf_2530
 	cmpl	$5, %r11d
-	je	.Lhrdbf_2558
+	je	.Lhrdbf_2563
 	cmpl	$1, %r11d
-	jne	.Lhrdbf_2496
+	jne	.Lhrdbf_2501
 	imulq	$2595, %rbp, %rax
 	leaq	2(%r10,%rax), %rax
 	salq	$4, %rax
 	movzbl	hrdbf_wa_tab+22(%rax), %ecx
 	movzwl	hrdbf_wa_tab+24(%rax), %edx
 	testl	%ecx, %ecx
-	je	.Lhrdbf_2505
-	leaq	(%rdi,%rdx), %rax
-	subl	$1, %ecx
-	leaq	1(%rdi,%rdx), %rdx
-	addq	%rcx, %rdx
-	.p2align 4,,10
-	.p2align 3
-.Lhrdbf_2514:
-	movb	$32, (%rax)
-	addq	$1, %rax
-	cmpq	%rdx, %rax
-	jne	.Lhrdbf_2514
-	jmp	.Lhrdbf_2501
-	.p2align 4,,10
-	.p2align 3
-.Lhrdbf_2494:
-	leal	-2(%r11), %edx
-	andl	$-3, %edx
-	je	.Lhrdbf_2559
-	cmpl	$1, %r11d
-	jne	.Lhrdbf_2496
-	movzbl	22(%rax), %ecx
-	movzwl	24(%rax), %edx
-	testl	%ecx, %ecx
-	je	.Lhrdbf_2505
-	leaq	(%rdi,%rdx), %rax
-	subl	$1, %ecx
-	leaq	1(%rdi,%rdx), %rdx
-	addq	%rcx, %rdx
-	.p2align 4,,10
-	.p2align 3
-.Lhrdbf_2506:
-	movb	$32, (%rax)
-	addq	$1, %rax
-	cmpq	%rax, %rdx
-	jne	.Lhrdbf_2506
-	jmp	.Lhrdbf_2501
-	.p2align 4,,10
-	.p2align 3
-.Lhrdbf_2492:
-	cmpl	$3, %r11d
-	je	.Lhrdbf_2560
-	cmpl	$1, %r11d
-	jne	.Lhrdbf_2496
-	movzbl	22(%rax), %ecx
-	movzwl	24(%rax), %edx
-	testl	%ecx, %ecx
-	je	.Lhrdbf_2505
+	je	.Lhrdbf_2510
 	leaq	(%rdi,%rdx), %rax
 	subl	$1, %ecx
 	leaq	1(%rdi,%rdx), %rdx
@@ -11978,12 +11947,59 @@ hrdbf_app_fieldput:
 .Lhrdbf_2519:
 	movb	$32, (%rax)
 	addq	$1, %rax
-	cmpq	%rax, %rdx
+	cmpq	%rdx, %rax
 	jne	.Lhrdbf_2519
-	jmp	.Lhrdbf_2501
+	jmp	.Lhrdbf_2506
 	.p2align 4,,10
 	.p2align 3
-.Lhrdbf_2560:
+.Lhrdbf_2499:
+	leal	-2(%r11), %edx
+	andl	$-3, %edx
+	je	.Lhrdbf_2564
+	cmpl	$1, %r11d
+	jne	.Lhrdbf_2501
+	movzbl	22(%rax), %ecx
+	movzwl	24(%rax), %edx
+	testl	%ecx, %ecx
+	je	.Lhrdbf_2510
+	leaq	(%rdi,%rdx), %rax
+	subl	$1, %ecx
+	leaq	1(%rdi,%rdx), %rdx
+	addq	%rcx, %rdx
+	.p2align 4,,10
+	.p2align 3
+.Lhrdbf_2511:
+	movb	$32, (%rax)
+	addq	$1, %rax
+	cmpq	%rax, %rdx
+	jne	.Lhrdbf_2511
+	jmp	.Lhrdbf_2506
+	.p2align 4,,10
+	.p2align 3
+.Lhrdbf_2497:
+	cmpl	$3, %r11d
+	je	.Lhrdbf_2565
+	cmpl	$1, %r11d
+	jne	.Lhrdbf_2501
+	movzbl	22(%rax), %ecx
+	movzwl	24(%rax), %edx
+	testl	%ecx, %ecx
+	je	.Lhrdbf_2510
+	leaq	(%rdi,%rdx), %rax
+	subl	$1, %ecx
+	leaq	1(%rdi,%rdx), %rdx
+	addq	%rcx, %rdx
+	.p2align 4,,10
+	.p2align 3
+.Lhrdbf_2524:
+	movb	$32, (%rax)
+	addq	$1, %rax
+	cmpq	%rax, %rdx
+	jne	.Lhrdbf_2524
+	jmp	.Lhrdbf_2506
+	.p2align 4,,10
+	.p2align 3
+.Lhrdbf_2565:
 	cmpq	$1, %r8
 	movzwl	24(%rax), %edx
 	sbbl	%eax, %eax
@@ -11991,10 +12007,10 @@ hrdbf_app_fieldput:
 	addl	$84, %eax
 	movb	%al, (%rdi,%rdx)
 	movq	24(%r12), %r9
-	jmp	.Lhrdbf_2505
+	jmp	.Lhrdbf_2510
 	.p2align 4,,10
 	.p2align 3
-.Lhrdbf_2559:
+.Lhrdbf_2564:
 	movzbl	22(%rax), %edx
 	movzwl	24(%rax), %ecx
 	movq	-8(%r8), %rax
@@ -12002,94 +12018,94 @@ hrdbf_app_fieldput:
 	cmpq	%rax, %rdx
 	cmovbe	%rdx, %rax
 	testq	%rax, %rax
-	je	.Lhrdbf_2499
+	je	.Lhrdbf_2504
 	movq	%rcx, %rsi
 	leaq	(%r8,%rax), %rdi
 	subq	%r8, %rsi
 	.p2align 4,,10
 	.p2align 3
-.Lhrdbf_2500:
+.Lhrdbf_2505:
 	movzbl	(%r8), %edx
 	movb	%dl, (%rsi,%r8)
 	addq	$1, %r8
 	cmpq	%r8, %rdi
-	jne	.Lhrdbf_2500
+	jne	.Lhrdbf_2505
 	imulq	$2595, %rbp, %rdx
 	leaq	2(%r10,%rdx), %rdx
 	salq	$4, %rdx
 	movzbl	hrdbf_wa_tab+22(%rdx), %edx
-.Lhrdbf_2499:
+.Lhrdbf_2504:
 	cmpq	%rax, %rdx
-	jbe	.Lhrdbf_2501
+	jbe	.Lhrdbf_2506
 	imulq	$2595, %rbp, %rdx
 	leaq	2(%r10,%rdx), %rsi
 	salq	$4, %rsi
 	addq	$hrdbf_wa_tab, %rsi
 	.p2align 4,,10
 	.p2align 3
-.Lhrdbf_2502:
+.Lhrdbf_2507:
 	movb	$32, (%rcx,%rax)
 	movzbl	22(%rsi), %edx
 	addq	$1, %rax
 	cmpq	%rdx, %rax
-	jb	.Lhrdbf_2502
-	jmp	.Lhrdbf_2501
+	jb	.Lhrdbf_2507
+	jmp	.Lhrdbf_2506
 	.p2align 4,,10
 	.p2align 3
-.Lhrdbf_2554:
+.Lhrdbf_2559:
 	movl	%r8d, %edx
 	call .Lhrdbf_entry_hrdbf_write_date
-.Lhrdbf_2508:
+.Lhrdbf_2513:
 	cmpl	$3, %eax
-	je	.Lhrdbf_2496
-	testl	%eax, %eax
 	je	.Lhrdbf_2501
+	testl	%eax, %eax
+	je	.Lhrdbf_2506
 	movl	$.Lhrdbf_C95, %edi
 	call .Lhrdbf_entry_hrdbf_app_fail
 	.p2align 4,,10
 	.p2align 3
-.Lhrdbf_2557:
+.Lhrdbf_2562:
 	movzbl	%ch, %ecx
 	movq	%r8, %rdx
 	call .Lhrdbf_entry_hrdbf_write_number_scaled.part.0
-	jmp	.Lhrdbf_2508
+	jmp	.Lhrdbf_2513
 	.p2align 4,,10
 	.p2align 3
-.Lhrdbf_2556:
+.Lhrdbf_2561:
 	popq	%rbx
 	popq	%rbp
 	popq	%r12
 	jmp .Lhrdbf_entry_hrdbf_app_rebuild_index
 	.p2align 4,,10
 	.p2align 3
-.Lhrdbf_2525:
+.Lhrdbf_2530:
 	xorl	%ecx, %ecx
 	movq	%r8, %rdx
 	call .Lhrdbf_entry_hrdbf_write_number_scaled.part.0
-	jmp	.Lhrdbf_2508
+	jmp	.Lhrdbf_2513
 	.p2align 4,,10
 	.p2align 3
-.Lhrdbf_2558:
+.Lhrdbf_2563:
 	testq	%rcx, %rcx
-	jns	.Lhrdbf_2512
+	jns	.Lhrdbf_2517
 	movq	(%r8), %r8
-.Lhrdbf_2512:
+.Lhrdbf_2517:
 	movq	%r8, %xmm0
 	call .Lhrdbf_entry_hrdbf_write_number_double.part.0
-	jmp	.Lhrdbf_2508
-.Lhrdbf_2496:
+	jmp	.Lhrdbf_2513
+.Lhrdbf_2501:
 	movl	$.Lhrdbf_C94, %edi
 	call .Lhrdbf_entry_hrdbf_app_fail
-.Lhrdbf_2490:
+.Lhrdbf_2495:
 	movl	$.Lhrdbf_C93, %edi
 	call .Lhrdbf_entry_hrdbf_app_fail
-.Lhrdbf_2552:
+.Lhrdbf_2557:
 	movl	$.Lhrdbf_C3, %edi
 	call .Lhrdbf_entry_hrdbf_app_fail
-.Lhrdbf_2553:
+.Lhrdbf_2558:
 	movl	$.Lhrdbf_C92, %edi
 	call .Lhrdbf_entry_hrdbf_app_fail
-.Lhrdbf_2555:
+.Lhrdbf_2560:
 	movl	$.Lhrdbf_C96, %edi
 	call .Lhrdbf_entry_hrdbf_app_fail
 	.size	hrdbf_app_fieldput, .-hrdbf_app_fieldput
@@ -12111,19 +12127,19 @@ hrdbf_app_delete:
 	imulq	$41520, %rax, %rax
 	cmpb	$0, hrdbf_wa_tab+40(%rax)
 	leaq	hrdbf_wa_tab(%rax), %rdi
-	je	.Lhrdbf_2568
+	je	.Lhrdbf_2573
 	movl	32960(%rdi), %eax
 	testl	%eax, %eax
-	je	.Lhrdbf_2569
+	je	.Lhrdbf_2574
 	movq	24(%rdi), %rax
 	movl	16(%rdi), %edx
 	cmpq	%rdx, %rax
-	jbe	.Lhrdbf_2570
-.Lhrdbf_2561:
+	jbe	.Lhrdbf_2575
+.Lhrdbf_2566:
 	ret
 	.p2align 4,,10
 	.p2align 3
-.Lhrdbf_2570:
+.Lhrdbf_2575:
 	movzwl	34(%rdi), %edx
 	subq	$1, %rax
 	imulq	%rdx, %rax
@@ -12133,13 +12149,13 @@ hrdbf_app_delete:
 	movq	24(%rdi), %rsi
 	call .Lhrdbf_entry_hrdbf_file_write_record
 	testl	%eax, %eax
-	je	.Lhrdbf_2561
+	je	.Lhrdbf_2566
 	movl	$.Lhrdbf_C98, %edi
 	call .Lhrdbf_entry_hrdbf_app_fail
-.Lhrdbf_2569:
+.Lhrdbf_2574:
 	movl	$.Lhrdbf_C97, %edi
 	call .Lhrdbf_entry_hrdbf_app_fail
-.Lhrdbf_2568:
+.Lhrdbf_2573:
 	movl	$.Lhrdbf_C3, %edi
 	call .Lhrdbf_entry_hrdbf_app_fail
 	.size	hrdbf_app_delete, .-hrdbf_app_delete
@@ -12158,19 +12174,19 @@ hrdbf_app_recall:
 	imulq	$41520, %rax, %rax
 	cmpb	$0, hrdbf_wa_tab+40(%rax)
 	leaq	hrdbf_wa_tab(%rax), %rdi
-	je	.Lhrdbf_2578
+	je	.Lhrdbf_2583
 	movl	32960(%rdi), %eax
 	testl	%eax, %eax
-	je	.Lhrdbf_2579
+	je	.Lhrdbf_2584
 	movq	24(%rdi), %rax
 	movl	16(%rdi), %edx
 	cmpq	%rdx, %rax
-	jbe	.Lhrdbf_2580
-.Lhrdbf_2571:
+	jbe	.Lhrdbf_2585
+.Lhrdbf_2576:
 	ret
 	.p2align 4,,10
 	.p2align 3
-.Lhrdbf_2580:
+.Lhrdbf_2585:
 	movzwl	34(%rdi), %edx
 	subq	$1, %rax
 	imulq	%rdx, %rax
@@ -12180,13 +12196,13 @@ hrdbf_app_recall:
 	movq	24(%rdi), %rsi
 	call .Lhrdbf_entry_hrdbf_file_write_record
 	testl	%eax, %eax
-	je	.Lhrdbf_2571
+	je	.Lhrdbf_2576
 	movl	$.Lhrdbf_C99, %edi
 	call .Lhrdbf_entry_hrdbf_app_fail
-.Lhrdbf_2579:
+.Lhrdbf_2584:
 	movl	$.Lhrdbf_C97, %edi
 	call .Lhrdbf_entry_hrdbf_app_fail
-.Lhrdbf_2578:
+.Lhrdbf_2583:
 	movl	$.Lhrdbf_C3, %edi
 	call .Lhrdbf_entry_hrdbf_app_fail
 	.size	hrdbf_app_recall, .-hrdbf_app_recall
@@ -12211,59 +12227,59 @@ hrdbf_app_set_name:
 	imulq	$41520, %rax, %rcx
 	pushq	%rbx
 	cmpb	$0, hrdbf_wa_tab+40(%rcx)
-	je	.Lhrdbf_2606
+	je	.Lhrdbf_2611
 	movq	%rdx, %r11
 	leaq	hrdbf_wa_tab(%rcx), %rdx
 	movl	32960(%rdx), %ecx
 	testl	%ecx, %ecx
-	je	.Lhrdbf_2584
+	je	.Lhrdbf_2589
 	movzwl	36(%rdx), %ebx
 	movq	%rdi, %r10
 	movq	%rsi, %r9
 	testl	%ebx, %ebx
-	je	.Lhrdbf_2586
+	je	.Lhrdbf_2591
 	imulq	$2595, %rax, %rsi
 	xorl	%ebp, %ebp
 	salq	$4, %rsi
 	addq	$hrdbf_wa_tab+42, %rsi
 	.p2align 4,,10
 	.p2align 3
-.Lhrdbf_2596:
+.Lhrdbf_2601:
 	xorl	%eax, %eax
 	.p2align 4,,10
 	.p2align 3
-.Lhrdbf_2587:
+.Lhrdbf_2592:
 	cmpb	$0, (%rsi,%rax)
-	je	.Lhrdbf_2588
+	je	.Lhrdbf_2593
 	addq	$1, %rax
 	cmpq	$11, %rax
-	jne	.Lhrdbf_2587
-.Lhrdbf_2588:
+	jne	.Lhrdbf_2592
+.Lhrdbf_2593:
 	cmpq	%rax, %r9
-	je	.Lhrdbf_2607
-.Lhrdbf_2590:
+	je	.Lhrdbf_2612
+.Lhrdbf_2595:
 	addl	$1, %ebp
 	addq	$16, %rsi
 	cmpl	%ebp, %ebx
-	jne	.Lhrdbf_2596
-.Lhrdbf_2586:
+	jne	.Lhrdbf_2601
+.Lhrdbf_2591:
 	movq	%r9, %rsi
 	movq	%r10, %rdi
 	call .Lhrdbf_entry_hrdbf_app_field_missing
 	.p2align 4,,10
 	.p2align 3
-.Lhrdbf_2607:
+.Lhrdbf_2612:
 	testq	%r9, %r9
-	je	.Lhrdbf_2591
+	je	.Lhrdbf_2596
 	xorl	%ecx, %ecx
-	jmp	.Lhrdbf_2595
+	jmp	.Lhrdbf_2600
 	.p2align 4,,10
 	.p2align 3
-.Lhrdbf_2608:
+.Lhrdbf_2613:
 	addq	$1, %rcx
 	cmpq	%rcx, %r9
-	je	.Lhrdbf_2591
-.Lhrdbf_2595:
+	je	.Lhrdbf_2596
+.Lhrdbf_2600:
 	movzbl	(%r10,%rcx), %eax
 	leal	-97(%rax), %edi
 	leal	-32(%rax), %edx
@@ -12275,10 +12291,10 @@ hrdbf_app_set_name:
 	cmpb	$26, %r8b
 	cmovb	%edi, %edx
 	cmpb	%al, %dl
-	je	.Lhrdbf_2608
+	je	.Lhrdbf_2613
 	cmpq	%rcx, %r9
-	jne	.Lhrdbf_2590
-.Lhrdbf_2591:
+	jne	.Lhrdbf_2595
+.Lhrdbf_2596:
 	popq	%rbx
 	leal	1(%rbp), %edi
 	movq	%r12, %rdx
@@ -12286,10 +12302,10 @@ hrdbf_app_set_name:
 	movq	%r11, %rsi
 	popq	%r12
 	jmp .Lhrdbf_entry_hrdbf_app_fieldput
-.Lhrdbf_2584:
+.Lhrdbf_2589:
 	movl	$.Lhrdbf_C92, %edi
 	call .Lhrdbf_entry_hrdbf_app_fail
-.Lhrdbf_2606:
+.Lhrdbf_2611:
 	movl	$.Lhrdbf_C3, %edi
 	call .Lhrdbf_entry_hrdbf_app_fail
 	.size	hrdbf_app_set_name, .-hrdbf_app_set_name
@@ -12308,18 +12324,18 @@ hrdbf_app_append:
 	movl	hrdbf_wa_cur(%rip), %eax
 	imulq	$41520, %rax, %rax
 	cmpb	$0, hrdbf_wa_tab+40(%rax)
-	je	.Lhrdbf_2615
+	je	.Lhrdbf_2620
 	leaq	hrdbf_wa_tab(%rax), %rbx
 	movl	32960(%rbx), %eax
 	testl	%eax, %eax
-	je	.Lhrdbf_2616
+	je	.Lhrdbf_2621
 	cmpb	$0, 32976(%rbx)
-	je	.Lhrdbf_2613
+	je	.Lhrdbf_2618
 	leaq	12(%rsp), %rsi
 	movq	%rbx, %rdi
 	call .Lhrdbf_entry_hrdbf_file_append.part.0
 	testl	%eax, %eax
-	jne	.Lhrdbf_2613
+	jne	.Lhrdbf_2618
 	movl	$0, 33224(%rbx)
 	call .Lhrdbf_entry_hrdbf_app_rebuild_index
 	movl	12(%rsp), %eax
@@ -12328,13 +12344,13 @@ hrdbf_app_append:
 	ret
 	.p2align 4,,10
 	.p2align 3
-.Lhrdbf_2613:
+.Lhrdbf_2618:
 	movl	$.Lhrdbf_C100, %edi
 	call .Lhrdbf_entry_hrdbf_app_fail
-.Lhrdbf_2616:
+.Lhrdbf_2621:
 	movl	$.Lhrdbf_C92, %edi
 	call .Lhrdbf_entry_hrdbf_app_fail
-.Lhrdbf_2615:
+.Lhrdbf_2620:
 	movl	$.Lhrdbf_C3, %edi
 	call .Lhrdbf_entry_hrdbf_app_fail
 	.size	hrdbf_app_append, .-hrdbf_app_append
@@ -12355,11 +12371,11 @@ hrdbf_app_render:
 	leaq	8(%rsp), %r8
 	call .Lhrdbf_entry_hrv_render
 	testl	%eax, %eax
-	jne	.Lhrdbf_2620
+	jne	.Lhrdbf_2625
 	movq	8(%rsp), %rax
 	addq	$24, %rsp
 	ret
-.Lhrdbf_2620:
+.Lhrdbf_2625:
 	movl	$.Lhrdbf_C101, %edi
 	call .Lhrdbf_entry_hrdbf_app_fail
 	.size	hrdbf_app_render, .-hrdbf_app_render
@@ -12382,32 +12398,32 @@ hrdbf_app_integer:
 	movq	%rsi, %r10
 	call .Lhrdbf_entry_hrv_validate
 	testl	%eax, %eax
-	jne	.Lhrdbf_2622
+	jne	.Lhrdbf_2627
 	movzbl	%r9b, %eax
 	cmpb	$12, %r9b
-	je	.Lhrdbf_2638
+	je	.Lhrdbf_2643
 	testl	%eax, %eax
-	je	.Lhrdbf_2630
+	je	.Lhrdbf_2635
 	cmpl	$9, %eax
-	jne	.Lhrdbf_2626
-.Lhrdbf_2630:
+	jne	.Lhrdbf_2631
+.Lhrdbf_2635:
 	movq	%r10, %rax
 	addq	$8, %rsp
 	ret
 	.p2align 4,,10
 	.p2align 3
-.Lhrdbf_2638:
+.Lhrdbf_2643:
 	testl	$65280, %r9d
-	je	.Lhrdbf_2630
-.Lhrdbf_2625:
+	je	.Lhrdbf_2635
+.Lhrdbf_2630:
 	movl	$.Lhrdbf_C102, %edi
 	call .Lhrdbf_entry_hrdbf_app_fail
 	.p2align 4,,10
 	.p2align 3
-.Lhrdbf_2622:
+.Lhrdbf_2627:
 	cmpl	$2, %eax
-	je	.Lhrdbf_2625
-.Lhrdbf_2626:
+	je	.Lhrdbf_2630
+.Lhrdbf_2631:
 	movl	$.Lhrdbf_C103, %edi
 	call .Lhrdbf_entry_hrdbf_app_fail
 	.size	hrdbf_app_integer, .-hrdbf_app_integer
@@ -12426,11 +12442,11 @@ hrdbf_app_equal:
 	leaq	12(%rsp), %r8
 	call .Lhrdbf_entry_hrv_equal
 	testl	%eax, %eax
-	jne	.Lhrdbf_2642
+	jne	.Lhrdbf_2647
 	movslq	12(%rsp), %rax
 	addq	$24, %rsp
 	ret
-.Lhrdbf_2642:
+.Lhrdbf_2647:
 	movl	$.Lhrdbf_C104, %edi
 	call .Lhrdbf_entry_hrdbf_app_fail
 	.size	hrdbf_app_equal, .-hrdbf_app_equal
@@ -12448,34 +12464,34 @@ hrdbf_app_compare:
 	subq	$40, %rsp
 	movq	%rsi, %r9
 	cmpb	$11, %dil
-	jne	.Lhrdbf_2644
+	jne	.Lhrdbf_2649
 	cmpb	$11, %dl
-	je	.Lhrdbf_2651
-.Lhrdbf_2644:
+	je	.Lhrdbf_2656
+.Lhrdbf_2649:
 	leaq	24(%rsp), %r8
 	movq	%r9, %rsi
 	call .Lhrdbf_entry_hrv_compare
 	testl	%eax, %eax
-	jne	.Lhrdbf_2652
+	jne	.Lhrdbf_2657
 	movq	24(%rsp), %rax
 	addq	$40, %rsp
 	ret
 	.p2align 4,,10
 	.p2align 3
-.Lhrdbf_2651:
+.Lhrdbf_2656:
 	movq	%rcx, 8(%rsp)
 	movq	%rdx, (%rsp)
 	call .Lhrdbf_entry_hrv_validate
 	movq	(%rsp), %rdx
 	movq	8(%rsp), %rcx
 	testl	%eax, %eax
-	jne	.Lhrdbf_2646
+	jne	.Lhrdbf_2651
 	movq	%rdx, %rdi
 	movq	%rcx, %rsi
 	movq	%rcx, (%rsp)
 	call .Lhrdbf_entry_hrv_validate
 	testl	%eax, %eax
-	jne	.Lhrdbf_2646
+	jne	.Lhrdbf_2651
 	movq	(%rsp), %rcx
 	xorl	%eax, %eax
 	movq	$-1, %rdx
@@ -12484,10 +12500,10 @@ hrdbf_app_compare:
 	cmovb	%rdx, %rax
 	addq	$40, %rsp
 	ret
-.Lhrdbf_2652:
+.Lhrdbf_2657:
 	movl	$.Lhrdbf_C104, %edi
 	call .Lhrdbf_entry_hrdbf_app_fail
-.Lhrdbf_2646:
+.Lhrdbf_2651:
 	movl	$.Lhrdbf_C105, %edi
 	call .Lhrdbf_entry_hrdbf_app_fail
 	.size	hrdbf_app_compare, .-hrdbf_app_compare
@@ -12506,76 +12522,76 @@ hrdbf_app_empty:
 	movq	%rsi, %r9
 	leal	-2(%r10), %eax
 	andl	$-3, %eax
-	jne	.Lhrdbf_2654
+	jne	.Lhrdbf_2659
 	movq	-8(%rsi), %rdx
 	testq	%rdx, %rdx
-	je	.Lhrdbf_2664
+	je	.Lhrdbf_2669
 	movabs	$-4294977025, %rcx
 	addq	%rsi, %rdx
-	jmp	.Lhrdbf_2656
+	jmp	.Lhrdbf_2661
 	.p2align 4,,10
 	.p2align 3
-.Lhrdbf_2676:
+.Lhrdbf_2681:
 	btq	%rax, %rcx
-	jc	.Lhrdbf_2668
+	jc	.Lhrdbf_2673
 	addq	$1, %r9
 	cmpq	%r9, %rdx
-	je	.Lhrdbf_2664
-.Lhrdbf_2656:
+	je	.Lhrdbf_2669
+.Lhrdbf_2661:
 	movzbl	(%r9), %eax
 	cmpb	$32, %al
-	jbe	.Lhrdbf_2676
-.Lhrdbf_2668:
+	jbe	.Lhrdbf_2681
+.Lhrdbf_2673:
 	xorl	%eax, %eax
 	ret
 	.p2align 4,,10
 	.p2align 3
-.Lhrdbf_2654:
+.Lhrdbf_2659:
 	cmpl	$8, %r10d
-	je	.Lhrdbf_2677
+	je	.Lhrdbf_2682
 	cmpl	$5, %r10d
-	je	.Lhrdbf_2678
+	je	.Lhrdbf_2683
 	cmpl	$7, %r10d
-	je	.Lhrdbf_2668
+	je	.Lhrdbf_2673
 	subq	$8, %rsp
 	call .Lhrdbf_entry_hrv_validate
 	testl	%eax, %eax
-	jne	.Lhrdbf_2661
+	jne	.Lhrdbf_2666
 	cmpl	$12, %r10d
-	ja	.Lhrdbf_2661
+	ja	.Lhrdbf_2666
 	movl	$1, %eax
 	movl	%r10d, %ecx
 	salq	%cl, %rax
 	testl	$6665, %eax
-	jne	.Lhrdbf_2662
+	jne	.Lhrdbf_2667
 	cmpl	$1, %r10d
-	je	.Lhrdbf_2669
-.Lhrdbf_2661:
+	je	.Lhrdbf_2674
+.Lhrdbf_2666:
 	movl	$.Lhrdbf_C106, %edi
 	call .Lhrdbf_entry_hrdbf_app_fail
 	.p2align 4,,10
 	.p2align 3
-.Lhrdbf_2664:
+.Lhrdbf_2669:
 	movl	$1, %eax
 	ret
 	.p2align 4,,10
 	.p2align 3
-.Lhrdbf_2677:
+.Lhrdbf_2682:
 	movl	$1, %eax
 	testq	%rsi, %rsi
-	je	.Lhrdbf_2673
+	je	.Lhrdbf_2678
 	xorl	%eax, %eax
 	cmpq	$0, -8(%rsi)
 	sete	%al
 	ret
-.Lhrdbf_2673:
+.Lhrdbf_2678:
 	ret
 	.p2align 4,,10
 	.p2align 3
-.Lhrdbf_2678:
+.Lhrdbf_2683:
 	testq	%rdi, %rdi
-	js	.Lhrdbf_2679
-.Lhrdbf_2660:
+	js	.Lhrdbf_2684
+.Lhrdbf_2665:
 	movq	%r9, %xmm0
 	xorl	%eax, %eax
 	movl	$0, %edx
@@ -12583,19 +12599,19 @@ hrdbf_app_empty:
 	setnp	%al
 	cmovne	%rdx, %rax
 	ret
-.Lhrdbf_2679:
+.Lhrdbf_2684:
 	movq	(%rsi), %r9
-	jmp	.Lhrdbf_2660
-.Lhrdbf_2662:
+	jmp	.Lhrdbf_2665
+.Lhrdbf_2667:
 	xorl	%eax, %eax
 	testq	%r9, %r9
 	sete	%al
-.Lhrdbf_2653:
+.Lhrdbf_2658:
 	addq	$8, %rsp
 	ret
-.Lhrdbf_2669:
+.Lhrdbf_2674:
 	movl	$1, %eax
-	jmp	.Lhrdbf_2653
+	jmp	.Lhrdbf_2658
 	.size	hrdbf_app_empty, .-hrdbf_app_empty
 	.section	.rodata
 	.align 8
@@ -12618,22 +12634,22 @@ hrdbf_app_arith:
 	movq	%rsp, %r9
 	call .Lhrdbf_entry_hrv_arith
 	cmpl	$5, %eax
-	je	.Lhrdbf_2685
+	je	.Lhrdbf_2690
 	cmpl	$1, %eax
-	je	.Lhrdbf_2686
+	je	.Lhrdbf_2691
 	testl	%eax, %eax
-	jne	.Lhrdbf_2687
+	jne	.Lhrdbf_2692
 	movq	(%rsp), %rax
 	movq	8(%rsp), %rdx
 	addq	$24, %rsp
 	ret
-.Lhrdbf_2685:
+.Lhrdbf_2690:
 	movl	$.Lhrdbf_C107, %edi
 	call .Lhrdbf_entry_hrdbf_app_fail
-.Lhrdbf_2687:
+.Lhrdbf_2692:
 	movl	$.Lhrdbf_C109, %edi
 	call .Lhrdbf_entry_hrdbf_app_fail
-.Lhrdbf_2686:
+.Lhrdbf_2691:
 	movl	$.Lhrdbf_C108, %edi
 	call .Lhrdbf_entry_hrdbf_app_fail
 	.size	hrdbf_app_arith, .-hrdbf_app_arith
@@ -12660,12 +12676,12 @@ hrdbf_app_fieldpos:
 	movl	hrdbf_wa_cur(%rip), %eax
 	imulq	$41520, %rax, %rdx
 	cmpb	$0, hrdbf_wa_tab+40(%rdx)
-	je	.Lhrdbf_2703
+	je	.Lhrdbf_2708
 	pushq	%rbp
 	pushq	%rbx
 	movzwl	hrdbf_wa_tab+36(%rdx), %ebx
 	testl	%ebx, %ebx
-	je	.Lhrdbf_2704
+	je	.Lhrdbf_2709
 	imulq	$2595, %rax, %rax
 	movq	%rdi, %r10
 	movq	%rsi, %r11
@@ -12674,45 +12690,45 @@ hrdbf_app_fieldpos:
 	leaq	hrdbf_wa_tab+42(%rax), %rdi
 	.p2align 4,,10
 	.p2align 3
-.Lhrdbf_2702:
+.Lhrdbf_2707:
 	xorl	%eax, %eax
 	.p2align 4,,10
 	.p2align 3
-.Lhrdbf_2691:
+.Lhrdbf_2696:
 	cmpb	$0, (%rdi,%rax)
-	je	.Lhrdbf_2711
+	je	.Lhrdbf_2716
 	addq	$1, %rax
 	cmpq	$11, %rax
-	jne	.Lhrdbf_2691
+	jne	.Lhrdbf_2696
 	cmpq	$11, %r11
-	je	.Lhrdbf_2695
-.Lhrdbf_2694:
+	je	.Lhrdbf_2700
+.Lhrdbf_2699:
 	addl	$1, %ebp
 	addq	$16, %rdi
 	cmpl	%ebp, %ebx
-	jne	.Lhrdbf_2702
-.Lhrdbf_2704:
+	jne	.Lhrdbf_2707
+.Lhrdbf_2709:
 	xorl	%eax, %eax
 	popq	%rbx
 	popq	%rbp
 	ret
 	.p2align 4,,10
 	.p2align 3
-.Lhrdbf_2711:
+.Lhrdbf_2716:
 	cmpq	%rax, %r11
-	jne	.Lhrdbf_2694
+	jne	.Lhrdbf_2699
 	testq	%r11, %r11
-	je	.Lhrdbf_2701
-.Lhrdbf_2695:
+	je	.Lhrdbf_2706
+.Lhrdbf_2700:
 	xorl	%esi, %esi
-	jmp	.Lhrdbf_2696
+	jmp	.Lhrdbf_2701
 	.p2align 4,,10
 	.p2align 3
-.Lhrdbf_2700:
+.Lhrdbf_2705:
 	addq	$1, %rsi
 	cmpq	%rsi, %rax
-	jbe	.Lhrdbf_2697
-.Lhrdbf_2696:
+	jbe	.Lhrdbf_2702
+.Lhrdbf_2701:
 	movzbl	(%rdi,%rsi), %edx
 	leal	-97(%rdx), %r8d
 	leal	-32(%rdx), %ecx
@@ -12724,16 +12740,16 @@ hrdbf_app_fieldpos:
 	cmpb	$26, %r9b
 	cmovb	%r8d, %ecx
 	cmpb	%dl, %cl
-	je	.Lhrdbf_2700
-.Lhrdbf_2697:
+	je	.Lhrdbf_2705
+.Lhrdbf_2702:
 	cmpq	%rsi, %rax
-	jne	.Lhrdbf_2694
-.Lhrdbf_2701:
+	jne	.Lhrdbf_2699
+.Lhrdbf_2706:
 	leal	1(%rbp), %eax
 	popq	%rbx
 	popq	%rbp
 	ret
-.Lhrdbf_2703:
+.Lhrdbf_2708:
 	movq	$-1, %rax
 	ret
 	.size	hrdbf_app_fieldpos, .-hrdbf_app_fieldpos
@@ -12757,10 +12773,10 @@ hrdbf_app_fieldpos:
 	.string	"out of memory"
 	.section	.rodata
 	.align 32
-	.type	hrdbf_local_CSWTCH.660, @object
-	.size	hrdbf_local_CSWTCH.660, 56
-hrdbf_local_CSWTCH.660:
-.Lhrdbf_entry_hrdbf_local_CSWTCH.660:
+	.type	hrdbf_local_CSWTCH.661, @object
+	.size	hrdbf_local_CSWTCH.661, 56
+hrdbf_local_CSWTCH.661:
+.Lhrdbf_entry_hrdbf_local_CSWTCH.661:
 	.quad	.Lhrdbf_C111
 	.quad	.Lhrdbf_C112
 	.quad	.Lhrdbf_C113
@@ -12769,10 +12785,10 @@ hrdbf_local_CSWTCH.660:
 	.quad	.Lhrdbf_C115
 	.quad	.Lhrdbf_C116
 	.align 32
-	.type	hrdbf_local_CSWTCH.632, @object
-	.size	hrdbf_local_CSWTCH.632, 40
-hrdbf_local_CSWTCH.632:
-.Lhrdbf_entry_hrdbf_local_CSWTCH.632:
+	.type	hrdbf_local_CSWTCH.633, @object
+	.size	hrdbf_local_CSWTCH.633, 40
+hrdbf_local_CSWTCH.633:
+.Lhrdbf_entry_hrdbf_local_CSWTCH.633:
 	.long	28
 	.long	31
 	.long	30
@@ -12804,10 +12820,10 @@ hrdbf_local_CSWTCH.632:
 	.string	"DBF arithmetic division by zero"
 	.section	.rodata
 	.align 32
-	.type	hrdbf_local_CSWTCH.623, @object
-	.size	hrdbf_local_CSWTCH.623, 48
-hrdbf_local_CSWTCH.623:
-.Lhrdbf_entry_hrdbf_local_CSWTCH.623:
+	.type	hrdbf_local_CSWTCH.624, @object
+	.size	hrdbf_local_CSWTCH.624, 48
+hrdbf_local_CSWTCH.624:
+.Lhrdbf_entry_hrdbf_local_CSWTCH.624:
 	.quad	.Lhrdbf_C117
 	.quad	.Lhrdbf_C118
 	.quad	.Lhrdbf_C119
@@ -12815,10 +12831,10 @@ hrdbf_local_CSWTCH.623:
 	.quad	.Lhrdbf_C121
 	.quad	.Lhrdbf_C122
 	.align 8
-	.type	hrdbf_local_CSWTCH.596, @object
-	.size	hrdbf_local_CSWTCH.596, 13
-hrdbf_local_CSWTCH.596:
-.Lhrdbf_entry_hrdbf_local_CSWTCH.596:
+	.type	hrdbf_local_CSWTCH.597, @object
+	.size	hrdbf_local_CSWTCH.597, 13
+hrdbf_local_CSWTCH.597:
+.Lhrdbf_entry_hrdbf_local_CSWTCH.597:
 	.byte	78
 	.byte	85
 	.byte	67

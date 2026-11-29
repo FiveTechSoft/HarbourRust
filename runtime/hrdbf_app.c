@@ -224,6 +224,12 @@ void hrdbf_app_select_alias(const unsigned char *p,size_t len){
  if(!a)hrdbf_app_fail("hbc: DBF SELECT: alias is not open\n");
  hrdbf_wa_cur=(unsigned)(a-1);
 }
+/* D6b: select the area of an alias for one access; returns the previous 1-based area, 0 when the alias is not open. */
+int64_t hrdbf_app_alias_enter(const unsigned char *p,size_t len){
+ int64_t a=hrdbf_app_alias_area(p,len),prev=(int64_t)hrdbf_wa_cur+1;
+ if(!a)return 0;
+ hrdbf_wa_cur=(unsigned)(a-1);return prev;
+}
 int64_t hrdbf_app_selected(void){return (int64_t)hrdbf_wa_cur+1;}
 uint64_t hrdbf_app_used(void){return hrdbf_app_state.area.open!=0;}
 hrv_cell hrdbf_app_alias(int64_t n,void *(*copy)(const void*,size_t)){

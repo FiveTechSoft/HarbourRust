@@ -1705,6 +1705,13 @@ impl P {
                     MACRO_CONTEXT.with(|v|v.set(true));
                     return Ok(Expr::Call(INTERNAL_MEMVAR_READ.into(),vec![Expr::Str(name)]));
                 }
+                // alias->(expr) (D6b): evaluate expr with that alias's area selected, then restore the selection.
+                if self.peek() == Some(&Tok::Minus) && self.toks.get(self.pos + 1) == Some(&Tok::Gt) && self.toks.get(self.pos + 2) == Some(&Tok::LParen)
+                    && !id.eq_ignore_ascii_case("m") && !id.eq_ignore_ascii_case("memvar") && !id.eq_ignore_ascii_case("field") && !id.eq_ignore_ascii_case("_field") {
+                    self.pos += 2;
+                    let e = self.factor_primary()?;
+                    return Ok(Expr::Call("dbaliasexpr".to_string(), vec![Expr::Str(id.to_ascii_uppercase()), e]));
+                }
                 // alias->field / FIELD->field: `->` lexes as `-` `>`. A
                 // run-time field read by name (dbffieldref, optional alias).
                 if self.peek() == Some(&Tok::Minus) && self.toks.get(self.pos + 1) == Some(&Tok::Gt) && !id.eq_ignore_ascii_case("m") && !id.eq_ignore_ascii_case("memvar") {
@@ -2223,7 +2230,7 @@ fn dbf_result(id: &str) -> Option<Ty> {
             _ => {}
         }
     }
-    match id { "dbselect" | "dbselectalias" | "dbaliasfn" | "dbcloseall" => Some(Ty::Dyn), "dbselectfn" => Some(Ty::I64), "dbusedfn" => Some(Ty::Bool),
+    match id { "dbselect" | "dbselectalias" | "dbaliasfn" | "dbcloseall" | "dbaliasexpr" => Some(Ty::Dyn), "dbselectfn" => Some(Ty::I64), "dbusedfn" => Some(Ty::Bool),
         "fieldget" | "dbclosearea" | "dbgotop" | "dbgobottom" | "ordlistclear" | "dbskip" | "dbffieldref" | "dbappend" | "fieldput" | "dbffieldput" | "dbcommit" | "dbdelete" | "dbrecall" | "dbgoto" | "ordcreate" | "ordsetfocus" | "dbsetorder" => Some(Ty::Dyn),
         "recno" | "lastrec" | "fcount" => Some(Ty::I64), "bof" | "eof" | "deleted" | "dbusearea" | "ordlistadd" | "dbseek" | "found" => Some(Ty::Bool), _ => None }
 }
@@ -4458,6 +4465,13 @@ fn parse_stmts(lines: &[(usize, Vec<Tok>)], i: &mut usize, out: &mut Vec<Stmt>, 
                 // Harbour also assigns with a single `=` in statement
                 // position (oracle hk214: `x = 41 + 1`, `c = 'eq'`); `=`
                 // stays a comparison inside expressions.
+                if toks.len() >= 4 && toks[1] == Tok::Minus && toks[2] == Tok::Gt && toks[3] == Tok::LParen {
+                    // alias->(expr) as a statement (D6b): the value is dropped.
+                    let e = parse_expr_tokens(toks.clone(), n)?;
+                    out.push(Stmt::CallStmt(n, e));
+                    *i += 1;
+                    continue;
+                }
                 if toks.len() < 3 || (toks[1] != Tok::Assign && toks[1] != Tok::Eq) {
                     return Err(format!("line {}: statement not in the subset (identifier-led line is not an assignment; expected `name := expr`)", n));
                 }
@@ -7953,6 +7967,10 @@ fn type_expr(e: &Expr, env: &mut [Local], sigs: &mut Vec<Sig>, n: usize) -> Resu
                     // workarea argument is admitted and ignored (one
                     // workarea adapter).
                     if args.len()>1 || (args.len()==1 && type_expr(&args[0],env,sigs,n)?!=Ty::I64) {return Err(format!("line {}: dbCommit takes an optional integer workarea argument",n));}
+                } else if id=="dbaliasexpr" {
+                    if DBF_WINDOWS.with(|v|v.get()) {return Err(format!("line {}: alias->(expr) needs the D6a runtime, which the Windows DBF blob does not contain yet (regenerate it with the dbf-blobs workflow)",n));}
+                    if args.len()!=2 || !matches!(&args[0],Expr::Str(_)) {return Err(format!("line {}: internal alias->(expr) expects an alias and an expression",n));}
+                    type_expr(&args[1],env,sigs,n)?;
                 } else if matches!(id.as_str(),"dbselect"|"dbselectalias"|"dbselectfn"|"dbaliasfn"|"dbusedfn"|"dbcloseall") {
                     // D6a (oracle probes d6_*): work-area table in the Linux runtime blob. The Windows blob predates it
                     // (it needs the dbf-blobs workflow), so these forms are a named rejection there.
@@ -18582,6 +18600,16 @@ fn cg_expr_inner(e: &Expr, env: &[CgLocal], sigs: &[Sig], strs: &mut Vec<String>
                 "dbappend" | "dbcommit" | "dbdelete" | "dbrecall" => {
                     out.push_str(&format!("    call hrdbf_app_{}\n    mov $1, %eax\n    xor %edx, %edx\n", match id.as_str() {"dbappend"=>"append","dbcommit"=>"commit","dbdelete"=>"delete",_=>"recall"}));
                 },
+                "dbaliasexpr" => {
+                    let alias=match &args[0] {Expr::Str(a)=>a.to_ascii_uppercase(),_=>unreachable!("checked")};
+                    let alias_msg=format!("Error BASE/1002  Alias does not exist: {}\n",alias);
+                    let (ia,ial)=(strs.len(),strs.len()+1);
+                    strs.push(alias_msg.clone());strs.push(alias.clone());
+                    let k=DBF_FIELD_SITE.with(|c|{let k=c.get();c.set(k+1);k});
+                    out.push_str(&format!("    sub $32, %rsp\n    lea .Lstr{}(%rip), %rdi\n    mov ${}, %esi\n    call hrdbf_app_alias_enter\n    test %rax, %rax\n    jnz .Ldbfaexpr_in{}\n    lea .Lstr{}(%rip), %rdi\n    mov ${}, %esi\n    call hrm_fail\n.Ldbfaexpr_in{}:\n    mov %rax, (%rsp)\n",ial,alias.len(),k,ia,alias_msg.len(),k));
+                    cg_data_value(&args[1],env,sigs,strs,out,target);
+                    out.push_str("    mov %rax, 8(%rsp)\n    mov %rdx, 16(%rsp)\n    mov (%rsp), %rdi\n    call hrdbf_app_select\n    mov 8(%rsp), %rax\n    mov 16(%rsp), %rdx\n    add $32, %rsp\n");
+                },
                 "dbselect" => {
                     cg_value(&args[0],env,sigs,strs,out,target);
                     out.push_str("    mov %rax, %rdi\n    call hrdbf_app_select\n    mov $1, %eax\n    xor %edx, %edx\n");
@@ -18671,9 +18699,15 @@ fn cg_expr_inner(e: &Expr, env: &[CgLocal], sigs: &[Sig], strs: &mut Vec<String>
                         out.push_str(&format!("    lea .Lstr{}(%rip), %rdi\n    mov ${}, %esi\n    call hrm_fail\n",ia,alias_msg.len()));
                     } else {
                         cg_data_value(&args[2],env,sigs,strs,out,target);
-                        out.push_str(&format!("    sub $32, %rsp\n    mov %rax, (%rsp)\n    mov %rdx, 8(%rsp)\n    lea .Lstr{}(%rip), %rdi\n    mov ${}, %esi\n    call hrdbf_app_fieldpos\n    test %rax, %rax\n    jg .Ldbfput_ok{}\n",iname,name.len(),k));
+                        // D6b: on Linux the alias names its own area (the value above was evaluated in the selected one).
+                        let enter=!alias.is_empty() && matches!(target,Target::Linux);
+                        let ial=strs.len(); if enter { strs.push(alias.clone()); }
+                        out.push_str("    sub $32, %rsp\n    mov %rax, (%rsp)\n    mov %rdx, 8(%rsp)\n");
+                        if enter { out.push_str(&format!("    lea .Lstr{}(%rip), %rdi\n    mov ${}, %esi\n    call hrdbf_app_alias_enter\n    test %rax, %rax\n    jnz .Ldbfput_in{}\n    lea .Lstr{}(%rip), %rdi\n    mov ${}, %esi\n    call hrm_fail\n.Ldbfput_in{}:\n    mov %rax, 16(%rsp)\n",ial,alias.len(),k,ia,alias_msg.len(),k)); }
+                        out.push_str(&format!("    lea .Lstr{}(%rip), %rdi\n    mov ${}, %esi\n    call hrdbf_app_fieldpos\n    test %rax, %rax\n    jg .Ldbfput_ok{}\n",iname,name.len(),k));
                         if !alias.is_empty() {out.push_str(&format!("    jz .Ldbfput_nofield{}\n    lea .Lstr{}(%rip), %rdi\n    mov ${}, %esi\n    call hrm_fail\n.Ldbfput_nofield{}:\n",k,ia,alias_msg.len(),k));}
                         out.push_str(&format!("    lea .Lstr{}(%rip), %rdi\n    mov ${}, %esi\n    call hrm_fail\n.Ldbfput_ok{}:\n    mov %rax, %rdi\n    mov (%rsp), %rsi\n    mov 8(%rsp), %rdx\n    call hrdbf_app_fieldput\n",ifd,field_msg.len(),k));
+                        if enter { out.push_str("    mov 16(%rsp), %rdi\n    call hrdbf_app_select\n"); }
                         cg_dyn_stack_release(out,0,false);
                         out.push_str("    add $32, %rsp\n");
                     }
@@ -18711,12 +18745,17 @@ fn cg_expr_inner(e: &Expr, env: &[CgLocal], sigs: &[Sig], strs: &mut Vec<String>
                     let (ia,ifd,iname)=(strs.len(),strs.len()+1,strs.len()+2);
                     strs.push(alias_msg.clone());strs.push(field_msg.clone());strs.push(name.clone());
                     let k=DBF_FIELD_SITE.with(|c|{let k=c.get();c.set(k+1);k});
+                    // D6b: on Linux an alias names its own area: select it for the read, restore afterwards.
+                    let enter=known && !alias.is_empty() && matches!(target,Target::Linux);
+                    let ial=strs.len(); if enter { strs.push(alias.clone()); }
                     if !known {
                         out.push_str(&format!("    lea .Lstr{}(%rip), %rdi\n    mov ${}, %esi\n    call hrm_fail\n",ia,alias_msg.len()));
                     } else {
+                        if enter { out.push_str(&format!("    sub $32, %rsp\n    lea .Lstr{}(%rip), %rdi\n    mov ${}, %esi\n    call hrdbf_app_alias_enter\n    test %rax, %rax\n    jnz .Ldbffield_in{}\n    lea .Lstr{}(%rip), %rdi\n    mov ${}, %esi\n    call hrm_fail\n.Ldbffield_in{}:\n    mov %rax, (%rsp)\n",ial,alias.len(),k,ia,alias_msg.len(),k)); }
                         out.push_str(&format!("    lea .Lstr{}(%rip), %rdi\n    mov ${}, %esi\n    call hrdbf_app_fieldpos\n    test %rax, %rax\n    jg .Ldbffield_ok{}\n",iname,name.len(),k));
                         if !alias.is_empty() {out.push_str(&format!("    jz .Ldbffield_nofield{}\n    lea .Lstr{}(%rip), %rdi\n    mov ${}, %esi\n    call hrm_fail\n.Ldbffield_nofield{}:\n",k,ia,alias_msg.len(),k));}
                         out.push_str(&format!("    lea .Lstr{}(%rip), %rdi\n    mov ${}, %esi\n    call hrm_fail\n.Ldbffield_ok{}:\n    mov %rax, %rdi\n    lea hbc_strcpy(%rip), %rsi\n    call hrdbf_app_get\n",ifd,field_msg.len(),k));
+                        if enter { out.push_str("    mov %rax, 8(%rsp)\n    mov %rdx, 16(%rsp)\n    mov (%rsp), %rdi\n    call hrdbf_app_select\n    mov 8(%rsp), %rax\n    mov 16(%rsp), %rdx\n    add $32, %rsp\n"); }
                     }
                 },
                 _ => {
