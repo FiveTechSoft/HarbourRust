@@ -8201,6 +8201,12 @@ fn type_expr(e: &Expr, env: &mut [Local], sigs: &mut Vec<Sig>, n: usize) -> Resu
                     Expr::Call(id,aa) if shared_local::active()&&is_builtin(id,"atail")&&matches!(aa.as_slice(),[Expr::Var(v)]if shared_local::current(v))=>{},
                     Expr::Send(..) if method_results::send(&args[0]) => {} ,
                     Expr::Send(o,_,aa) if timestamp::scalar_empty() && aa.is_empty() && matches!(o.as_ref(),Expr::Var(_)) && type_expr(&args[0],env,sigs,n)?==Ty::Dyn => {},
+                    // S13: ValType(x:__enumbase()) on an array enumerator
+                    // (hk_ebase: "A"). The send itself is checked by the
+                    // __enumbase arm (which also rejects the hash base).
+                    Expr::Send(o,m,aa) if CURDIR_LINUX_NATIVE.with(|v|v.get()) && m.eq_ignore_ascii_case("__enumbase") && aa.is_empty()
+                        && matches!(o.as_ref(),Expr::Var(v) if ENUM_VALUE_CHECK.with(|v2|v2.borrow().iter().rev().find(|(n,_,_,_)|n==v).map_or(false,|(_,ok,_,k)|*ok)))
+                        && type_expr(&args[0],env,sigs,n)?==Ty::Dyn => {},
                     Expr::Int(_) | Expr::Float(..) | Expr::FloatV(..) | Expr::Str(_) | Expr::Nil | Expr::Log(_) | Expr::Var(_) => {}
                     Expr::Call(..) if checked_call_ty==Some(Ty::F64) => {}
                     Expr::Call(id,..) if sigs.iter().any(|s|s.name==*id) && matches!(checked_call_ty,Some(Ty::I64|Ty::Bool)) => {}
@@ -8350,6 +8356,13 @@ fn type_expr(e: &Expr, env: &mut [Local], sigs: &mut Vec<Sig>, n: usize) -> Resu
                         };
                     }
                     _ => {}
+                }
+                // S13: len(x:__enumbase()) on an array enumerator reads the
+                // container's element count through the borrowed reference
+                // (hk_ebase: 2). The send is checked by the __enumbase arm.
+                if CURDIR_LINUX_NATIVE.with(|v|v.get()) && matches!(&args[0], Expr::Send(o,m,aa) if m.eq_ignore_ascii_case("__enumbase") && aa.is_empty() && matches!(o.as_ref(),Expr::Var(v) if ENUM_VALUE_CHECK.with(|v2|v2.borrow().iter().rev().find(|(n,_,_,_)|n==v).map_or(false,|(_,ok,_,k)|*ok)))) {
+                    type_expr(&args[0], env, sigs, n)?;
+                    return Ok(Ty::I64);
                 }
                 return match type_expr(&args[0], env, sigs, n)? {
                     t @ (Ty::AView | Ty::DArrDyn | Ty::DArr | Ty::DArrU | Ty::DArr2 | Ty::DArr3 | Ty::DArr4 | Ty::DArrS | Ty::Arr(_) | Ty::Hash) => {
@@ -11293,6 +11306,24 @@ fn type_expr(e: &Expr, env: &mut [Local], sigs: &mut Vec<Sig>, n: usize) -> Resu
                 }
                 return Ok(Ty::Dyn);
             }
+            // S13 (own probes b2/b6/b7/b8/b9/b10 + hk_ebase vs the pinned
+            // oracle): __enumbase on an ARRAY enumerator yields the
+            // collection as a borrowed Dyn reference (tag 18 for a
+            // scalar/Dyn-cell array, tag 19 for a string array): a writable
+            // reference (b[1]:=99 mutates the container), it outlives the
+            // loop, the holder can be reassigned, and it passes to
+            // functions. Hash base is a named rejection this slice (b4:
+            // the base is the hash itself, ValType "H", Len = entries).
+            if name.eq_ignore_ascii_case("__enumbase") && CURDIR_LINUX_NATIVE.with(|v|v.get()) && DECIMAL_LOCAL_PROFILE.with(|v|v.get()) && !MACRO_CONTEXT.with(|v|v.get())
+                && !IN_BLOCK.with(|v|v.get()) && !shared_local::active()
+                && matches!(recv.as_ref(),Expr::Var(id) if ENUM_VALUE_CHECK.with(|v|v.borrow().iter().rev().find(|(n,_,_,_)|n==id).map_or(false,|(_,ok,_,_)|*ok)) && env.iter().rev().find(|v|v.name==*id).map_or(false,|v|v.ty==Ty::Dyn && v.ro)) {
+                if !args.is_empty(){return Err(format!("line {}: __enumbase only supports the active iterator getter without arguments",n));}
+                let wid = if let Expr::Var(id)=recv.as_ref(){id}else{unreachable!("checked iterator")};
+                let ek = ENUM_VALUE_CHECK.with(|v| v.borrow().iter().rev().find(|(n,_,_,_)| n == wid).map(|(_,_,_,k)| *k)).unwrap_or(0);
+                if ek == 1 { return Err(format!("line {}: __enumbase on a hash enumerator is not in this increment (own probe b4 vs the pinned oracle: the base is the hash itself, ValType \"H\")", n)); }
+                ENUM_ARRBASE_USED.with(|v| v.set(true));
+                return Ok(Ty::Dyn);
+            }
             // Object FOR EACH pseudo-methods (S12a; own probes fe1-fe5):
             // __enumindex is the hidden 0-based counter, __enumvalue()
             // reads the current value (the variable itself). Write-back
@@ -12020,6 +12051,12 @@ thread_local! {
     static FE_FRAME_REFDYN: std::cell::RefCell<Vec<String>> = const { std::cell::RefCell::new(Vec::new()) };
     static ENUM_OBJ_EMIT: std::cell::RefCell<Vec<(String,usize,usize,bool,String,i64,bool)>> = const { std::cell::RefCell::new(Vec::new()) };
     static FEDATAWB_USED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    // S13: a value-enumerator `__enumbase()` passed checking somewhere in
+    // this compile. Set in the checker (all checking precedes codegen), so
+    // every cg arm and the runtime print blob emit their tag-18/19 dispatch
+    // conditionally: programs that never use the feature keep
+    // byte-identical asm.
+    static ENUM_ARRBASE_USED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     static ENUM_VALUE_EMIT: std::cell::RefCell<Vec<(String,usize,usize,u8)>> = const { std::cell::RefCell::new(Vec::new()) };
 }
 fn foreach_lv_readonly(stmts: &[Stmt], name: &str) -> bool {
@@ -12062,6 +12099,10 @@ fn foreach_lv_readonly(stmts: &[Stmt], name: &str) -> bool {
             Expr::Seq(es) => es.iter().any(|e| in_call(e, name)),
             Expr::Set(_, r) => in_call(r, name),
             Expr::Call(id,args) if CURDIR_LINUX_NATIVE.with(|v|v.get()) && is_builtin(id,"empty") && matches!(args.as_slice(),[Expr::Var(v)] if v==name)=>false,
+            Expr::Call(id, args) if CURDIR_LINUX_NATIVE.with(|v|v.get()) && is_builtin(id,"valtype") && matches!(args.as_slice(),[Expr::Var(v)] if v==name) => false,
+            // S13: ValType/Len over the container base reference observes
+            // the collection, not the borrowed cell (hk_ebase).
+            Expr::Call(id, args) if CURDIR_LINUX_NATIVE.with(|v|v.get()) && (is_builtin(id,"valtype") || is_builtin(id,"len")) && matches!(args.as_slice(),[Expr::Send(r,m,ar)] if m.eq_ignore_ascii_case("__enumbase") && ar.is_empty() && matches!(r.as_ref(),Expr::Var(v) if v==name)) => false,
             Expr::Call(_, args) => args.iter().any(|a| mentions(a, name)),
             Expr::Bin(_, a, b) | Expr::Cmp(_, a, b) => in_call(a, name) || in_call(b, name),
             Expr::Index(_, i) | Expr::Index2(_, i, _) | Expr::Index3(_, i, _, _) | Expr::Index4(_, i, ..) => in_call(i, name),
@@ -12071,6 +12112,12 @@ fn foreach_lv_readonly(stmts: &[Stmt], name: &str) -> bool {
     stmts.iter().all(|s| match s {
         Stmt::Print(_, items, _) => items.iter().all(|i| !in_call(i, name)),
         Stmt::Assign(_,id,Expr::Send(recv,method,args)) if id!=name && method.eq_ignore_ascii_case("__enumkey") && args.is_empty() && matches!(recv.as_ref(),Expr::Var(v) if v==name)=>true,
+        // S13: the base reference is NOT storable (review C2: its tags
+        // point at the loop's stack stash, so a holder that outlives the
+        // loop, a reused slot or a returned/stored holder would read dead
+        // memory). Only ValType/Len(x:__enumbase()) are accepted, inside
+        // the loop. Holder forms (oracle probes b2/b6/b7/b9/b10) stay a
+        // named rejection until a slot-based slice.
         Stmt::Assign(_,id,e) if id!=name && (at_observer(e,name)||hex_slice_observer(e,name)||format_observer(e)||decode_observer(e,name))=>true,
         Stmt::Assign(_,id,Expr::Call(f,aa)) if CURDIR_LINUX_NATIVE.with(|v|v.get()) && id!=name && is_builtin(f,"hb_atokens")
             && matches!(aa.as_slice(),[Expr::Var(v),Expr::Str(_)] if v==name)=>true,
@@ -17926,6 +17973,38 @@ fn cg_expr_inner(e: &Expr, env: &[CgLocal], sigs: &[Sig], strs: &mut Vec<String>
     mov -{}(%rbp), %rdx
 ",coll_off));return;
             }
+            // S13 (own probes b2/b6/b7/b8/b9/b10 + hk_ebase vs the pinned
+            // oracle): __enumbase on an ARRAY enumerator yields the
+            // collection as a borrowed Dyn pair - tag 18 for a
+            // scalar/Dyn-cell array (ekind 0), tag 19 for a string array
+            // (ekind 2) - over the SAME data pointer the loop indexes
+            // (count at payload-8, 16-byte cells). The reference is a
+            // writable alias of the container, never owned: the release
+            // paths allowlist tags 4/8/13 (+floats) and the boundary
+            // clones touch only tags 2/4 (+floats), so both tags pass
+            // through every ownership boundary untouched, like tag 16.
+            if name.eq_ignore_ascii_case("__enumbase") && args.is_empty() && matches!(recv.as_ref(),Expr::Var(id) if ENUM_VALUE_EMIT.with(|v|v.borrow().iter().any(|(n,_,_,_)|n==id))) && matches!(expr_ty(recv,env,sigs),Ty::Dyn) {
+                let id=if let Expr::Var(id)=recv.as_ref(){id}else{unreachable!("checked array iterator")};
+                let (coll,ekind)=ENUM_VALUE_EMIT.with(|v|v.borrow().iter().rev().find(|(n,_,_,_)|n==id).map(|(_,c,_,k)|(*c,*k))).expect("checked array iterator");
+                if ekind == 1 { out.push_str("    call hbc_type_error
+"); return; } // checked: the hash base is a named rejection
+                // ekind 0: an aadd-grown DArr keeps CAPACITY at
+                // payload-8 and the count in the slot's second word
+                // (hbc_aadd), so the borrowed pair points at the loop's
+                // {ptr,count} stash: consumers read (%rdx) for the base
+                // and 8(%rdx) for the count (hk_ebase printed capacity
+                // before this). ekind 2 (DArrS) keeps the count at
+                // payload-8, so the pair points at the data directly.
+                if ekind == 2 {
+                    out.push_str(&format!("    mov $19, %eax
+    mov -{}(%rbp), %rdx
+", coll));
+                } else {
+                    out.push_str(&format!("    mov $18, %eax
+    lea -{}(%rbp), %rdx
+", coll));
+                }return;
+            }
             if name.eq_ignore_ascii_case("__enumvalue") && args.is_empty() && matches!(recv.as_ref(),Expr::Var(id) if ENUM_OBJ_EMIT.with(|v|v.borrow().iter().any(|(n,_,_,_,_,_,_)|n==id))) && matches!(expr_ty(recv,env,sigs),Ty::Dyn) {
                 let id=if let Expr::Var(id)=recv.as_ref(){id}else{unreachable!("checked object iterator")};
                 let lv_off = env.iter().rev().find(|v| v.name == *id).map(|v| v.off).expect("checked object iterator local");
@@ -18465,7 +18544,9 @@ fn cg_expr_inner(e: &Expr, env: &[CgLocal], sigs: &[Sig], strs: &mut Vec<String>
     @HBC_TAG_KIND@cmp $16, %r10@HBC_TAG_END@
     sete %cl
     or %cl, %al
-    movzbq %al, %rax
+");
+                    if ENUM_ARRBASE_USED.with(|v|v.get()) { out.push_str("    @HBC_TAG_KIND@cmp $18, %r10@HBC_TAG_END@\n    sete %cl\n    or %cl, %al\n    @HBC_TAG_KIND@cmp $19, %r10@HBC_TAG_END@\n    sete %cl\n    or %cl, %al\n"); }
+                    out.push_str("    movzbq %al, %rax
 ");
                 }
             };
@@ -18606,7 +18687,9 @@ fn cg_expr_inner(e: &Expr, env: &[CgLocal], sigs: &[Sig], strs: &mut Vec<String>
             }
             // %r10 = scalar Dyn tag: 0 i64 -> "N", 1 NIL -> "U", 2 str -> "C"
             fn vt_classify_scalar(strs: &mut Vec<String>, out: &mut String) {
-                out.push_str("    @HBC_TAG_KIND@cmp $6, %r10@HBC_TAG_END@\n    je 99f\n    @HBC_TAG_KIND@cmp $8, %r10@HBC_TAG_END@\n    je 99f\n    @HBC_TAG_KIND@cmp $16, %r10@HBC_TAG_END@\n    je 99f\n    @HBC_TAG_KIND@cmp $1, %r10@HBC_TAG_END@\n    je 95f\n    @HBC_TAG_KIND@cmp $2, %r10@HBC_TAG_END@\n    je 96f\n    @HBC_TAG_KIND@cmp $4, %r10@HBC_TAG_END@\n    je 96f\n    @HBC_TAG_KIND@cmp $3, %r10@HBC_TAG_END@\n    je 98f\n");
+                out.push_str("    @HBC_TAG_KIND@cmp $6, %r10@HBC_TAG_END@\n    je 99f\n    @HBC_TAG_KIND@cmp $8, %r10@HBC_TAG_END@\n    je 99f\n    @HBC_TAG_KIND@cmp $16, %r10@HBC_TAG_END@\n    je 99f\n");
+                if ENUM_ARRBASE_USED.with(|v|v.get()) { out.push_str("    @HBC_TAG_KIND@cmp $18, %r10@HBC_TAG_END@\n    je 99f\n    @HBC_TAG_KIND@cmp $19, %r10@HBC_TAG_END@\n    je 99f\n"); }
+                out.push_str("    @HBC_TAG_KIND@cmp $1, %r10@HBC_TAG_END@\n    je 95f\n    @HBC_TAG_KIND@cmp $2, %r10@HBC_TAG_END@\n    je 96f\n    @HBC_TAG_KIND@cmp $4, %r10@HBC_TAG_END@\n    je 96f\n    @HBC_TAG_KIND@cmp $3, %r10@HBC_TAG_END@\n    je 98f\n");
                 if !CLASSES.with(|c| c.borrow().is_empty()) {
                     let lo = fresh_lbl();
                     out.push_str(&format!("    @HBC_TAG_KIND@cmp $13, %r10@HBC_TAG_END@\n    jne .Lvto{}\n", lo));
@@ -18655,6 +18738,13 @@ fn cg_expr_inner(e: &Expr, env: &[CgLocal], sigs: &[Sig], strs: &mut Vec<String>
                 vt_letter(strs,out,"N");return;
             }
             match &args[0] {
+                Expr::Send(o,m,aa) if m.eq_ignore_ascii_case("__enumbase") && aa.is_empty() && matches!(o.as_ref(),Expr::Var(v) if ENUM_VALUE_EMIT.with(|v2|v2.borrow().iter().any(|(n,_,_,_)|n==v))) => {
+                    // S13: the borrowed base pair classifies by its tag
+                    // (18/19 -> "A", hk_ebase). Borrowed: nothing released.
+                    cg_expr(&args[0],env,sigs,strs,out,target);
+                    out.push_str("    mov %rax, %r10\n");
+                    vt_classify_scalar(strs,out);
+                }
                 Expr::Send(..) if method_results::send(&args[0]) || (timestamp::scalar_empty()&&expr_ty(&args[0],env,sigs)==Ty::Dyn)=>{
                     cg_value(&args[0],env,sigs,strs,out,target);
                     out.push_str("    sub $32, %rsp\n    mov %rax, (%rsp)\n    mov %rdx, 8(%rsp)\n    mov %rax, %r10\n");
@@ -18817,7 +18907,8 @@ fn cg_expr_inner(e: &Expr, env: &[CgLocal], sigs: &[Sig], strs: &mut Vec<String>
                                 cg_sarr_root(v, var.off, "%r11", out);
                                 out.push_str("    cmp $1, %rax\n    jl 87f\n    cmp (%r11), %rax\n    jg 87f\n    mov 24(%r11), %r11\n    dec %rax\n    shl $4, %rax\n    add %r11, %rax\n    mov (%rax), %r10\n    jmp 88f\n87:\n    call hbc_bound_error\n88:\n");
                             } else {
-                            out.push_str(&format!("    mov -{}(%rbp), %r11\n    @HBC_TAG_KIND@cmpq $8, -{}(%rbp)@HBC_TAG_END@\n    je 84f\n    @HBC_TAG_KIND@cmpq $16, -{}(%rbp)@HBC_TAG_END@\n    jne hbc_type_error\n    cmp $1, %rax\n    jl 87f\n    cmp (%r11), %rax\n    jg 87f\n    mov 24(%r11), %r11\n    jmp 83f\n84:\n    cmp $1, %rax\n    jl 87f\n    cmp -8(%r11), %rax\n    jg 87f\n83:\n", var.off - 8, var.off, var.off));
+                            let ab = if ENUM_ARRBASE_USED.with(|v2|v2.get()) { format!("    @HBC_TAG_KIND@cmpq $18, -{}(%rbp)@HBC_TAG_END@\n    je 85f\n    @HBC_TAG_KIND@cmpq $19, -{}(%rbp)@HBC_TAG_END@\n    je 84f\n", var.off, var.off) } else { String::new() };
+                            out.push_str(&format!("    mov -{}(%rbp), %r11\n    @HBC_TAG_KIND@cmpq $8, -{}(%rbp)@HBC_TAG_END@\n    je 84f\n{ab}    @HBC_TAG_KIND@cmpq $16, -{}(%rbp)@HBC_TAG_END@\n    jne hbc_type_error\n    cmp $1, %rax\n    jl 87f\n    cmp (%r11), %rax\n    jg 87f\n    mov 24(%r11), %r11\n    jmp 83f\n{ab2}84:\n    cmp $1, %rax\n    jl 87f\n    cmp -8(%r11), %rax\n    jg 87f\n83:\n", var.off - 8, var.off, var.off, ab2 = if ENUM_ARRBASE_USED.with(|v2|v2.get()) { "85:\n    cmp $1, %rax\n    jl 87f\n    cmp 8(%r11), %rax\n    jg 87f\n    mov (%r11), %r11\n    jmp 83f\n".to_string() } else { String::new() }));
                             out.push_str("    dec %rax\n    shl $4, %rax\n    add %r11, %rax\n    mov (%rax), %r10\n    jmp 88f\n87:\n    call hbc_bound_error\n88:\n");
                             }
                             vt_classify_scalar(strs, out);
@@ -20379,6 +20470,13 @@ fn cg_expr_inner(e: &Expr, env: &[CgLocal], sigs: &[Sig], strs: &mut Vec<String>
             }
             // len(a) for a dynamic array: the length word of the slot.
             match &args[0] {
+                Expr::Send(o,m,aa) if m.eq_ignore_ascii_case("__enumbase") && aa.is_empty() && matches!(o.as_ref(),Expr::Var(v) if ENUM_VALUE_EMIT.with(|v2|v2.borrow().iter().any(|(n,_,_,_)|n==v))) => {
+                    // S13: element count through the borrowed base pair
+                    // (tags 18/19 keep the count at payload-8, hk_ebase).
+                    cg_expr(&args[0],env,sigs,strs,out,target);
+                    let k9 = fresh_lbl();
+                    out.push_str(&format!("    mov %rax, %r10\n    @HBC_TAG_KIND@cmp $18, %r10@HBC_TAG_END@\n    je .Leb18d{}\n    @HBC_TAG_KIND@cmp $19, %r10@HBC_TAG_END@\n    je .Leblend{}\n    jmp hbc_len_error\n.Leb18d{}:\n    mov 8(%rdx), %rax\n    jmp .Lebdone{}\n.Leblend{}:\n    test %rdx, %rdx\n    jz hbc_len_error\n    mov -8(%rdx), %rax\n.Lebdone{}:\n",k9,k9,k9,k9,k9,k9));
+                }
                 Expr::Var(v) => {
                     let var = env.iter().rev().find(|x| x.name == *v).expect("checked");
                     match var.ty {
@@ -20398,6 +20496,7 @@ fn cg_expr_inner(e: &Expr, env: &[CgLocal], sigs: &[Sig], strs: &mut Vec<String>
                             // (same 8-byte header convention). A null
                             // payload or any other tag: registered error.
                             let k9 = fresh_lbl();
+                            let ab = if ENUM_ARRBASE_USED.with(|v|v.get()) { format!("    @HBC_TAG_KIND@cmp $18, %r10@HBC_TAG_END@\n    je .Llen18{}\n    @HBC_TAG_KIND@cmp $19, %r10@HBC_TAG_END@\n    je .Llend{}\n", k9, k9) } else { String::new() };
                             if is_sarr(v) && module_static::is_module_binding(v) {
                                 // Module static: the canonical casilla is
                                 // the shared .data label (probe p17).
@@ -20407,7 +20506,7 @@ fn cg_expr_inner(e: &Expr, env: &[CgLocal], sigs: &[Sig], strs: &mut Vec<String>
                             } else {
                                 out.push_str(&format!("    mov -{}(%rbp), %r10\n    mov -{}(%rbp), %rdx\n", var.off, var.off - 8));
                             }
-                            out.push_str(&format!("    @HBC_TAG_KIND@cmp $2, %r10@HBC_TAG_END@\n    je .Llend{}\n    @HBC_TAG_KIND@cmp $4, %r10@HBC_TAG_END@\n    je .Llend{}\n    @HBC_TAG_KIND@cmp $8, %r10@HBC_TAG_END@\n    je .Llend{}\n    @HBC_TAG_KIND@cmp $16, %r10@HBC_TAG_END@\n    je .Llen16{}\n    jmp hbc_len_error\n.Llend{}:\n    test %rdx, %rdx\n    jz hbc_len_error\n    mov -8(%rdx), %rax\n    jmp .Llendone{}\n.Llen16{}:\n    mov (%rdx), %rax\n.Llendone{}:\n", k9, k9, k9, k9, k9, k9, k9, k9));
+                            out.push_str(&format!("    @HBC_TAG_KIND@cmp $2, %r10@HBC_TAG_END@\n    je .Llend{}\n    @HBC_TAG_KIND@cmp $4, %r10@HBC_TAG_END@\n    je .Llend{}\n    @HBC_TAG_KIND@cmp $8, %r10@HBC_TAG_END@\n    je .Llend{}\n{ab}    @HBC_TAG_KIND@cmp $16, %r10@HBC_TAG_END@\n    je .Llen16{}\n    jmp hbc_len_error\n.Llend{}:\n    test %rdx, %rdx\n    jz hbc_len_error\n    mov -8(%rdx), %rax\n    jmp .Llendone{}\n.Llen16{}:\n    mov (%rdx), %rax\n{ab2}.Llendone{}:\n", k9, k9, k9, k9, k9, k9, k9, k9, ab2 = if ENUM_ARRBASE_USED.with(|v|v.get()) { format!("    jmp .Llendone{}\n.Llen18{}:\n    mov 8(%rdx), %rax\n", k9, k9) } else { String::new() }));
                         }
                         _ => unreachable!("checked"),
                     }
@@ -22403,7 +22502,8 @@ fn cg_expr_inner(e: &Expr, env: &[CgLocal], sigs: &[Sig], strs: &mut Vec<String>
                 // reads through the same arm: dispatch on the root tag -
                 // tag 8 keeps the count-at--8 layout, tag 16 uses the
                 // object layout (len at O+0, cells at O+24).
-                out.push_str(&format!("    mov -{}(%rbp), %r11\n    @HBC_TAG_KIND@cmpq $8, -{}(%rbp)@HBC_TAG_END@\n    je 83f\n    @HBC_TAG_KIND@cmpq $16, -{}(%rbp)@HBC_TAG_END@\n    jne hbc_type_error\n    cmp $1, %rax\n    jl 81f\n    cmp (%r11), %rax\n    jg 81f\n    mov 24(%r11), %r11\n    jmp 84f\n83:\n    cmp $1, %rax\n    jl 81f\n    cmp -8(%r11), %rax\n    jg 81f\n84:\n", v.off - 8, v.off, v.off));
+                let ab = if ENUM_ARRBASE_USED.with(|v2|v2.get()) { format!("    @HBC_TAG_KIND@cmpq $18, -{}(%rbp)@HBC_TAG_END@\n    je 85f\n    @HBC_TAG_KIND@cmpq $19, -{}(%rbp)@HBC_TAG_END@\n    je 83f\n", v.off, v.off) } else { String::new() };
+                out.push_str(&format!("    mov -{}(%rbp), %r11\n    @HBC_TAG_KIND@cmpq $8, -{}(%rbp)@HBC_TAG_END@\n    je 83f\n{ab}    @HBC_TAG_KIND@cmpq $16, -{}(%rbp)@HBC_TAG_END@\n    jne hbc_type_error\n    cmp $1, %rax\n    jl 81f\n    cmp (%r11), %rax\n    jg 81f\n    mov 24(%r11), %r11\n    jmp 84f\n{ab2}83:\n    cmp $1, %rax\n    jl 81f\n    cmp -8(%r11), %rax\n    jg 81f\n84:\n", v.off - 8, v.off, v.off, ab2 = if ENUM_ARRBASE_USED.with(|v2|v2.get()) { "85:\n    cmp $1, %rax\n    jl 81f\n    cmp 8(%r11), %rax\n    jg 81f\n    mov (%r11), %r11\n    jmp 84f\n".to_string() } else { String::new() }));
                 out.push_str("    dec %rax\n    shl $4, %rax\n    add %r11, %rax\n    mov (%rax), %r11\n    mov 8(%rax), %rdx\n    mov %r11, %rax\n    jmp 82f\n");
                 out.push_str("81:\n    call hbc_bound_error\n82:\n");
                 return;
@@ -23765,6 +23865,7 @@ fn expr_ty(e: &Expr, env: &[CgLocal], sigs: &[Sig]) -> Ty {
             if name.eq_ignore_ascii_case("__enumindex") && matches!(recv.as_ref(),Expr::Var(id) if ENUM_OBJ_EMIT.with(|v|v.borrow().iter().any(|(n,_,_,_,_,_,_)|n==id))) && expr_ty(recv,env,sigs)==Ty::Dyn {return Ty::I64;}
             if (name.eq_ignore_ascii_case("__enumisfirst")||name.eq_ignore_ascii_case("__enumislast")) && matches!(recv.as_ref(),Expr::Var(id) if ENUM_OBJ_EMIT.with(|v|v.borrow().iter().any(|(n,_,_,_,_,_,_)|n==id))) && expr_ty(recv,env,sigs)==Ty::Dyn {return Ty::Bool;}
             if name.eq_ignore_ascii_case("__enumbase") && matches!(recv.as_ref(),Expr::Var(id) if ENUM_OBJ_EMIT.with(|v|v.borrow().iter().any(|(n,_,_,_,_,_,_)|n==id))) && expr_ty(recv,env,sigs)==Ty::Dyn {return Ty::Dyn;}
+            if name.eq_ignore_ascii_case("__enumbase") && matches!(recv.as_ref(),Expr::Var(id) if ENUM_VALUE_EMIT.with(|v|v.borrow().iter().any(|(n,_,_,_)|n==id))) && expr_ty(recv,env,sigs)==Ty::Dyn {return Ty::Dyn;}
             if name.eq_ignore_ascii_case("__enumvalue") && matches!(recv.as_ref(),Expr::Var(id) if ENUM_OBJ_EMIT.with(|v|v.borrow().iter().any(|(n,_,_,_,_,_,_)|n==id))) && expr_ty(recv,env,sigs)==Ty::Dyn {return Ty::Dyn;}
 
             if method_results::send(e){return Ty::Dyn;}
@@ -24270,6 +24371,11 @@ fn dyn_expr_owned(e: &Expr) -> bool {
         // (borrowed, like the loop variable itself): consumers clone
         // strings on store and the SendStmt discard must not release it.
         Expr::Send(recv, name, args) if name.eq_ignore_ascii_case("__enumvalue") && args.is_empty()
+            && matches!(recv.as_ref(), Expr::Var(id) if ENUM_VALUE_EMIT.with(|v| v.borrow().iter().any(|(n, _, _, _)| n == id))) => false,
+        // S13: `__enumbase()` yields a borrowed reference to the
+        // collection (the container owns the cells): consumers must not
+        // release it; the boundary clone passes tags 18/19 through.
+        Expr::Send(recv, name, args) if name.eq_ignore_ascii_case("__enumbase") && args.is_empty()
             && matches!(recv.as_ref(), Expr::Var(id) if ENUM_VALUE_EMIT.with(|v| v.borrow().iter().any(|(n, _, _, _)| n == id))) => false,
         Expr::Call(..) | Expr::Send(..) | Expr::SelfGet(..) | Expr::Set(..) => true,
         Expr::Seq(es) => es.last().map_or(false, dyn_expr_owned),
@@ -29427,10 +29533,11 @@ fn cg_stmts(stmts: &[Stmt], env: &mut Vec<CgLocal>, frame: &mut usize, sigs: &[S
                     if v.ty==Ty::RefDyn {
                         out.push_str(&format!("    mov 24(%rsp), %r11\n    cmp $1, %rcx\n    jl .Lwbnd{}\n    cmp -8(%r11), %rcx\n    jg .Lwbnd{}\n",kw,kw));
                     }else{
-                    out.push_str(&format!("    mov -{}(%rbp), %r11\n    @HBC_TAG_KIND@cmpq $8, -{}(%rbp)@HBC_TAG_END@\n    je .Lwt8{}\n    @HBC_TAG_KIND@cmpq $16, -{}(%rbp)@HBC_TAG_END@\n    jne hbc_type_error\n    cmp $1, %rcx\n    jl .Lwbnd{}\n    cmp (%r11), %rcx\n    jg .Lwbnd{}\n    mov 24(%r11), %r11\n    jmp .Lwt9{}\n.Lwt8{}:\n    cmp $1, %rcx\n    jl .Lwbnd{}\n    cmp -8(%r11), %rcx\n    jg .Lwbnd{}\n.Lwt9{}:\n", v.off - 8, v.off, kw, v.off, kw, kw, kw, kw, kw, kw, kw));                    }
+                    let ab = if ENUM_ARRBASE_USED.with(|v2|v2.get()) { format!("    @HBC_TAG_KIND@cmpq $18, -{}(%rbp)@HBC_TAG_END@\n    je .Lwt18{}\n    @HBC_TAG_KIND@cmpq $19, -{}(%rbp)@HBC_TAG_END@\n    je .Lwt19{}\n", v.off, kw, v.off, kw) } else { String::new() };
+                    out.push_str(&format!("    mov -{}(%rbp), %r11\n    @HBC_TAG_KIND@cmpq $8, -{}(%rbp)@HBC_TAG_END@\n    je .Lwt8{}\n{ab}    @HBC_TAG_KIND@cmpq $16, -{}(%rbp)@HBC_TAG_END@\n    jne hbc_type_error\n    cmp $1, %rcx\n    jl .Lwbnd{}\n    cmp (%r11), %rcx\n    jg .Lwbnd{}\n    mov 24(%r11), %r11\n    jmp .Lwt9{}\n.Lwt8{}:\n    cmp $1, %rcx\n    jl .Lwbnd{}\n    cmp -8(%r11), %rcx\n    jg .Lwbnd{}\n.Lwt9{}:\n", v.off - 8, v.off, kw, v.off, kw, kw, kw, kw, kw, kw, kw));                    }
 
                     out.push_str("    mov %rcx, %r10\n    dec %r10\n    shl $4, %r10\n    add %r11, %r10\n");
-                    out.push_str(&format!("    mov %r10, 16(%rsp)\n    @HBC_TAG_KIND@cmpq $4, (%r10)@HBC_TAG_END@\n    jne .Lwnf{}\n    mov 8(%r10), %rdi\n    test %rdi, %rdi\n    jz .Lwnf{}\n    call hbc_freestr\n.Lwnf{}:\n    mov 16(%rsp), %r10\n    mov (%rsp), %rax\n    mov %rax, (%r10)\n    mov 8(%rsp), %rax\n    mov %rax, 8(%r10)\n{}    add $32, %rsp\n    jmp .Lwdone{}\n.Lwbnd{}:\n    call hbc_bound_error\n.Lwdone{}:\n", kw, kw, kw, if v.ty == Ty::RefDyn { "    mov 24(%rsp), %rdi\n    call hbc_persistent_payload_release\n" } else { "" }, kw, kw, kw));
+                    out.push_str(&format!("    mov %r10, 16(%rsp)\n    @HBC_TAG_KIND@cmpq $4, (%r10)@HBC_TAG_END@\n    jne .Lwnf{}\n    mov 8(%r10), %rdi\n    test %rdi, %rdi\n    jz .Lwnf{}\n    call hbc_freestr\n.Lwnf{}:\n    mov 16(%rsp), %r10\n    mov (%rsp), %rax\n    mov %rax, (%r10)\n    mov 8(%rsp), %rax\n    mov %rax, 8(%r10)\n{}    add $32, %rsp\n    jmp .Lwdone{}\n{wt18}{wt19}.Lwbnd{}:\n    call hbc_bound_error\n.Lwdone{}:\n", kw, kw, kw, if v.ty == Ty::RefDyn { "    mov 24(%rsp), %rdi\n    call hbc_persistent_payload_release\n" } else { "" }, kw, kw, kw, wt18 = if ENUM_ARRBASE_USED.with(|v2|v2.get()) { format!(".Lwt18{}:\n    cmp $1, %rcx\n    jl .Lwbnd{}\n    cmp 8(%r11), %rcx\n    jg .Lwbnd{}\n    mov (%r11), %r11\n    jmp .Lwt9{}\n", kw, kw, kw, kw) } else { String::new() }, wt19 = if ENUM_ARRBASE_USED.with(|v2|v2.get()) { format!(".Lwt19{}:\n    cmp $1, %rcx\n    jl .Lwbnd{}\n    cmp -8(%r11), %rcx\n    jg .Lwbnd{}\n    @HBC_TAG_KIND@cmpq $4, (%rsp)@HBC_TAG_END@\n    jne hbc_type_error\n    mov %rcx, %r10\n    dec %r10\n    shl $4, %r10\n    add %r11, %r10\n    mov %r10, 16(%rsp)\n    mov 8(%r10), %rdi\n    test %rdi, %rdi\n    jz .Lw19s{}\n    call hbc_freestr\n.Lw19s{}:\n    mov 16(%rsp), %r10\n    movq $2, (%r10)\n    mov 8(%rsp), %rax\n    mov %rax, 8(%r10)\n    add $32, %rsp\n    jmp .Lwdone{}\n", kw, kw, kw, kw, kw, kw) } else { String::new() }));
                 } else if v.ty == Ty::Hash {
                     // h[k] := v: value FIRST, then the key (probe h4).
                     // Both wait on the stack across hbc_hput, which copies
@@ -36471,13 +36578,20 @@ hbc_dynxcmp_n:
     jne hbc_type_error
 2:  jmp hbc_dynxcmp
 "#;
-        if CLASSES.with(|c| !c.borrow().is_empty()) {
-            let marked = blob.replace("    @HBC_TAG_KIND@cmp $8, %rax@HBC_TAG_END@\n    je 13f\n    @HBC_TAG_KIND@cmp $16, %rax@HBC_TAG_END@\n    je 13f\n    mov %rax, %r10", "    @HBC_TAG_KIND@cmp $8, %rax@HBC_TAG_END@\n    je 13f\n    @HBC_TAG_KIND@cmp $16, %rax@HBC_TAG_END@\n    je 13f\n    @HBC_TAG_KIND@cmp $13, %rax@HBC_TAG_END@\n    je 13f\n    mov %rax, %r10");
-            debug_assert!(marked.contains("$13"), "print blob tag-13 arm must apply");
-            out.push_str(&marked);
+        let mut marked = if CLASSES.with(|c| !c.borrow().is_empty()) {
+            let m = blob.replace("    @HBC_TAG_KIND@cmp $8, %rax@HBC_TAG_END@\n    je 13f\n    @HBC_TAG_KIND@cmp $16, %rax@HBC_TAG_END@\n    je 13f\n    mov %rax, %r10", "    @HBC_TAG_KIND@cmp $8, %rax@HBC_TAG_END@\n    je 13f\n    @HBC_TAG_KIND@cmp $16, %rax@HBC_TAG_END@\n    je 13f\n    @HBC_TAG_KIND@cmp $13, %rax@HBC_TAG_END@\n    je 13f\n    mov %rax, %r10");
+            debug_assert!(m.contains("$13"), "print blob tag-13 arm must apply");
+            m
         } else {
-            out.push_str(blob);
+            blob.to_string()
+        };
+        if ENUM_ARRBASE_USED.with(|v| v.get()) {
+            // S13: a borrowed array base (tags 18/19) prints NOTHING, the
+            // same rule a Dyn-held array (tag 8) follows (oracle b9).
+            marked = marked.replace("    mov %rax, %r10\n    and $255, %r10", "    @HBC_TAG_KIND@cmp $18, %rax@HBC_TAG_END@\n    je 13f\n    @HBC_TAG_KIND@cmp $19, %rax@HBC_TAG_END@\n    je 13f\n    mov %rax, %r10\n    and $255, %r10");
+            assert!(marked.contains("$18"), "print blob tag-18 arm must apply");
         }
+        out.push_str(&marked);
     }
     if FEDATAWB_USED.with(|v| v.get()) {
         out.push_str(match target { Target::Windows => FEDATAWB_HELPER_WINDOWS, _ => FEDATAWB_HELPER_LINUX });
