@@ -11304,7 +11304,19 @@ fn type_expr(e: &Expr, env: &mut [Local], sigs: &mut Vec<Sig>, n: usize) -> Resu
                 if name.eq_ignore_ascii_case("__enumindex") && args.is_empty() { return Ok(Ty::I64); }
                 if name.eq_ignore_ascii_case("__enumvalue") || name == "@fe_assign" {
                     if args.is_empty() && name != "@fe_assign" { return Ok(Ty::Dyn); }
-                    return Err(format!("line {}: __enumValue write-back on an object enumerator is not in this increment (the (@enum):__enumvalue mutation channel is the Dyn-dispatch item)", n));
+                    if args.len() > 1 { return Err(format!("line {}: __enumValue takes zero arguments (read) or one (write back)", n)); }
+                    // S12b (own probe p5b vs oracle): on an object
+                    // enumerator, x:__enumvalue(v) is a plain assignment
+                    // to the loop variable - the collection is untouched.
+                    // Accept the shapes a Dyn local's assignment accepts
+                    // in this increment; anything else is a named
+                    // rejection, never a silent store.
+                    let at = type_expr(&args[0], env, sigs, n)?;
+                    let lit_arr = matches!(&args[0], Expr::ArrLit(es) if !es.is_empty() && es.iter().all(|x| matches!(x, Expr::Int(_) | Expr::Str(_) | Expr::Nil | Expr::Log(_))));
+                    if !matches!(at, Ty::I64 | Ty::Bool | Ty::Dyn | Ty::Str | Ty::StrOwn | Ty::F64) && !lit_arr {
+                        return Err(format!("line {}: __enumValue write-back on an object enumerator takes a scalar, string, float or all-scalar-literal array value in this increment", n));
+                    }
+                    return Ok(Ty::Dyn);
                 }
                 if (name.eq_ignore_ascii_case("__enumisfirst") || name.eq_ignore_ascii_case("__enumislast") || name.eq_ignore_ascii_case("__enumkey") || name.eq_ignore_ascii_case("__enumbase")) && args.is_empty() {
                     return Err(format!("line {}: `:{}` on an object enumerator is not in this increment (own probe fe5: Harbour's object-enum first/last state does not track the class protocol)", n, name));
@@ -11980,9 +11992,10 @@ thread_local! {
     // pointee is an ordinary frame slot (the object FOR EACH protocol's
     // loop variable; own probes fe1-fe5) - writes go through the pointer
     // with frame-slot free/store semantics, not cg_persistent_store.
+    static ENUM_OBJ_TRY: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     static ENUM_SYNTH_SEND: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     static FE_FRAME_REFDYN: std::cell::RefCell<Vec<String>> = const { std::cell::RefCell::new(Vec::new()) };
-    static ENUM_OBJ_EMIT: std::cell::RefCell<Vec<(String,usize)>> = const { std::cell::RefCell::new(Vec::new()) };
+    static ENUM_OBJ_EMIT: std::cell::RefCell<Vec<(String,usize,usize)>> = const { std::cell::RefCell::new(Vec::new()) };
     static ENUM_VALUE_EMIT: std::cell::RefCell<Vec<(String,usize,usize,u8)>> = const { std::cell::RefCell::new(Vec::new()) };
 }
 fn foreach_lv_readonly(stmts: &[Stmt], name: &str) -> bool {
@@ -17820,19 +17833,73 @@ fn cg_expr_inner(e: &Expr, env: &[CgLocal], sigs: &[Sig], strs: &mut Vec<String>
             // Object FOR EACH (S12a; own probe fe5): __enumindex reads
             // the hidden 0-based counter; __enumvalue() reads the loop
             // variable (the current value the protocol set).
-            if name.eq_ignore_ascii_case("__enumindex") && matches!(recv.as_ref(),Expr::Var(id) if ENUM_OBJ_EMIT.with(|v|v.borrow().iter().any(|(n,_)|n==id))) && matches!(expr_ty(recv,env,sigs),Ty::Dyn) {
+            if name.eq_ignore_ascii_case("__enumindex") && matches!(recv.as_ref(),Expr::Var(id) if ENUM_OBJ_EMIT.with(|v|v.borrow().iter().any(|(n,_,_)|n==id))) && matches!(expr_ty(recv,env,sigs),Ty::Dyn) {
                 let id=if let Expr::Var(id)=recv.as_ref(){id}else{unreachable!("checked object iterator")};
-                let off=ENUM_OBJ_EMIT.with(|v|v.borrow().iter().rev().find(|(n,_)|n==id).map(|(_,o)|*o)).expect("checked object iterator");
+                let off=ENUM_OBJ_EMIT.with(|v|v.borrow().iter().rev().find(|(n,_,_)|n==id).map(|(_,o,_)|*o)).expect("checked object iterator");
                 out.push_str(&format!("    mov -{}(%rbp), %rax
     xor %edx, %edx
 ",off));return;
             }
-            if name.eq_ignore_ascii_case("__enumvalue") && args.is_empty() && matches!(recv.as_ref(),Expr::Var(id) if ENUM_OBJ_EMIT.with(|v|v.borrow().iter().any(|(n,_)|n==id))) && matches!(expr_ty(recv,env,sigs),Ty::Dyn) {
+            if name.eq_ignore_ascii_case("__enumvalue") && args.is_empty() && matches!(recv.as_ref(),Expr::Var(id) if ENUM_OBJ_EMIT.with(|v|v.borrow().iter().any(|(n,_,_)|n==id))) && matches!(expr_ty(recv,env,sigs),Ty::Dyn) {
                 let id=if let Expr::Var(id)=recv.as_ref(){id}else{unreachable!("checked object iterator")};
                 let lv_off = env.iter().rev().find(|v| v.name == *id).map(|v| v.off).expect("checked object iterator local");
                 out.push_str(&format!("    mov -{}(%rbp), %rax
     mov -{}(%rbp), %rdx
 ", lv_off, lv_off - 8));return;
+            }
+            // S12b (own probe p5b vs the pinned oracle): on an object
+            // enumerator, `x:__enumvalue(v)` (and the parser-lowered
+            // `x := v`) is a plain assignment to the loop variable; the
+            // collection is untouched. Store shapes mirror the by-ref
+            // protocol store (FE_FRAME_REFDYN), target a slot.
+            if (name.eq_ignore_ascii_case("__enumvalue") || name == "@fe_assign") && args.len() == 1 && matches!(recv.as_ref(),Expr::Var(id) if ENUM_OBJ_EMIT.with(|v|v.borrow().iter().any(|(n,_,_)|n==id))) && matches!(expr_ty(recv,env,sigs),Ty::Dyn) {
+                let id=if let Expr::Var(id)=recv.as_ref(){id}else{unreachable!("checked object iterator")};
+                let off = env.iter().rev().find(|v| v.name == *id).map(|v| v.off).expect("checked object iterator local");
+                let e2 = &args[0];
+                if matches!(e2, Expr::ArrLit(es) if !es.is_empty() && es.iter().all(|x| matches!(x, Expr::Int(_) | Expr::Str(_) | Expr::Nil | Expr::Log(_)))) {
+                    cg_darrdyn_literal(match e2 { Expr::ArrLit(es) => es, _ => unreachable!() }, strs, out);
+                    out.push_str("    mov %rax, %rdx\n    mov $8, %eax\n");
+                } else {
+                    match expr_ty(e2, env, sigs) {
+                        Ty::Dyn => {
+                            cg_expr(e2, env, sigs, strs, out, target);
+                            if !dyn_expr_owned(e2) {
+                                cg_dyn_clone_if_str(out);
+                                let ksh = fresh_lbl();
+                                out.push_str(&format!("    @HBC_TAG_KIND@cmp $16, %rax@HBC_TAG_END@\n    je .Lfwbarr{}\n    @HBC_TAG_KIND@cmp $8, %rax@HBC_TAG_END@\n    je hbc_type_error\n.Lfwbarr{}:\n", ksh, ksh));
+                            }
+                        }
+                        Ty::Str => {
+                            cg_value(e2, env, sigs, strs, out, target);
+                            out.push_str("    mov %rax, %rdi\n    mov %rdx, %rsi\n    call hbc_strcpy\n    mov %rax, %rdx\n    mov $4, %eax\n");
+                        }
+                        Ty::StrOwn if matches!(e2, Expr::Var(_)) => {
+                            cg_value(e2, env, sigs, strs, out, target);
+                            out.push_str("    mov %rax, %rdi\n    mov %rdx, %rsi\n    call hbc_strcpy\n    mov %rax, %rdx\n    mov $4, %eax\n");
+                        }
+                        Ty::StrOwn => {
+                            cg_value(e2, env, sigs, strs, out, target);
+                            out.push_str("    mov %rax, %rdx\n    mov $4, %eax\n");
+                        }
+                        Ty::I64 => {
+                            cg_expr(e2, env, sigs, strs, out, target);
+                            out.push_str("    mov %rax, %rdx\n    xor %eax, %eax\n");
+                        }
+                        Ty::Bool => {
+                            cg_expr(e2, env, sigs, strs, out, target);
+                            out.push_str("    mov %rax, %rdx\n    mov $3, %eax\n");
+                        }
+                        Ty::F64 => {
+                            cg_f64_load(e2, env, sigs, strs, out, target);
+                            out.push_str("    mov %rdi, %rsi\n    movq %xmm0, %rdi\n    call hbc_float_new\n");
+                        }
+                        _ => unreachable!("checker: object write-back value shape"),
+                    }
+                }
+                out.push_str("    sub $16, %rsp\n    mov %rax, (%rsp)\n    mov %rdx, 8(%rsp)\n");
+                cg_dyn_free_old(out, off);
+                out.push_str(&format!("    mov (%rsp), %rax\n    mov 8(%rsp), %rdx\n    add $16, %rsp\n    mov %rax, -{}(%rbp)\n    mov %rdx, -{}(%rbp)\n", off, off - 8));
+                return;
             }
             if method_results::send(e){method_results::emit(e,env,sigs,strs,out,target);return;}
             let ci = match expr_ty(recv, env, sigs) { Ty::Obj(ci) => ci, _ => unreachable!("checked") };
@@ -23581,8 +23648,8 @@ fn expr_ty(e: &Expr, env: &[CgLocal], sigs: &[Sig]) -> Ty {
             // Object FOR EACH (S12a; own probe fe5): __enumindex reads
             // the hidden 0-based counter, __enumvalue() is the current
             // value (the loop variable itself).
-            if name.eq_ignore_ascii_case("__enumindex") && matches!(recv.as_ref(),Expr::Var(id) if ENUM_OBJ_EMIT.with(|v|v.borrow().iter().any(|(n,_)|n==id))) && expr_ty(recv,env,sigs)==Ty::Dyn {return Ty::I64;}
-            if name.eq_ignore_ascii_case("__enumvalue") && matches!(recv.as_ref(),Expr::Var(id) if ENUM_OBJ_EMIT.with(|v|v.borrow().iter().any(|(n,_)|n==id))) && expr_ty(recv,env,sigs)==Ty::Dyn {return Ty::Dyn;}
+            if name.eq_ignore_ascii_case("__enumindex") && matches!(recv.as_ref(),Expr::Var(id) if ENUM_OBJ_EMIT.with(|v|v.borrow().iter().any(|(n,_,_)|n==id))) && expr_ty(recv,env,sigs)==Ty::Dyn {return Ty::I64;}
+            if name.eq_ignore_ascii_case("__enumvalue") && matches!(recv.as_ref(),Expr::Var(id) if ENUM_OBJ_EMIT.with(|v|v.borrow().iter().any(|(n,_,_)|n==id))) && expr_ty(recv,env,sigs)==Ty::Dyn {return Ty::Dyn;}
 
             if method_results::send(e){return Ty::Dyn;}
             if let Ty::Obj(ci) = expr_ty(recv, env, sigs) {
@@ -25917,7 +25984,7 @@ fn cg_foreach_obj(n: usize, var: &str, coll: &Expr, body: &[Stmt], desc: bool, i
     out.push_str(&format!("    mov -{}(%rbp), %rax\n    mov -{}(%rbp), %rdx\n", outer_off, outer_off - 8));
     cg_dyn_clone_if_str(out);
     let ksh = fresh_lbl();
-    out.push_str(&format!("    @HBC_TAG_KIND@cmp $16, %rax@HBC_TAG_END@\n    je .Lfosarr{}\n    @HBC_TAG_KIND@cmp $8, %rax@HBC_TAG_END@\n    je hbc_type_error\n.Lfosarr{}:\n", ksh, ksh));
+    out.push_str(&format!("    @HBC_TAG_KIND@cmp $16, %rax@HBC_TAG_END@\n    je .Lfosarr{}\n    @HBC_TAG_KIND@cmp $8, %rax@HBC_TAG_END@\n    jne .Lfosarr{}\n    mov %rdx, %rdi\n    call hbc_darrclone\n    mov %rax, %rdx\n    mov $8, %eax\n.Lfosarr{}:\n", ksh, ksh, ksh));
     out.push_str(&format!("    mov %rax, -{}(%rbp)\n    mov %rdx, -{}(%rbp)\n", xh_off, xh_off - 8));
     // The loop variable resolves to the hidden slot for the whole loop.
     env[kl].ty = Ty::Dyn;
@@ -25942,7 +26009,7 @@ fn cg_foreach_obj(n: usize, var: &str, coll: &Expr, body: &[Stmt], desc: bool, i
     out.push_str(&format!("    mov -{}(%rbp), %rax\n    test %rax, %rax\n    je .Lfee_{}_{}\n", ok_off - 8, fname, id));
     let mut inner = flow.to_vec();
     inner.push(CgFrame::Loop(format!(".Lfes_{}_{}", fname, id), format!(".Lfee_{}_{}", fname, id), None));
-    ENUM_OBJ_EMIT.with(|v|v.borrow_mut().push((var.to_string(), idx_off)));
+    ENUM_OBJ_EMIT.with(|v|v.borrow_mut().push((var.to_string(), idx_off, xh_off)));
     cg_stmts(body, env, frame, sigs, strs, out, target, fname, label, &inner, slots, dyn_names, byref_names);
     ENUM_OBJ_EMIT.with(|v|{v.borrow_mut().pop();});
     env.truncate(mark);
@@ -27203,11 +27270,13 @@ fn cg_stmts(stmts: &[Stmt], env: &mut Vec<CgLocal>, frame: &mut usize, sigs: &[S
                 out.push_str(&format!("    lea {}(%rip), %rdi
     call hbc_seq_push
 ", handler));
+                if ENUM_OBJ_EMIT.with(|v| !v.borrow().is_empty()) { ENUM_OBJ_TRY.with(|c| c.set(c.get() + 1)); }
                 let mark = env.len();
                 cg_stmts(body, env, frame, sigs, strs, out, target, fname, label, flow, slots, dyn_names, byref_names);
                 env.truncate(mark);
                 out.push_str("    call hbc_seq_pop
 ");
+                if ENUM_OBJ_EMIT.with(|v| !v.borrow().is_empty()) { ENUM_OBJ_TRY.with(|c| c.set(c.get() - 1)); }
                 if finally.is_some() {
                     out.push_str(&format!("    call {}
 ", fin));
@@ -27390,6 +27459,28 @@ fn cg_stmts(stmts: &[Stmt], env: &mut Vec<CgLocal>, frame: &mut usize, sigs: &[S
                     }
                     _ => unreachable!("checked"),
                 }
+                if ENUM_OBJ_TRY.with(|c| c.get()) == 0 {
+                    if let Some((_, _, xh)) = ENUM_OBJ_EMIT.with(|v| v.borrow().last().cloned()) {
+                        // BREAK unwinds past the loop WITHOUT __enumStop
+                        // (oracle: obj_break): free the hidden slot's
+                        // current value (its clone / retained reference)
+                        // so the unwind does not leak it. The pre-loop
+                        // value still lives in the outer slot (never
+                        // written), so `x` reads restored after RECOVER.
+                        out.push_str("    sub $32, %rsp
+    mov %rax, (%rsp)
+    mov %rdx, 8(%rsp)
+");
+                        cg_dyn_free_old(out, xh);
+                        out.push_str(&format!("    movq $0, -{}(%rbp)
+    movq $0, -{}(%rbp)
+", xh, xh - 8));
+                        out.push_str("    mov (%rsp), %rax
+    mov 8(%rsp), %rdx
+    add $32, %rsp
+");
+                    }
+                }
                 out.push_str("    mov %rax, %rdi
     mov %rdx, %rsi
     call hbc_seq_break
@@ -27482,6 +27573,69 @@ fn cg_stmts(stmts: &[Stmt], env: &mut Vec<CgLocal>, frame: &mut usize, sigs: &[S
                         // floats, blocks, objects, array copies) hit the
                         // named type error, as a Dyn-to-Dyn array copy
                         // does.
+                        if matches!(e, Expr::ArrLit(es) if !es.is_empty() && es.iter().all(|x| matches!(x, Expr::Int(_) | Expr::Str(_) | Expr::Nil | Expr::Log(_)))) {
+                            // S12b: an all-scalar-literal array payload
+                            // becomes an owned Dyn-cell array (tag 8), the
+                            // same form a bare local's `x := {..}` takes
+                            // (ains P2). Indexed reads and writes on the
+                            // loop variable and through the by-ref
+                            // parameter then use the ordinary Dyn-cell
+                            // machinery (own probe p6 vs oracle).
+                            cg_darrdyn_literal(match e { Expr::ArrLit(es) => es, _ => unreachable!() }, strs, out);
+                            out.push_str("    mov %rax, %rdx
+    mov $8, %eax
+");
+                            out.push_str("    sub $16, %rsp
+    mov %rax, (%rsp)
+    mov %rdx, 8(%rsp)
+");
+                            out.push_str(&format!("    mov -{}(%rbp), %r11
+    mov (%r11), %rax
+    mov 8(%r11), %rdx
+    call hbc_float_release
+", v.off));
+                            let kw2 = fresh_lbl();
+                            out.push_str(&format!("    @HBC_TAG_KIND@cmpq $4, (%r11)@HBC_TAG_END@
+    jne .Lfrqa{}
+    mov 8(%r11), %rdi
+    test %rdi, %rdi
+    je .Lfrqz{}
+    call hbc_freestr
+    jmp .Lfrqz{}
+.Lfrqa{}:
+    @HBC_TAG_KIND@cmpq $8, (%r11)@HBC_TAG_END@
+    jne .Lfrqb{}
+    mov 8(%r11), %rdi
+    test %rdi, %rdi
+    je .Lfrqz{}
+    mov -8(%rdi), %rsi
+    call hbc_dfree
+    jmp .Lfrqz{}
+.Lfrqb{}:
+", kw2, kw2, kw2, kw2, kw2, kw2, kw2, kw2));
+                            if CLASSES.with(|c| !c.borrow().is_empty()) {
+                                out.push_str(&format!("    @HBC_TAG_KIND@cmpq $13, (%r11)@HBC_TAG_END@
+    jne .Lfrqz{}
+    mov 8(%r11), %rdi
+    test %rdi, %rdi
+    je .Lfrqz{}
+    call hrobj_release
+.Lfrqz{}:
+", kw2, kw2, kw2));
+                            } else {
+                                out.push_str(&format!(".Lfrqz{}:
+", kw2));
+                            }
+                            out.push_str("    mov (%rsp), %rax
+    mov 8(%rsp), %rdx
+    add $16, %rsp
+");
+                            out.push_str(&format!("    mov -{}(%rbp), %r11
+    mov %rax, (%r11)
+    mov %rdx, 8(%r11)
+", v.off));
+                            continue;
+                        }
                         let rt = expr_ty(e, env, sigs);
                         match rt {
                             Ty::Dyn => {
@@ -27533,9 +27687,9 @@ fn cg_stmts(stmts: &[Stmt], env: &mut Vec<CgLocal>, frame: &mut usize, sigs: &[S
                         out.push_str(&format!("    mov -{}(%rbp), %r11\n    mov (%r11), %rax\n    mov 8(%r11), %rdx\n    call hbc_float_release\n", v.off));
                         let kw = fresh_lbl();
                         if CLASSES.with(|c| !c.borrow().is_empty()) {
-                            out.push_str(&format!("    @HBC_TAG_KIND@cmpq $4, (%r11)@HBC_TAG_END@\n    jne .Lfrwa{}\n    mov 8(%r11), %rdi\n    test %rdi, %rdi\n    je .Lfrwz{}\n    call hbc_freestr\n    jmp .Lfrwz{}\n.Lfrwa{}:\n    @HBC_TAG_KIND@cmpq $13, (%r11)@HBC_TAG_END@\n    jne .Lfrwb{}\n    mov 8(%r11), %rdi\n    test %rdi, %rdi\n    je .Lfrwz{}\n    call hrobj_release\n    jmp .Lfrwz{}\n.Lfrwb{}:\n    @HBC_TAG_KIND@cmpq $8, (%r11)@HBC_TAG_END@\n    je hbc_type_error\n.Lfrwz{}:\n", kw, kw, kw, kw, kw, kw, kw, kw, kw));
+                            out.push_str(&format!("    @HBC_TAG_KIND@cmpq $4, (%r11)@HBC_TAG_END@\n    jne .Lfrwa{}\n    mov 8(%r11), %rdi\n    test %rdi, %rdi\n    je .Lfrwz{}\n    call hbc_freestr\n    jmp .Lfrwz{}\n.Lfrwa{}:\n    @HBC_TAG_KIND@cmpq $13, (%r11)@HBC_TAG_END@\n    jne .Lfrwb{}\n    mov 8(%r11), %rdi\n    test %rdi, %rdi\n    je .Lfrwz{}\n    call hrobj_release\n    jmp .Lfrwz{}\n.Lfrwb{}:\n    @HBC_TAG_KIND@cmpq $8, (%r11)@HBC_TAG_END@\n    jne .Lfrwz{}\n    mov 8(%r11), %rdi\n    test %rdi, %rdi\n    je .Lfrwz{}\n    mov -8(%rdi), %rsi\n    call hbc_dfree\n.Lfrwz{}:\n", kw, kw, kw, kw, kw, kw, kw, kw, kw, kw, kw));
                         } else {
-                            out.push_str(&format!("    @HBC_TAG_KIND@cmpq $4, (%r11)@HBC_TAG_END@\n    jne .Lfrwa{}\n    mov 8(%r11), %rdi\n    test %rdi, %rdi\n    je .Lfrwz{}\n    call hbc_freestr\n    jmp .Lfrwz{}\n.Lfrwa{}:\n    @HBC_TAG_KIND@cmpq $8, (%r11)@HBC_TAG_END@\n    je hbc_type_error\n.Lfrwz{}:\n", kw, kw, kw, kw, kw));
+                            out.push_str(&format!("    @HBC_TAG_KIND@cmpq $4, (%r11)@HBC_TAG_END@\n    jne .Lfrwa{}\n    mov 8(%r11), %rdi\n    test %rdi, %rdi\n    je .Lfrwz{}\n    call hbc_freestr\n    jmp .Lfrwz{}\n.Lfrwa{}:\n    @HBC_TAG_KIND@cmpq $8, (%r11)@HBC_TAG_END@\n    jne .Lfrwz{}\n    mov 8(%r11), %rdi\n    test %rdi, %rdi\n    je .Lfrwz{}\n    mov -8(%rdi), %rsi\n    call hbc_dfree\n.Lfrwz{}:\n", kw, kw, kw, kw, kw, kw, kw));
                         }
                         out.push_str("    mov (%rsp), %rax\n    mov 8(%rsp), %rdx\n    add $16, %rsp\n");
                         out.push_str(&format!("    mov -{}(%rbp), %r11\n    mov %rax, (%r11)\n    mov %rdx, 8(%r11)\n", v.off));

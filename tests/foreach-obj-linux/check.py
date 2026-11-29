@@ -2,7 +2,7 @@ import subprocess, sys, os, tempfile
 hbc = os.path.abspath(sys.argv[1]); here = os.path.dirname(os.path.abspath(__file__))
 root = os.path.dirname(os.path.dirname(here)); fail = 0
 with tempfile.TemporaryDirectory() as t:
-    for n in ('obj_basic', 'obj_descend_exit', 'obj_enumvalue', 'obj_empty', 'obj_strings', 'obj_nested_array', 'obj_values', 'obj_break', 'obj_inherit', 'obj_override'):
+    for n in ('obj_basic', 'obj_descend_exit', 'obj_enumvalue', 'obj_empty', 'obj_strings', 'obj_nested_array', 'obj_values', 'obj_break', 'obj_inherit', 'obj_override', 'obj_writeback', 'obj_array', 'obj_restore_array', 'obj_break_str', 'obj_break_value', 'obj_break_inner', 'obj_break_recover'):
         exe = os.path.join(t, n)
         r = subprocess.run([hbc, os.path.join(here, n + '.prg'), exe, '-I', os.path.join(root, 'tests')], capture_output=True)
         if r.returncode: print('FAIL', n, 'compile', r.stderr[:200]); fail = 1; continue
@@ -13,7 +13,7 @@ with tempfile.TemporaryDirectory() as t:
     negs = (
         ('obj_rej_nested', 'nested object `for each` is not in this increment'),
         ('obj_rej_return', '`return` inside an object `for each` body is not in this increment'),
-        ('obj_rej_writeback', '__enumValue write-back on an object enumerator is not in this increment'),
+        ('obj_rej_wbshape', '__enumValue write-back on an object enumerator takes a scalar, string, float or all-scalar-literal array value'),
         ('obj_rej_isfirst', 'on an object enumerator is not in this increment'),
         ('obj_rej_object', 'an object written into the enumerator variable'),
         ('obj_rej_subclass', 'whose subclass `kid` overrides `__enumstart` is not in this increment'),
