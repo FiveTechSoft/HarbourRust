@@ -3328,6 +3328,58 @@ fn parse_stmts(lines: &[(usize, Vec<Tok>)], i: &mut usize, out: &mut Vec<Stmt>, 
                 *i += 1;
                 out.push(Stmt::Try(n, body, catch, finally));
             }
+            Tok::Ident(id) if id.eq_ignore_ascii_case("use")
+                && (toks.len() == 1 || matches!(toks.get(1), Some(Tok::Ident(_)) | Some(Tok::Str(_)))) => {
+                // `use(` stays an ordinary call (tests t695/t887 define a function named use); USE (expr) is not a command here.
+                // USE command (D1): desugared onto dbUseArea/dbCloseArea with the
+                // literal six-argument form. Measured on the pinned oracle
+                // (probes use_forms, use_readonly_write, use_dup_alias): default
+                // driver DBFNTX, default extension .dbf, alias = upper-cased file
+                // stem unless ALIAS is given, clauses accepted in any order,
+                // default open is exclusive read-write, bare USE closes the area.
+                if toks.len() == 1 {
+                    out.push(Stmt::CallStmt(n, Expr::Call("dbclosearea".to_string(), vec![])));
+                    *i += 1;
+                    continue;
+                }
+                let file = match &toks[1] { Tok::Ident(f) | Tok::Str(f) => f.clone(), _ => unreachable!() };
+                let (mut alias, mut new, mut shared, mut excl, mut ro) = (None::<String>, false, false, false, false);
+                let mut k = 2usize;
+                while k < toks.len() {
+                    let w = match &toks[k] { Tok::Ident(w) => w.to_ascii_lowercase(), _ => return Err(format!("line {}: USE: unexpected token after the file name", n)) };
+                    match w.as_str() {
+                        "alias" => {
+                            match toks.get(k + 1) {
+                                Some(Tok::Ident(a)) | Some(Tok::Str(a)) if alias.is_none() => { alias = Some(a.to_ascii_uppercase()); k += 2; }
+                                _ => return Err(format!("line {}: USE ALIAS expects one alias name (identifier or string), once", n)),
+                            }
+                        }
+                        "new" => { new = true; k += 1; }
+                        "exclusive" => { excl = true; k += 1; }
+                        "shared" => { shared = true; k += 1; }
+                        "readonly" => { ro = true; k += 1; }
+                        "via" | "index" => return Err(format!("line {}: USE {} is outside this increment (default DBFNTX, no index list)", n, w.to_ascii_uppercase())),
+                        _ => return Err(format!("line {}: USE: unknown clause `{}`", n, w)),
+                    }
+                }
+                if shared && excl { return Err(format!("line {}: USE cannot combine SHARED and EXCLUSIVE", n)); }
+                let base = file.rsplit(|c| c == '/' || c == '\\').next().unwrap_or("").to_string();
+                let path = if base.contains('.') { file.clone() } else { format!("{}.dbf", file) };
+                let alias = match alias {
+                    Some(a) => a,
+                    None => {
+                        let stem = base.split('.').next().unwrap_or("").to_ascii_uppercase();
+                        if stem.is_empty() || !stem.chars().all(|c| c.is_ascii_alphanumeric() || c == '_') || stem.chars().next().map_or(true, |c| c.is_ascii_digit()) {
+                            return Err(format!("line {}: USE cannot derive an alias from this file name; write ALIAS name", n));
+                        }
+                        stem
+                    }
+                };
+                out.push(Stmt::CallStmt(n, Expr::Call("dbusearea".to_string(), vec![
+                    Expr::Log(new), Expr::Str("DBFNTX".to_string()), Expr::Str(path), Expr::Str(alias), Expr::Log(shared), Expr::Log(ro)])));
+                *i += 1;
+                continue;
+            }
             Tok::Ident(id) if id.eq_ignore_ascii_case("replace") => {
                 // REPLACE field WITH expr (D2 write increment): the unscoped
                 // single-field form over the current record, lowered to the

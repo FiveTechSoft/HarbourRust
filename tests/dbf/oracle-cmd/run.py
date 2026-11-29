@@ -30,8 +30,13 @@ with tempfile.TemporaryDirectory() as t:
             ok = os.path.exists(exp) and open(exp, 'rb').read() == o.stdout
             print('PASS' if ok else 'FAIL', 'oracle-stable', n); fail |= (not ok)
         if a.compiler:
-            r = subprocess.run([os.path.abspath(a.compiler), os.path.join(d, n + '.prg'), os.path.join(d, n + '.ours')], cwd=d, capture_output=True)
-            if r.returncode: print('  ours REJECT', n, r.stderr.decode(errors='replace').splitlines()[0][:150] if r.stderr else ''); continue
-            q = subprocess.run(['./' + n + '.ours'], cwd=d, input=b'q', capture_output=True, timeout=20)
-            print('  ours', 'MATCH' if q.stdout == o.stdout else 'DIFF', n)
+            c = os.path.abspath(a.compiler)
+            r = subprocess.run([c, os.path.join(d, n + '.prg'), os.path.join(d, n + '.s'), '--target=linux'], cwd=d, capture_output=True)
+            if r.returncode:
+                print('  ours REJECT', n, (r.stderr.decode(errors='replace').splitlines() or [''])[0][:150]); continue
+            for cmd in (['as', n + '.s', '-o', n + '.o'], ['ld', n + '.o', '-o', n + '.ours']):
+                if subprocess.run(cmd, cwd=d, capture_output=True).returncode: print('  ours TOOLCHAIN-FAIL', n); break
+            else:
+                q = subprocess.run(['./' + n + '.ours'], cwd=d, input=b'q', capture_output=True, timeout=20)
+                print('  ours', 'MATCH' if q.stdout == o.stdout else 'DIFF', n)
 sys.exit(fail)

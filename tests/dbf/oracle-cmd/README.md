@@ -6,6 +6,14 @@ Harness for the USE / GO / SKIP / FIELD arc (docs: DBF-ARC-PLAN, D6 design note)
 - `python3 run.py --hbmk2 PATH [--compiler ./hbc] [--record] [--only NAME]`: oracle-stable check (default), `--record` rewrites expectations, `--compiler` reports MATCH / DIFF / REJECT for our build.
 Each later D-package adds its probes here BEFORE implementing.
 
+## D1 (USE command)
+`probes/d1_*.prg` use only features the compiler has (USE, LastRec, Eof, dbGoto, alias->field, REPLACE); `run.py --compiler`
+builds them through `--target=linux` + `as` + `ld` and reports MATCH/DIFF/REJECT. `check_equiv.py HBC` is the D1 gate: the command
+forms in `equiv/cmd/use.prg` must emit byte-identical assembly to the literal dbUseArea/dbCloseArea calls in `equiv/fn/use.prg`
+on linux, windows, macho and macho-arm64, plus eight named-rejection cases. `use()` stays an ordinary function call (tests t695_strlit and t887_cached_limits define a function named use); `USE (expr)` is not claimed by the command. The two error probes (`d1_use_missing`,
+`d1_use_readonly_write`) end in an uncaught runtime error: the oracle prints its error box on stdout, our runtime prints its own
+message (pre-existing dbUseArea behaviour, identical for the function form), so they report DIFF by design; they pin the oracle text.
+
 ## parked/
 `array_data.prg` + oracle output: class `DATA arr INIT {1,2,3}` with `::arr[i]` and `o:arr[2] := 20`. The oracle accepts it;
 our compiler does not (DATA INIT is scalar-only by design, objects own scalar casillas). Parked as a subsystem (per-instance
