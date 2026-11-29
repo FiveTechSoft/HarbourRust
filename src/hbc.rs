@@ -4455,6 +4455,9 @@ fn parse(src: &str) -> Result<Prog, String> {
                         i += 1;
                     }
                     [Tok::KwEndclass] => { i += 1; break; }
+                    // Harbour also accepts the two-word END CLASS spelling
+                    // (hbclass; oracle ec1/ec2).
+                    [Tok::Ident(e), Tok::KwClass] if e.eq_ignore_ascii_case("end") => { i += 1; break; }
                     [Tok::KwData, Tok::Ident(d)] => { check_ident(d, ln)?; decl.datas.push((d.clone(), None)); i += 1; }
                     [Tok::KwData, Tok::Ident(d), Tok::KwInit, rest @ ..] => {
                         check_ident(d, ln)?;
