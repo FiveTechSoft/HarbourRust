@@ -14,6 +14,17 @@ on linux, windows, macho and macho-arm64, plus eight named-rejection cases. `use
 `d1_use_readonly_write`) end in an uncaught runtime error: the oracle prints its error box on stdout, our runtime prints its own
 message (pre-existing dbUseArea behaviour, identical for the function form), so they report DIFF by design; they pin the oracle text.
 
+## D2 (FIELD declaration)
+`FIELD a, b [IN alias]` (one IN per statement, oracle E0030 otherwise) is a compile-time declaration: marker statements are stripped in
+main() into a per-function table before any analysis. Declared names read as `dbffieldref(name[, ALIAS])` and assign as `dbffieldput`,
+with the alias when `IN` is given; bare undeclared names keep resolving as fields as before (oracle probe d1_use_forms). Named errors:
+LOCAL/STATIC/parameter/MEMVAR/PRIVATE with the same name (oracle E0003), repeated FIELD (E0003), FIELD after an executable statement
+or inside an IF/FOR/WHILE block (oracle E0004; PRIVATE before FIELD is that case too). All of these are executed in `negative/` (oracle must refuse with the
+stated code in `<name>.code`, and ours must reject): `run.py` reports `oracle-rejects` / `ours REJECTS`. `equiv2/` proves `FIELD qty IN people` reads and writes emit the same assembly as `people->qty`, on 4 targets.
+Probes d2_field_basic/precedence/in/assign MATCH the oracle; d2_field_noarea DIFFs by design (error box rendering, as in D1).
+Measured, so closed: FIELD together with a MEMVAR/PRIVATE of the same name is a compile error in the oracle (E0003), so no precedence question remains.
+Still declared: FIELD of an alias that is not open (runtime message differs, as in D1); runtime changes are outside the patch.
+
 ## parked/
 `array_data.prg` + oracle output: class `DATA arr INIT {1,2,3}` with `::arr[i]` and `o:arr[2] := 20`. The oracle accepts it;
 our compiler does not (DATA INIT is scalar-only by design, objects own scalar casillas). Parked as a subsystem (per-instance

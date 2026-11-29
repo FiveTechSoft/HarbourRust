@@ -3,14 +3,14 @@
 literal dbUseArea/dbCloseArea calls in equiv/fn/use.prg (same file name and layout), on every target."""
 import os, subprocess, sys, tempfile
 hbc = os.path.abspath(sys.argv[1]); here = os.path.dirname(os.path.abspath(__file__)); fail = 0
-for t in ('linux', 'windows', 'macho', 'macho-arm64'):
+for t, sub in [(t, sub) for sub in ('equiv', 'equiv2') for t in ('linux', 'windows', 'macho', 'macho-arm64')]:
     out = {}
     for d in ('cmd', 'fn'):
         with tempfile.TemporaryDirectory() as tmp:
-            r = subprocess.run([hbc, 'use.prg', os.path.join(tmp, 'o.s'), '--target=' + t], cwd=os.path.join(here, 'equiv', d), capture_output=True)
+            r = subprocess.run([hbc, 'use.prg' if sub == 'equiv' else 'f.prg', os.path.join(tmp, 'o.s'), '--target=' + t], cwd=os.path.join(here, sub, d), capture_output=True)
             out[d] = (r.returncode, open(os.path.join(tmp, 'o.s'), 'rb').read() if r.returncode == 0 else r.stderr)
     ok = out['cmd'][0] == 0 and out['cmd'] == out['fn']
-    print('PASS' if ok else 'FAIL', 'use-equivalence', t); fail |= (not ok)
+    print('PASS' if ok else 'FAIL', sub + '-equivalence', t); fail |= (not ok)
 NEG = (
     ('USE people VIA "DBFCDX"', 'USE VIA is outside this increment'),
     ('USE people INDEX a', 'USE INDEX is outside this increment'),
@@ -20,6 +20,12 @@ NEG = (
     ('USE people FOO', 'USE: unknown clause `foo`'),
     ('USE "9x"', 'USE cannot derive an alias from this file name'),
     ('USE people SHARED', 'dbUseArea shared=.T. requires readonly=.T.'),
+)
+NEG += (
+    ('LOCAL qty\n   FIELD qty', 'FIELD `qty` conflicts with a parameter, LOCAL/STATIC, MEMVAR or PRIVATE'),
+    ('FIELD qty\n   FIELD QTY', 'duplicate FIELD declaration'),
+    ('? 1\n   FIELD qty', 'FIELD declaration follows executable statement'),
+    ('FIELD qty IN a, b IN c', 'FIELD ... IN expects one alias name'),
 )
 for src, msg in NEG:
     with tempfile.TemporaryDirectory() as tmp:

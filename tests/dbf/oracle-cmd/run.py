@@ -39,4 +39,20 @@ with tempfile.TemporaryDirectory() as t:
             else:
                 q = subprocess.run(['./' + n + '.ours'], cwd=d, input=b'q', capture_output=True, timeout=20)
                 print('  ours', 'MATCH' if q.stdout == o.stdout else 'DIFF', n)
+    # negative/: programs the oracle refuses at compile time. <name>.code holds the Harbour error code.
+    negdir = os.path.join(here, 'negative')
+    for f in sorted(os.listdir(negdir)) if os.path.isdir(negdir) else []:
+        if not f.endswith('.prg'): continue
+        n = f[:-4]
+        if a.only and n != a.only: continue
+        code = open(os.path.join(negdir, n + '.code')).read().strip()
+        d = os.path.join(t, 'neg_' + n); os.makedirs(d); shutil.copy(os.path.join(negdir, f), d)
+        b = subprocess.run([a.hbmk2, '-gtstd', f, '-o' + n], cwd=d, capture_output=True)
+        text = (b.stdout + b.stderr).decode(errors='replace')
+        ok = b.returncode != 0 and ('Error ' + code) in text
+        print('PASS' if ok else 'FAIL', 'oracle-rejects', n, code); fail |= (not ok)
+        if a.compiler:
+            r = subprocess.run([os.path.abspath(a.compiler), f, os.path.join(d, n + '.s'), '--target=linux'], cwd=d, capture_output=True)
+            ok2 = r.returncode != 0
+            print('  ours', 'REJECTS' if ok2 else 'ACCEPTS', n, (r.stderr.decode(errors='replace').splitlines() or [''])[0][:130]); fail |= (not ok2)
 sys.exit(fail)

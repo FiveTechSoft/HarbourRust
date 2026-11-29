@@ -3328,6 +3328,37 @@ fn parse_stmts(lines: &[(usize, Vec<Tok>)], i: &mut usize, out: &mut Vec<Stmt>, 
                 *i += 1;
                 out.push(Stmt::Try(n, body, catch, finally));
             }
+            Tok::Ident(id) if id.eq_ignore_ascii_case("field") && matches!(toks.get(1), Some(Tok::Ident(_))) => {
+                // FIELD a, b [IN alias] (D2): declaration only. Lowered to marker
+                // statements that main() strips into a per-function table before any
+                // analysis; the marker never reaches the checker or codegen.
+                let mut names: Vec<String> = Vec::new();
+                let mut k = 1usize;
+                loop {
+                    match toks.get(k) {
+                        Some(Tok::Ident(f)) => { names.push(f.clone()); k += 1; }
+                        _ => return Err(format!("line {}: FIELD expects a field name list", n)),
+                    }
+                    match toks.get(k) {
+                        Some(Tok::Comma) => { k += 1; continue; }
+                        _ => break,
+                    }
+                }
+                let mut alias = String::new();
+                if matches!(toks.get(k), Some(Tok::KwIn)) {
+                    match toks.get(k + 1) {
+                        Some(Tok::Ident(a)) if k + 2 == toks.len() => alias = a.to_ascii_uppercase(),
+                        _ => return Err(format!("line {}: FIELD ... IN expects one alias name", n)),
+                    }
+                } else if k != toks.len() {
+                    return Err(format!("line {}: FIELD: unexpected token after the name list", n));
+                }
+                for f in names {
+                    out.push(Stmt::CallStmt(n, Expr::Call("dbffielddecl".to_string(), vec![Expr::Str(f), Expr::Str(alias.clone())])));
+                }
+                *i += 1;
+                continue;
+            }
             Tok::Ident(id) if id.eq_ignore_ascii_case("use")
                 && (toks.len() == 1 || matches!(toks.get(1), Some(Tok::Ident(_)) | Some(Tok::Str(_)))) => {
                 // `use(` stays an ordinary call (tests t695/t887 define a function named use); USE (expr) is not a command here.
@@ -5295,6 +5326,7 @@ struct ClassInfo {
     inits: Vec<(u32, Expr)>,         // own DATA INIT: (flat offset, scalar expr)
 }
 thread_local! {
+    static FIELD_MAP: std::cell::RefCell<std::collections::HashMap<String, String>> = std::cell::RefCell::new(std::collections::HashMap::new());
     static AIDX_USED: std::cell::Cell<bool> = std::cell::Cell::new(false);
     static AIDX_NAME: std::cell::RefCell<String> = std::cell::RefCell::new(String::from("__hbc_aidx"));
     static CLASSES: std::cell::RefCell<Vec<ClassInfo>> = std::cell::RefCell::new(Vec::new());
@@ -7064,7 +7096,10 @@ fn rewrite_field_expr(e: &mut Expr, declared: &std::collections::HashSet<String>
     match e {
         Expr::Var(id) => {
             if !declared.contains(id) && !shadows.iter().any(|x| x == id) {
-                *e = Expr::Call("dbffieldref".to_string(), vec![Expr::Str(id.clone())]);
+                let al = FIELD_MAP.with(|m| m.borrow().get(&id.to_ascii_lowercase()).cloned()).unwrap_or_default();
+                let mut a = vec![Expr::Str(id.clone())];
+                if !al.is_empty() { a.push(Expr::Str(al)); }
+                *e = Expr::Call("dbffieldref".to_string(), a);
             }
         }
         // `(@x)` names stay as-is: declared variables read as borrows;
@@ -7100,6 +7135,17 @@ fn rewrite_field_stmts(stmts: &mut [Stmt], declared: &std::collections::HashSet<
         // is NOT a field store in Harbour 3.2 (it assigns a memvar; measured
         // by tests/dbf/harbour-rdd). Mark it so the checker can say so
         // instead of the generic undefined-variable error.
+        if let Stmt::Assign(n, id, e) = s {
+            let fm = FIELD_MAP.with(|m| m.borrow().get(&id.to_ascii_lowercase()).cloned());
+            if let Some(al) = fm {
+                if !declared.contains(id.as_str()) && !shadows.iter().any(|x| x == id) {
+                    let mut e = std::mem::replace(e, Expr::Nil);
+                    rewrite_field_expr(&mut e, declared, shadows);
+                    *s = Stmt::CallStmt(*n, Expr::Call("dbffieldput".to_string(), vec![Expr::Str(id.clone()), Expr::Str(al), e]));
+                    continue;
+                }
+            }
+        }
         if hb_rdd() {
             if let Stmt::Assign(n, id, e) = s {
                 if !declared.contains(id.as_str()) && !shadows.iter().any(|x| x == id) {
@@ -42616,6 +42662,45 @@ fn main() {
             Err(msg) => { eprintln!("error: {}", msg); process::exit(1); }
         };
     }
+    // FIELD declarations (D2): strip the parser's marker statements into a per-function table.
+    let mut field_decls: std::collections::HashMap<String, Vec<(String, String)>> = std::collections::HashMap::new();
+    for f in &mut prog.funcs {
+        let mut decls: Vec<(String, String)> = Vec::new();
+        let mut seen_exec = false;
+        let mut keep: Vec<Stmt> = Vec::new();
+        for st in std::mem::take(&mut f.stmts) {
+            if let Stmt::CallStmt(ln, Expr::Call(id, a)) = &st {
+                if id == "dbffielddecl" {
+                    if seen_exec { eprintln!("error: line {}: FIELD declaration follows executable statement (Harbour E0004; oracle probes field_after_exec, field_nested)", ln); process::exit(1); }
+                    if let (Some(Expr::Str(nm)), Some(Expr::Str(al))) = (a.first(), a.get(1)) {
+                        if decls.iter().any(|(d, _)| d.eq_ignore_ascii_case(nm)) {
+                            eprintln!("error: line {}: duplicate FIELD declaration of `{}` (Harbour E0003)", ln, nm); process::exit(1);
+                        }
+                        decls.push((nm.clone(), al.clone()));
+                    }
+                    continue;
+                }
+            }
+            if !matches!(st, Stmt::Local(..) | Stmt::Static(..) | Stmt::MemvarDecl(..) | Stmt::MemvarUse(..)) { seen_exec = true; }
+            keep.push(st);
+        }
+        f.stmts = keep;
+        // A marker left in a nested statement list (IF/FOR/WHILE/...) is a FIELD inside a block:
+        // Harbour E0004 (oracle probe field_nested).
+        let mut nested: Option<usize> = None;
+        visit_stmts_ref(&f.stmts, &mut |st| { if let Stmt::CallStmt(ln, Expr::Call(id, _)) = st { if id == "dbffielddecl" && nested.is_none() { nested = Some(*ln); } } }, &mut |_| {});
+        if let Some(ln) = nested { eprintln!("error: line {}: FIELD declaration follows executable statement (Harbour E0004; oracle probes field_after_exec, field_nested)", ln); process::exit(1); }
+        if !decls.is_empty() {
+            let mut declared: std::collections::HashSet<String> = f.params.iter().cloned().collect();
+            collect_declared(&f.stmts, &mut declared);
+            for (nm, _) in &decls {
+                if declared.iter().any(|d| d.eq_ignore_ascii_case(nm)) {
+                    eprintln!("error: function `{}`: FIELD `{}` conflicts with a parameter, LOCAL/STATIC, MEMVAR or PRIVATE of the same name (Harbour E0003; oracle probes field_memvar, field_private)", f.name, nm); process::exit(1);
+                }
+            }
+            field_decls.insert(f.name.clone(), decls);
+        }
+    }
     if let Err(msg)=prepare_variadic_headers(&mut prog, !macho && !macho_arm64 && !llvm && matches!(target,Target::Linux) && !MACRO_CONTEXT.with(|v|v.get())) {eprintln!("error: {}",msg);process::exit(1);}
     main_params_as_nil_locals(&mut prog.funcs, !macho && !macho_arm64 && !llvm);
     // Extend-System bridge (docs/EXTEND-BRIDGE.md): deduped EXTERNAL
@@ -42797,10 +42882,11 @@ fn main() {
 
     // DBF field-name access (D1b): bare undeclared identifiers in a
     // DBF-using program lower to dbffieldref calls before analysis.
-    if funcs.iter().any(|f| stmts_use_dbf(&f.stmts)) {
+    if !field_decls.is_empty() || funcs.iter().any(|f| stmts_use_dbf(&f.stmts)) {
         for f in &mut funcs {
             let mut declared: std::collections::HashSet<String> = f.params.iter().cloned().collect();
             collect_declared(&f.stmts, &mut declared);
+            FIELD_MAP.with(|m| *m.borrow_mut() = field_decls.get(&f.name).map(|v| v.iter().map(|(n, a)| (n.to_ascii_lowercase(), a.clone())).collect()).unwrap_or_default());
             rewrite_field_stmts(&mut f.stmts, &declared, &mut Vec::new());
         }
     }
