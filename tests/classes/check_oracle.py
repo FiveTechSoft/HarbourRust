@@ -13,14 +13,14 @@ POSITIVE = ["p01_defaults","p02_nil_default","p04_method_ret","p05_method_over_d
     "p09","p10_init_per_inst","p10b_init_rerun","p11_sharing_assign","p12_sharing_param",
     "p13_virtual","p14_inherit_data","p15_inherit_method","p16","p17_arity","p18_identity",
     "p22_nodata","p23_print_obj","p24_param_virtual","p25_stress","p_sep","neg4",
-    "t1","t1b","t2","t3","t4","neg15_dyn_concat"]
+    "t1","t1b","t2","t3","t4","neg15_dyn_concat","p26_qual_base","p27_qual_grand","p28_qual_data","p29_qual_ctor","p30_qual_inline"]
 DECLARED_LIMITS = {
     "p03_readwrite":     "compound assignment `+=` is outside the supported expression subset",
     "p07_self_chain":    "the T():New():Bump() send chain as a statement is outside the supported subset (the `::a += 10` member compound is accepted since the ::name op= e increment)",
     "p21_multi_inherit": "multiple inheritance is a named compile-time rejection",
 }
 NEGATIVES = ["neg1","neg2","neg3","neg5","neg6","neg7","neg8","neg9","neg10",
-    "neg11","neg12","neg13","neg14_ambig_member"]
+    "neg11","neg12","neg13","neg14_ambig_member","neg16_qual_datacoll","neg17_qual_nonancestor"]
 
 def run(cmd, cwd, label, timeout=120):
     p = subprocess.run([str(v) for v in cmd], cwd=cwd, capture_output=True, timeout=timeout)
@@ -123,6 +123,14 @@ def main():
           f"{len(NEGATIVES)} named negatives)")
     for name, why in failed:
         print("FAIL", name, "-", why)
+    # Windows battery inventory (CI job classes-windows): every program needs a
+    # runnable .out or a rejections.tsv row. Emit-only: no Wine/Windows needed.
+    win = subprocess.run([sys.executable, str(Path(__file__).resolve().parent / "check_windows.py"),
+                          str(hbc), "--emit-only"], capture_output=True, text=True)
+    last = (win.stdout.strip().splitlines() or ["(no output)"])[-1]
+    print("windows battery inventory (emit-only):", "PASS" if win.returncode == 0 else "FAIL", "-", last)
+    if win.returncode:
+        failed.append(("check_windows.py", win.stdout[-400:] + win.stderr[-400:]))
     if failed:
         sys.exit(1)
 

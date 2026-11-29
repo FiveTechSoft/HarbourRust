@@ -5654,6 +5654,16 @@ fn method_lookup(ci: u32, lname: &str) -> Option<(u32, String)> {
         // Super starts at the lexical owner's parent, not the instance class.
         let (owner, name) = if let Some(name) = lname.strip_prefix("@super/") {
             (table[ci as usize].parent?, name)
+        } else if let Some(rest) = lname.strip_prefix("@cls/") {
+            // `::Base:Method()`: start the lookup at the named ancestor.
+            let (cn, name) = rest.split_once('/')?;
+            let key = cn.to_lowercase();
+            let o = table.iter().position(|x| x.name.to_lowercase() == key)? as u32;
+            let mut cur = table[ci as usize].parent;
+            let mut ok = false;
+            while let Some(k) = cur { if k == o { ok = true; break; } cur = table[k as usize].parent; }
+            if !ok { return None; }
+            (o, name)
         } else { (ci, lname) };
         table[owner as usize].slots.iter().enumerate().find(|(_, (n, _))| n == name).map(|(i, (_, f))| (i as u32, f.clone()))
     })
@@ -18570,7 +18580,7 @@ fn cg_expr_inner(e: &Expr, env: &[CgLocal], sigs: &[Sig], strs: &mut Vec<String>
                 // A send carrying a `@` argument (the object FOR EACH
                 // protocol's synthetic sends; S12a) calls the `__br`
                 // variant DIRECTLY: the mtable entry is the base body.
-                DISPATCH_SLOT.with(|c| c.set(if lname.starts_with("@super/") || (ENUM_SYNTH_SEND.with(|c| c.replace(false)) && args.iter().any(|a| matches!(a, Expr::ByRef(_)))) { -1 } else { slot as i64 }));
+                DISPATCH_SLOT.with(|c| c.set(if lname.starts_with("@super/") || lname.starts_with("@cls/") || (ENUM_SYNTH_SEND.with(|c| c.replace(false)) && args.iter().any(|a| matches!(a, Expr::ByRef(_)))) { -1 } else { slot as i64 }));
                 cg_expr_inner(&Expr::Call(fname, cargs), env, sigs, strs, out, target);
                 DISPATCH_SLOT.with(|c| c.set(-1));
                 return;
@@ -43127,15 +43137,43 @@ fn main() {
         };
         CLASSES.with(|c| *c.borrow_mut() = table);
         let mut mmap: std::collections::HashMap<String, u32> = std::collections::HashMap::new();
-        for m in &prog.methods {
+        for m in prog.methods.iter_mut() {
             let ci = class_find(&m.class_name).unwrap_or(0);
+            // `::Base:Method(...)` where Base is a strict ancestor of the
+            // lexical class and not a DATA name: qualified parent call.
+            visit_stmts_mut(&mut m.f.stmts, &mut |e, _| {
+                if let Expr::Send(r, name, sargs) = e {
+                    if let Expr::SelfGet(b) = &**r {
+                        let lb0 = b.to_lowercase();
+                        let ln0 = name.to_lowercase();
+                        // `::Base:data` read of an inherited DATA (no parens).
+                        if sargs.is_empty() && !name.starts_with('@') && lb0 != "super" && data_lookup(ci, &lb0).is_none()
+                            && class_find(&lb0).map_or(false, |bi| bi != ci && class_is_a(ci, bi))
+                            && method_lookup(ci, &ln0).is_none() && data_lookup(ci, &ln0).is_some() {
+                            let nm = name.clone();
+                            *e = Expr::SelfGet(nm);
+                            return;
+                        }
+                        let lb = b.to_lowercase();
+                        if lb != "super" && !name.starts_with('@') && data_lookup(ci, &lb).is_none() {
+                            if let Some(bi) = class_find(&lb) {
+                                if bi != ci && class_is_a(ci, bi) {
+                                    let nn = format!("@cls/{}/{}", lb, name);
+                                    **r = Expr::SelfObj;
+                                    *name = nn;
+                                }
+                            }
+                        }
+                    }
+                }
+            });
             mmap.insert(m.f.name.clone(), ci);
             // Validate lexical parent lookup before return-type inference can
             // mask a missing parent/member as a no-return function.
             let mut bad = None;
             visit_stmts_ref(&m.f.stmts, &mut |_| {}, &mut |e| {
                 if let Expr::Send(_, name, _) = e {
-                    if let Some(member) = name.strip_prefix("@super/") {
+                    if let Some(member) = name.strip_prefix("@super/").or_else(|| name.strip_prefix("@cls/")) {
                         if method_lookup(ci, name).is_none() {
                             bad = Some(format!("method `{}`: parent has no member `{}` for super dispatch", m.f.name, member));
                         }

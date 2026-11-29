@@ -1,0 +1,12 @@
+#include "hbclass.ch"
+CREATE CLASS A
+   METHOD Get()
+ENDCLASS
+METHOD Get() CLASS A
+   RETURN "A"
+CREATE CLASS C FROM A
+   METHOD Get() INLINE "C" + ::A:Get()
+ENDCLASS
+FUNCTION Main()
+   ? C():New():Get()
+RETURN NIL

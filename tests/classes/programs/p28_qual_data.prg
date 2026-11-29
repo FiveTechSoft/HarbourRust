@@ -1,0 +1,15 @@
+#include "hbclass.ch"
+CREATE CLASS A
+   VAR x INIT 5
+   METHOD Get()
+ENDCLASS
+METHOD Get() CLASS A
+   RETURN ::x
+CREATE CLASS C FROM A
+   METHOD Go()
+ENDCLASS
+METHOD Go() CLASS C
+   RETURN ::A:x
+FUNCTION Main()
+   ? C():New():Go()
+RETURN NIL

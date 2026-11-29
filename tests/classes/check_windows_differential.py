@@ -53,10 +53,11 @@ POSITIVE = ["p01_defaults","p02_nil_default","p04_method_ret","p05_method_over_d
     "p09","p10_init_per_inst","p10b_init_rerun","p11_sharing_assign","p12_sharing_param",
     "p13_virtual","p14_inherit_data","p15_inherit_method","p16","p17_arity","p18_identity",
     "p22_nodata","p23_print_obj","p24_param_virtual","p25_stress","p_sep","neg4",
-    "t1","t1b","t2","t3","t4","neg15_dyn_concat"]
+    "t1","t1b","t2","t3","t4","neg15_dyn_concat","p26_qual_base","p27_qual_grand","p28_qual_data","p29_qual_ctor","p30_qual_inline"]
 DECLARED_LIMITS = ["p03_readwrite", "p07_self_chain", "p21_multi_inherit"]
+PINNED = []
 NEGATIVES = ["neg1","neg2","neg3","neg5","neg6","neg7","neg8","neg9","neg10",
-    "neg11","neg12","neg13","neg14_ambig_member"]
+    "neg11","neg12","neg13","neg14_ambig_member","neg16_qual_datacoll","neg17_qual_nonancestor"]
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__)
@@ -78,8 +79,11 @@ def main():
     fixtures = root / 'tests/classes/expected-windows'
     negative = dict(line.split('\t', 1) for line in (expected / 'rejections.tsv').read_text().splitlines())
     actual = {p.stem for p in inputs.glob('*.prg')}
-    if set(POSITIVE) | set(DECLARED_LIMITS) | set(NEGATIVES) != actual or len(actual) != 43:
-        sys.exit('STOP: suite inventory mismatch (expected 27 runnable + 3 declared limits + 13 negatives).')
+    if set(POSITIVE) | set(PINNED) | set(DECLARED_LIMITS) | set(NEGATIVES) != actual \
+            or len(set(POSITIVE) & set(PINNED)) or set(negative) != set(DECLARED_LIMITS) | set(NEGATIVES):
+        sys.exit('STOP: suite inventory mismatch (programs vs POSITIVE/PINNED/DECLARED_LIMITS/NEGATIVES vs rejections.tsv): '
+                 + ', '.join(sorted((set(POSITIVE) | set(PINNED) | set(DECLARED_LIMITS) | set(NEGATIVES)) ^ actual)))
+    total = len(actual)
 
     # Runner validation: explicit STOP, never a FAIL rc 127.
     hbmk2 = None
@@ -157,6 +161,14 @@ def main():
                     orc, oout, oerr, inf = run(runner + [oracle], name + '.hb.run', 20)
                     infra |= inf
                     ok = orc == 0
+        elif name in PINNED:
+            # Harbour shows an error dialog and waits for a key, so the oracle is not run;
+            # hbc must print the stored output (expected/NAME.out, capture next to it).
+            ok = rc == 0 and cand.is_file() and pe64_ok(cand)
+            if ok and not a.emit_only:
+                crc, cout, cerr, inf = run(runner + [cand], name + '.hbc.run', 20)
+                infra |= inf
+                ok = crc == 0 and not cerr and cout.replace(b'\r\n', b'\n') == (expected/(name + '.out')).read_bytes()
         else:
             ok = rc == 0 and cand.is_file() and pe64_ok(cand)
             if ok and not a.emit_only:
@@ -187,8 +199,8 @@ def main():
             failed.append(f'{name}({status.strip()})')
     mode = 'emit-only' if a.emit_only else ('replay' if replay else 'differential')
     n_infra = sum(1 for f in failed if f.endswith('(INFRA)'))
-    print(f'windows differential class gate ({mode}): {43-len(failed)} pass, '
-          f'{len(failed)-n_infra} fail, {n_infra} infra (of 43)')
+    print(f'windows differential class gate ({mode}): {total-len(failed)} pass, '
+          f'{len(failed)-n_infra} fail, {n_infra} infra (of {total})')
     if failed:
         print('NOT-PASS:', ', '.join(failed))
     sys.exit(bool(failed))
