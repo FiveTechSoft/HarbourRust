@@ -8,21 +8,56 @@
 #define HRDBF_APP_PATH_MAX 4096
 #endif
 /* C static storage supplies zero-init by construction. No caller-init grant. */
-static hrdbf_file hrdbf_app_state;
-static hrntx_file hrdbf_app_order;
-static uint64_t hrdbf_app_pos;
-static unsigned hrdbf_app_found_flag;
+/* D6a: work-area table. All per-area state of the single-area adapter now lives in one
+ * slot; the old names are macros over the selected slot, so a program that only uses
+ * slot 0 runs the same code as before. HRDBF_NAREAS is a declared limit (Harbour
+ * allows many more); area numbers are 1-based like Select(). */
+#define HRDBF_NAREAS 8
+#define HRDBF_ALIAS_MAX 64
+typedef struct {
+ hrdbf_file state;
+ hrntx_file order;
+ uint64_t pos;
+ unsigned found_flag;
+ unsigned order_active;
+ unsigned cdx;
+ unsigned char basename[HRDBF_APP_PATH_MAX];
+ size_t baselen;
+ char ntxpath[HRDBF_APP_PATH_MAX];
+ unsigned structural;
+ int shared;
+ unsigned char alias[HRDBF_ALIAS_MAX];
+ size_t alias_len;
+} hrdbf_wa;
+static hrdbf_wa hrdbf_wa_tab[HRDBF_NAREAS];
+static unsigned hrdbf_wa_cur;
+#define hrdbf_app_state (hrdbf_wa_tab[hrdbf_wa_cur].state)
+#define hrdbf_app_order (hrdbf_wa_tab[hrdbf_wa_cur].order)
+#define hrdbf_app_pos (hrdbf_wa_tab[hrdbf_wa_cur].pos)
+#define hrdbf_app_found_flag (hrdbf_wa_tab[hrdbf_wa_cur].found_flag)
+#define hrdbf_app_order_active (hrdbf_wa_tab[hrdbf_wa_cur].order_active)
+#define hrdbf_app_cdx (hrdbf_wa_tab[hrdbf_wa_cur].cdx)
+#define hrdbf_app_basename (hrdbf_wa_tab[hrdbf_wa_cur].basename)
+#define hrdbf_app_baselen (hrdbf_wa_tab[hrdbf_wa_cur].baselen)
+#define hrdbf_app_ntxpath (hrdbf_wa_tab[hrdbf_wa_cur].ntxpath)
+#define hrdbf_app_struct (hrdbf_wa_tab[hrdbf_wa_cur].structural)
+#define hrdbf_app_shared (hrdbf_wa_tab[hrdbf_wa_cur].shared)
+/* C static storage supplies zero-init by construction. No caller-init grant. */
+
+
+
+
 /* x4: the single admitted order can be deselected (dbSetOrder(0) or an
  * order number outside the bag) while its entries stay open for a later
  * dbSetOrder(1) re-selection, exactly as Harbour keeps the bag open. */
-static unsigned hrdbf_app_order_active;
-static unsigned hrdbf_app_cdx;
-static unsigned char hrdbf_app_basename[HRDBF_APP_PATH_MAX];
-static size_t hrdbf_app_baselen;
+
+
+
+
 /* D7: the saved path of the one admitted NTX index, for the close-time
  * flush of a dirty (rebuilt) index image. Empty for CDX bags, which stay
  * write-rejected. */
-static char hrdbf_app_ntxpath[HRDBF_APP_PATH_MAX];
+
 /* Structural CDX (measured against real Harbour, native Windows): a DBFCDX
  * open also opens <dir>/<base>.cdx whenever that file exists, with or
  * without the production flag in header byte 28; a missing file is silent.
@@ -32,10 +67,10 @@ static char hrdbf_app_ntxpath[HRDBF_APP_PATH_MAX];
  * are outside this increment), 3 present but not admitted by the reader,
  * 4 present on a shared open (the index lock protocol is outside this
  * increment). */
-static unsigned hrdbf_app_struct;
+
 /* shared=.T. readonly=.T.: the table is snapshotted at open while other
  * processes may keep it open for writing; no index is admitted. */
-static int hrdbf_app_shared;
+
 /* Path character for "same file, other extension": ASCII case-insensitive,
  * and on Windows '\' and '/' are one separator. */
 static unsigned char hrdbf_app_pathc(unsigned char c){
@@ -53,8 +88,8 @@ static void hrdbf_app_write(const char *msg){
 #endif
 }
 static void hrdbf_app_exit(void){
- hrntx_file_close(&hrdbf_app_order);
- hrdbf_file_close(&hrdbf_app_state);
+ unsigned k;
+ for(k=0;k<HRDBF_NAREAS;k++){hrntx_file_close(&hrdbf_wa_tab[k].order);hrdbf_file_close(&hrdbf_wa_tab[k].state);}
 #ifdef _WIN32
  ExitProcess(1);
 #else
@@ -71,12 +106,20 @@ void hrdbf_app_close(void){
  hrdbf_error a,b;
  if(hrntx_file_flush(&hrdbf_app_order,hrdbf_app_ntxpath))hrdbf_app_fail("hbc: DBF index flush failed\n");
  a=hrntx_file_close(&hrdbf_app_order);b=hrdbf_file_close(&hrdbf_app_state);
- hrdbf_app_found_flag=0;hrdbf_app_order_active=0;hrdbf_app_pos=0;hrdbf_app_struct=0;hrdbf_app_shared=0;hrdbf_app_ntxpath[0]=0;
+ hrdbf_app_found_flag=0;hrdbf_app_order_active=0;hrdbf_app_pos=0;hrdbf_app_struct=0;hrdbf_app_shared=0;hrdbf_app_ntxpath[0]=0;hrdbf_wa_tab[hrdbf_wa_cur].alias_len=0;
  if(a||b)hrdbf_app_fail("hbc: DBF/NTX close failed\n");
 }
-void hrdbf_app_open(const unsigned char *p,size_t len,uint64_t new_area,uint64_t cdx,uint64_t writable){
+/* D6a: program exit and fatal exits close every open area (flushing dirty indexes). */
+void hrdbf_app_close_all(void){
+ unsigned k;
+ for(k=0;k<HRDBF_NAREAS;k++){hrdbf_wa_cur=k;hrdbf_app_close();}
+ hrdbf_wa_cur=0;
+}
+static void hrdbf_app_open_impl(const unsigned char *p,size_t len,uint64_t new_area,uint64_t cdx,uint64_t writable,const unsigned char *ap,size_t alen){
  char path[HRDBF_APP_PATH_MAX];size_t i,start=0,end;hrdbf_error e;
- if(new_area&&hrdbf_app_state.area.open)hrdbf_app_fail("hbc: DBF only one workarea is supported\n");
+ if(new_area){unsigned k;for(k=0;k<HRDBF_NAREAS;k++)if(!hrdbf_wa_tab[k].state.area.open)break;
+  if(k==HRDBF_NAREAS)hrdbf_app_fail("hbc: DBF only 8 workareas are supported (USE NEW with all of them open)\n");
+  hrdbf_wa_cur=k;}
  if(!len||len>=sizeof path)hrdbf_app_fail("hbc: DBF filename length outside supported range\n");
  for(i=0;i<len;i++){if(!p[i])hrdbf_app_fail("hbc: DBF filename contains NUL\n");path[i]=(char)p[i];}path[len]=0;
  if(hrntx_file_close(&hrdbf_app_order))hrdbf_app_fail("hbc: DBF index close failed\n");
@@ -95,6 +138,18 @@ void hrdbf_app_open(const unsigned char *p,size_t len,uint64_t new_area,uint64_t
   * same stem is the structural bag, one in another directory is not. */
  hrdbf_app_baselen=end;
  for(i=0;i<end;i++)hrdbf_app_basename[i]=hrdbf_app_pathc(p[i]);
+ {/* D6a: alias = ALIAS name, else the upper-cased file stem; unique among the open areas. */
+  unsigned char al[HRDBF_ALIAS_MAX];size_t an=0,k;
+  if(ap){for(k=0;k<alen;k++){if(an>=HRDBF_ALIAS_MAX-1)hrdbf_app_fail("hbc: DBF alias longer than 63 characters\n");al[an++]=cxupper(ap[k]);}}
+  else{for(k=start;k<end;k++){if(an>=HRDBF_ALIAS_MAX-1)hrdbf_app_fail("hbc: DBF alias longer than 63 characters\n");al[an++]=cxupper(p[k]);}}
+  for(k=0;k<HRDBF_NAREAS;k++){
+   if(k==hrdbf_wa_cur||!hrdbf_wa_tab[k].state.area.open||hrdbf_wa_tab[k].alias_len!=an)continue;
+   {size_t j;for(j=0;j<an;j++)if(hrdbf_wa_tab[k].alias[j]!=al[j])break;
+    if(j==an)hrdbf_app_fail("hbc: DBF alias already in use by another open workarea\n");}
+  }
+  for(k=0;k<an;k++)hrdbf_wa_tab[hrdbf_wa_cur].alias[k]=al[k];
+  hrdbf_wa_tab[hrdbf_wa_cur].alias_len=an;
+ }
  e=hrdbf_file_open(&hrdbf_app_state,path,(int)writable);
  if(e){
   /* D1.1: exact reason from the OS layer or the decoder, code fallback. */
@@ -129,6 +184,55 @@ static void hrdbf_app_order_sync(void){
  hrdbf_area*d=&hrdbf_app_state.area;hrntx_index*x=&hrdbf_app_order.index;
  d->recno=hrdbf_app_pos<x->count?x->entries[hrdbf_app_pos].recno:(uint64_t)d->count+1;
  d->eof=hrdbf_app_pos>=x->count;
+}
+/* The compiler stages the literal ALIAS name just before the open call (two-argument call, so the
+ * open entry keeps its five-argument ABI in both blobs); the open consumes it. With nothing staged
+ * the alias is the upper-cased file stem. */
+static unsigned char hrdbf_app_stage[HRDBF_ALIAS_MAX];
+static size_t hrdbf_app_stage_len;
+static unsigned hrdbf_app_stage_set;
+void hrdbf_app_alias_stage(const unsigned char *p,size_t len){
+ size_t i;
+ if(len>=HRDBF_ALIAS_MAX)hrdbf_app_fail("hbc: DBF alias longer than 63 characters\n");
+ for(i=0;i<len;i++)hrdbf_app_stage[i]=p[i];
+ hrdbf_app_stage_len=len;hrdbf_app_stage_set=1;
+}
+void hrdbf_app_open(const unsigned char *p,size_t len,uint64_t new_area,uint64_t cdx,uint64_t writable){
+ const unsigned char *ap=hrdbf_app_stage_set?hrdbf_app_stage:0;size_t alen=hrdbf_app_stage_len;
+ hrdbf_app_stage_set=0;hrdbf_app_stage_len=0;
+ hrdbf_app_open_impl(p,len,new_area,cdx,writable,ap,alen);
+}
+/* D6a: area selection. Numbers are 1-based; 0 selects the first free area. */
+void hrdbf_app_select(int64_t n){
+ if(n==0){unsigned k;for(k=0;k<HRDBF_NAREAS;k++)if(!hrdbf_wa_tab[k].state.area.open)break;
+  if(k==HRDBF_NAREAS)hrdbf_app_fail("hbc: DBF SELECT 0 with all 8 supported workareas open\n");
+  hrdbf_wa_cur=k;return;}
+ if(n<1||n>HRDBF_NAREAS)hrdbf_app_fail("hbc: DBF SELECT outside the 8 supported workareas\n");
+ hrdbf_wa_cur=(unsigned)(n-1);
+}
+int64_t hrdbf_app_alias_area(const unsigned char *p,size_t len){
+ unsigned k;size_t j;
+ for(k=0;k<HRDBF_NAREAS;k++){
+  if(!hrdbf_wa_tab[k].state.area.open||hrdbf_wa_tab[k].alias_len!=len)continue;
+  for(j=0;j<len;j++)if(hrdbf_wa_tab[k].alias[j]!=cxupper(p[j]))break;
+  if(j==len)return (int64_t)k+1;
+ }
+ return 0;
+}
+void hrdbf_app_select_alias(const unsigned char *p,size_t len){
+ int64_t a=hrdbf_app_alias_area(p,len);
+ if(!a)hrdbf_app_fail("hbc: DBF SELECT: alias is not open\n");
+ hrdbf_wa_cur=(unsigned)(a-1);
+}
+int64_t hrdbf_app_selected(void){return (int64_t)hrdbf_wa_cur+1;}
+uint64_t hrdbf_app_used(void){return hrdbf_app_state.area.open!=0;}
+hrv_cell hrdbf_app_alias(int64_t n,void *(*copy)(const void*,size_t)){
+ hrv_cell c;const hrdbf_wa *w=&hrdbf_wa_tab[hrdbf_wa_cur];
+ if(n!=0){if(n<1||n>HRDBF_NAREAS)w=0;else w=&hrdbf_wa_tab[n-1];}
+ c.tag=HRV_STR_OWN;
+ c.payload=(uint64_t)copy(w&&w->state.area.open?w->alias:(const unsigned char*)"",w&&w->state.area.open?w->alias_len:0);
+ if(!c.payload)hrdbf_app_fail("hbc: DBF alias string allocation failed\n");
+ return c;
 }
 void hrdbf_app_top(void){
  hrdbf_app_require();hrdbf_app_found_flag=0;
@@ -510,3 +614,21 @@ hrv_cell hrdbf_app_arith(uint64_t op,uint64_t ta,uint64_t pa,uint64_t tb,uint64_
  return r;
 }
 void hrdbf_app_unsupported(void){hrdbf_app_fail("hbc: DBF-active dynamic scalar consumer is outside the admitted subset\n");}
+
+#ifndef _WIN32
+/* D6a: field lookup by name over the SELECTED work area (Linux). On Windows the standalone
+ * generated/hrdbf_fieldpos.s still reads the old single hrdbf_app_state symbol until the Windows
+ * blob is regenerated. -1: no workarea is open; 0: no such field; else the 1-based ordinal. */
+int64_t hrdbf_app_fieldpos(const unsigned char *name,uint64_t len){
+ const hrdbf_area *a=&hrdbf_app_state.area;unsigned f;
+ if(!a->open)return -1;
+ for(f=0;f<a->nfields;f++){
+  const unsigned char *fn=a->fields[f].name;uint64_t k=0,j=0;
+  while(k<11&&fn[k])k++;
+  if(k!=len)continue;
+  while(j<k&&cxupper(fn[j])==cxupper(name[j]))j++;
+  if(j==k)return (int64_t)f+1;
+ }
+ return 0;
+}
+#endif

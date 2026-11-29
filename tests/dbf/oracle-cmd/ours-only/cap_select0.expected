@@ -1,0 +1,4 @@
+
+         8--stderr--
+hbc: DBF SELECT 0 with all 8 supported workareas open
+--rc 1

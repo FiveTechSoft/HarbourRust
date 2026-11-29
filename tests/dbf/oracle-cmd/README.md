@@ -55,3 +55,23 @@ d5_replace_multi, d5_delete_recall, d5_delete_record execute identically to the 
 `run.py` now restores fresh fixtures before running ours, because the oracle run writes to them.
 Declared gaps (parked/, no runtime change in D1-D5): REPLACE at Eof (the oracle ignores it, our runtime reports a commit failure: d5_replace_at_eof);
 DELETE/RECALL NEXT/ALL/REST/FOR/WHILE scopes (named rejection; oracle behavior recorded in d5_delete_scopes.oracle.out); REPLACE with a wrong-type value (runtime error text differs by design, not probed as equality).
+
+## D6a: work-area table (Linux runtime), SELECT, Select(), Alias(), Used(), CLOSE DATABASES
+
+Runtime (runtime/hrdbf_app.c): the per-area state of the adapter (file snapshot, NTX/CDX order state, position, found flag, base name, shared flag, alias) now lives in
+an 8-slot table behind the old names, so slot 0 runs the same code as before. New entry points: select, select_alias, alias_area, selected, used, alias, alias_stage, close_all.
+`USE ... NEW` takes the first free slot (oracle-measured); a USE without NEW opens in the selected slot; duplicate alias among open areas is a runtime failure with a named message.
+`hrdbf_app_fieldpos` moved into the runtime on Linux (it must read the selected area); Windows keeps the standalone generated/hrdbf_fieldpos.s.
+Compiler: `SELECT n | alias | (expr)`, `CLOSE DATABASES|ALL`, Select([alias]), Alias([n]), Used() (a user function of the same name wins), and the literal ALIAS is staged to the runtime.
+Probes executed identically to the oracle: d6_select_basic, d6_select_reuse, d6_max_areas, d6_areas_write (writes, deletes and appends in two areas, persistence after reopen).
+Declared limits: 8 areas (the oracle allows 300+: SELECT/USE NEW beyond that is a named runtime failure); `alias->(expr)` and `alias->field` against a non-selected area are D6b
+(parked/d6_alias_expr.oracle.out); Used(alias), Select with non-literal alias in USE, locking and RELATION are outside. Windows: SELECT/Select()/Alias()/Used()/CLOSE DATABASES are a named
+compile rejection because the committed Windows blob predates this runtime; Windows USE, fields and everything else are unchanged.
+
+### D6a2 amendments (after C2 review of D6a)
+
+- `select(n)` / `select (n)` written as a statement is the command only when the program does not define its own function `select`; otherwise it calls that function (probe d6_select_paren for the command, ours-only/user_select_function for the function). Harbour itself refuses a definition of Select/Alias/Used (E0008, "Redefinition of predefined function"); hbc keeps accepting it as it did before D6a.
+- Rename rule: Select()/Alias()/Used() become the DBF calls in every program unless that program defines a function of that name or declares it EXTERNAL (published behavior: a definition wins). A function of that name in another module cannot exist in a valid Harbour program (E0008, measured). EXTERNAL Select cannot be linked here at all (hbc_ext_argc is undefined on the D5 build and on this one), so that branch is by construction, not by execution.
+- Cap and name errors have no oracle counterpart (300+ areas), so they are ours-only checks: `python3 check_ours_only.py --compiler ./hbc` (USE NEW and SELECT 0 with 8 areas open, SELECT out of range, duplicate alias, SELECT of an unknown alias, user `select`). Each prints a named runtime failure and exits 1.
+- Single-area behavior against the D5 build: `python3 exec_compare.py . <D5 hbc> <new hbc>` runs the 22 d1..d5 probes with both and compares stdout, stderr, exit code and the bytes of every .dbf/.cdx/.ntx/.fpt left behind (22 identical, 0 different).
+- Blob: `python3 tests/dbf/oracle-cmd/verify_linux_blob.py` (from the repo root) checks every recipe dependency hash and asm_sha256; regenerating with `python3 tests/generate_linux_asm.py` (gcc 11.4.0 Ubuntu 22.04) leaves generated/ byte-identical.

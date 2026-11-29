@@ -1,0 +1,3 @@
+--stderr--
+hbc: DBF alias already in use by another open workarea
+--rc 1

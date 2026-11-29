@@ -2223,7 +2223,8 @@ fn dbf_result(id: &str) -> Option<Ty> {
             _ => {}
         }
     }
-    match id { "fieldget" | "dbclosearea" | "dbgotop" | "dbgobottom" | "ordlistclear" | "dbskip" | "dbffieldref" | "dbappend" | "fieldput" | "dbffieldput" | "dbcommit" | "dbdelete" | "dbrecall" | "dbgoto" | "ordcreate" | "ordsetfocus" | "dbsetorder" => Some(Ty::Dyn),
+    match id { "dbselect" | "dbselectalias" | "dbaliasfn" | "dbcloseall" => Some(Ty::Dyn), "dbselectfn" => Some(Ty::I64), "dbusedfn" => Some(Ty::Bool),
+        "fieldget" | "dbclosearea" | "dbgotop" | "dbgobottom" | "ordlistclear" | "dbskip" | "dbffieldref" | "dbappend" | "fieldput" | "dbffieldput" | "dbcommit" | "dbdelete" | "dbrecall" | "dbgoto" | "ordcreate" | "ordsetfocus" | "dbsetorder" => Some(Ty::Dyn),
         "recno" | "lastrec" | "fcount" => Some(Ty::I64), "bof" | "eof" | "deleted" | "dbusearea" | "ordlistadd" | "dbseek" | "found" => Some(Ty::Bool), _ => None }
 }
 
@@ -3453,6 +3454,33 @@ fn parse_stmts(lines: &[(usize, Vec<Tok>)], i: &mut usize, out: &mut Vec<Stmt>, 
                 }
                 let e = parse_expr_tokens(toks[1..].to_vec(), n)?;
                 out.push(Stmt::CallStmt(n, Expr::Call("dbskip".to_string(), vec![e])));
+                *i += 1;
+                continue;
+            }
+            Tok::Ident(id) if id.eq_ignore_ascii_case("close") && toks.len() == 2
+                && matches!(toks.get(1), Some(Tok::Ident(w)) if w.eq_ignore_ascii_case("databases") || w.eq_ignore_ascii_case("all")) => {
+                // CLOSE DATABASES / CLOSE ALL (D6a): close every area, then area 1 is selected (probe d6_select_basic).
+                out.push(Stmt::CallStmt(n, Expr::Call("dbcloseall".to_string(), vec![])));
+                *i += 1;
+                continue;
+            }
+            Tok::Ident(id) if id.eq_ignore_ascii_case("select") && toks.len() >= 2
+                && matches!(toks.get(1), Some(Tok::Ident(_)) | Some(Tok::Int(_)) | Some(Tok::LParen))
+                && (!matches!(toks.get(1), Some(Tok::LParen)) || parse_expr_tokens(toks[1..].to_vec(), n).is_ok()) => {
+                // SELECT command (D6a): SELECT <n>, SELECT <alias> (an identifier is always an alias name), SELECT (<expr>).
+                // `select(` stays a call. Measured: probes d6_select_basic, d6_select_reuse.
+                if matches!(toks.get(1), Some(Tok::LParen)) {
+                    let e = parse_expr_tokens(toks[1..].to_vec(), n)?;
+                    // Marker: the post-parse pass makes it the command, or a plain call when the program defines its own `select`.
+                    out.push(Stmt::CallStmt(n, Expr::Call("dbselectparen".to_string(), vec![e])));
+                } else if toks.len() != 2 {
+                    return Err(format!("line {}: SELECT expects one area number, alias name or parenthesized expression", n));
+                } else if let Some(Tok::Int(v)) = toks.get(1) {
+                    let e = parse_expr_tokens(vec![Tok::Int(v.clone())], n)?;
+                    out.push(Stmt::CallStmt(n, Expr::Call("dbselect".to_string(), vec![e])));
+                } else if let Some(Tok::Ident(a)) = toks.get(1) {
+                    out.push(Stmt::CallStmt(n, Expr::Call("dbselectalias".to_string(), vec![Expr::Str(a.to_ascii_uppercase())])));
+                }
                 *i += 1;
                 continue;
             }
@@ -7925,6 +7953,18 @@ fn type_expr(e: &Expr, env: &mut [Local], sigs: &mut Vec<Sig>, n: usize) -> Resu
                     // workarea argument is admitted and ignored (one
                     // workarea adapter).
                     if args.len()>1 || (args.len()==1 && type_expr(&args[0],env,sigs,n)?!=Ty::I64) {return Err(format!("line {}: dbCommit takes an optional integer workarea argument",n));}
+                } else if matches!(id.as_str(),"dbselect"|"dbselectalias"|"dbselectfn"|"dbaliasfn"|"dbusedfn"|"dbcloseall") {
+                    // D6a (oracle probes d6_*): work-area table in the Linux runtime blob. The Windows blob predates it
+                    // (it needs the dbf-blobs workflow), so these forms are a named rejection there.
+                    if DBF_WINDOWS.with(|v|v.get()) {return Err(format!("line {}: work-area selection (SELECT/Select()/Alias()/Used()) needs the D6a runtime, which the Windows DBF blob does not contain yet (regenerate it with the dbf-blobs workflow)",n));}
+                    match id.as_str() {
+                        "dbselect" => if args.len()!=1 || !matches!(type_expr(&args[0],env,sigs,n)?,Ty::I64) {return Err(format!("line {}: SELECT expects an integer area number, an alias name or a parenthesized integer expression",n));},
+                        "dbselectalias" => if args.len()!=1 || !matches!(&args[0],Expr::Str(_)) {return Err(format!("line {}: internal SELECT alias expects a literal alias",n));},
+                        "dbselectfn" => if args.len()>1 || (args.len()==1 && !matches!(type_expr(&args[0],env,sigs,n)?,Ty::Str|Ty::StrOwn)) {return Err(format!("line {}: Select() takes no argument or one alias string",n));},
+                        "dbaliasfn" => if args.len()>1 || (args.len()==1 && type_expr(&args[0],env,sigs,n)?!=Ty::I64) {return Err(format!("line {}: Alias() takes no argument or one integer area number",n));},
+                        "dbcloseall" => if !args.is_empty() {return Err(format!("line {}: CLOSE DATABASES takes no arguments",n));},
+                        _ => if !args.is_empty() {return Err(format!("line {}: Used() without an alias argument is the only form in this increment",n));},
+                    }
                 } else if id=="dbgoto" {
                     if args.len()!=1 || !matches!(type_expr(&args[0],env,sigs,n)?,Ty::I64) {return Err(format!("line {}: dbGoto expects one integer record number",n));}
                 } else if id=="dbsetorder" {
@@ -18476,6 +18516,13 @@ fn cg_expr_inner(e: &Expr, env: &[CgLocal], sigs: &[Sig], strs: &mut Vec<String>
         Expr::Call(id,args) if dbf_result(id).is_some() => {
             match id.as_str() {
                 "dbusearea" if !hb_rdd() => {
+                    if !DBF_WINDOWS.with(|v|v.get()) {
+                        if let Expr::Str(al)=&args[3] {
+                            // D6a: the literal alias reaches the runtime work-area slot (Windows blob: compile-time only, as before).
+                            let it=strs.len();strs.push(al.to_ascii_uppercase());
+                            out.push_str(&format!("    lea .Lstr{}(%rip), %rdi\n    mov ${}, %esi\n    call hrdbf_app_alias_stage\n", it, al.len()));
+                        }
+                    }
                     cg_value(&args[2],env,sigs,strs,out,target);
                     out.push_str("    sub $16, %rsp\n    mov %rax, (%rsp)\n    mov %rax, %rdi\n    mov %rdx, %rsi\n");
                     out.push_str(if matches!(args[0],Expr::Log(true)){"    mov $1, %edx\n"}else{"    xor %edx, %edx\n"});
@@ -18534,6 +18581,31 @@ fn cg_expr_inner(e: &Expr, env: &[CgLocal], sigs: &[Sig], strs: &mut Vec<String>
                 },
                 "dbappend" | "dbcommit" | "dbdelete" | "dbrecall" => {
                     out.push_str(&format!("    call hrdbf_app_{}\n    mov $1, %eax\n    xor %edx, %edx\n", match id.as_str() {"dbappend"=>"append","dbcommit"=>"commit","dbdelete"=>"delete",_=>"recall"}));
+                },
+                "dbselect" => {
+                    cg_value(&args[0],env,sigs,strs,out,target);
+                    out.push_str("    mov %rax, %rdi\n    call hrdbf_app_select\n    mov $1, %eax\n    xor %edx, %edx\n");
+                },
+                "dbselectalias" => {
+                    let v=match &args[0] {Expr::Str(v)=>v.to_ascii_uppercase(),_=>unreachable!("checked")};
+                    let it=strs.len();strs.push(v.clone());
+                    out.push_str(&format!("    lea .Lstr{}(%rip), %rdi\n    mov ${}, %esi\n    call hrdbf_app_select_alias\n    mov $1, %eax\n    xor %edx, %edx\n", it, v.len()));
+                },
+                "dbusedfn" => { out.push_str("    call hrdbf_app_used\n"); },
+                "dbcloseall" => { out.push_str("    call hrdbf_app_close_all\n    mov $1, %eax\n    xor %edx, %edx\n"); },
+                "dbselectfn" => {
+                    if args.is_empty() { out.push_str("    call hrdbf_app_selected\n"); }
+                    else {
+                        cg_value(&args[0],env,sigs,strs,out,target);
+                        out.push_str("    sub $16, %rsp\n    mov %rax, (%rsp)\n    mov %rax, %rdi\n    mov %rdx, %rsi\n    call hrdbf_app_alias_area\n");
+                        if expr_ty(&args[0],env,sigs)==Ty::StrOwn && !matches!(&args[0],Expr::Var(_)) {out.push_str("    mov %rax, 8(%rsp)\n    mov (%rsp), %rdi\n    call hbc_freestr\n    mov 8(%rsp), %rax\n");}
+                        out.push_str("    add $16, %rsp\n");
+                    }
+                },
+                "dbaliasfn" => {
+                    if args.is_empty() { out.push_str("    xor %edi, %edi\n"); }
+                    else { cg_value(&args[0],env,sigs,strs,out,target); out.push_str("    mov %rax, %rdi\n"); }
+                    out.push_str("    lea hbc_strcpy(%rip), %rsi\n    call hrdbf_app_alias\n");
                 },
                 "dbgoto" => {
                     cg_value(&args[0],env,sigs,strs,out,target);
@@ -38472,8 +38544,8 @@ hbc_free_lists: .skip 10240
         }
         if THREADS.with(|c| c.get()) { result = finalize_threads(result, target); }
         if active {
-            result=result.replace("    call hbc_fn_main\n", "    call hbc_fn_main\n    call hrdbf_app_close\n");
-            result=result.replace("hbc_panic_exit:\n", "hbc_panic_exit:\n    and $-16, %rsp\n    call hrdbf_app_close\n");
+            result=result.replace("    call hbc_fn_main\n", "    call hbc_fn_main\n    call hrdbf_app_close_all\n");
+            result=result.replace("hbc_panic_exit:\n", "hbc_panic_exit:\n    and $-16, %rsp\n    call hrdbf_app_close_all\n");
             for helper in ["hbc_print_dyn","hbc_print_dyncell"] {
                 let label=format!("{}:\n",helper);
                 result=result.replace(&label,&format!("{}    cmpb $11, %al\n    je hbc_dbf_print\n    cmpb $12, %al\n    je hbc_dbf_print\n",label));
@@ -38568,7 +38640,7 @@ hbc_dbf_eprint:
             }
             result.push_str(include_str!("../generated/hrdbf_linux.s"));
             if result.contains("call hrdbf_app_fieldpos") || (result.contains("call hrm_fail") && !MACRO_CONTEXT.with(|c|c.get())) {
-                result.push_str(include_str!("../generated/hrdbf_fieldpos.s"));
+                // D6a: on Linux hrdbf_app_fieldpos lives in the runtime blob (it reads the selected work area).
                 if !MACRO_CONTEXT.with(|c|c.get()) {result.push_str(MACRO_FAIL_LINUX);}
             }
         }
@@ -42795,6 +42867,21 @@ fn main() {
                 }
             }
             field_decls.insert(f.name.clone(), decls);
+        }
+    }
+    // D6a: Select()/Alias()/Used() become internal DBF calls unless the program defines a function of that name.
+    {
+        let user_names: std::collections::HashSet<String> = prog.funcs.iter().map(|f| f.name.to_ascii_lowercase()).chain(prog.externs.iter().map(|(_, nm)| nm.to_ascii_lowercase())).collect();
+        for f in &mut prog.funcs {
+            visit_stmts_mut(&mut f.stmts, &mut |e, _| {
+                if let Expr::Call(id, _) = e {
+                    let l = id.to_ascii_lowercase();
+                    if l == "dbselectparen" { *id = if user_names.contains("select") { "select".to_string() } else { "dbselect".to_string() }; }
+                    if !user_names.contains(&l) {
+                        match l.as_str() { "select" => *id = "dbselectfn".to_string(), "alias" => *id = "dbaliasfn".to_string(), "used" => *id = "dbusedfn".to_string(), _ => {} }
+                    }
+                }
+            });
         }
     }
     if let Err(msg)=prepare_variadic_headers(&mut prog, !macho && !macho_arm64 && !llvm && matches!(target,Target::Linux) && !MACRO_CONTEXT.with(|v|v.get())) {eprintln!("error: {}",msg);process::exit(1);}

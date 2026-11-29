@@ -1,0 +1,7 @@
+
+start
+user select          2
+user select          3
+        77
+u a--stderr--
+--rc 0

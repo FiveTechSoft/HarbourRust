@@ -1,0 +1,12 @@
+
+         1  .F.
+         1 PEOPLE .T.
+         2 EMPTY .T.          0
+         1 PEOPLE         12 alpha
+         2 EMPTY          0
+         1 PEOPLE         12
+         5  .F.
+         3  .F.
+PEOPLE EMPTY  []
+         1          2          0
+         1  .F.

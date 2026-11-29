@@ -37,6 +37,8 @@ def main():
                          **({"del": True} if i in (3, 8) else {})))
     open(os.path.join(out, "people.dbf"), "wb").write(table(rows))
     open(os.path.join(out, "empty.dbf"), "wb").write(table([]))
+    for extra in ["people%d" % k for k in range(2, 10)]:
+        open(os.path.join(out, extra + ".dbf"), "wb").write(table(rows))
 
 
 main()
