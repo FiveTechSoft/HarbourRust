@@ -4963,11 +4963,37 @@ fn parse(src: &str) -> Result<Prog, String> {
                 // VAR is the native hbclass alias for DATA. A bare list
                 // declares independent NIL-initialized slots, not one name.
                 if matches!(lt.first(), Some(Tok::KwData)) || matches!(lt.first(), Some(Tok::Ident(v)) if v.eq_ignore_ascii_case("var")) {
-                    if lt[1..].iter().all(|t| matches!(t, Tok::Ident(_) | Tok::Comma)) {
+                    if lt[1..].iter().all(|t| matches!(t, Tok::Ident(_) | Tok::Comma)) && !lt[1..].iter().any(|t| matches!(t, Tok::Ident(a) if a.eq_ignore_ascii_case("as"))) {
                         if matches!(lt.last(), Some(Tok::Comma)) { return Err(format!("line {}: trailing comma in DATA list", ln)); }
                         let names = parse_param_names(&lt[1..], ln).map_err(|m| m.replace("parameter", "DATA name"))?;
                         if names.is_empty() { return Err(format!("line {}: empty DATA list", ln)); }
                         for name in names { decl.datas.push((name, None)); }
+                        i += 1;
+                        continue;
+                    }
+                }
+                // `VAR x AS NUMERIC|CHARACTER|STRING|LOGICAL [INIT e]` (oracle t1):
+                // NUMERIC defaults to 0, LOGICAL to .F., the others to NIL. Harbour also
+                // raises BASE/44 when a value of another type is assigned; that run-time
+                // check is NOT implemented (declared gap). A mismatching INIT literal is
+                // accepted by Harbour without error (oracle n2 prints it) and so here.
+                if let [Tok::KwData | Tok::Ident(_), Tok::Ident(d), Tok::Ident(a), Tok::Ident(ty), rest @ ..] = lt.as_slice() {
+                    let is_var = matches!(&lt[0], Tok::KwData) || matches!(&lt[0], Tok::Ident(v) if v.eq_ignore_ascii_case("var"));
+                    if is_var && a.eq_ignore_ascii_case("as") {
+                        check_ident(d, ln)?;
+                        let tl = ty.to_ascii_lowercase();
+                        if !matches!(tl.as_str(), "numeric" | "character" | "string" | "logical") {
+                            return Err(format!("line {}: `AS {}` is not in this increment (only NUMERIC, CHARACTER, STRING, LOGICAL)", ln, ty));
+                        }
+                        let init = match rest {
+                            [] => match tl.as_str() { "numeric" => Some(Expr::Int("0".to_string())), "logical" => Some(Expr::Log(false)), _ => None },
+                            [Tok::KwInit, e @ ..] => {
+                                let ex = parse_expr_tokens(e.to_vec(), ln)?;
+                                Some(ex)
+                            }
+                            _ => return Err(format!("line {}: `VAR ... AS {}` with other clauses is not in this increment", ln, ty)),
+                        };
+                        decl.datas.push((d.clone(), init));
                         i += 1;
                         continue;
                     }
@@ -5000,6 +5026,8 @@ fn parse(src: &str) -> Result<Prog, String> {
                         decl.methods.push((m.clone(), ps, true));
                         i += 1;
                     }
+                    // EXPORT:/EXPORTED: is the default scope; accepting it changes nothing.
+                    [Tok::Ident(scope), Tok::Colon] if matches!(scope.to_ascii_lowercase().as_str(), "export" | "exported") => { i += 1; }
                     [Tok::Ident(scope), Tok::Colon] | [Tok::Ident(scope)] if matches!(scope.to_ascii_lowercase().as_str(), "protected" | "hidden" | "exported") => {
                         return Err(format!("line {}: class scopes ({}:, ...) are not in this increment - Harbour enforces them at runtime (oracle cl8)", ln, scope));
                     }

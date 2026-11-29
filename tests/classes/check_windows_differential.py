@@ -53,8 +53,8 @@ POSITIVE = ["p01_defaults","p02_nil_default","p04_method_ret","p05_method_over_d
     "p09","p10_init_per_inst","p10b_init_rerun","p11_sharing_assign","p12_sharing_param",
     "p13_virtual","p14_inherit_data","p15_inherit_method","p16","p17_arity","p18_identity",
     "p22_nodata","p23_print_obj","p24_param_virtual","p25_stress","p_sep","neg4",
-    "t1","t1b","t2","t3","t4","neg15_dyn_concat","p26_qual_base","p27_qual_grand","p28_qual_data","p29_qual_ctor","p30_qual_inline"]
-DECLARED_LIMITS = ["p03_readwrite", "p07_self_chain", "p21_multi_inherit"]
+    "t1","t1b","t2","t3","t4","neg15_dyn_concat","p26_qual_base","p27_qual_grand","p28_qual_data","p29_qual_ctor","p30_qual_inline","p31_var_as_export","p32_var_as_init_mismatch"]
+DECLARED_LIMITS = ["p03_readwrite", "p07_self_chain", "p21_multi_inherit","p33_var_as_date"]
 PINNED = []
 NEGATIVES = ["neg1","neg2","neg3","neg5","neg6","neg7","neg8","neg9","neg10",
     "neg11","neg12","neg13","neg14_ambig_member","neg16_qual_datacoll","neg17_qual_nonancestor"]

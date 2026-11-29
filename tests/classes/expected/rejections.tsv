@@ -16,3 +16,4 @@ p07_self_chain	error: line 16: statement not in the subset (identifier-led line 
 p21_multi_inherit	error: line 13: multiple inheritance is not in this increment (oracle cl21: Harbour accepts it)
 neg16_qual_datacoll	error: line 17: `:get` on a Dyn value (its class is not known at compile time) is not in this increment (in function `c__go`; callers only see a never-returns-a-value symptom)
 neg17_qual_nonancestor	error: line 15: class `c` has no member `d` (in function `c__go`; callers only see a never-returns-a-value symptom)
+p33_var_as_date	error: line 2: `AS date` is not in this increment (only NUMERIC, CHARACTER, STRING, LOGICAL)
