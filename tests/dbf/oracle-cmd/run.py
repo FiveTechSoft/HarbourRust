@@ -49,7 +49,8 @@ with tempfile.TemporaryDirectory() as t:
         d = os.path.join(t, 'neg_' + n); os.makedirs(d); shutil.copy(os.path.join(negdir, f), d)
         b = subprocess.run([a.hbmk2, '-gtstd', f, '-o' + n], cwd=d, capture_output=True)
         text = (b.stdout + b.stderr).decode(errors='replace')
-        ok = b.returncode != 0 and ('Error ' + code) in text
+        needle = 'undefined reference' if code == 'LINK' else 'Error ' + code
+        ok = b.returncode != 0 and needle in text
         print('PASS' if ok else 'FAIL', 'oracle-rejects', n, code); fail |= (not ok)
         if a.compiler:
             r = subprocess.run([os.path.abspath(a.compiler), f, os.path.join(d, n + '.s'), '--target=linux'], cwd=d, capture_output=True)

@@ -29,3 +29,11 @@ Still declared: FIELD of an alias that is not open (runtime message differs, as 
 `array_data.prg` + oracle output: class `DATA arr INIT {1,2,3}` with `::arr[i]` and `o:arr[2] := 20`. The oracle accepts it;
 our compiler does not (DATA INIT is scalar-only by design, objects own scalar casillas). Parked as a subsystem (per-instance
 array allocation and release, index through send); it unlocks 1 census test (objarr). Not part of the runner.
+
+## D3: REQUEST
+
+`REQUEST name[, name...]` is accepted for a local function and for a closed allowlist of RDD/GT names that the oracle links and that
+have no effect in our runtime (DBF, DBFNTX, DBFCDX, DBFFPT, HB_GT_STD, HB_GT_STD_DEFAULT; probes d3_request_list, d3_request_rdd).
+Any other name keeps the named rejection (codepage, lang, other GT, preprocessor names). `negative/request_unknown` (code `LINK`):
+the oracle fails at link time with an undefined reference, and ours rejects at compile time. HB_GT_XWC_DEFAULT and HB_GT_WIN_DEFAULT also fail
+to link on this oracle build, so they stay rejected. Declared: the oracle fails an unknown REQUEST at link time, ours at compile time.

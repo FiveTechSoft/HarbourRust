@@ -4549,10 +4549,24 @@ fn parse(src: &str) -> Result<Prog, String> {
             // is genuinely inert names a function defined in this same
             // file; anything else would silently skip a required effect.
             // Validated after the whole file is parsed.
-            match toks.get(1) {
-                Some(Tok::Ident(sym)) if toks.len() == 2 => requests.push((n, sym.to_lowercase())),
-                _ => return Err(format!("line {}: REQUEST with a symbol list is not in this increment (the subset has no module linking)", n)),
+            // D3: a comma list is accepted (oracle probe r3); each symbol is validated
+            // alone below. The malformed shapes keep the old named message.
+            let mut k = 1usize;
+            let mut ok = toks.len() >= 2;
+            let mut syms: Vec<String> = Vec::new();
+            while ok && k < toks.len() {
+                match toks.get(k) {
+                    Some(Tok::Ident(sym)) => { syms.push(sym.to_lowercase()); k += 1; }
+                    _ => { ok = false; break; }
+                }
+                match toks.get(k) {
+                    None => break,
+                    Some(Tok::Comma) => { k += 1; if k >= toks.len() { ok = false; } }
+                    _ => { ok = false; }
+                }
             }
+            if !ok { return Err(format!("line {}: REQUEST with a symbol list is not in this increment (the subset has no module linking)", n)); }
+            for sym in syms { requests.push((n, sym)); }
             i += 1;
             continue;
         }
@@ -4901,7 +4915,12 @@ fn parse(src: &str) -> Result<Prog, String> {
     // helpers are selected by dbUseArea, never external module linkage.
     // Other module/init requests remain named rejections.
     for (ln, sym) in &requests {
-        if !sym.eq_ignore_ascii_case("dbfcdx") && !funcs.iter().any(|f| f.name.eq_ignore_ascii_case(sym)) {
+        // D3 allowlist, measured on the oracle (no observable effect, links fine): the RDD
+        // names (our DBF adapter is incorporated; dbUseArea's literal-driver rule still decides
+        // what runs) and the always-present standard GT. Codepage, language, other GT and PP
+        // modules stay named rejections.
+        let inert = ["dbf", "dbfntx", "dbfcdx", "dbffpt", "hb_gt_std", "hb_gt_std_default"];
+        if !inert.iter().any(|w| sym.eq_ignore_ascii_case(w)) && !funcs.iter().any(|f| f.name.eq_ignore_ascii_case(sym)) {
             return Err(format!("line {}: REQUEST `{}` cannot be honored: the subset has no module linking; only functions defined in this file may be requested", ln, sym));
         }
     }
