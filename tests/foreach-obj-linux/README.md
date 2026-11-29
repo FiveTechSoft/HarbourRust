@@ -91,9 +91,40 @@ mode (custom start+skip, no stop: the S12a path without the stop send).
   unwind on return is pending; own probe fe3: Harbour runs __enumStop).
 - obj_rej_wbshape: write-back of a value shape outside the Dyn-assignment
   increment (e.g. a codeblock) is a named rejection.
-- obj_rej_isfirst: __enumisfirst/__enumislast/__enumkey/__enumbase on an object
-  enumerator (own probe fe5: Harbour's object-enum first/last state does not
-  track the class protocol).
+- obj_rej_enumkey: __enumkey on an object enumerator stays a named
+  rejection (own probe fe5).
+- obj_isfirst_default / obj_isfirst_descend: S12d. On the DEFAULT
+  enumerator __enumisfirst/__enumislast are positional on the 1-based
+  DATA index (isfirst idx==1, islast idx==nData), direction-independent
+  (own probes e1/e2: DESCEND visits idx 3 first and islast shows .T.
+  there).
+- obj_isfirst_startgate: a custom __enumStart alone keeps the DEFAULT
+  positional semantics (own probe g3).
+- obj_isfirst_custom / obj_isfirst_custom_desc / obj_isfirst_custom_single:
+  with a custom __enumSkip the observers track the hidden 0-based
+  counter: isfirst = idx<=iif(descend,0,1), islast = idx>=1 (own probes
+  g2/e10/g1; single iteration shows .T. .F.).
+- obj_base: __enumbase yields the enumerated object as a tag-16 Dyn
+  pair; `?` prints blank like the oracle (own probe g5). Member sends on
+  the result stay Dyn-dispatch named rejections (registered divergence:
+  the oracle resolves base():a, own probes e3/e6). After the loop the
+  observers fall back to the restored-slot behavior; the oracle raises
+  BASE/1005 there (own probe e5, registered divergence).
+- obj_base_assign / obj_base_arg / obj_base_twice / obj_base_reassign /
+  obj_base_twoenum: C2 ownership amendment. The tag-16 pair is borrowed
+  and registry-owned: every release path (cg_dyn_free_old, the owned-Dyn
+  discard protocol, the epilogue per-type frees) covers tags 4/8/13 and
+  floats only, and no store path converts 16 into owned 13 (the 13
+  stores are driven by static Ty::Obj, never by a Dyn pair). Assignment
+  into a Dyn local, passing as a function argument, double assignment,
+  reassignment to an owned string (which frees the old pair) and a
+  second enumeration over the same object all match the oracle
+  byte-for-byte (own probes h1-h5).
+- obj_isfirst_startgate_fx: a start-only custom whose output DIFFERS
+  from the plain default (own probe h6): the custom start's side effect
+  prints, and its mutation of a DATA member is visible when the default
+  enumerator reaches that cell. C2 noted g3 prints the same rows as e1;
+  this fixture pins the observable difference.
 - obj_rej_skiponly: a custom __enumSkip without a custom __enumStart. The
   oracle runs it while the counter stays in range and raises BASE/1132 past
   the DATA range (own probes d12c/d12d); hbc rejects it by name.

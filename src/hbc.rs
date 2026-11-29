@@ -11329,7 +11329,18 @@ fn type_expr(e: &Expr, env: &mut [Local], sigs: &mut Vec<Sig>, n: usize) -> Resu
                     }
                     return Ok(Ty::Dyn);
                 }
-                if (name.eq_ignore_ascii_case("__enumisfirst") || name.eq_ignore_ascii_case("__enumislast") || name.eq_ignore_ascii_case("__enumkey") || name.eq_ignore_ascii_case("__enumbase")) && args.is_empty() {
+                // S12d (own probes e1-e4/e10/g1-g5): first/last are
+                // positional on the DEFAULT enumerator (isfirst idx==1,
+                // islast idx==nData, direction-independent; a custom
+                // start alone does not change them) and track the hidden
+                // 0-based counter on the custom protocol (isfirst
+                // idx<=iif(descend,0,1), islast idx>=1). __enumbase
+                // yields the object as a tag-16 Dyn pair (prints blank,
+                // probe g5); member sends on it stay Dyn-dispatch
+                // rejections (registered divergence vs e3/e6).
+                if (name.eq_ignore_ascii_case("__enumisfirst") || name.eq_ignore_ascii_case("__enumislast")) && args.is_empty() { return Ok(Ty::Bool); }
+                if name.eq_ignore_ascii_case("__enumbase") && args.is_empty() { return Ok(Ty::Dyn); }
+                if name.eq_ignore_ascii_case("__enumkey") && args.is_empty() {
                     return Err(format!("line {}: `:{}` on an object enumerator is not in this increment (own probe fe5: Harbour's object-enum first/last state does not track the class protocol)", n, name));
                 }
             }
@@ -12007,7 +12018,7 @@ thread_local! {
     static ENUM_OBJ_TRY: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     static ENUM_SYNTH_SEND: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     static FE_FRAME_REFDYN: std::cell::RefCell<Vec<String>> = const { std::cell::RefCell::new(Vec::new()) };
-    static ENUM_OBJ_EMIT: std::cell::RefCell<Vec<(String,usize,usize,bool,String)>> = const { std::cell::RefCell::new(Vec::new()) };
+    static ENUM_OBJ_EMIT: std::cell::RefCell<Vec<(String,usize,usize,bool,String,i64,bool)>> = const { std::cell::RefCell::new(Vec::new()) };
     static FEDATAWB_USED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     static ENUM_VALUE_EMIT: std::cell::RefCell<Vec<(String,usize,usize,u8)>> = const { std::cell::RefCell::new(Vec::new()) };
 }
@@ -17872,14 +17883,50 @@ fn cg_expr_inner(e: &Expr, env: &[CgLocal], sigs: &[Sig], strs: &mut Vec<String>
             // Object FOR EACH (S12a; own probe fe5): __enumindex reads
             // the hidden 0-based counter; __enumvalue() reads the loop
             // variable (the current value the protocol set).
-            if name.eq_ignore_ascii_case("__enumindex") && matches!(recv.as_ref(),Expr::Var(id) if ENUM_OBJ_EMIT.with(|v|v.borrow().iter().any(|(n,_,_,_,_)|n==id))) && matches!(expr_ty(recv,env,sigs),Ty::Dyn) {
+            if name.eq_ignore_ascii_case("__enumindex") && matches!(recv.as_ref(),Expr::Var(id) if ENUM_OBJ_EMIT.with(|v|v.borrow().iter().any(|(n,_,_,_,_,_,_)|n==id))) && matches!(expr_ty(recv,env,sigs),Ty::Dyn) {
                 let id=if let Expr::Var(id)=recv.as_ref(){id}else{unreachable!("checked object iterator")};
-                let off=ENUM_OBJ_EMIT.with(|v|v.borrow().iter().rev().find(|(n,_,_,_,_)|n==id).map(|(_,o,_,_,_)|*o)).expect("checked object iterator");
+                let off=ENUM_OBJ_EMIT.with(|v|v.borrow().iter().rev().find(|(n,_,_,_,_,_,_)|n==id).map(|(_,o,_,_,_,_,_)|*o)).expect("checked object iterator");
                 out.push_str(&format!("    mov -{}(%rbp), %rax
     xor %edx, %edx
 ",off));return;
             }
-            if name.eq_ignore_ascii_case("__enumvalue") && args.is_empty() && matches!(recv.as_ref(),Expr::Var(id) if ENUM_OBJ_EMIT.with(|v|v.borrow().iter().any(|(n,_,_,_,_)|n==id))) && matches!(expr_ty(recv,env,sigs),Ty::Dyn) {
+            // S12d (own probes e1-e4/e10/g1-g5): first/last observers.
+            // DEFAULT enumerator (incl. custom start alone): positional,
+            // isfirst = idx==1, islast = idx==nData, direction-
+            // independent. Custom protocol: hidden 0-based counter,
+            // isfirst = idx<=iif(descend,0,1), islast = idx>=1.
+            if (name.eq_ignore_ascii_case("__enumisfirst")||name.eq_ignore_ascii_case("__enumislast")) && args.is_empty() && matches!(recv.as_ref(),Expr::Var(id) if ENUM_OBJ_EMIT.with(|v|v.borrow().iter().any(|(n,_,_,_,_,_,_)|n==id))) && matches!(expr_ty(recv,env,sigs),Ty::Dyn) {
+                let id=if let Expr::Var(id)=recv.as_ref(){id}else{unreachable!("checked object iterator")};
+                let (off,default_mode,ndatas,desc)=ENUM_OBJ_EMIT.with(|v|v.borrow().iter().rev().find(|(n,_,_,_,_,_,_)|n==id).map(|(_,io,_,dm,_,nd,ds)|(*io,*dm,*nd,*ds))).expect("checked object iterator");
+                out.push_str(&format!("    mov -{}(%rbp), %rax
+",off));
+                if name.eq_ignore_ascii_case("__enumisfirst") {
+                    if default_mode { out.push_str("    cmp $1, %rax
+    sete %al
+"); } else { out.push_str(&format!("    cmp ${}, %rax
+    setle %al
+", if desc { 0 } else { 1 })); }
+                } else if default_mode { out.push_str(&format!("    cmp ${}, %rax
+    sete %al
+", ndatas)); } else { out.push_str("    cmp $1, %rax
+    setge %al
+"); }
+                out.push_str("    movzbq %al, %rax
+    xor %edx, %edx
+");return;
+            }
+            // S12d: __enumbase yields the enumerated object as a borrowed
+            // tag-16 Dyn pair (registry-owned payload, never freed;
+            // prints blank like the oracle, probe g5).
+            if name.eq_ignore_ascii_case("__enumbase") && args.is_empty() && matches!(recv.as_ref(),Expr::Var(id) if ENUM_OBJ_EMIT.with(|v|v.borrow().iter().any(|(n,_,_,_,_,_,_)|n==id))) && matches!(expr_ty(recv,env,sigs),Ty::Dyn) {
+                let id=if let Expr::Var(id)=recv.as_ref(){id}else{unreachable!("checked object iterator")};
+                let cn=ENUM_OBJ_EMIT.with(|v|v.borrow().iter().rev().find(|(n,_,_,_,_,_,_)|n==id).map(|(_,_,_,_,c,_,_)|c.clone())).expect("checked object iterator");
+                let coll_off=env.iter().rev().find(|v| v.name == cn).map(|v| v.off).expect("checked object iterator collection");
+                out.push_str(&format!("    mov $16, %eax
+    mov -{}(%rbp), %rdx
+",coll_off));return;
+            }
+            if name.eq_ignore_ascii_case("__enumvalue") && args.is_empty() && matches!(recv.as_ref(),Expr::Var(id) if ENUM_OBJ_EMIT.with(|v|v.borrow().iter().any(|(n,_,_,_,_,_,_)|n==id))) && matches!(expr_ty(recv,env,sigs),Ty::Dyn) {
                 let id=if let Expr::Var(id)=recv.as_ref(){id}else{unreachable!("checked object iterator")};
                 let lv_off = env.iter().rev().find(|v| v.name == *id).map(|v| v.off).expect("checked object iterator local");
                 out.push_str(&format!("    mov -{}(%rbp), %rax
@@ -17896,9 +17943,9 @@ fn cg_expr_inner(e: &Expr, env: &[CgLocal], sigs: &[Sig], strs: &mut Vec<String>
             // DATA[counter] member; the cell and the loop variable each
             // own their payload (the cell gets a clone, like the
             // iteration load).
-            if (name.eq_ignore_ascii_case("__enumvalue") || name == "@fe_assign") && args.len() == 1 && matches!(recv.as_ref(),Expr::Var(id) if ENUM_OBJ_EMIT.with(|v|v.borrow().iter().any(|(n,_,_,_,_)|n==id))) && matches!(expr_ty(recv,env,sigs),Ty::Dyn) {
+            if (name.eq_ignore_ascii_case("__enumvalue") || name == "@fe_assign") && args.len() == 1 && matches!(recv.as_ref(),Expr::Var(id) if ENUM_OBJ_EMIT.with(|v|v.borrow().iter().any(|(n,_,_,_,_,_,_)|n==id))) && matches!(expr_ty(recv,env,sigs),Ty::Dyn) {
                 let id=if let Expr::Var(id)=recv.as_ref(){id}else{unreachable!("checked object iterator")};
-                let (idx_off, default_mode, wcoll) = ENUM_OBJ_EMIT.with(|v|v.borrow().iter().rev().find(|(n,_,_,_,_)|n==id).map(|(_,io,_,dm,cn)|(*io,*dm,cn.clone()))).expect("checked object iterator");
+                let (idx_off, default_mode, wcoll) = ENUM_OBJ_EMIT.with(|v|v.borrow().iter().rev().find(|(n,_,_,_,_,_,_)|n==id).map(|(_,io,_,dm,cn,_,_)|(*io,*dm,cn.clone()))).expect("checked object iterator");
                 let off = env.iter().rev().find(|v| v.name == *id).map(|v| v.off).expect("checked object iterator local");
                 let e2 = &args[0];
                 if matches!(e2, Expr::ArrLit(es) if !es.is_empty() && es.iter().all(|x| matches!(x, Expr::Int(_) | Expr::Str(_) | Expr::Nil | Expr::Log(_)))) {
@@ -23715,8 +23762,10 @@ fn expr_ty(e: &Expr, env: &[CgLocal], sigs: &[Sig]) -> Ty {
             // Object FOR EACH (S12a; own probe fe5): __enumindex reads
             // the hidden 0-based counter, __enumvalue() is the current
             // value (the loop variable itself).
-            if name.eq_ignore_ascii_case("__enumindex") && matches!(recv.as_ref(),Expr::Var(id) if ENUM_OBJ_EMIT.with(|v|v.borrow().iter().any(|(n,_,_,_,_)|n==id))) && expr_ty(recv,env,sigs)==Ty::Dyn {return Ty::I64;}
-            if name.eq_ignore_ascii_case("__enumvalue") && matches!(recv.as_ref(),Expr::Var(id) if ENUM_OBJ_EMIT.with(|v|v.borrow().iter().any(|(n,_,_,_,_)|n==id))) && expr_ty(recv,env,sigs)==Ty::Dyn {return Ty::Dyn;}
+            if name.eq_ignore_ascii_case("__enumindex") && matches!(recv.as_ref(),Expr::Var(id) if ENUM_OBJ_EMIT.with(|v|v.borrow().iter().any(|(n,_,_,_,_,_,_)|n==id))) && expr_ty(recv,env,sigs)==Ty::Dyn {return Ty::I64;}
+            if (name.eq_ignore_ascii_case("__enumisfirst")||name.eq_ignore_ascii_case("__enumislast")) && matches!(recv.as_ref(),Expr::Var(id) if ENUM_OBJ_EMIT.with(|v|v.borrow().iter().any(|(n,_,_,_,_,_,_)|n==id))) && expr_ty(recv,env,sigs)==Ty::Dyn {return Ty::Bool;}
+            if name.eq_ignore_ascii_case("__enumbase") && matches!(recv.as_ref(),Expr::Var(id) if ENUM_OBJ_EMIT.with(|v|v.borrow().iter().any(|(n,_,_,_,_,_,_)|n==id))) && expr_ty(recv,env,sigs)==Ty::Dyn {return Ty::Dyn;}
+            if name.eq_ignore_ascii_case("__enumvalue") && matches!(recv.as_ref(),Expr::Var(id) if ENUM_OBJ_EMIT.with(|v|v.borrow().iter().any(|(n,_,_,_,_,_,_)|n==id))) && expr_ty(recv,env,sigs)==Ty::Dyn {return Ty::Dyn;}
 
             if method_results::send(e){return Ty::Dyn;}
             if let Ty::Obj(ci) = expr_ty(recv, env, sigs) {
@@ -26195,7 +26244,7 @@ fn cg_foreach_obj(n: usize, var: &str, coll: &Expr, body: &[Stmt], desc: bool, i
     }
     let mut inner = flow.to_vec();
     inner.push(CgFrame::Loop(format!(".Lfes_{}_{}", fname, id), format!(".Lfee_{}_{}", fname, id), None));
-    ENUM_OBJ_EMIT.with(|v|v.borrow_mut().push((var.to_string(), idx_off, xh_off, !has_skip, coll_name.clone())));
+    ENUM_OBJ_EMIT.with(|v|v.borrow_mut().push((var.to_string(), idx_off, xh_off, !has_skip, coll_name.clone(), ndatas, desc)));
     cg_stmts(body, env, frame, sigs, strs, out, target, fname, label, &inner, slots, dyn_names, byref_names);
     ENUM_OBJ_EMIT.with(|v|{v.borrow_mut().pop();});
     env.truncate(mark);
@@ -27679,7 +27728,7 @@ fn cg_stmts(stmts: &[Stmt], env: &mut Vec<CgLocal>, frame: &mut usize, sigs: &[S
                     _ => unreachable!("checked"),
                 }
                 if ENUM_OBJ_TRY.with(|c| c.get()) == 0 {
-                    if let Some((_, _, xh, _, _)) = ENUM_OBJ_EMIT.with(|v| v.borrow().last().cloned()) {
+                    if let Some((_, _, xh, _, _, _, _)) = ENUM_OBJ_EMIT.with(|v| v.borrow().last().cloned()) {
                         // BREAK unwinds past the loop WITHOUT __enumStop
                         // (oracle: obj_break): free the hidden slot's
                         // current value (its clone / retained reference)
