@@ -12,5 +12,5 @@ neg12	error: line 10: `!=`/`#` on objects is not in this increment (Harbour rais
 neg13	error: line 6: comparing an object with a dynamic value is not in this increment
 neg14_ambig_member	error: line 14: `:x` is ambiguous in this increment: the hierarchies rooted at `a` and `b` both own it (Harbour resolves the member at runtime; pin the receiver to one hierarchy first)
 p03_readwrite	error: line 15: unexpected token Eq in expression
-p07_self_chain	error: line 10: unexpected token Eq in expression
+p07_self_chain	error: line 16: statement not in the subset (identifier-led line is not an assignment; expected `name := expr`)
 p21_multi_inherit	error: line 13: multiple inheritance is not in this increment (oracle cl21: Harbour accepts it)

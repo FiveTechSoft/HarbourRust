@@ -16,7 +16,7 @@ POSITIVE = ["p01_defaults","p02_nil_default","p04_method_ret","p05_method_over_d
     "t1","t1b","t2","t3","t4","neg15_dyn_concat"]
 DECLARED_LIMITS = {
     "p03_readwrite":     "compound assignment `+=` is outside the supported expression subset",
-    "p07_self_chain":    "compound assignment `+=` is outside the supported expression subset",
+    "p07_self_chain":    "the T():New():Bump() send chain as a statement is outside the supported subset (the `::a += 10` member compound is accepted since the ::name op= e increment)",
     "p21_multi_inherit": "multiple inheritance is a named compile-time rejection",
 }
 NEGATIVES = ["neg1","neg2","neg3","neg5","neg6","neg7","neg8","neg9","neg10",
