@@ -4542,6 +4542,13 @@ fn parse(src: &str) -> Result<Prog, String> {
                     check_ident(m, n)?; check_ident(c, n)?;
                     (m.clone(), Vec::new(), c.clone())
                 }
+                // Harbour also accepts the two-word METHOD FUNCTION
+                // spelling of a method implementation (hbclass; oracle
+                // mf1: METHOD FUNCTION run() CLASS MFC prints 7).
+                [Tok::KwMethod, Tok::KwFunction, Tok::Ident(m), Tok::LParen, rest @ .., Tok::RParen, Tok::KwClass, Tok::Ident(c)] => {
+                    check_ident(m, n)?; check_ident(c, n)?;
+                    (m.clone(), parse_param_names(rest, n)?, c.clone())
+                }
                 _ => return Err(format!("line {}: expected `METHOD Name(params) CLASS ClassName`", n)),
             };
             if !classes.iter().any(|c| c.name == cname) {

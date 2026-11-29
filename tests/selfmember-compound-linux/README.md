@@ -18,3 +18,4 @@ member_slash_assign_rejected.prg pins the message.
 - member_slash_assign_rejected.prg  `::value /= 2` compile rejection
 
 Run: `python3 check.py /path/to/hbc`
+- member_string_concat.prg        `::s += "cd"` on a string member (S11, C2)
