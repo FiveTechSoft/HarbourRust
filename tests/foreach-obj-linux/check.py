@@ -1,0 +1,27 @@
+import subprocess, sys, os, tempfile
+hbc = os.path.abspath(sys.argv[1]); here = os.path.dirname(os.path.abspath(__file__))
+root = os.path.dirname(os.path.dirname(here)); fail = 0
+with tempfile.TemporaryDirectory() as t:
+    for n in ('obj_basic', 'obj_descend_exit', 'obj_enumvalue', 'obj_empty', 'obj_strings', 'obj_nested_array', 'obj_values', 'obj_break', 'obj_inherit', 'obj_override'):
+        exe = os.path.join(t, n)
+        r = subprocess.run([hbc, os.path.join(here, n + '.prg'), exe, '-I', os.path.join(root, 'tests')], capture_output=True)
+        if r.returncode: print('FAIL', n, 'compile', r.stderr[:200]); fail = 1; continue
+        o = subprocess.run([exe], capture_output=True, stdin=subprocess.DEVNULL, timeout=15)
+        exp = open(os.path.join(here, n + '.expected'), 'rb').read()
+        ok = o.stdout == exp and o.returncode == 0 and o.stderr == b''
+        print('PASS' if ok else 'FAIL', n); fail |= (not ok)
+    negs = (
+        ('obj_rej_nested', 'nested object `for each` is not in this increment'),
+        ('obj_rej_return', '`return` inside an object `for each` body is not in this increment'),
+        ('obj_rej_writeback', '__enumValue write-back on an object enumerator is not in this increment'),
+        ('obj_rej_isfirst', 'on an object enumerator is not in this increment'),
+        ('obj_rej_object', 'an object written into the enumerator variable'),
+        ('obj_rej_subclass', 'whose subclass `kid` overrides `__enumstart` is not in this increment'),
+        ('obj_rej_arity', 'to declare exactly (x, lDescend) in this increment'),
+        ('obj_rej_noprotocol', "needs the collection's class to declare __enumStart, __enumSkip and __enumStop"),
+    )
+    for n, msg in negs:
+        r = subprocess.run([hbc, os.path.join(here, n + '.prg'), os.path.join(t, 'neg_' + n), '-I', os.path.join(root, 'tests')], capture_output=True)
+        ok = r.returncode == 1 and msg.encode() in r.stderr
+        print('PASS' if ok else 'FAIL', n); fail |= (not ok)
+sys.exit(fail)
