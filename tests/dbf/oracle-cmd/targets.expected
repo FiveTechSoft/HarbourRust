@@ -64,3 +64,19 @@ d6b_alias_renamed.prg macho REJECT error: Mach-O Intel: push forma
 d6b_alias_renamed.prg macho-arm64 REJECT error: Mach-O ARM64: ARM64: instruction rep stosl is not translated (x86 item N: rep stosl [])
 d6b_eval_order.prg macho REJECT error: Mach-O Intel: push forma
 d6b_eval_order.prg macho-arm64 REJECT error: Mach-O ARM64: ARM64: instruction rep stosl is not translated (x86 item N: rep stosl [])
+d7_count.prg macho REJECT error: Mach-O Intel: push forma
+d7_count.prg macho-arm64 REJECT error: Mach-O ARM64: ARM64: instruction rep stosl is not translated (x86 item N: rep stosl [])
+d7_locate.prg macho REJECT error: Mach-O Intel: push forma
+d7_locate.prg macho-arm64 REJECT error: Mach-O ARM64: ARM64: instruction rep stosl is not translated (x86 item N: rep stosl [])
+d7_scan_more.prg macho REJECT error: Mach-O Intel: push forma
+d7_scan_more.prg macho-arm64 REJECT error: Mach-O ARM64: ARM64: instruction rep stosl is not translated (x86 item N: rep stosl [])
+d7_sum.prg macho REJECT error: Mach-O Intel: push forma
+d7_sum.prg macho-arm64 REJECT error: Mach-O ARM64: ARM64: instruction rep stosl is not translated (x86 item N: rep stosl [])
+d7b_continue_scope.prg macho REJECT error: Mach-O Intel: push forma
+d7b_continue_scope.prg macho-arm64 REJECT error: Mach-O ARM64: ARM64: instruction rep stosl is not translated (x86 item N: rep stosl [])
+d7b_locate_record.prg macho REJECT error: Mach-O Intel: push forma
+d7b_locate_record.prg macho-arm64 REJECT error: Mach-O ARM64: ARM64: instruction rep stosl is not translated (x86 item N: rep stosl [])
+d7b_target_in_for.prg macho REJECT error: Mach-O Intel: push forma
+d7b_target_in_for.prg macho-arm64 REJECT error: Mach-O ARM64: ARM64: instruction rep stosl is not translated (x86 item N: rep stosl [])
+d7b_two_locates.prg macho REJECT error: line 16: CONTINUE with several LOCATE in one function is supported only when no LOCATE is inside an IF/DO WHILE/FOR block (Harbour co
+d7b_two_locates.prg macho-arm64 REJECT error: line 16: CONTINUE with several LOCATE in one function is supported only when no LOCATE is inside an IF/DO WHILE/FOR block (Harbour co

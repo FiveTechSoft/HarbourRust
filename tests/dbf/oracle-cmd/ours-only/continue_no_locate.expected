@@ -1,0 +1,1 @@
+COMPILE-FAIL error: line 3: CONTINUE needs a LOCATE earlier in the same function (a locate condition kept across functions is not supported yet)

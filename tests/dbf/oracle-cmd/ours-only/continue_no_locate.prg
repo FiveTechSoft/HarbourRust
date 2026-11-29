@@ -1,0 +1,5 @@
+FUNCTION Main()
+   USE people NEW
+   CONTINUE
+   ? 1
+RETURN NIL

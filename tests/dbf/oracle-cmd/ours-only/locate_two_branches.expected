@@ -1,0 +1,1 @@
+COMPILE-FAIL error: line 9: CONTINUE with several LOCATE in one function is supported only when no LOCATE is inside an IF/DO WHILE/FOR block (Harbour continues the LOCATE executed last, this compiler the last one written)

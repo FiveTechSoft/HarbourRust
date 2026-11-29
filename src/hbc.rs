@@ -2230,7 +2230,7 @@ fn dbf_result(id: &str) -> Option<Ty> {
             _ => {}
         }
     }
-    match id { "dbselect" | "dbselectalias" | "dbaliasfn" | "dbcloseall" | "dbaliasexpr" => Some(Ty::Dyn), "dbselectfn" => Some(Ty::I64), "dbusedfn" => Some(Ty::Bool),
+    match id { "dbselect" | "dbselectalias" | "dbaliasfn" | "dbcloseall" | "dbaliasexpr" | "dbsetfound" => Some(Ty::Dyn), "dbselectfn" => Some(Ty::I64), "dbusedfn" => Some(Ty::Bool),
         "fieldget" | "dbclosearea" | "dbgotop" | "dbgobottom" | "ordlistclear" | "dbskip" | "dbffieldref" | "dbappend" | "fieldput" | "dbffieldput" | "dbcommit" | "dbdelete" | "dbrecall" | "dbgoto" | "ordcreate" | "ordsetfocus" | "dbsetorder" => Some(Ty::Dyn),
         "recno" | "lastrec" | "fcount" => Some(Ty::I64), "bof" | "eof" | "deleted" | "dbusearea" | "ordlistadd" | "dbseek" | "found" => Some(Ty::Bool), _ => None }
 }
@@ -2628,7 +2628,150 @@ fn bare_memvar_decl_shape(toks: &[Tok]) -> bool {
     !expect_ident
 }
 
+
+thread_local! {
+    static SCAN_SEQ: std::cell::Cell<usize> = std::cell::Cell::new(0);
+    // (FOR tokens, WHILE tokens, whether NEXT was used) of the last LOCATE in the current function (CONTINUE, D7).
+    static LAST_LOCATE: std::cell::RefCell<Option<(Vec<Tok>, Vec<Tok>, u8)>> = std::cell::RefCell::new(None);
+    // (LOCATEs seen in this function, one of them nested in a block, a CONTINUE nested in a block was seen, names LOCAL-declared after the last LOCATE) (D7b).
+    static SCAN_ST: std::cell::RefCell<(usize, bool, bool, Vec<String>)> = std::cell::RefCell::new((0, false, false, Vec::new()));
+}
+
+enum ScanPiece<'a> { S(&'a str), X(&'a [Tok]) }
+
+fn scan_line(lines: &mut Vec<(usize, Vec<Tok>)>, n: usize, parts: &[ScanPiece]) -> Result<(), String> {
+    let mut t: Vec<Tok> = Vec::new();
+    for p in parts { match p { ScanPiece::S(s) => t.extend(tokenize(s, n)?), ScanPiece::X(x) => t.extend(x.iter().cloned()) } }
+    lines.push((n, t));
+    Ok(())
+}
+
+fn scan_split_commas(t: &[Tok]) -> Vec<Vec<Tok>> {
+    let mut out: Vec<Vec<Tok>> = vec![Vec::new()]; let mut d = 0i32;
+    for k in t {
+        match k { Tok::LParen | Tok::LBrace | Tok::LBracket => d += 1, Tok::RParen | Tok::RBrace | Tok::RBracket => d -= 1, _ => {} }
+        if d == 0 && *k == Tok::Comma { out.push(Vec::new()); } else { out.last_mut().unwrap().push(k.clone()); }
+    }
+    if out.len() == 1 && out[0].is_empty() { out.clear(); }
+    out
+}
+
+/// COUNT / SUM / LOCATE / CONTINUE (D7), expanded into the existing statements (oracle probes d7_*).
+fn dbf_scan_expand(kw: &str, toks: &[Tok], n: usize, depth: usize) -> Result<Vec<(usize, Vec<Tok>)>, String> {
+    use ScanPiece::*;
+    let kw = kw.to_ascii_lowercase();
+    let k = SCAN_SEQ.with(|c| { let k = c.get(); c.set(k + 1); k });
+    let (iv, fv) = (format!("hbdi{}", k), format!("hbdf{}", k));
+    let mut lines: Vec<(usize, Vec<Tok>)> = Vec::new();
+    let (mut first, mut to, mut cond, mut wh, mut nx, mut rec): (Vec<Tok>, Vec<Tok>, Vec<Tok>, Vec<Tok>, Vec<Tok>, Vec<Tok>) = Default::default();
+    let (mut has_for, mut has_while, mut has_next, mut has_rest, mut has_all, mut has_rec, mut has_to) = (false, false, false, false, false, false, false);
+    // 0 first, 1 to, 2 for, 3 while, 4 next, 5 record, 6 none (REST / ALL)
+    let mut cur = 0usize; let mut d = 0i32;
+    for t in &toks[1..] {
+        match t { Tok::LParen | Tok::LBrace | Tok::LBracket => d += 1, Tok::RParen | Tok::RBrace | Tok::RBracket => d -= 1, _ => {} }
+        if d == 0 {
+            match t {
+                Tok::KwTo => { cur = 1; has_to = true; continue; }
+                Tok::KwFor => { cur = 2; has_for = true; continue; }
+                Tok::KwWhile => { cur = 3; has_while = true; continue; }
+                Tok::KwNext => { cur = 4; has_next = true; continue; }
+                Tok::Ident(w) if w.eq_ignore_ascii_case("record") => { cur = 5; has_rec = true; continue; }
+                Tok::Ident(w) if w.eq_ignore_ascii_case("rest") => { cur = 6; has_rest = true; continue; }
+                Tok::Ident(w) if w.eq_ignore_ascii_case("all") => { cur = 6; has_all = true; continue; }
+                _ => {}
+            }
+        }
+        match cur { 0 => first.push(t.clone()), 1 => to.push(t.clone()), 2 => cond.push(t.clone()), 3 => wh.push(t.clone()), 4 => nx.push(t.clone()), 5 => rec.push(t.clone()), _ => return Err(format!("line {}: unexpected tokens after REST/ALL in {}", n, kw.to_ascii_uppercase())) }
+    }
+    if (has_for && cond.is_empty()) || (has_while && wh.is_empty()) || (has_next && nx.is_empty()) || (has_rec && rec.is_empty()) { return Err(format!("line {}: {} clause without an expression", n, kw.to_ascii_uppercase())); }
+    if (has_rec as u8) + (has_next as u8) + (has_rest as u8) + (has_all as u8) > 1 { return Err(format!("line {}: {}: only one of RECORD, NEXT, REST, ALL is accepted", n, kw.to_ascii_uppercase())); }
+    if has_rec && has_while { return Err(format!("line {}: {}: RECORD with WHILE is not in this increment", n, kw.to_ascii_uppercase())); }
+    let continue_kw = kw == "continue";
+    if kw == "continue" {
+        if toks.len() != 1 { return Err(format!("line {}: CONTINUE takes no arguments", n)); }
+        let saved = LAST_LOCATE.with(|l| l.borrow().clone());
+        match saved {
+            None => return Err(format!("line {}: CONTINUE needs a LOCATE earlier in the same function (a locate condition kept across functions is not supported yet)", n)),
+            Some((c, w, nxt)) => {
+                if nxt == 1 { return Err(format!("line {}: CONTINUE after LOCATE ... NEXT is not in this increment", n)); }
+                if nxt == 2 { return Err(format!("line {}: CONTINUE after LOCATE ... RECORD is not in this increment", n)); }
+                let (cnt, deep_loc, _, shadow) = SCAN_ST.with(|c| c.borrow().clone());
+                if cnt >= 2 && deep_loc { return Err(format!("line {}: CONTINUE with several LOCATE in one function is supported only when no LOCATE is inside an IF/DO WHILE/FOR block (Harbour continues the LOCATE executed last, this compiler the last one written)", n)); }
+                if c.iter().chain(w.iter()).any(|t| matches!(t, Tok::Ident(id) if shadow.iter().any(|s| s.eq_ignore_ascii_case(id)))) { return Err(format!("line {}: CONTINUE: a variable of the LOCATE condition is redeclared as LOCAL after the LOCATE; the condition would bind to the new variable", n)); }
+                if depth > 0 { SCAN_ST.with(|c| c.borrow_mut().2 = true); }
+                cond = c; wh = w; has_for = true; has_while = !wh.is_empty();
+            }
+        }
+    } else if kw == "locate" {
+        if !has_for || has_to || !first.is_empty() { return Err(format!("line {}: LOCATE expects FOR <condition> and optional scope", n)); }
+        let (cnt, _, cont_deep, _) = SCAN_ST.with(|c| c.borrow().clone());
+        if cnt >= 1 && cont_deep && depth > 0 { return Err(format!("line {}: LOCATE inside a block after a CONTINUE inside a block, with an earlier LOCATE in the same function, is not supported (CONTINUE would have to follow the LOCATE executed last)", n)); }
+    } else if kw == "count" {
+        if !has_to || !first.is_empty() || scan_split_commas(&to).len() != 1 { return Err(format!("line {}: COUNT expects TO <variable>", n)); }
+    } else if kw == "sum" {
+        if !has_to || first.is_empty() { return Err(format!("line {}: SUM expects <expressions> TO <variables>", n)); }
+    }
+    let sums = if kw == "sum" { scan_split_commas(&first) } else { Vec::new() };
+    let tgts = if kw == "sum" || kw == "count" { scan_split_commas(&to) } else { Vec::new() };
+    if kw == "sum" && (sums.len() != tgts.len() || sums.iter().any(|x| x.is_empty()) || tgts.iter().any(|x| x.is_empty())) { return Err(format!("line {}: SUM needs as many variables as expressions", n)); }
+    for t in &tgts { scan_line(&mut lines, n, &[X(t), S(":= 0")])?; }
+    let from_top = !continue_kw && (has_all || !(has_rest || has_next || has_while || has_rec));
+    if continue_kw { scan_line(&mut lines, n, &[S("SKIP")])?; }
+    if from_top { scan_line(&mut lines, n, &[S("GO TOP")])?; }
+    let body = |lines: &mut Vec<(usize, Vec<Tok>)>| -> Result<(), String> {
+        if kw == "count" { scan_line(lines, n, &[X(&tgts[0]), S(":="), X(&tgts[0]), S("+ 1")])?; }
+        else if kw == "sum" { for (t, e) in tgts.iter().zip(sums.iter()) { scan_line(lines, n, &[X(t), S(":="), X(t), S("+ ("), X(e), S(")")])?; } }
+        else { scan_line(lines, n, &[S(&format!("{} := .T.", fv))])?; scan_line(lines, n, &[S("EXIT")])?; }
+        Ok(())
+    };
+    let locating = kw == "locate" || continue_kw;
+    if locating { scan_line(&mut lines, n, &[S(&format!("LOCAL {} := .F.", fv))])?; }
+    if has_rec {
+        scan_line(&mut lines, n, &[S("GO"), X(&rec)])?;
+        if locating {
+            // LOCATE ... RECORD n: test record n once; EXIT needs an enclosing loop (D7b).
+            scan_line(&mut lines, n, &[S("DO WHILE .T.")])?;
+            scan_line(&mut lines, n, &[S("IF ("), X(&cond), S(")")])?;
+            body(&mut lines)?;
+            scan_line(&mut lines, n, &[S("ENDIF")])?;
+            scan_line(&mut lines, n, &[S("EXIT")])?;
+            scan_line(&mut lines, n, &[S("ENDDO")])?;
+        } else {
+            if has_for { scan_line(&mut lines, n, &[S("IF ("), X(&cond), S(")")])?; }
+            body(&mut lines)?;
+            if has_for { scan_line(&mut lines, n, &[S("ENDIF")])?; }
+        }
+    } else {
+        if has_next { scan_line(&mut lines, n, &[S(&format!("LOCAL {} := 0", iv))])?; }
+        let mut head: Vec<ScanPiece> = Vec::new();
+        let nxs = format!("{} < (", iv);
+        if has_next { head.push(S(&nxs)); head.push(X(&nx)); head.push(S(") .AND. !Eof()")); } else { head.push(S("!Eof()")); }
+        if has_while { head.push(S(" .AND. (")); head.push(X(&wh)); head.push(S(")")); }
+        let mut dw: Vec<ScanPiece> = vec![S("DO WHILE")]; dw.extend(head);
+        scan_line(&mut lines, n, &dw)?;
+        if has_for { scan_line(&mut lines, n, &[S("IF ("), X(&cond), S(")")])?; }
+        body(&mut lines)?;
+        if has_for { scan_line(&mut lines, n, &[S("ENDIF")])?; }
+        if has_next {
+            scan_line(&mut lines, n, &[S(&format!("{} := {} + 1", iv, iv))])?;
+            scan_line(&mut lines, n, &[S(&format!("IF {} < (", iv)), X(&nx), S(")")])?;
+            scan_line(&mut lines, n, &[S("SKIP")])?;
+            scan_line(&mut lines, n, &[S("ENDIF")])?;
+        } else { scan_line(&mut lines, n, &[S("SKIP")])?; }
+        scan_line(&mut lines, n, &[S("ENDDO")])?;
+    }
+    if locating {
+        scan_line(&mut lines, n, &[S(&format!("dbsetfound({})", fv))])?;
+        if kw == "locate" {
+            LAST_LOCATE.with(|l| *l.borrow_mut() = Some((cond.clone(), wh.clone(), if has_next { 1 } else if has_rec { 2 } else { 0 })));
+            SCAN_ST.with(|c| { let mut c = c.borrow_mut(); c.0 += 1; if depth > 0 { c.1 = true; } c.3.clear(); });
+        }
+    }
+    Ok(lines)
+}
+
 fn parse_stmts(lines: &[(usize, Vec<Tok>)], i: &mut usize, out: &mut Vec<Stmt>, depth: usize) -> Result<(), String> {
+    if depth == 0 { LAST_LOCATE.with(|l| *l.borrow_mut() = None); SCAN_ST.with(|c| *c.borrow_mut() = (0, false, false, Vec::new())); }
     if depth > MAX_DEPTH {
         return Err("nesting too deep (64 levels max)".to_string());
     }
@@ -2641,7 +2784,9 @@ fn parse_stmts(lines: &[(usize, Vec<Tok>)], i: &mut usize, out: &mut Vec<Stmt>, 
             let mut declaration = toks.clone();
             declaration[0] = Tok::KwLocal;
             let mut local = Vec::new();
+            let saved_scan = (LAST_LOCATE.with(|l| l.borrow().clone()), SCAN_ST.with(|c| c.borrow().clone()));
             parse_stmts(&[(n, declaration)], &mut 0, &mut local, depth)?;
+            LAST_LOCATE.with(|l| *l.borrow_mut() = saved_scan.0); SCAN_ST.with(|c| *c.borrow_mut() = saved_scan.1);
             for st in local {
                 if let Stmt::Local(ln, name, value) = st {
                     if !matches!(&value, Expr::Nil | Expr::Str(_) | Expr::DArrNew | Expr::Float(..) | Expr::FloatV(..) | Expr::Log(_)) && !matches!(&value, Expr::Int(v) if v.parse::<i64>().is_ok()) && !matches!(&value,Expr::ArrLit(es)if es.iter().all(const_array_init)) {
@@ -3028,6 +3173,7 @@ fn parse_stmts(lines: &[(usize, Vec<Tok>)], i: &mut usize, out: &mut Vec<Stmt>, 
                         Some(Tok::Ident(id)) => { check_ident(id, n)?; id.clone() }
                         t => return Err(format!("line {}: expected identifier, got {:?}", n, t)),
                     };
+                    SCAN_ST.with(|c| c.borrow_mut().3.push(id.clone()));
                     if it.len() == 1 {
                         out.push(Stmt::Local(n, id, Expr::Nil));
                     } else if it.get(1)==Some(&Tok::LBracket) {
@@ -3468,6 +3614,15 @@ fn parse_stmts(lines: &[(usize, Vec<Tok>)], i: &mut usize, out: &mut Vec<Stmt>, 
                 && matches!(toks.get(1), Some(Tok::Ident(w)) if w.eq_ignore_ascii_case("databases") || w.eq_ignore_ascii_case("all")) => {
                 // CLOSE DATABASES / CLOSE ALL (D6a): close every area, then area 1 is selected (probe d6_select_basic).
                 out.push(Stmt::CallStmt(n, Expr::Call("dbcloseall".to_string(), vec![])));
+                *i += 1;
+                continue;
+            }
+            Tok::Ident(id) if (id.eq_ignore_ascii_case("count") || id.eq_ignore_ascii_case("sum") || id.eq_ignore_ascii_case("locate") || id.eq_ignore_ascii_case("continue"))
+                && (if id.eq_ignore_ascii_case("continue") { toks.len() == 1 } else { matches!(toks.get(1), Some(Tok::Ident(_)) | Some(Tok::KwTo) | Some(Tok::KwFor) | Some(Tok::KwWhile) | Some(Tok::KwNext)) }) => {
+                // COUNT / SUM / LOCATE / CONTINUE (D7): expanded into DO WHILE loops over SKIP (oracle probes d7_count, d7_sum, d7_locate).
+                let synth = dbf_scan_expand(&id[..], toks, n, depth)?;
+                let mut j = 0usize;
+                parse_stmts(&synth, &mut j, out, depth.max(1))?;
                 *i += 1;
                 continue;
             }
@@ -7967,6 +8122,9 @@ fn type_expr(e: &Expr, env: &mut [Local], sigs: &mut Vec<Sig>, n: usize) -> Resu
                     // workarea argument is admitted and ignored (one
                     // workarea adapter).
                     if args.len()>1 || (args.len()==1 && type_expr(&args[0],env,sigs,n)?!=Ty::I64) {return Err(format!("line {}: dbCommit takes an optional integer workarea argument",n));}
+                } else if id=="dbsetfound" {
+                    if DBF_WINDOWS.with(|v|v.get()) {return Err(format!("line {}: LOCATE needs the D7 runtime, which the Windows DBF blob does not contain yet (regenerate it with the dbf-blobs workflow)",n));}
+                    if args.len()!=1 || !matches!(type_expr(&args[0],env,sigs,n)?,Ty::Bool) {return Err(format!("line {}: internal dbSetFound expects a logical",n));}
                 } else if id=="dbaliasexpr" {
                     if DBF_WINDOWS.with(|v|v.get()) {return Err(format!("line {}: alias->(expr) needs the D6a runtime, which the Windows DBF blob does not contain yet (regenerate it with the dbf-blobs workflow)",n));}
                     if args.len()!=2 || !matches!(&args[0],Expr::Str(_)) {return Err(format!("line {}: internal alias->(expr) expects an alias and an expression",n));}
@@ -18599,6 +18757,10 @@ fn cg_expr_inner(e: &Expr, env: &[CgLocal], sigs: &[Sig], strs: &mut Vec<String>
                 },
                 "dbappend" | "dbcommit" | "dbdelete" | "dbrecall" => {
                     out.push_str(&format!("    call hrdbf_app_{}\n    mov $1, %eax\n    xor %edx, %edx\n", match id.as_str() {"dbappend"=>"append","dbcommit"=>"commit","dbdelete"=>"delete",_=>"recall"}));
+                },
+                "dbsetfound" => {
+                    cg_value(&args[0],env,sigs,strs,out,target);
+                    out.push_str("    mov %rax, %rdi\n    call hrdbf_app_set_found\n    mov $1, %eax\n    xor %edx, %edx\n");
                 },
                 "dbaliasexpr" => {
                     let alias=match &args[0] {Expr::Str(a)=>a.to_ascii_uppercase(),_=>unreachable!("checked")};

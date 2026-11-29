@@ -293,6 +293,8 @@ void hrdbf_app_order_clear(void){
  if(hrntx_file_close(&hrdbf_app_order))hrdbf_app_fail("hbc: DBF index close failed\n");
  hrdbf_app_order_active=0;hrdbf_app_pos=0;hrdbf_app_ntxpath[0]=0;
 }
+/* D7: LOCATE sets the found flag of the selected area. */
+void hrdbf_app_set_found(int64_t v){hrdbf_app_require();hrdbf_app_found_flag=v!=0;}
 uint64_t hrdbf_app_found(void){hrdbf_app_require();return hrdbf_app_found_flag;}
 uint64_t hrdbf_app_seek(const unsigned char*p,size_t n,uint64_t soft,uint64_t last){
  int found;hrntx_index*x=&hrdbf_app_order.index;hrdbf_app_require();
