@@ -5642,6 +5642,7 @@ struct Local {
 // class table: parent's DATA casillas first, own DATA appended; method slots
 // are hierarchy-wide constants (the parent's slot table is cloned and
 // overrides patched in place) so a send is 2 loads + an indirect call.
+thread_local! { static SEND_SITES: std::cell::RefCell<std::collections::BTreeSet<(String, u32)>> = std::cell::RefCell::new(std::collections::BTreeSet::new()); }
 #[derive(Clone)]
 struct ClassInfo {
     name: String,                    // original case, for diagnostics
@@ -11925,6 +11926,7 @@ fn type_expr(e: &Expr, env: &mut [Local], sigs: &mut Vec<Sig>, n: usize) -> Resu
             }
             if method_results::active() && matches!(recv.as_ref(),Expr::Call(..)|Expr::Send(..)) && method_lookup(ci,&name.to_lowercase()).is_none() && name.to_lowercase()!="classname"{return Err(format!("line {}: B1 temporary DATA receivers must first be stored in a local",n));}
             let lname = name.to_lowercase();
+            if method_lookup(ci, &lname).is_some() { SEND_SITES.with(|ss| { ss.borrow_mut().insert((lname.clone(), ci)); }); }
             if let Some((_, fname)) = method_lookup(ci, &lname) {
                 if args.iter().any(|a| matches!(a, Expr::ByRef(_))) {
                     return Err(format!("line {}: by-reference `@` message arguments are not in this increment", n));
@@ -43536,6 +43538,7 @@ fn main() {
             eprintln!("error: internal: type inference did not converge after {} rounds (monotone-refinement bound exceeded; please report this input)", cap);
             process::exit(1);
         }
+        SEND_SITES.with(|ss| ss.borrow_mut().clear());
         let mut cur: Vec<Sig> = Vec::with_capacity(funcs.len());
         let before = view.clone();
         let aview_safe = aview_candidates(&funcs, &view, true);
@@ -43766,6 +43769,41 @@ fn main() {
                 c.borrowed = v.borrowed.clone();
                 c.arr_moved = v.arr_moved.clone();
                 c.aview = v.aview.clone();
+            }
+            // Virtual dispatch: a send whose static receiver class is R reaches R's method for the
+            // message or any override declared in a descendant of R, through one slot. Those methods
+            // must agree on each parameter's representation and on the return representation, or the
+            // program is a named rejection (oracle min1 / g6: an integer and a string override reached
+            // by one forwarding method compiled and failed at run time). Overrides no send can reach
+            // (receiver statically a leaf, or unrelated classes) are not compared.
+            {
+                let sites: Vec<(String, u32)> = SEND_SITES.with(|ss| ss.borrow().iter().cloned().collect());
+                for (msg, r) in sites {
+                    let mut reach: Vec<String> = Vec::new();
+                    if let Some((_, f)) = method_lookup(r, &msg) { reach.push(f); }
+                    let ncls = CLASSES.with(|c| c.borrow().len() as u32);
+                    for q in 0..ncls {
+                        if q != r && class_is_a(q, r) {
+                            let own = CLASSES.with(|c| { let t = c.borrow(); t[q as usize].slots.iter().find(|(n, _)| *n == msg).map(|(_, f)| f.clone()) });
+                            if let Some(f) = own { if !reach.contains(&f) { reach.push(f); } }
+                        }
+                    }
+                    if reach.len() < 2 { continue; }
+                    let idxs: Vec<usize> = reach.iter().filter_map(|f| cur.iter().position(|sg| sg.name == *f)).collect();
+                    let maxp = idxs.iter().map(|&i| cur[i].params.len()).max().unwrap_or(0);
+                    for p in 1..maxp {
+                        let tys: std::collections::BTreeSet<String> = idxs.iter().filter(|&&i| p < cur[i].params.len()).map(|&i| ty_name(cur[i].params[p].clone()).to_string()).collect();
+                        if tys.len() > 1 {
+                            eprintln!("error: overrides of message `{}` declare incompatible representations for parameter {} ({}) and a send on class `{}` can reach them through one virtual slot (Harbour accepts it; named rejection, oracle min1)", msg, p, tys.iter().cloned().collect::<Vec<_>>().join(" vs "), CLASSES.with(|c| c.borrow()[r as usize].name.clone()));
+                            process::exit(1);
+                        }
+                    }
+                    let rets: std::collections::BTreeSet<String> = idxs.iter().map(|&i| match &cur[i].ret { Some(t) => ty_name(t.clone()).to_string(), None => "none".to_string() }).collect();
+                    if rets.len() > 1 {
+                        eprintln!("error: overrides of message `{}` return incompatible representations ({}) and a send on class `{}` can reach them through one virtual slot (Harbour accepts it; named rejection)", msg, rets.iter().cloned().collect::<Vec<_>>().join(" vs "), CLASSES.with(|c| c.borrow()[r as usize].name.clone()));
+                        process::exit(1);
+                    }
+                }
             }
             sigs = cur;
             break;

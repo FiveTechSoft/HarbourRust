@@ -54,7 +54,7 @@ POSITIVE = ["p01_defaults","p02_nil_default","p04_method_ret","p05_method_over_d
     "p13_virtual","p14_inherit_data","p15_inherit_method","p16","p17_arity","p18_identity",
     "p22_nodata","p23_print_obj","p24_param_virtual","p25_stress","p_sep","neg4",
     "t1","t1b","t2","t3","t4","neg15_dyn_concat","p26_qual_base","p27_qual_grand","p28_qual_data","p29_qual_ctor","p30_qual_inline","p31_var_as_export","p32_var_as_init_mismatch","p34_var_list_as","p35_var_as_case","p36_qual_base_typed_data","p37_var_list_as_only"]
-DECLARED_LIMITS = ["p03_readwrite", "p07_self_chain", "p21_multi_inherit","p33_var_as_date"]
+DECLARED_LIMITS = ["p79_override_param_types_differ", "p88_return_types_differ", "p03_readwrite", "p07_self_chain", "p21_multi_inherit","p33_var_as_date"]
 PINNED = []
 NEGATIVES = ["neg1","neg2","neg3","neg5","neg6","neg7","neg8","neg9","neg10",
     "neg11","neg12","neg13","neg14_ambig_member","neg16_qual_datacoll","neg17_qual_nonancestor","neg20_var_init_noexpr","neg21_exported_nocolon"]

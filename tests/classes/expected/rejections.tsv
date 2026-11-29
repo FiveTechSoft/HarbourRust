@@ -19,3 +19,5 @@ neg17_qual_nonancestor	error: line 15: class `c` has no member `d` (in function 
 p33_var_as_date	error: line 2: `AS date` is not in this increment (only NUMERIC, CHARACTER, STRING, LOGICAL)
 neg20_var_init_noexpr	error: line 2: missing expression
 neg21_exported_nocolon	error: line 2: class scopes (exported:, ...) are not in this increment - Harbour enforces them at runtime (oracle cl8)
+p79_override_param_types_differ	error: overrides of message `put` declare incompatible representations for parameter 1 (a string vs
+p88_return_types_differ	error: overrides of message `get` return incompatible representations (a string vs an integer) and a
