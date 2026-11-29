@@ -31,6 +31,7 @@ with tempfile.TemporaryDirectory() as t:
             print('PASS' if ok else 'FAIL', 'oracle-stable', n); fail |= (not ok)
         if a.compiler:
             c = os.path.abspath(a.compiler)
+            for fn in os.listdir(os.path.join(t, 'fx')): shutil.copy(os.path.join(t, 'fx', fn), os.path.join(d, fn))  # fresh fixtures: the oracle run may have written them
             r = subprocess.run([c, os.path.join(d, n + '.prg'), os.path.join(d, n + '.s'), '--target=linux'], cwd=d, capture_output=True)
             if r.returncode:
                 print('  ours REJECT', n, (r.stderr.decode(errors='replace').splitlines() or [''])[0][:150]); continue

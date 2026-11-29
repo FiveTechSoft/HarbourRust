@@ -3456,16 +3456,47 @@ fn parse_stmts(lines: &[(usize, Vec<Tok>)], i: &mut usize, out: &mut Vec<Stmt>, 
                 *i += 1;
                 continue;
             }
+            Tok::Ident(id) if id.eq_ignore_ascii_case("append")
+                && matches!(toks.get(1), Some(Tok::Ident(w)) if w.eq_ignore_ascii_case("blank")) && toks.len() == 2 => {
+                // APPEND BLANK (D5) over dbAppend (measured: probes d5_append_blank, d5_append_empty).
+                out.push(Stmt::CallStmt(n, Expr::Call("dbappend".to_string(), vec![])));
+                *i += 1;
+                continue;
+            }
+            Tok::Ident(id) if (id.eq_ignore_ascii_case("delete") || id.eq_ignore_ascii_case("recall"))
+                && (toks.len() == 1 || matches!(toks.get(1), Some(Tok::Ident(w)) if ["record","next","all","rest"].iter().any(|k| w.eq_ignore_ascii_case(k))) || matches!(toks.get(1), Some(Tok::KwFor) | Some(Tok::KwWhile) | Some(Tok::KwNext))) => {
+                // DELETE / RECALL (D5): the current record, or RECORD <n> (the oracle moves to
+                // that record first, probe d5_delete_scopes), over dbDelete / dbRecall.
+                let f = if id.eq_ignore_ascii_case("delete") { "dbdelete" } else { "dbrecall" };
+                if toks.len() == 1 {
+                    out.push(Stmt::CallStmt(n, Expr::Call(f.to_string(), vec![])));
+                } else if matches!(toks.get(1), Some(Tok::Ident(w)) if w.eq_ignore_ascii_case("record")) && toks.len() > 2 {
+                    let e = parse_expr_tokens(toks[2..].to_vec(), n)?;
+                    out.push(Stmt::CallStmt(n, Expr::Call("dbgoto".to_string(), vec![e])));
+                    out.push(Stmt::CallStmt(n, Expr::Call(f.to_string(), vec![])));
+                } else {
+                    return Err(format!("line {}: {} with a NEXT/ALL/REST/FOR/WHILE scope is outside this increment (current record or RECORD <n> only)", n, id.to_ascii_uppercase()));
+                }
+                *i += 1;
+                continue;
+            }
             Tok::Ident(id) if id.eq_ignore_ascii_case("replace") => {
                 // REPLACE field WITH expr (D2 write increment): the unscoped
                 // single-field form over the current record, lowered to the
                 // same dbffieldput(name, alias, expr) call the assignment
                 // lowering emits. The multi-field form and the FOR/WHILE/
                 // NEXT/REST/ALL/RECORD scopes are outside this increment.
-                let rest=&toks[1..];
-                if rest.iter().any(|t| matches!(t, Tok::Comma)) {
-                    return Err(format!("line {}: REPLACE with several fields is outside this increment (one REPLACE per field)", n));
+                // D5: several fields (`REPLACE a WITH x, b WITH y`) are split at the
+                // top-level commas and lowered to one dbffieldput each, in order
+                // (measured: later fields see earlier writes, probe d5_replace_multi).
+                let mut segs: Vec<Vec<Tok>> = vec![Vec::new()];
+                let mut sd = 0i32;
+                for t in toks[1..].iter() {
+                    match t { Tok::LParen | Tok::LBrace | Tok::LBracket => sd += 1, Tok::RParen | Tok::RBrace | Tok::RBracket => sd -= 1, _ => {} }
+                    if sd == 0 && matches!(t, Tok::Comma) { segs.push(Vec::new()); } else { segs.last_mut().unwrap().push(t.clone()); }
                 }
+                for seg in segs.iter() {
+                let rest: &[Tok] = &seg[..];
                 let (f,alias,et) = if rest.len() >= 6 && matches!(&rest[1],Tok::Minus) && matches!(&rest[2],Tok::Gt) {
                     let a=match &rest[0] {Tok::Ident(a)=>a.clone(),_=>return Err(format!("line {}: REPLACE expects a field or alias->field name",n))};
                     let f=match &rest[3] {Tok::Ident(f)=>f.clone(),_=>return Err(format!("line {}: REPLACE expects a field name after ->",n))};
@@ -3490,6 +3521,7 @@ fn parse_stmts(lines: &[(usize, Vec<Tok>)], i: &mut usize, out: &mut Vec<Stmt>, 
                 }
                 let e = parse_expr_tokens(et.to_vec(), n)?;
                 out.push(Stmt::CallStmt(n, Expr::Call("dbffieldput".to_string(), vec![Expr::Str(f), Expr::Str(alias), e])));
+                }
                 *i += 1;
                 continue;
             }

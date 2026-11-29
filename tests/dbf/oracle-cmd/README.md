@@ -46,3 +46,12 @@ including the end sentinels (GO 0, GO -1, GO 99 and GO LastRec()+1 give RecNo = 
 Measured: `GO TO ...` / `GOTO TO ...` are Harbour syntax errors (E0030; negative/go_to, negative/goto_to_top) and are rejected by name.
 Not covered (named rejection, declared): the parenthesized spelling `go(n)` / `skip(n)` / `GO (n)`, which the oracle also accepts as a command
 (parked/d4_paren_forms: kept out because it collides with a user function of that name), `GO RECORD`, `SKIP ... ALIAS/IN` (single work area until D6).
+
+## D5: APPEND BLANK, multi-field REPLACE, DELETE / RECALL
+
+`APPEND BLANK` (dbAppend), `REPLACE f WITH x, g WITH y, alias->h WITH z` (sequential dbffieldput, later fields see earlier writes),
+`DELETE` / `RECALL` (current record) and `DELETE|RECALL RECORD <n>` (goes to the record first, as the oracle). Probes d5_append_blank, d5_append_empty,
+d5_replace_multi, d5_delete_recall, d5_delete_record execute identically to the oracle, including persistence after USE/reopen.
+`run.py` now restores fresh fixtures before running ours, because the oracle run writes to them.
+Declared gaps (parked/, no runtime change in D1-D5): REPLACE at Eof (the oracle ignores it, our runtime reports a commit failure: d5_replace_at_eof);
+DELETE/RECALL NEXT/ALL/REST/FOR/WHILE scopes (named rejection; oracle behavior recorded in d5_delete_scopes.oracle.out); REPLACE with a wrong-type value (runtime error text differs by design, not probed as equality).
