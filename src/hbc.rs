@@ -12056,6 +12056,10 @@ thread_local! {
     // every cg arm and the runtime print blob emit their tag-18/19 dispatch
     // conditionally: programs that never use the feature keep
     // byte-identical asm.
+    // S13 NOTE: tags 18/19 only ever reach ValType/Len(x:__enumbase()) now
+    // (holders are rejected). The gated index-read/ArrSet/Len-Dyn/print arms
+    // keyed on this flag are UNREACHABLE today; they are kept, still gated,
+    // as groundwork for the slot-based holder slice (asm gate: 0 diffs).
     static ENUM_ARRBASE_USED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     static ENUM_VALUE_EMIT: std::cell::RefCell<Vec<(String,usize,usize,u8)>> = const { std::cell::RefCell::new(Vec::new()) };
 }

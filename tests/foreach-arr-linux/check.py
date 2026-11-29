@@ -16,6 +16,10 @@ with tempfile.TemporaryDirectory() as t:
         ('arr_rej_holder_after', 'can only be printed, compared or used in arithmetic'),
         ('arr_rej_return', 'can only be printed, compared or used in arithmetic'),
         ('arr_rej_store', 'can only be printed, compared or used in arithmetic'),
+        ('arr_rej_holder_if', 'can only be printed, compared or used in arithmetic'),
+        ('arr_rej_holder_while', 'can only be printed, compared or used in arithmetic'),
+        ('arr_rej_holder_case', 'can only be printed, compared or used in arithmetic'),
+        ('arr_rej_holder_nested', 'can only be printed, compared or used in arithmetic'),
         ('arr_rej_arg', 'must be a dynamic array, got a dynamic value'),
         ('arr_rej_grow', 'cannot be modified, moved or grown inside its own loop'),
     )
