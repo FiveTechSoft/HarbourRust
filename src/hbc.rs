@@ -11313,6 +11313,17 @@ fn type_expr(e: &Expr, env: &mut [Local], sigs: &mut Vec<Sig>, n: usize) -> Resu
                     // rejection, never a silent store.
                     let at = type_expr(&args[0], env, sigs, n)?;
                     let lit_arr = matches!(&args[0], Expr::ArrLit(es) if !es.is_empty() && es.iter().all(|x| matches!(x, Expr::Int(_) | Expr::Str(_) | Expr::Nil | Expr::Log(_))));
+                    // S12c amendment (C2 gap 1; own probe f2c): on the
+                    // DEFAULT enumerator the write-back lands in the
+                    // object's DATA member, whose cells hold scalars only
+                    // in this increment (array/object construction into
+                    // DATA is rejected by name at New()); a tag-8 cell
+                    // would escape the DATA release machinery. The custom
+                    // protocol never touches the collection, so the array
+                    // form stays accepted there (obj_array).
+                    if lit_arr && matches!(recv.as_ref(), Expr::Var(id) if ENUM_OBJ_DEF.with(|v| v.borrow().iter().any(|n| n == id))) {
+                        return Err(format!("line {}: __enumValue write-back of an array on the DEFAULT object enumerator is not in this increment (the value lands in a DATA member, whose cells hold scalars only; own probe f2c: the oracle stores it)", n));
+                    }
                     if !matches!(at, Ty::I64 | Ty::Bool | Ty::Dyn | Ty::Str | Ty::StrOwn | Ty::F64) && !lit_arr {
                         return Err(format!("line {}: __enumValue write-back on an object enumerator takes a scalar, string, float or all-scalar-literal array value in this increment", n));
                     }
@@ -11988,6 +11999,7 @@ thread_local! {
     // object enumeration. CHECK gates the pseudo-method checker arms,
     // EMIT carries the hidden 0-based index slot for codegen.
     static ENUM_OBJ_CHECK: std::cell::RefCell<Vec<String>> = const { std::cell::RefCell::new(Vec::new()) };
+    static ENUM_OBJ_DEF: std::cell::RefCell<Vec<String>> = const { std::cell::RefCell::new(Vec::new()) };
     // Names of the CURRENT function's `@`-received Dyn parameters whose
     // pointee is an ordinary frame slot (the object FOR EACH protocol's
     // loop variable; own probes fe1-fe5) - writes go through the pointer
@@ -11995,7 +12007,8 @@ thread_local! {
     static ENUM_OBJ_TRY: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     static ENUM_SYNTH_SEND: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     static FE_FRAME_REFDYN: std::cell::RefCell<Vec<String>> = const { std::cell::RefCell::new(Vec::new()) };
-    static ENUM_OBJ_EMIT: std::cell::RefCell<Vec<(String,usize,usize)>> = const { std::cell::RefCell::new(Vec::new()) };
+    static ENUM_OBJ_EMIT: std::cell::RefCell<Vec<(String,usize,usize,bool,String)>> = const { std::cell::RefCell::new(Vec::new()) };
+    static FEDATAWB_USED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     static ENUM_VALUE_EMIT: std::cell::RefCell<Vec<(String,usize,usize,u8)>> = const { std::cell::RefCell::new(Vec::new()) };
 }
 fn foreach_lv_readonly(stmts: &[Stmt], name: &str) -> bool {
@@ -13229,27 +13242,51 @@ fn check_stmts(stmts: &[Stmt], env: &mut Vec<Local>, sigs: &mut Vec<Sig>, ret: &
                 // (natural, `exit`, .F.-start); the pre-loop value of x is
                 // restored; x:__enumindex() is 0-based.
                 let obj_ci = if let Ty::Obj(ci) = ct { Some(ci) } else { None };
+                let mut obj_default_mode = false;
                 if let Some(ci) = obj_ci {
                     if !matches!(coll, Expr::Var(_)) {
                         return Err(format!("line {}: object `for each` iterates a variable in this increment (assign the expression to a variable first)", n));
                     }
-                    for m in ["__enumstart", "__enumskip", "__enumstop"] {
-                        if method_lookup(ci, m).is_none() {
-                            return Err(format!("line {}: object `for each` needs the collection's class to declare __enumStart, __enumSkip and __enumStop (Harbour's enumeration protocol; missing `{}`)", n, m));
-                        }
+                    // S12c (own probes d10-d18 vs the pinned oracle): the
+                    // protocol methods are OPTIONAL - Harbour classes have
+                    // defaults that enumerate the DATA casillas in
+                    // declaration order (inherited first), 1-based
+                    // __enumindex, DESCEND reversed. A custom
+                    // __enumStart gates the loop but its value is replaced
+                    // by the DATA load; a custom __enumStop runs on every
+                    // exit except BREAK. Both custom __enumStart and
+                    // __enumSkip present: the S12a fully-custom path
+                    // (0-based hidden index). __enumSkip without
+                    // __enumStart runs in-range on the oracle but its
+                    // counter semantics past the DATA range are murky
+                    // (probe d12d: BASE/1132) - a named rejection here.
+                    let has_start = method_lookup(ci, "__enumstart").is_some();
+                    let has_skip = method_lookup(ci, "__enumskip").is_some();
+                    obj_default_mode = !has_skip;
+                    if has_skip && !has_start {
+                        return Err(format!("line {}: object `for each` with a custom __enumSkip but no custom __enumStart is not in this increment (the oracle runs it in range; past the DATA range it raises BASE/1132 - own probes d12c/d12d)", n));
                     }
                     for m in ["__enumstart", "__enumskip"] {
-                        let fname = method_lookup(ci, m).map(|(_, f)| f).unwrap_or_default();
-                        let np = sigs.iter().find(|sg| sg.name == fname).map(|sg| sg.params.len());
-                        if np != Some(3) {
-                            return Err(format!("line {}: object `for each` needs `{}` to declare exactly (x, lDescend) in this increment (Harbour also accepts other arities; the by-ref protocol call is only built for the two-parameter form)", n, m));
+                        if let Some((_, fname)) = method_lookup(ci, m) {
+                            let np = sigs.iter().find(|sg| sg.name == fname).map(|sg| sg.params.len());
+                            if np != Some(3) {
+                                return Err(format!("line {}: object `for each` needs `{}` to declare exactly (x, lDescend) in this increment (Harbour also accepts other arities; the by-ref protocol call is only built for the two-parameter form)", n, m));
+                            }
                         }
                     }
                     for d in 0..CLASSES.with(|c| c.borrow().len()) as u32 {
                         if d == ci || !class_is_a(d, ci) { continue; }
-                        for m in ["__enumstart", "__enumskip", "__enumstop"] {
-                            if method_lookup(d, m).map(|(_, f)| f) != method_lookup(ci, m).map(|(_, f)| f) {
-                                return Err(format!("line {}: object `for each` over a variable of class `{}` whose subclass `{}` overrides `{}` is not in this increment (the by-ref protocol call binds to the declared class; virtual dispatch through the method table is pending)", n, class_name(ci), class_name(d), m));
+                        if has_skip {
+                            for m in ["__enumstart", "__enumskip", "__enumstop"] {
+                                if method_lookup(d, m).map(|(_, f)| f) != method_lookup(ci, m).map(|(_, f)| f) {
+                                    return Err(format!("line {}: object `for each` over a variable of class `{}` whose subclass `{}` overrides `{}` is not in this increment (the by-ref protocol call binds to the declared class; virtual dispatch through the method table is pending)", n, class_name(ci), class_name(d), m));
+                                }
+                            }
+                        } else {
+                            let differs = CLASSES.with(|c| c.borrow()[d as usize].ndatas != c.borrow()[ci as usize].ndatas)
+                                || ["__enumstart", "__enumskip", "__enumstop"].iter().any(|m| method_lookup(d, m).map(|(_, f)| f) != method_lookup(ci, m).map(|(_, f)| f));
+                            if differs {
+                                return Err(format!("line {}: object `for each` over a variable of class `{}` whose subclass `{}` adds DATA or overrides a protocol method is not in this increment (the default enumerator binds to the declared class)", n, class_name(ci), class_name(d)));
                             }
                         }
                     }
@@ -13311,6 +13348,7 @@ fn check_stmts(stmts: &[Stmt], env: &mut Vec<Local>, sigs: &mut Vec<Sig>, ret: &
                 let hash_key_iter=ct==Ty::Hash;
                 if obj_ci.is_some() {
                     ENUM_OBJ_CHECK.with(|v|v.borrow_mut().push(var.clone()));
+                    if obj_default_mode { ENUM_OBJ_DEF.with(|v|v.borrow_mut().push(var.clone())); }
                 } else {
                     ENUM_KEY_CHECK.with(|v|v.borrow_mut().push((var.clone(),hash_key_iter)));
                     ENUM_INDEX_CHECK.with(|v|v.borrow_mut().push(var.clone()));
@@ -13319,6 +13357,7 @@ fn check_stmts(stmts: &[Stmt], env: &mut Vec<Local>, sigs: &mut Vec<Sig>, ret: &
                 let checked = check_stmts(body, &mut env_body, sigs, ret, ctxs, dyn_names, byref_names, mixed_finally_line);
                 if obj_ci.is_some() {
                     ENUM_OBJ_CHECK.with(|v|{v.borrow_mut().pop();});
+                    if obj_default_mode { ENUM_OBJ_DEF.with(|v|{v.borrow_mut().pop();}); }
                 } else {
                     ENUM_INDEX_CHECK.with(|v|{v.borrow_mut().pop();});
                     ENUM_KEY_CHECK.with(|v|{v.borrow_mut().pop();});
@@ -17833,14 +17872,14 @@ fn cg_expr_inner(e: &Expr, env: &[CgLocal], sigs: &[Sig], strs: &mut Vec<String>
             // Object FOR EACH (S12a; own probe fe5): __enumindex reads
             // the hidden 0-based counter; __enumvalue() reads the loop
             // variable (the current value the protocol set).
-            if name.eq_ignore_ascii_case("__enumindex") && matches!(recv.as_ref(),Expr::Var(id) if ENUM_OBJ_EMIT.with(|v|v.borrow().iter().any(|(n,_,_)|n==id))) && matches!(expr_ty(recv,env,sigs),Ty::Dyn) {
+            if name.eq_ignore_ascii_case("__enumindex") && matches!(recv.as_ref(),Expr::Var(id) if ENUM_OBJ_EMIT.with(|v|v.borrow().iter().any(|(n,_,_,_,_)|n==id))) && matches!(expr_ty(recv,env,sigs),Ty::Dyn) {
                 let id=if let Expr::Var(id)=recv.as_ref(){id}else{unreachable!("checked object iterator")};
-                let off=ENUM_OBJ_EMIT.with(|v|v.borrow().iter().rev().find(|(n,_,_)|n==id).map(|(_,o,_)|*o)).expect("checked object iterator");
+                let off=ENUM_OBJ_EMIT.with(|v|v.borrow().iter().rev().find(|(n,_,_,_,_)|n==id).map(|(_,o,_,_,_)|*o)).expect("checked object iterator");
                 out.push_str(&format!("    mov -{}(%rbp), %rax
     xor %edx, %edx
 ",off));return;
             }
-            if name.eq_ignore_ascii_case("__enumvalue") && args.is_empty() && matches!(recv.as_ref(),Expr::Var(id) if ENUM_OBJ_EMIT.with(|v|v.borrow().iter().any(|(n,_,_)|n==id))) && matches!(expr_ty(recv,env,sigs),Ty::Dyn) {
+            if name.eq_ignore_ascii_case("__enumvalue") && args.is_empty() && matches!(recv.as_ref(),Expr::Var(id) if ENUM_OBJ_EMIT.with(|v|v.borrow().iter().any(|(n,_,_,_,_)|n==id))) && matches!(expr_ty(recv,env,sigs),Ty::Dyn) {
                 let id=if let Expr::Var(id)=recv.as_ref(){id}else{unreachable!("checked object iterator")};
                 let lv_off = env.iter().rev().find(|v| v.name == *id).map(|v| v.off).expect("checked object iterator local");
                 out.push_str(&format!("    mov -{}(%rbp), %rax
@@ -17852,8 +17891,14 @@ fn cg_expr_inner(e: &Expr, env: &[CgLocal], sigs: &[Sig], strs: &mut Vec<String>
             // `x := v`) is a plain assignment to the loop variable; the
             // collection is untouched. Store shapes mirror the by-ref
             // protocol store (FE_FRAME_REFDYN), target a slot.
-            if (name.eq_ignore_ascii_case("__enumvalue") || name == "@fe_assign") && args.len() == 1 && matches!(recv.as_ref(),Expr::Var(id) if ENUM_OBJ_EMIT.with(|v|v.borrow().iter().any(|(n,_,_)|n==id))) && matches!(expr_ty(recv,env,sigs),Ty::Dyn) {
+            // S12c (own probe d17b): on the DEFAULT enumerator (no custom
+            // __enumSkip) the same write-back ALSO lands in the object's
+            // DATA[counter] member; the cell and the loop variable each
+            // own their payload (the cell gets a clone, like the
+            // iteration load).
+            if (name.eq_ignore_ascii_case("__enumvalue") || name == "@fe_assign") && args.len() == 1 && matches!(recv.as_ref(),Expr::Var(id) if ENUM_OBJ_EMIT.with(|v|v.borrow().iter().any(|(n,_,_,_,_)|n==id))) && matches!(expr_ty(recv,env,sigs),Ty::Dyn) {
                 let id=if let Expr::Var(id)=recv.as_ref(){id}else{unreachable!("checked object iterator")};
+                let (idx_off, default_mode, wcoll) = ENUM_OBJ_EMIT.with(|v|v.borrow().iter().rev().find(|(n,_,_,_,_)|n==id).map(|(_,io,_,dm,cn)|(*io,*dm,cn.clone()))).expect("checked object iterator");
                 let off = env.iter().rev().find(|v| v.name == *id).map(|v| v.off).expect("checked object iterator local");
                 let e2 = &args[0];
                 if matches!(e2, Expr::ArrLit(es) if !es.is_empty() && es.iter().all(|x| matches!(x, Expr::Int(_) | Expr::Str(_) | Expr::Nil | Expr::Log(_)))) {
@@ -17897,6 +17942,28 @@ fn cg_expr_inner(e: &Expr, env: &[CgLocal], sigs: &[Sig], strs: &mut Vec<String>
                     }
                 }
                 out.push_str("    sub $16, %rsp\n    mov %rax, (%rsp)\n    mov %rdx, 8(%rsp)\n");
+                if default_mode {
+                    // DATA[counter] gets its OWN clone of the value
+                    // (same clone shapes as the iteration load), then
+                    // the old cell payload is released and the clone
+                    // stored; the loop variable keeps the original
+                    // pair below.
+                    // Amendment 2 (C2): DATA cells hold scalars only in
+                    // this increment - a container Dyn (tag 8/13/16) must
+                    // never reach the cell, however it was produced (the
+                    // owned-Dyn path skips the per-shape tag screen).
+                    FEDATAWB_USED.with(|v| v.set(true));
+                    out.push_str("    @HBC_TAG_KIND@cmp $8, %rax@HBC_TAG_END@\n    je hbc_fedatawb_error\n    @HBC_TAG_KIND@cmp $13, %rax@HBC_TAG_END@\n    je hbc_fedatawb_error\n    @HBC_TAG_KIND@cmp $16, %rax@HBC_TAG_END@\n    je hbc_fedatawb_error\n");
+                    let wcoll_off = env.iter().rev().find(|v| v.name == wcoll).map(|v| v.off).expect("checked object iterator collection");
+                    out.push_str("    mov (%rsp), %rax\n    mov 8(%rsp), %rdx\n");
+                    cg_dyn_clone_if_str(out);
+                    let kw = fresh_lbl();
+                    out.push_str(&format!("    @HBC_TAG_KIND@cmp $16, %rax@HBC_TAG_END@\n    je .Lfwbdarr{}\n    @HBC_TAG_KIND@cmp $8, %rax@HBC_TAG_END@\n    jne .Lfwbdarr{}\n    mov %rdx, %rdi\n    call hbc_darrclone\n    mov %rax, %rdx\n    mov $8, %eax\n.Lfwbdarr{}:\n", kw, kw, kw));
+                    out.push_str("    sub $16, %rsp\n    mov %rax, (%rsp)\n    mov %rdx, 8(%rsp)\n");
+                    out.push_str(&format!("    mov -{}(%rbp), %r11\n    mov -{}(%rbp), %rax\n    dec %rax\n    shl $4, %rax\n    lea 16(%r11,%rax), %r11\n", wcoll_off, idx_off));
+                    let kf = fresh_lbl();
+                    out.push_str(&format!("    sub $16, %rsp\n    mov %r11, (%rsp)\n    mov (%r11), %rax\n    mov 8(%r11), %rdx\n    call hbc_float_release\n    mov (%rsp), %r11\n    @HBC_TAG_KIND@cmpq $4, (%r11)@HBC_TAG_END@\n    jne .Lfwbcfa{}\n    mov 8(%r11), %rdi\n    test %rdi, %rdi\n    je .Lfwbcfz{}\n    call hbc_freestr\n    jmp .Lfwbcfz{}\n.Lfwbcfa{}:\n    @HBC_TAG_KIND@cmpq $8, (%r11)@HBC_TAG_END@\n    jne .Lfwbcfz{}\n    mov 8(%r11), %rdi\n    test %rdi, %rdi\n    je .Lfwbcfz{}\n    mov -8(%rdi), %rsi\n    call hbc_dfree\n.Lfwbcfz{}:\n    mov (%rsp), %r11\n    mov 16(%rsp), %rax\n    mov %rax, (%r11)\n    mov 24(%rsp), %rax\n    mov %rax, 8(%r11)\n    add $32, %rsp\n", kf, kf, kf, kf, kf, kf, kf));
+                }
                 cg_dyn_free_old(out, off);
                 out.push_str(&format!("    mov (%rsp), %rax\n    mov 8(%rsp), %rdx\n    add $16, %rsp\n    mov %rax, -{}(%rbp)\n    mov %rdx, -{}(%rbp)\n", off, off - 8));
                 return;
@@ -23648,8 +23715,8 @@ fn expr_ty(e: &Expr, env: &[CgLocal], sigs: &[Sig]) -> Ty {
             // Object FOR EACH (S12a; own probe fe5): __enumindex reads
             // the hidden 0-based counter, __enumvalue() is the current
             // value (the loop variable itself).
-            if name.eq_ignore_ascii_case("__enumindex") && matches!(recv.as_ref(),Expr::Var(id) if ENUM_OBJ_EMIT.with(|v|v.borrow().iter().any(|(n,_,_)|n==id))) && expr_ty(recv,env,sigs)==Ty::Dyn {return Ty::I64;}
-            if name.eq_ignore_ascii_case("__enumvalue") && matches!(recv.as_ref(),Expr::Var(id) if ENUM_OBJ_EMIT.with(|v|v.borrow().iter().any(|(n,_,_)|n==id))) && expr_ty(recv,env,sigs)==Ty::Dyn {return Ty::Dyn;}
+            if name.eq_ignore_ascii_case("__enumindex") && matches!(recv.as_ref(),Expr::Var(id) if ENUM_OBJ_EMIT.with(|v|v.borrow().iter().any(|(n,_,_,_,_)|n==id))) && expr_ty(recv,env,sigs)==Ty::Dyn {return Ty::I64;}
+            if name.eq_ignore_ascii_case("__enumvalue") && matches!(recv.as_ref(),Expr::Var(id) if ENUM_OBJ_EMIT.with(|v|v.borrow().iter().any(|(n,_,_,_,_)|n==id))) && expr_ty(recv,env,sigs)==Ty::Dyn {return Ty::Dyn;}
 
             if method_results::send(e){return Ty::Dyn;}
             if let Ty::Obj(ci) = expr_ty(recv, env, sigs) {
@@ -25976,59 +26043,211 @@ fn cg_foreach_obj(n: usize, var: &str, coll: &Expr, body: &[Stmt], desc: bool, i
     let saved_lv = (env[kl].ty.clone(), env[kl].off);
     let outer_off = saved_lv.1;
     let coll_name = if let Expr::Var(cn) = coll { cn.clone() } else { unreachable!("checker: object `for each` iterates a variable") };
+    let ci = match env.iter().rev().find(|v| v.name == coll_name).map(|v| v.ty) {
+        Some(Ty::Obj(ci)) => ci,
+        _ => unreachable!("checker: object collection is object-typed"),
+    };
+    // S12c (own probes d10-d18): without a custom __enumSkip the class
+    // gets Harbour's DEFAULT enumerator: DATA casillas in declaration
+    // order (inherited first), 1-based counter, DESCEND reversed; a
+    // custom __enumStart gates the loop but its value is replaced by the
+    // DATA load; a custom __enumStop runs on every exit except BREAK.
+    let has_start = method_lookup(ci, "__enumstart").is_some();
+    let has_skip = method_lookup(ci, "__enumskip").is_some();
+    let has_stop = method_lookup(ci, "__enumstop").is_some();
+    let ndatas = CLASSES.with(|c| c.borrow()[ci as usize].ndatas) as i64;
     // Fresh hidden cells (a statement inside an enclosing loop re-runs).
-    out.push_str(&format!("    movq $0, -{}(%rbp)\n    movq $0, -{}(%rbp)\n    movq $0, -{}(%rbp)\n    movq $0, -{}(%rbp)\n    movq $0, -{}(%rbp)\n", xh_off, xh_off - 8, ok_off, ok_off - 8, idx_off));
+    out.push_str(&format!("    movq $0, -{}(%rbp)
+    movq $0, -{}(%rbp)
+    movq $0, -{}(%rbp)
+    movq $0, -{}(%rbp)
+    movq $0, -{}(%rbp)
+", xh_off, xh_off - 8, ok_off, ok_off - 8, idx_off));
     // Save the pre-loop value into the hidden slot: the same convention
     // as a Dyn-to-Dyn variable copy (clone a string payload, keep heap
     // floats, reject an owned scalar-cell array with the named error).
-    out.push_str(&format!("    mov -{}(%rbp), %rax\n    mov -{}(%rbp), %rdx\n", outer_off, outer_off - 8));
+    out.push_str(&format!("    mov -{}(%rbp), %rax
+    mov -{}(%rbp), %rdx
+", outer_off, outer_off - 8));
     cg_dyn_clone_if_str(out);
     let ksh = fresh_lbl();
-    out.push_str(&format!("    @HBC_TAG_KIND@cmp $16, %rax@HBC_TAG_END@\n    je .Lfosarr{}\n    @HBC_TAG_KIND@cmp $8, %rax@HBC_TAG_END@\n    jne .Lfosarr{}\n    mov %rdx, %rdi\n    call hbc_darrclone\n    mov %rax, %rdx\n    mov $8, %eax\n.Lfosarr{}:\n", ksh, ksh, ksh));
-    out.push_str(&format!("    mov %rax, -{}(%rbp)\n    mov %rdx, -{}(%rbp)\n", xh_off, xh_off - 8));
+    // S12b: a pre-loop array (tag 8) is cloned into the hidden slot (own
+    // probe p8: the oracle restores it; the outer slot keeps the original
+    // reference, the hidden slot's clone is freed on every exit).
+    out.push_str(&format!("    @HBC_TAG_KIND@cmp $16, %rax@HBC_TAG_END@
+    je .Lfosarr{}
+    @HBC_TAG_KIND@cmp $8, %rax@HBC_TAG_END@
+    jne .Lfosarr{}
+    mov %rdx, %rdi
+    call hbc_darrclone
+    mov %rax, %rdx
+    mov $8, %eax
+.Lfosarr{}:
+", ksh, ksh, ksh));
+    out.push_str(&format!("    mov %rax, -{}(%rbp)
+    mov %rdx, -{}(%rbp)
+", xh_off, xh_off - 8));
     // The loop variable resolves to the hidden slot for the whole loop.
     env[kl].ty = Ty::Dyn;
     env[kl].off = xh_off;
     let send_start = Expr::Send(Box::new(Expr::Var(coll_name.clone())), "__enumstart".to_string(), vec![Expr::ByRef(var.to_string()), Expr::Log(desc)]);
     let send_skip = Expr::Send(Box::new(Expr::Var(coll_name.clone())), "__enumskip".to_string(), vec![Expr::ByRef(var.to_string()), Expr::Log(desc)]);
     let send_stop = Expr::Send(Box::new(Expr::Var(coll_name.clone())), "__enumstop".to_string(), Vec::new());
-    // ok := o:__enumStart(@x, lDescend); the result coerces to a plain
-    // {3, b} casilla (a non-logical raises the named type error, like a
-    // Harbour WHILE condition).
-    let start_rty = expr_ty(&send_start, env, sigs);
-    ENUM_SYNTH_SEND.with(|c| c.set(true));
-    cg_expr(&send_start, env, sigs, strs, out, target);
-    ENUM_SYNTH_SEND.with(|c| c.set(false));
-    match start_rty {
-        Ty::Bool => {},
-        Ty::Dyn => out.push_str("    call hbc_dyn_to_log\n"),
-        _ => out.push_str("    call hbc_type_error\n"),
+    let coll_off = env.iter().rev().find(|v| v.name == coll_name).map(|v| v.off).expect("collection local");
+    if has_skip {
+        if !has_start { unreachable!("checker: __enumSkip without __enumStart is rejected by name"); }
+        // Fully-custom protocol (S12a): ok := o:__enumStart(@x, lDescend);
+        // the result coerces to a plain {3, b} casilla (a non-logical
+        // raises the named type error, like a Harbour WHILE condition).
+        let start_rty = expr_ty(&send_start, env, sigs);
+        ENUM_SYNTH_SEND.with(|c| c.set(true));
+        cg_expr(&send_start, env, sigs, strs, out, target);
+        ENUM_SYNTH_SEND.with(|c| c.set(false));
+        match start_rty {
+            Ty::Bool => {},
+            Ty::Dyn => out.push_str("    call hbc_dyn_to_log
+"),
+            _ => out.push_str("    call hbc_type_error
+"),
+        }
+        out.push_str(&format!("    movq $3, -{}(%rbp)
+    mov %rax, -{}(%rbp)
+", ok_off, ok_off - 8));
+        out.push_str(&format!(".Lfec_{}_{}:
+", fname, id));
+        out.push_str(&format!("    mov -{}(%rbp), %rax
+    test %rax, %rax
+    je .Lfee_{}_{}
+", ok_off - 8, fname, id));
+    } else {
+        // Default enumerator: counter 1..ndatas (DESCEND reversed).
+        out.push_str(&format!("    movq ${}, -{}(%rbp)
+", if desc { ndatas } else { 1 }, idx_off));
+        if has_start {
+            // A custom __enumStart still runs (side effects; its return
+            // gates the loop) but its value is replaced by the DATA load
+            // below (own probes d12/d13/d13b).
+            let start_rty = expr_ty(&send_start, env, sigs);
+            ENUM_SYNTH_SEND.with(|c| c.set(true));
+            cg_expr(&send_start, env, sigs, strs, out, target);
+            ENUM_SYNTH_SEND.with(|c| c.set(false));
+            match start_rty {
+                Ty::Bool => {},
+                Ty::Dyn => out.push_str("    call hbc_dyn_to_log
+"),
+                _ => out.push_str("    call hbc_type_error
+"),
+            }
+            out.push_str(&format!("    movq $3, -{}(%rbp)
+    mov %rax, -{}(%rbp)
+", ok_off, ok_off - 8));
+        } else {
+            out.push_str(&format!("    movq $3, -{}(%rbp)
+    movq ${}, -{}(%rbp)
+", ok_off, if ndatas > 0 { 1 } else { 0 }, ok_off - 8));
+        }
+        out.push_str(&format!(".Lfec_{}_{}:
+", fname, id));
+        out.push_str(&format!("    mov -{}(%rbp), %rax
+    test %rax, %rax
+    je .Lfee_{}_{}
+", ok_off - 8, fname, id));
+        // Range gate (a custom start returning .T. on an empty object
+        // must not read DATA out of bounds), then x := DATA[counter] as
+        // an OWNED clone (the cell stays the object's own).
+        out.push_str(&format!("    mov -{}(%rbp), %rax
+    cmp $1, %rax
+    jl .Lfee_{}_{}
+    cmp ${}, %rax
+    jg .Lfee_{}_{}
+", idx_off, fname, id, ndatas, fname, id));
+        out.push_str(&format!("    mov -{}(%rbp), %r11
+    mov -{}(%rbp), %rax
+    dec %rax
+    shl $4, %rax
+    lea 16(%r11,%rax), %r11
+    mov (%r11), %rax
+    mov 8(%r11), %rdx
+", coll_off, idx_off));
+        cg_dyn_clone_if_str(out);
+        let kd = fresh_lbl();
+        out.push_str(&format!("    @HBC_TAG_KIND@cmp $16, %rax@HBC_TAG_END@
+    je .Lfdarr{}
+    @HBC_TAG_KIND@cmp $8, %rax@HBC_TAG_END@
+    jne .Lfdarr{}
+    mov %rdx, %rdi
+    call hbc_darrclone
+    mov %rax, %rdx
+    mov $8, %eax
+.Lfdarr{}:
+", kd, kd, kd));
+        out.push_str("    sub $16, %rsp
+    mov %rax, (%rsp)
+    mov %rdx, 8(%rsp)
+");
+        cg_dyn_free_old(out, xh_off);
+        out.push_str(&format!("    mov (%rsp), %rax
+    mov 8(%rsp), %rdx
+    add $16, %rsp
+    mov %rax, -{}(%rbp)
+    mov %rdx, -{}(%rbp)
+", xh_off, xh_off - 8));
     }
-    out.push_str(&format!("    movq $3, -{}(%rbp)\n    mov %rax, -{}(%rbp)\n", ok_off, ok_off - 8));
-    out.push_str(&format!(".Lfec_{}_{}:\n", fname, id));
-    out.push_str(&format!("    mov -{}(%rbp), %rax\n    test %rax, %rax\n    je .Lfee_{}_{}\n", ok_off - 8, fname, id));
     let mut inner = flow.to_vec();
     inner.push(CgFrame::Loop(format!(".Lfes_{}_{}", fname, id), format!(".Lfee_{}_{}", fname, id), None));
-    ENUM_OBJ_EMIT.with(|v|v.borrow_mut().push((var.to_string(), idx_off, xh_off)));
+    ENUM_OBJ_EMIT.with(|v|v.borrow_mut().push((var.to_string(), idx_off, xh_off, !has_skip, coll_name.clone())));
     cg_stmts(body, env, frame, sigs, strs, out, target, fname, label, &inner, slots, dyn_names, byref_names);
     ENUM_OBJ_EMIT.with(|v|{v.borrow_mut().pop();});
     env.truncate(mark);
-    out.push_str(&format!(".Lfes_{}_{}:\n", fname, id));
-    let skip_rty = expr_ty(&send_skip, env, sigs);
-    ENUM_SYNTH_SEND.with(|c| c.set(true));
-    cg_expr(&send_skip, env, sigs, strs, out, target);
-    ENUM_SYNTH_SEND.with(|c| c.set(false));
-    match skip_rty {
-        Ty::Bool => {},
-        Ty::Dyn => out.push_str("    call hbc_dyn_to_log\n"),
-        _ => out.push_str("    call hbc_type_error\n"),
+    out.push_str(&format!(".Lfes_{}_{}:
+", fname, id));
+    if has_skip {
+        let skip_rty = expr_ty(&send_skip, env, sigs);
+        ENUM_SYNTH_SEND.with(|c| c.set(true));
+        cg_expr(&send_skip, env, sigs, strs, out, target);
+        ENUM_SYNTH_SEND.with(|c| c.set(false));
+        match skip_rty {
+            Ty::Bool => {},
+            Ty::Dyn => out.push_str("    call hbc_dyn_to_log
+"),
+            _ => out.push_str("    call hbc_type_error
+"),
+        }
+        out.push_str(&format!("    movq $3, -{}(%rbp)
+    mov %rax, -{}(%rbp)
+", ok_off, ok_off - 8));
+        out.push_str(&format!("    incq -{}(%rbp)
+    jmp .Lfec_{}_{}
+", idx_off, fname, id));
+    } else {
+        out.push_str(&format!("    {} -{}(%rbp)
+", if desc { "decq" } else { "incq" }, idx_off));
+        out.push_str(&format!("    movq $3, -{}(%rbp)
+    mov -{}(%rbp), %rax
+    cmp $1, %rax
+    jl 90f
+    cmp ${}, %rax
+    jle 91f
+90:
+    xor %eax, %eax
+    jmp 92f
+91:
+    mov $1, %eax
+92:
+    mov %rax, -{}(%rbp)
+", ok_off, idx_off, ndatas, ok_off - 8));
+        out.push_str(&format!("    jmp .Lfec_{}_{}
+", fname, id));
     }
-    out.push_str(&format!("    movq $3, -{}(%rbp)\n    mov %rax, -{}(%rbp)\n", ok_off, ok_off - 8));
-    out.push_str(&format!("    incq -{}(%rbp)\n    jmp .Lfec_{}_{}\n", idx_off, fname, id));
-    out.push_str(&format!(".Lfee_{}_{}:\n", fname, id));
-    cg_expr(&send_stop, env, sigs, strs, out, target);
+    out.push_str(&format!(".Lfee_{}_{}:
+", fname, id));
+    if has_stop {
+        cg_expr(&send_stop, env, sigs, strs, out, target);
+    }
     cg_dyn_free_old(out, xh_off);
-    out.push_str(&format!("    movq $0, -{}(%rbp)\n    movq $0, -{}(%rbp)\n", xh_off, xh_off - 8));
+    out.push_str(&format!("    movq $0, -{}(%rbp)
+    movq $0, -{}(%rbp)
+", xh_off, xh_off - 8));
     env[kl].ty = saved_lv.0;
     env[kl].off = saved_lv.1;
 }
@@ -27460,7 +27679,7 @@ fn cg_stmts(stmts: &[Stmt], env: &mut Vec<CgLocal>, frame: &mut usize, sigs: &[S
                     _ => unreachable!("checked"),
                 }
                 if ENUM_OBJ_TRY.with(|c| c.get()) == 0 {
-                    if let Some((_, _, xh)) = ENUM_OBJ_EMIT.with(|v| v.borrow().last().cloned()) {
+                    if let Some((_, _, xh, _, _)) = ENUM_OBJ_EMIT.with(|v| v.borrow().last().cloned()) {
                         // BREAK unwinds past the loop WITHOUT __enumStop
                         // (oracle: obj_break): free the hidden slot's
                         // current value (its clone / retained reference)
@@ -34359,6 +34578,48 @@ fn emit_sarr_desc(out: &mut String, strs: &mut Vec<String>, expr: &Expr) -> Stri
     label
 }
 
+// S12c amendment 2 (C2): named runtime backstop for the DEFAULT object
+// enumerator's write-back - a container Dyn (tag 8/13/16) must never
+// reach a DATA cell. Emitted only for programs with classes so class-free
+// programs keep byte-identical asm; the use-site guard is in
+// cg_expr_inner's object write-back arm.
+const FEDATAWB_HELPER_LINUX: &str = r"
+# hbc_fedatawb_error: container Dyn into a DEFAULT-enumerator DATA member
+# (structural backstop; every construction path is screened earlier).
+hbc_fedatawb_error:
+    cmpq $0, hbc_seq_depth(%rip)
+    jne .Lseqt_fedatawb
+    lea .Lfedatawbmsg(%rip), %rsi
+    mov $46, %edx
+    mov $1, %eax
+    mov $1, %edi
+    syscall
+    mov $60, %eax
+    mov $1, %edi
+    syscall
+.Lseqt_fedatawb:
+    lea .LseqD_fedatawb(%rip), %rsi
+    jmp hbc_seq_throw_error
+";
+const FEDATAWB_HELPER_WINDOWS: &str = r"
+# hbc_fedatawb_error: container Dyn into a DEFAULT-enumerator DATA member
+# (structural backstop; see the Linux helper).
+hbc_fedatawb_error:
+    cmpq $0, hbc_seq_depth(%rip)
+    jne .Lseqt_fedatawb
+    push %rbp
+    mov %rsp, %rbp
+    and $-16, %rsp
+    sub $48, %rsp
+    lea .Lfedatawbmsg(%rip), %rax
+    mov $46, %edx
+    call hbc_print_str
+    mov $1, %ecx
+    call ExitProcess
+.Lseqt_fedatawb:
+    lea .LseqD_fedatawb(%rip), %rsi
+    jmp hbc_seq_throw_error
+";
 fn emit_asm(funcs: &[Func], sigs: &[Sig], externs: &[String], target: Target, instrument: bool) -> String {
     box_gtstd::reset();
     let mut recoverable=false;
@@ -36169,6 +36430,9 @@ hbc_dynxcmp_n:
             out.push_str(blob);
         }
     }
+    if FEDATAWB_USED.with(|v| v.get()) {
+        out.push_str(match target { Target::Windows => FEDATAWB_HELPER_WINDOWS, _ => FEDATAWB_HELPER_LINUX });
+    }
 
     out.push_str(r#"
 # hbc_bound_error: array index outside 1..=n at runtime (noreturn). Prints
@@ -36453,6 +36717,7 @@ hbc_objdyn_error:
     mov $60, %eax
     mov $1, %edi
     syscall
+
 
 hbc_divarg_error:
     cmpq $0, hbc_seq_depth(%rip)
@@ -38335,8 +38600,14 @@ fn emit_strings(out: &mut String, strs: &[String]) {
     out.push_str(".Lregbadmsg:\n    .byte 73,110,116,101,114,110,97,108,32,101,114,114,111,114,58,32,97,108,108,111,99,97,116,105,111,110,32,114,101,103,105,115,116,114,121,32,109,105,115,109,97,116,99,104,10\n");
     out.push_str(".Lobjnilmsg:\n    .byte 79,98,106,101,99,116,32,97,99,99,101,115,115,32,111,110,32,78,73,76,10\n");
     out.push_str(".Lobjdymsg:\n    .byte 79,98,106,101,99,116,32,105,110,32,117,110,116,121,112,101,100,32,112,97,114,97,109,101,116,101,114,10\n");
+    if FEDATAWB_USED.with(|v| v.get()) {
+        out.push_str(".Lfedatawbmsg:\n    .byte 84,121,112,101,32,101,114,114,111,114,58,32,99,111,110,116,97,105,110,101,114,32,105,110,116,111,32,111,98,106,101,99,116,32,68,65,84,65,32,109,101,109,98,101,114,10\n");
+    }
     out.push_str(".quad 20\n.LseqD_objnil:\n    .byte 79,98,106,101,99,116,32,97,99,99,101,115,115,32,111,110,32,78,73,76\n");
     out.push_str(".quad 27\n.LseqD_objdyn:\n    .byte 79,98,106,101,99,116,32,105,110,32,117,110,116,121,112,101,100,32,112,97,114,97,109,101,116,101,114\n");
+    if FEDATAWB_USED.with(|v| v.get()) {
+        out.push_str(".quad 45\n.LseqD_fedatawb:\n    .byte 84,121,112,101,32,101,114,114,111,114,58,32,99,111,110,116,97,105,110,101,114,32,105,110,116,111,32,111,98,106,101,99,116,32,68,65,84,65,32,109,101,109,98,101,114\n");
+    }
     out.push_str(".Ldivargmsg:\n    .byte 65,114,103,117,109,101,110,116,32,101,114,114,111,114,58,32,47,10\n");
     out.push_str(".quad 17\n.LseqD_divarg:\n    .byte 65,114,103,117,109,101,110,116,32,101,114,114,111,114,58,32,47\n");
     out.push_str(".Lstrargmsg:\n    .byte 65,114,103,117,109,101,110,116,32,101,114,114,111,114,58,32,43,10\n");
@@ -40449,6 +40720,7 @@ hbc_objdyn_error:
     call hbc_print_str
     mov $1, %ecx
     call ExitProcess
+
 
 hbc_divarg_error:
     cmpq $0, hbc_seq_depth(%rip)

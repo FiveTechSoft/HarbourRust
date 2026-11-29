@@ -1,4 +1,4 @@
-# Object FOR EACH (S12a) — Harbour's enumeration protocol skeleton
+# Object FOR EACH (S12a/S12b/S12c) — Harbour's enumeration protocol
 
 Own probes fe1-fe5 against the pinned oracle (harbour/core 694428e1, binary-only,
 `hbmk2 -gtstd`): an object collection in `FOR EACH x IN o` drives the class
@@ -9,6 +9,19 @@ value by plain assignment to its parameter. `__enumStop` runs on every exit
 retypes x to a hidden slot; the outer slot is never written).
 `x:__enumindex()` is the hidden 0-based counter; `x:__enumvalue()` reads the
 current value.
+
+S12c (own probes d10-d18 against the same pinned oracle): a class WITHOUT a
+custom `__enumSkip` gets Harbour's DEFAULT enumerator. The loop enumerates the
+DATA members in declaration order (inherited first), the counter is 1-based
+(`x:__enumindex()` is 1..nData; DESCEND runs nData..1), and x is an owned clone
+of the DATA cell loaded before each iteration. A custom `__enumStart` still
+RUNS (side effects, correct lDescend) and its return gates the loop, but the
+value it writes into x is discarded - values always come from the DATA load.
+A custom `__enumStop` runs on natural end and EXIT, not on BREAK. With no DATA
+the body never runs. `x:__enumvalue(v)` (and the lowered `x := v`) writes BOTH
+the loop variable AND the object's DATA[counter] member (own probe d17b); the
+cell gets its own clone. A custom `__enumStop` is OPTIONAL in the fully-custom
+mode (custom start+skip, no stop: the S12a path without the stop send).
 
 ## Positive fixtures (.expected generated from the oracle, byte-identical)
 
@@ -47,6 +60,29 @@ current value.
   through base- and subclass-typed variables.
 - obj_override: a subclass that overrides __enumStart, iterated through a
   variable whose declared class is that subclass (static target is exact).
+- obj_default: no protocol methods at all: DATA in declaration order,
+  1-based __enumindex, x restored NIL after the loop (probe d10).
+- obj_default_descend: default enumerator, DESCEND reverses the order (d11).
+- obj_default_start: custom __enumStart alone: it runs, its x-write is
+  discarded, values come from DATA (d12).
+- obj_default_startgate: custom __enumStart returning .F. gates the loop off
+  (d13).
+- obj_default_stop: custom __enumStop alone runs on natural end and on EXIT;
+  values are DATA (d14).
+- obj_default_break: default enumerator + BREAK: __enumStop does NOT run, x
+  restored (d15).
+- obj_default_empty: a class with no DATA enumerates zero iterations (d16).
+- obj_default_writeback: `x:__enumvalue(v)` on the default enumerator writes
+  the DATA member AND the in-body x (d17b).
+- obj_default_inherit: inherited DATA enumerates parent-first (d18).
+- obj_custom_nostop: custom start+skip, no stop: the S12a fully-custom path
+  (0-based index), stop send skipped (d12b).
+- obj_default_noproto: one-DATA class with no protocol methods (converted
+  from the old obj_rej_noprotocol negative: its premise died with S12c).
+- obj_default_payloads: DATA holding float, string and NIL enumerate as
+  owned clones (probe f1c, C2 gap 1).
+- obj_default_wbtypes: write-back of float and string into DATA members
+  (probe f2d).
 
 ## Named rejections (this increment)
 
@@ -58,8 +94,30 @@ current value.
 - obj_rej_isfirst: __enumisfirst/__enumislast/__enumkey/__enumbase on an object
   enumerator (own probe fe5: Harbour's object-enum first/last state does not
   track the class protocol).
-- obj_rej_noprotocol: the collection's class must declare __enumStart,
-  __enumSkip and __enumStop.
+- obj_rej_skiponly: a custom __enumSkip without a custom __enumStart. The
+  oracle runs it while the counter stays in range and raises BASE/1132 past
+  the DATA range (own probes d12c/d12d); hbc rejects it by name.
+- obj_rej_wbarr: array write-back on the DEFAULT enumerator: the value
+  would land in a DATA member whose cells hold scalars only in this
+  increment (construction of array/object DATA is rejected at New()); the
+  tag-8 cell escaped the DATA release machinery (own probe f2c: the oracle
+  stores it - C2 gap 1, registered divergence). The custom protocol keeps
+  the array form (the collection is untouched there, obj_array).
+- obj_rej_wbcallret: the owned-Dyn-from-call variant of the array
+  write-back (x:__enumValue(MakeArr()), C2 amendment 2). Probes f7/f8/f8b/d3
+  showed every construction path in this increment is screened earlier
+  (write-back shape gate, iif scalar-shape gate, static-array-return gate,
+  Dyn-array copy type error), so the runtime tag-8/13/16 check
+  (hbc_fedatawb_error, class-conditional emission) is a structural
+  backstop no reachable program can trigger; the oracle stores the f7
+  array (registered divergence, same family as f2c).
+- obj_rej_subclass_default: default-mode subclass that adds DATA or
+  overrides a protocol method (own probe f6: the oracle runs it).
+- obj_rej_classdata / obj_rej_accessassign: CLASSDATA and ACCESS/ASSIGN
+  member declarations hit the pre-existing class-declaration subset
+  rejection (own probes f4b/f5c/f5d: the oracle's default enumerator skips
+  CLASS DATA and reads/writes the RAW cell, bypassing ACCESS/ASSIGN -
+  registered for the slice that admits those declarations).
 - obj_rej_object: an OBJECT written into the loop variable by the protocol
   method (the by-ref store has no object form; a borrowed object would need
   a retain/release pair across the pointee). Compile-time named; oracle runs.
