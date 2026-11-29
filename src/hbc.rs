@@ -4061,6 +4061,33 @@ fn parse_stmts(lines: &[(usize, Vec<Tok>)], i: &mut usize, out: &mut Vec<Stmt>, 
                             *i += 1;
                             continue;
                         }
+                        // Chained receiver `a:b:c := e` / `a:m(1):c := e`: the
+                        // first top-level `:=` must follow `: Ident`; everything
+                        // before the colon is parsed as the receiver expression.
+                        {
+                            let mut depth = 0i32;
+                            let mut k = None;
+                            for (j, t) in toks.iter().enumerate() {
+                                match t {
+                                    Tok::LParen | Tok::LBracket | Tok::LBrace => depth += 1,
+                                    Tok::RParen | Tok::RBracket | Tok::RBrace => depth -= 1,
+                                    Tok::Assign if depth == 0 => { k = Some(j); break; }
+                                    _ => {}
+                                }
+                            }
+                            if let Some(k) = k {
+                                if k >= 4 {
+                                    if let (Tok::Ident(mname), Tok::Colon) = (&toks[k - 1], &toks[k - 2]) {
+                                        check_ident(mname, n)?;
+                                        let recv = parse_expr_tokens(toks[..k - 2].to_vec(), n)?;
+                                        let e = parse_expr_tokens(toks[k + 1..].to_vec(), n)?;
+                                        out.push(Stmt::SendSet(n, recv, mname.clone(), e));
+                                        *i += 1;
+                                        continue;
+                                    }
+                                }
+                            }
+                        }
                         let e = parse_expr_tokens(toks.to_vec(), n)?;
                         match e {
                             Expr::Send(..) => { out.push(Stmt::SendStmt(n, e)); *i += 1; continue; }
@@ -26483,7 +26510,13 @@ fn cg_stmts(stmts: &[Stmt], env: &mut Vec<CgLocal>, frame: &mut usize, sigs: &[S
                 }
                 out.push_str(&format!("    mov 16(%rsp), %rax\n    mov {}(%rax), %rdx\n    mov {}(%rax), %rax\n    call hbc_float_release\n",16+off*16+8,16+off*16));
                 out.push_str(&format!("    mov 16(%rsp), %rax\n    cmpq $4, {}(%rax)\n    jne 84f\n    mov {}(%rax), %rdi\n    test %rdi, %rdi\n    je 84f\n    call hbc_freestr\n84:\n", 16 + off * 16, 16 + off * 16 + 8));
-                out.push_str(&format!("    mov 16(%rsp), %rax\n    mov (%rsp), %rcx\n    mov %rcx, {}(%rax)\n    mov 8(%rsp), %rcx\n    mov %rcx, {}(%rax)\n    add $32, %rsp\n", 16 + off * 16, 16 + off * 16 + 8));
+                out.push_str(&format!("    mov 16(%rsp), %rax\n    mov (%rsp), %rcx\n    mov %rcx, {}(%rax)\n    mov 8(%rsp), %rcx\n    mov %rcx, {}(%rax)\n", 16 + off * 16, 16 + off * 16 + 8));
+                // A call-result receiver is an OWNED temporary (S14 review):
+                // release it exactly once after the store.
+                if obj_fresh(recv, env, sigs) {
+                    out.push_str("    mov 16(%rsp), %rdi\n    call hrobj_release\n");
+                }
+                out.push_str("    add $32, %rsp\n");
             }
             Stmt::CallStmt(_, e) => {
                 if matches!(e, Expr::Var(_)) { continue; } // no owned result
