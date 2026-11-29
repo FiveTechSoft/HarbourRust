@@ -43926,6 +43926,8 @@ hbc_aclone_alloc:
     if macho {
         let ext = if externs.is_empty() { None } else { Some(ext_dylib.clone().unwrap_or_else(|| "@executable_path/libhbext.dylib".to_string())) };
         let plan = dyld.as_ref().unwrap();
+        // D8: the direct ELF assembler now encodes the DBF runtime blob, but that blob is Linux-only (raw syscalls); never emit it as Mach-O.
+        if out.contains("hrdbf_app_") { eprintln!("error: Mach-O Intel: DBF programs are not supported on this target (the DBF runtime is Linux-only)"); process::exit(1); }
         let bytes = hasm::assemble(&out).and_then(|elf| hmacho::from_elf_dyld(&elf, plan, ext.as_deref())).unwrap_or_else(|e| {eprintln!("error: Mach-O Intel: {}",e);process::exit(1);});
         fs::write(pos[1],bytes).unwrap_or_else(|e| {eprintln!("cannot write {}: {}",pos[1],e);process::exit(2);});
         #[cfg(unix)] {use std::os::unix::fs::PermissionsExt; let _=fs::set_permissions(pos[1],fs::Permissions::from_mode(0o755));}

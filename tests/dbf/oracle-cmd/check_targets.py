@@ -15,7 +15,7 @@ for p in sorted(f for f in os.listdir(pd) if f.endswith('.prg') and f[:2] in ('d
     for t in ('macho', 'macho-arm64'):
         r = first(a.compiler, p, t); rows.append('%s %s %s' % (p, t, r))
         if p[:2] in ('d6', 'd7') and r == 'COMPILED': print('FAIL new form compiled on', t, p); fail = 1
-        if a.base and p[:2] not in ('d6', 'd7'):
+        if a.base and p[:2] not in ('d6', 'd7') and t != 'macho':  # D8: Mach-O Intel DBF rejection text changed on purpose (named, was an assembler gap)
             b = first(a.base, p, t)
             if b != r: print('FAIL differs from base', p, t, b, '|', r); fail = 1
 exp = os.path.join(here, 'targets.expected'); out = '\n'.join(rows) + '\n'

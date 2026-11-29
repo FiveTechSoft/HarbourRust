@@ -706,7 +706,7 @@ fn fits_i32(v: i64) -> bool { (i32::MIN as i64..=i32::MAX as i64).contains(&v) }
 
 fn suffix_width(m: &str) -> (&str, Option<u8>) {
     // mnemónicos con significado propio que terminan en letra de sufijo: no tocar
-    if matches!(m, "ret"|"leave"|"cqto"|"cqo"|"cltq"|"cdqe"|"cvtsi2sdl"|"cvtsi2sdq"|"cvttsd2siq"|"syscall"|"pause"|"endbr64"|"nop"|"ud2"|"rep movsb"|"rep movsq"|"rep stosb"|
+    if matches!(m, "ret"|"leave"|"cqto"|"cqo"|"cltq"|"cdqe"|"cvtsi2sdl"|"cvtsi2sdq"|"cvttsd2siq"|"syscall"|"pause"|"endbr64"|"nop"|"ud2"|"rep movsb"|"rep movsq"|"rep stosb"|"rep stosl"|"rep stosq"|
         "fyl2x"|"fscale"|"frndint"|"fld1"|"f2xm1"|"fprem"|"fnstsw"|
         "fldl"|"fstpl"|"fld"|"fstp"|"fxch"|"faddp"|"fsub"|"fmul"|
         "movsd"|"addsd"|"subsd"|"mulsd"|"divsd"|"ucomisd"|"xorpd"|"cvtsi2sd"|"cvttsd2si"|"roundsd"|
@@ -762,6 +762,8 @@ fn encode_into(e: &Enc, out: &mut Vec<u8>, ripp: &mut RipPatches, mnem0: &str, o
         "endbr64" => { out.extend_from_slice(&[0xF3, 0x0F, 0x1E, 0xFA]); return Ok(()); }
         "rep movsb" => { out.extend_from_slice(&[0xF3, 0xA4]); return Ok(()); }
         "rep stosb" => { out.extend_from_slice(&[0xF3, 0xAA]); return Ok(()); }
+        "rep stosl" => { out.extend_from_slice(&[0xF3, 0xAB]); return Ok(()); }
+        "rep stosq" => { out.extend_from_slice(&[0xF3, 0x48, 0xAB]); return Ok(()); }
         "bswap" => {
             if let Op::Reg(c,w,false) = ops[0] {
                 if w!=32 && w!=64 { return Err("bswap width".into()); }
@@ -955,6 +957,14 @@ fn encode_into(e: &Enc, out: &mut Vec<u8>, ripp: &mut RipPatches, mnem0: &str, o
         if let Op::Reg(c, _, _) = ops[0] {
             if let Some(r) = rex_byte(false, 0, 0, c, false) { out.push(r); }
             out.push(if m == "push" { 0x50 } else { 0x58 } + (c & 7));
+            return Ok(());
+        }
+        if let Op::Mem { seg: 0, .. } = &ops[0] {
+            // push m64 (FF /6) and pop m64 (8F /0): no REX.W needed, 64-bit default operand size.
+            let (opc, ext) = if m == "push" { (0xFF, 6u8) } else { (0x8F, 0u8) };
+            if let Some(r) = rex_for(false, ext, &ops[0], false) { out.push(r); }
+            out.push(opc);
+            emit_modrm(out, ripp, e, ext, &ops[0])?;
             return Ok(());
         }
         if m == "push" {
@@ -2563,6 +2573,14 @@ mod gcc_sse_forms_tests {
             ("movups %xmm9, -16(%rax)",&[0x44,0x0f,0x11,0x48,0xf0]),
             ("movapd %xmm2, %xmm1",&[0x66,0x0f,0x28,0xca]),
             ("movaps 32(%rsp), %xmm3",&[0x0f,0x28,0x5c,0x24,0x20]),
+            ("pushq 8(%rbp)",&[0xff,0x75,0x08]),
+            ("pushq 8(%rax,%rdx)",&[0xff,0x74,0x10,0x08]),
+            ("pushq (%r12)",&[0x41,0xff,0x34,0x24]),
+            ("pushq 16(%r13,%r9,4)",&[0x43,0xff,0x74,0x8d,0x10]),
+            ("popq 8(%rbp)",&[0x8f,0x45,0x08]),
+            ("popq (%r12)",&[0x41,0x8f,0x04,0x24]),
+            ("rep stosl",&[0xf3,0xab]),
+            ("rep stosq",&[0xf3,0x48,0xab]),
         ];
         for (line,want) in cases {
             let out=assemble(&format!(".text\n.globl _start\n_start:\n    {}\n",line)).unwrap();
@@ -2762,7 +2780,7 @@ mod branch_align_tests {
 fn original_suffix_width(m: &str) -> (&str, Option<u8>) {
     // mnemónicos con significado propio que terminan en letra de sufijo: no tocar
     const EXACT: &[&str] = &[
-        "ret","leave","cqto","cqo","cltq","cdqe","cvtsi2sdl","cvtsi2sdq","cvttsd2siq","syscall","pause","endbr64","nop","ud2","rep movsb","rep movsq","rep stosb",
+        "ret","leave","cqto","cqo","cltq","cdqe","cvtsi2sdl","cvtsi2sdq","cvttsd2siq","syscall","pause","endbr64","nop","ud2","rep movsb","rep movsq","rep stosb","rep stosl","rep stosq",
         "fyl2x","fscale","frndint","fld1","f2xm1","fprem","fnstsw",
         "fldl","fstpl","fld","fstp","fxch","faddp","fsub","fmul",
         "movsd","addsd","subsd","mulsd","divsd","ucomisd","xorpd","cvtsi2sd","cvttsd2si","roundsd",
