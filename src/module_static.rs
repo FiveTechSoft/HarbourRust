@@ -216,7 +216,7 @@ fn check_payload_uses(f: &Func, name: &str, ty: Ty) -> Result<(), String> {
             Expr::Index3(_,a,b,c)=>may_mutate(a)||may_mutate(b)||may_mutate(c),
             Expr::Index4(_,a,b,c,d)=>may_mutate(a)||may_mutate(b)||may_mutate(c)||may_mutate(d),
             // Leaves and borrows: no sub-expression, no effect of their own.
-            Expr::FloatV(..)|Expr::Float(..)|Expr::Int(_)|Expr::Str(_)|Expr::Var(_)|Expr::ByRef(_)|Expr::FuncRef(_)|Expr::DArrNew|Expr::SelfObj|Expr::SelfGet(_)|Expr::Nil|Expr::Log(_)=>false,
+            Expr::FloatV(..)|Expr::Float(..)|Expr::Int(_)|Expr::Str(_)|Expr::Var(_)|Expr::ByRef(_)|Expr::RefEval(_)|Expr::FuncRef(_)|Expr::DArrNew|Expr::SelfObj|Expr::SelfGet(_)|Expr::Nil|Expr::Log(_)=>false,
         }
     }
     // Pure integer formatting in a persistent-string concat cannot call
@@ -254,7 +254,7 @@ fn check_payload_uses(f: &Func, name: &str, ty: Ty) -> Result<(), String> {
             Expr::Set(_,e) | Expr::LNot(e) => expr(e,name,ty),
             Expr::Inc(..) => true, // ++/-- on another variable holds no borrow of this slot
             Expr::Send(o,_,es) => !(matches!(ty,Ty::Obj(_)) && crate::expr_mentions(o,name) && es.iter().any(may_mutate)) && !(ty == Ty::StrOwn && crate::expr_mentions(e,name)) && expr(o,name,ty)&&es.iter().all(|e|expr(e,name,ty)),
-            Expr::Var(_) | Expr::ByRef(_) => true,
+            Expr::Var(_) | Expr::ByRef(_) | Expr::RefEval(_) => true,
             // Compound/multi-level forms with no lexical mention of the slot
             // are admitted; a mutating call hidden in their index or right
             // side is caught by the may_mutate scan at statement level.
@@ -305,7 +305,7 @@ fn check_array_uses(f: &Func, name: &str) -> Result<(), String> {
             Expr::Index4(id, a, b, c, d) => id != name && expr(a, name) && expr(b, name) && expr(c, name) && expr(d, name),
             // No whole-array value (Harbour aliases, hbc would copy) and
             // no @ borrow of the module array, on any route.
-            Expr::Var(v) | Expr::ByRef(v) => v != name,
+            Expr::Var(v) | Expr::ByRef(v) | Expr::RefEval(v) => v != name,
             Expr::Set(v, e) => v != name && expr(e, name),
             Expr::Inc(v, ..) => v != name,
             Expr::IdxCompound(v, i, _, r) => v != name && expr(i, name) && expr(r, name),
@@ -376,7 +376,7 @@ fn check_shared_array_uses(f: &Func, name: &str) -> Result<(), String> {
             // an operand of compare/arithmetic/logic or as an IF/WHILE/
             // FOR EACH condition is a whole-array value use, unmeasured
             // against Harbour here: rejected at the composite arms.
-            Expr::Var(_) => true,
+            Expr::Var(_) | Expr::RefEval(_) => true,
             Expr::ByRef(v) => v != name,
             Expr::Set(v, e) => v != name && expr(e, name),
             Expr::Inc(v, ..) => v != name,

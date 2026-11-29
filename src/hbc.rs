@@ -1325,6 +1325,7 @@ enum Expr {
     Inc(String, i8, bool), // variable lvalue, delta +1/-1, prefix flag
     Call(String, Vec<Expr>),
     ByRef(String),             // `@x` call argument: exclusive borrow of the caller's slot (hk216 family; alias rejection diverges from hk219, registered)
+    RefEval(String),           // `(@x)`: parenthesized by-reference expression - a borrow read of the slot that never moves it (S7; oracle re1-re5)
     FuncRef(String),           // `@f()` call argument: function reference for hb_threadStart (threads increment)
     Bin(char, Box<Expr>, Box<Expr>),
     Cmp(CmpOp, Box<Expr>, Box<Expr>), // i64 operands only (checked in analysis)
@@ -1859,6 +1860,23 @@ impl P {
                 }
             }
             Some(Tok::LParen) => {
+                // `(@x)`: Harbour admits the parenthesized by-reference
+                // form ONLY as a message receiver (oracle a1/a2/a5/a12
+                // reject it everywhere else). Every other use of `@` in
+                // an expression keeps the original rejection verbatim.
+                if self.peek() == Some(&Tok::At)
+                    && matches!(self.toks.get(self.pos + 1), Some(Tok::Ident(_)))
+                    && self.toks.get(self.pos + 2) == Some(&Tok::RParen)
+                    && self.toks.get(self.pos + 3) == Some(&Tok::Colon)
+                {
+                    self.pos += 1;
+                    let vn = match self.bump() {
+                        Some(Tok::Ident(v)) => { check_ident(&v, self.n)?; v }
+                        _ => unreachable!("shape checked"),
+                    };
+                    self.pos += 1; // RParen
+                    return Ok(Expr::RefEval(vn));
+                }
                 // Parenthesized content is a full ASSIGNMENT expression
                 // (parexpr.prg's inline `:=`: `( y := 10, y )`); comma
                 // elements too.
@@ -4166,6 +4184,20 @@ fn parse_stmts(lines: &[(usize, Vec<Tok>)], i: &mut usize, out: &mut Vec<Stmt>, 
                     else{return Err(format!("line {}: MEMVAR declaration expects name [:= expression]",n));}
                 }
                 *i+=1;
+            }
+            Tok::LParen
+                if matches!(toks.as_slice(), [Tok::LParen, Tok::At, Tok::Ident(_), Tok::RParen, Tok::Colon, Tok::Ident(_), Tok::Assign, ..]) =>
+            {
+                // `(@o):name := e` (S8): Harbour compiles it and fails at
+                // runtime - BASE/1005 "No exported variable" (oracle f4),
+                // like the send form.
+                if let [Tok::LParen, Tok::At, Tok::Ident(id), Tok::RParen, Tok::Colon, Tok::Ident(mname), Tok::Assign, rest @ ..] = toks.as_slice() {
+                    check_ident(id, n)?;
+                    check_ident(mname, n)?;
+                    let e = parse_expr_tokens(rest.to_vec(), n)?;
+                    out.push(Stmt::SendSet(n, Expr::RefEval(id.clone()), mname.clone(), e));
+                    *i += 1;
+                }
             }
             Tok::ColonColon => {
                 // ::name := e (statement form inside a method body)
@@ -6728,7 +6760,7 @@ fn expr_mentions(e: &Expr, name: &str) -> bool {
     match e {
         Expr::Seq(es) => es.iter().any(|e| expr_mentions(e, name)),
         Expr::Var(v) | Expr::Inc(v, _, _) => v == name,
-        Expr::ByRef(v) => v == name,
+        Expr::ByRef(v) | Expr::RefEval(v) => v == name,
         Expr::Bin(_, a, b) | Expr::Cmp(_, a, b) | Expr::LAnd(a, b) | Expr::LOr(a, b) => expr_mentions(a, name) || expr_mentions(b, name),
         Expr::LNot(a) => expr_mentions(a, name),
         Expr::Call(_, args) => args.iter().any(|a| expr_mentions(a, name)),
@@ -6778,7 +6810,7 @@ fn expr_uses_dbf(e: &Expr) -> bool {
         Expr::BlockLit(_, _, es) => es.iter().any(expr_uses_dbf),
         Expr::Send(o, _, args) => expr_uses_dbf(o) || args.iter().any(expr_uses_dbf),
         Expr::FloatV(..) | Expr::Float(..) | Expr::Int(_) | Expr::Str(_) | Expr::Var(_) | Expr::Inc(..)
-        | Expr::ByRef(_) | Expr::FuncRef(_) | Expr::DArrNew | Expr::SelfObj | Expr::SelfGet(_)
+        | Expr::ByRef(_) | Expr::RefEval(_) | Expr::FuncRef(_) | Expr::DArrNew | Expr::SelfObj | Expr::SelfGet(_)
         | Expr::Nil | Expr::Log(_) => false,
     }
 }
@@ -6834,6 +6866,10 @@ fn rewrite_field_expr(e: &mut Expr, declared: &std::collections::HashSet<String>
                 *e = Expr::Call("dbffieldref".to_string(), vec![Expr::Str(id.clone())]);
             }
         }
+        // `(@x)` names stay as-is: declared variables read as borrows;
+        // undeclared ones fail at type_expr with the undefined-variable
+        // message (field-by-ref is outside S7).
+        Expr::RefEval(_) => {}
         Expr::BlockLit(_, ps, es) => {
             let base = shadows.len();
             shadows.extend(ps.iter().cloned());
@@ -7184,6 +7220,9 @@ fn round_lowering_gap(e: &Expr, is_static_arr: &dyn Fn(&str) -> bool, call_arg: 
         Expr::Var(name) => {
             if is_static_arr(name) { Some("a whole static-array argument") } else { None }
         }
+        Expr::RefEval(name) => {
+            if is_static_arr(name) { Some("a whole static-array argument") } else { None }
+        }
         Expr::Inc(name, ..) => {
             if is_static_arr(name) { Some("a ++/-- step over a whole static array") } else { None }
         }
@@ -7319,6 +7358,19 @@ fn val_lowering_gap(e: &Expr, is_static_arr: &dyn Fn(&str) -> bool) -> Option<&'
     }
 }
 
+// Root receiver of a send chain: `(@x)` in `(@x):a` and in `(@x):a:b`
+// (S8; Harbour fails the whole chain at the first send, oracle f5).
+fn refeval_root(e: &Expr) -> Option<String> {
+    let mut c = e;
+    loop {
+        match c {
+            Expr::RefEval(id) => return Some(id.clone()),
+            Expr::Send(r, _, _) => c = r.as_ref(),
+            _ => return None,
+        }
+    }
+}
+
 fn type_expr(e: &Expr, env: &mut [Local], sigs: &mut Vec<Sig>, n: usize) -> Result<Ty, String> {
     if matches!(e,Expr::Bin(_,a,b) if timestamp::known(a)||timestamp::known(b)){
         return Err(format!("line {}: timestamp arithmetic and comparison are not in phase 1",n));
@@ -7426,6 +7478,7 @@ fn type_expr(e: &Expr, env: &mut [Local], sigs: &mut Vec<Sig>, n: usize) -> Resu
                 "line {}: use of moved value `{}` (heap values - strings and dynamic arrays - move on assignment, call or return; they do not copy)", n, id)),
             Some(v) => Ok(v.ty),
         },
+
         Expr::Call(id, args) => {
             if id==INTERNAL_CELL_INC {
                 if !DECIMAL_LOCAL_PROFILE.with(|v|v.get())||MACRO_CONTEXT.with(|v|v.get()){return Err(format!("line {}: expression ++/-- requires a variable lvalue in this increment (cell update needs ordinary Linux without macros)",n));}
@@ -10548,6 +10601,9 @@ fn type_expr(e: &Expr, env: &mut [Local], sigs: &mut Vec<Sig>, n: usize) -> Resu
         }
         Expr::Nil => Ok(Ty::Dyn),
         Expr::ByRef(_) => Err(format!("line {}: `@` is only valid directly as a call argument (hk221)", n)),
+        // Unreachable by parsing (`(@x)` is produced only before `:` and
+        // the Send arm intercepts it); kept as a named error, fail-closed.
+        Expr::RefEval(_) => Err(format!("line {}: `(@x)` is only valid as a message receiver in this increment", n)),
         Expr::FuncRef(_) => Err(format!("line {}: `@f()` function references are only valid as hb_threadStart's first argument in this increment", n)),
         Expr::Log(_) => Ok(Ty::Bool),
         Expr::LNot(a) => {
@@ -11065,6 +11121,24 @@ fn type_expr(e: &Expr, env: &mut [Local], sigs: &mut Vec<Sig>, n: usize) -> Resu
             _ => Err(format!("line {}: `Self` outside a method", n)),
         },
         Expr::Send(recv, name, args) => {
+            if let Some(id) = refeval_root(recv) {
+                // `(@x):msg` (S7, chains S8): Harbour compiles the form, and every
+                // message through it fails at runtime - oracle re3/a7:
+                // BASE/1004 "No exported method" for an existing DATA and
+                // an existing exported METHOD alike, while the same sends
+                // without `@` print their values (control a13). The subset
+                // compiles the send and raises its own runtime type error,
+                // matching the measured behavior; argument expressions
+                // still type-check. Receivers cover object variables only.
+                for a in args { type_expr(a, env, sigs, n)?; }
+                return match env.iter().find(|v| v.name == *id) {
+                    None => Err(format!("line {}: undefined variable `{}`", n, id)),
+                    Some(v) if v.moved => Err(format!(
+                        "line {}: use of moved value `{}` (heap values - strings and dynamic arrays - move on assignment, call or return; they do not copy)", n, id)),
+                    Some(v) if matches!(v.ty, Ty::Obj(_)) => Ok(Ty::Dyn),
+                    _ => Err(format!("line {}: `(@x)` message receivers cover object variables in this increment", n)),
+                };
+            }
             if (name.eq_ignore_ascii_case("__enumisfirst")||name.eq_ignore_ascii_case("__enumislast")) && CURDIR_LINUX_NATIVE.with(|v|v.get()) && DECIMAL_LOCAL_PROFILE.with(|v|v.get()) && !MACRO_CONTEXT.with(|v|v.get())
                 && !IN_BLOCK.with(|v|v.get()) && !shared_local::active()
                 && matches!(recv.as_ref(),Expr::Var(id) if ENUM_INDEX_CHECK.with(|v|v.borrow().contains(id)) && env.iter().rev().find(|v|v.name==*id).map_or(false,|v|matches!(v.ty,Ty::Dyn|Ty::Str) && v.ro)) {
@@ -12435,6 +12509,22 @@ fn check_stmts(stmts: &[Stmt], env: &mut Vec<Local>, sigs: &mut Vec<Sig>, ret: &
                 apply_moves(e, env, sigs, true);
             }
             Stmt::SendSet(n, recv, name, e) => {
+                if let Expr::RefEval(id) = recv {
+                    // `(@o):name := e` (S8): compiles, raises at runtime
+                    // (oracle f4: BASE/1005). Same receiver rule as sends.
+                    type_expr(e, env, sigs, *n)?;
+                    // Only the bad cases return; the admitted case falls
+                    // out of the match and the arm ends, so the enclosing
+                    // check_stmts loop continues with the NEXT statement
+                    // (a `return Ok(..)` here skipped the rest of the block).
+                    match env.iter().find(|v| v.name == *id) {
+                        None => return Err(format!("line {}: undefined variable `{}`", n, id)),
+                        Some(v) if v.moved => return Err(format!(
+                            "line {}: use of moved value `{}` (heap values - strings and dynamic arrays - move on assignment, call or return; they do not copy)", n, id)),
+                        Some(v) if matches!(v.ty, Ty::Obj(_)) => {}
+                        _ => return Err(format!("line {}: `(@x)` message receivers cover object variables in this increment", n)),
+                    }
+                } else {
                 if method_arrays::active() && !matches!(recv,Expr::Var(_)|Expr::SelfObj){return Err(format!("line {}: B2 DATA write receiver must be a variable or Self",n));}
                 let rt = type_expr(recv, env, sigs, *n)?;
                 let ci = match rt {
@@ -12460,6 +12550,7 @@ fn check_stmts(stmts: &[Stmt], env: &mut Vec<Local>, sigs: &mut Vec<Sig>, ret: &
                 }
                 check_data_value(*n, name, type_expr(e, env, sigs, *n)?)?;
                 apply_moves(e, env, sigs, true);
+                }
             }
             Stmt::CallStmt(n, e) => {
                 if matches!(e, Expr::Call(id, args) if is_builtin(id,"altd") && args.is_empty()) {
@@ -17435,6 +17526,13 @@ fn cg_expr_inner(e: &Expr, env: &[CgLocal], sigs: &[Sig], strs: &mut Vec<String>
             out.push_str(&format!("    mov -{}(%rbp), %rax\n    mov {}(%rax), %rdx\n    mov {}(%rax), %rax\n    call hbc_float_clone\n\n    cmp $4, %rax\n    jne 83f\n    mov %rdx, %rdi\n    mov -8(%rdx), %rsi\n    call hbc_strcpy\n    mov %rax, %rdx\n    mov $4, %eax\n83:\n", sv.off, 16 + off * 16 + 8, 16 + off * 16));
         }
         Expr::Send(recv, name, args) => {
+            if refeval_root(recv).is_some() {
+                // checked: `(@x):msg` (and chains, which fail at the first
+                // send) raise at runtime for every message (oracle re3/a7/
+                // f5 vs control a13); hbc_type_error does not return.
+                out.push_str("    call hbc_type_error\n");
+                return;
+            }
             if (name.eq_ignore_ascii_case("__enumisfirst")||name.eq_ignore_ascii_case("__enumislast")) && matches!(recv.as_ref(),Expr::Var(id) if ENUM_END_EMIT.with(|v|v.borrow().iter().any(|(n,_,_,_)|n==id))) && matches!(expr_ty(recv,env,sigs),Ty::Dyn|Ty::Str) {
                 let id=if let Expr::Var(id)=recv.as_ref(){id}else{unreachable!("checked iterator")};
                 let (index,fixed,bound)=ENUM_END_EMIT.with(|v|v.borrow().iter().rev().find(|(n,_,_,_)|n==id).map(|(_,i,f,b)|(*i,*f,*b))).expect("checked scalar iterator");
@@ -17553,6 +17651,7 @@ fn cg_expr_inner(e: &Expr, env: &[CgLocal], sigs: &[Sig], strs: &mut Vec<String>
             out.push_str(&format!("    mov {}(%rax), %rdx\n    mov {}(%rax), %rax\n    call hbc_float_clone\n\n    cmp $4, %rax\n    jne 83f\n    mov %rdx, %rdi\n    mov -8(%rdx), %rsi\n    call hbc_strcpy\n    mov %rax, %rdx\n    mov $4, %eax\n83:\n", 16 + off * 16 + 8, 16 + off * 16));
         }
         Expr::ByRef(_) => unreachable!("`@` arguments are emitted at the call site"),
+        Expr::RefEval(_) => unreachable!("checked: `(@x)` sends raise before receiver emission"),
         Expr::FuncRef(_) => unreachable!("`@f()` is marshaled by the hb_threadStart call site"),
         Expr::Int(v) => {
             out.push_str(&format!("    mov ${}, %rax\n", v));
@@ -23185,6 +23284,7 @@ fn expr_ty(e: &Expr, env: &[CgLocal], sigs: &[Sig]) -> Ty {
         Expr::Set(_, r) => expr_ty(r, env, sigs),
         Expr::Float(..) | Expr::FloatV(..) => Ty::F64,
         Expr::Int(_) | Expr::Inc(..) | Expr::IdxCompound(..) => Ty::I64,
+        Expr::RefEval(_) => Ty::Dyn, // unreachable: `(@x)` sends type at the Send arm (S7)
         Expr::Bin(op, a, b) => {
             // Compute each operand's type ONCE: the previous arm called
             // expr_ty repeatedly per node, which is exponential on long
@@ -23243,6 +23343,7 @@ fn expr_ty(e: &Expr, env: &[CgLocal], sigs: &[Sig]) -> Ty {
         },
         Expr::SelfGet(_) => Ty::Dyn, // DATA casilla
         Expr::Send(recv, name, _) => {
+            if refeval_root(recv).is_some() { return Ty::Dyn; }
             if (name.eq_ignore_ascii_case("__enumisfirst")||name.eq_ignore_ascii_case("__enumislast")) && matches!(recv.as_ref(),Expr::Var(id) if ENUM_END_EMIT.with(|v|v.borrow().iter().any(|(n,_,_,_)|n==id))) && matches!(expr_ty(recv,env,sigs),Ty::Dyn|Ty::Str) {return Ty::Bool;}
             if name.eq_ignore_ascii_case("__enumkey") && matches!(recv.as_ref(),Expr::Var(id) if ENUM_KEY_EMIT.with(|v|v.borrow().iter().rev().find(|(n,_,_,_)|n==id).map_or(false,|(_,_,_,hash)|*hash))) && expr_ty(recv,env,sigs)==Ty::Dyn {return Ty::StrOwn;}
             if name.eq_ignore_ascii_case("__enumindex") && matches!(recv.as_ref(),Expr::Var(id) if ENUM_INDEX_EMIT.with(|v|v.borrow().iter().any(|(n,_)|n==id))) && matches!(expr_ty(recv,env,sigs),Ty::Dyn|Ty::Str) {return Ty::I64;}
@@ -25581,6 +25682,12 @@ fn cg_stmts(stmts: &[Stmt], env: &mut Vec<CgLocal>, frame: &mut usize, sigs: &[S
                 out.push_str(&format!("    mov 16(%rsp), %rax\n    mov (%rsp), %rcx\n    mov %rcx, {}(%rax)\n    mov 8(%rsp), %rcx\n    mov %rcx, {}(%rax)\n    add $32, %rsp\n", 16 + off * 16, 16 + off * 16 + 8));
             }
             Stmt::SendSet(_, recv, name, e) => {
+                if matches!(recv, Expr::RefEval(_)) {
+                    // checked: `(@o):name := e` raises at runtime (oracle
+                    // f4); hbc_type_error does not return.
+                    out.push_str("    call hbc_type_error\n");
+                    continue;
+                }
                 let ci = match expr_ty(recv, env, sigs) { Ty::Obj(ci) => ci, _ => unreachable!("checked") };
                 let off = data_lookup(ci, &name.to_lowercase()).expect("checked");
                 cg_value(recv, env, sigs, strs, out, target);

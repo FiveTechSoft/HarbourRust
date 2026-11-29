@@ -1,0 +1,3 @@
+Type error: NIL used as a number
+Callstack:
+  at main (send_print.prg:5)

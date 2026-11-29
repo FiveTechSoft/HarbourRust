@@ -1,0 +1,4 @@
+Type error: NIL used as a number
+Callstack:
+  at rfw__run (send_method_body.prg:20)
+  at main (send_method_body.prg:5)
