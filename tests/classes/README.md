@@ -10,8 +10,8 @@ Run it (Linux x86-64, needs GNU binutils and a real Harbour `hbmk2`):
         --compiler ./hbc \
         --hbmk2 /path/to/real/harbour/bin/hbmk2
 
-Expected result: `classes gate: 100/100 pass (64 differential, 18 declared
-limits, 18 named negatives)`, exit status 0. Per-probe evidence (both
+Expected result: `classes gate: 44/44 pass (28 differential, 3 declared
+limits, 13 named negatives)`, exit status 0. Per-probe evidence (both
 build logs, both run outputs) is written to the evidence directory the
 gate prints.
 
@@ -28,9 +28,8 @@ gate prints.
   freelist stress.
 - **3 declared-limit probes**: valid Harbour programs that Harbour runs
   and HarbourRust rejects at compile time with a named error:
-  - `p07_self_chain`: the T():New():Bump() send chain as a statement is
-    outside the supported subset (`p03_readwrite`, once a declared limit for
-    `+=`, is a differential test since the member-chain package).
+  - `p03_readwrite`, `p07_self_chain`: compound assignment `+=` is
+    outside the supported expression subset.
   - `p21_multi_inherit`: multiple inheritance is a named compile-time
     rejection; this increment supports single inheritance only.
 - **13 named negatives** (`neg1`..`neg14_ambig_member`, except `neg4`,
@@ -117,7 +116,7 @@ These files are Linux baseline captures from the post-fix compiler at
 `f31d99dccabd020c654d15a6bda22041454153d1`, not a fresh Harbour oracle run.
 They test Linux-equivalent LF and QOut trailing-space semantics. The
 other 16 cases must produce their recorded named compile rejection,
-not an unrelated target error. `p07_self_chain` currently uses a generic syntax rejection. Compilation and execution have timeouts;
+not an unrelated target error. `p03_readwrite` and `p07_self_chain` currently use a generic syntax rejection. Compilation and execution have timeouts;
 logs, return codes, compiler/source hashes and machine details remain
 in the printed evidence directory.
 
@@ -129,41 +128,3 @@ not proof of loading or execution on a Mac.
 Bounded Dyn/string update: the former concat negative now has a fresh
 Harbour3.2 GTSTD pin. The current inventory is27 runnable +16 rejected.
 The historical counts above describe the original baseline, not this update.
-
-## Object-valued DATA: declared limits and notes
-
-- Reference cycles are not collected. Objects are reference counted and hbc has no
-  collector, so the members of an object cycle (a:peer -> b, b:peer -> a) are never freed
-  by hbc, while Harbour's collector can free them. Measured with 2M cycles (C16/C17
-  depth-bound.txt, reported by the parent): hbc 94 MB, Harbour 315 MB (Harbour is the
-  larger one in that measurement; the cycle members themselves are still not freed by
-  hbc, which is a reading of the design, not a separate measurement). p101 builds a
-  cycle; there is no parity test for its release.
-- Releasing a deep chain recurses once per node. On Linux a 20000-node chain releases
-  fine, but the Windows PE reserves a 2 MB stack (SizeOfStackReserve 2097152, about 128-130
-  bytes per level). Bridge measurement under wine 6.0.3 on the R2b build: a chain releases
-  up to 16000 levels and overflows the stack from 16500. p105 (2000 nodes) and p113
-  (10000 nodes) stay below that on both targets; deeper chains are a declared limit on
-  Windows (about 16000 levels). Raising the PE stack reserve is a
-  separate package.
-- `hrobj_release(0)` tolerating a null payload is the author's reading of the first two
-  instructions of `hrobj_release` in src/hrobj_blob.s (`testq %rdi,%rdi; je`), not a
-  measured guarantee; the empty-slot path in p102/p112 never calls it with a null.
-- p115: an error raised while the value of a store is computed (`::p := ::o:q` on an empty
-  slot) is caught with BEGIN SEQUENCE WITH {|e| Break(e)}. The error happens before the
-  old slot value is released, so this is not a failure in the middle of the store itself;
-  no such test exists. ErrorBlock is outside the subset.
-
-## Member chains, compound sends and Self-led statements (R3)
-
-- `::peer:n := e`, `Self:peer:n := e`, `recv:n op= e` (op `+ - *`; `recv` a local, Self or
-  `::data`) and statements that start with `Self:` (`Self:n := 5`, `Self:Bump()`) are
-  accepted. The compound form reads the receiver twice, which is why chained or call
-  receivers are a named limit (p118). `/=` keeps the decimal-division limit.
-- Declared limits (Harbour capture each): p118 `a:peer:n += e`; p119 an object stored into an
-  object DATA through a chained send (`::peer:item := t`); p120 `f():n := 5`; p121
-  `a[1]:n := 7`; p122 `a:n += f(@a)` where the operand rebinds the receiver.
-
-## Fresh receivers of a DATA read (leak fix, check_rss.py)
-
-The DATA-read arm of a send (`recv:name`) serves any receiver, not only object DATA reads: a function or method call result (`Mk():n`, `a:Mk2():n`, `Mk():Me():n`) is a fresh owned reference too. Until this arm released it, public main (470def5a) leaked one object per evaluation (p127, 300000 iterations: 47060 KB against 9596 KB for Harbour; output was always correct). `check_rss.py` runs p123 and p127 and fails above 16000 KB peak RSS (compiler child included).

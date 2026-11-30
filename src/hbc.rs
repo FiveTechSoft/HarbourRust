@@ -2770,49 +2770,6 @@ fn dbf_scan_expand(kw: &str, toks: &[Tok], n: usize, depth: usize) -> Result<Vec
     Ok(lines)
 }
 
-// Member-chain / compound send assignment statements (package 2):
-//   `::peer:n := e`, `Self:peer:n := e`, `r:n op= e` with op in + - *.
-// Returns Ok(true) when a statement was produced. Compound forms evaluate the
-// receiver twice, so the receiver must be a plain local, Self or `::data`
-// (anything else is a named limit); `/=` keeps the existing decimal limit.
-fn parse_send_assign_stmt(toks: &[Tok], n: usize, out: &mut Vec<Stmt>) -> Result<bool, String> {
-    let mut depth = 0i32;
-    let mut hit: Option<(usize, Option<char>)> = None;
-    for (j, t) in toks.iter().enumerate() {
-        match t {
-            Tok::LParen | Tok::LBracket | Tok::LBrace => depth += 1,
-            Tok::RParen | Tok::RBracket | Tok::RBrace => depth -= 1,
-            Tok::Assign if depth == 0 => { hit = Some((j, None)); break; }
-            Tok::Plus | Tok::Minus | Tok::Star if depth == 0 && toks.get(j + 1) == Some(&Tok::Eq) => {
-                let op = match t { Tok::Plus => '+', Tok::Minus => '-', _ => '*' };
-                hit = Some((j, Some(op))); break;
-            }
-            Tok::Slash if depth == 0 && toks.get(j + 1) == Some(&Tok::Eq) && j >= 2 && toks[j - 2] == Tok::Colon => {
-                return Err(format!("line {}: `recv:name /= e` is not in this increment: Harbour division yields decimals (oracle hk246) and the float/decimal design is parked (hk226-hk233)", n));
-            }
-            _ => {}
-        }
-    }
-    let (k, op) = match hit { Some(h) => h, None => return Ok(false) };
-    if k < 3 || toks[k - 2] != Tok::Colon { return Ok(false); }
-    let mname = match &toks[k - 1] { Tok::Ident(m) => m.clone(), _ => return Ok(false) };
-    check_ident(&mname, n)?;
-    let rest_at = if op.is_some() { k + 2 } else { k + 1 };
-    let recv = parse_expr_tokens(toks[..k - 2].to_vec(), n)?;
-    let e = parse_expr_tokens(toks[rest_at..].to_vec(), n)?;
-    match op {
-        None => out.push(Stmt::SendSet(n, recv, mname, e)),
-        Some(op) => {
-            if !matches!(recv, Expr::Var(_) | Expr::SelfObj | Expr::SelfGet(_)) {
-                return Err(format!("line {}: `recv:name {}= e` through a chained or call receiver is not in this increment (the receiver would be evaluated twice)", n, op));
-            }
-            let cur = Expr::Send(Box::new(recv.clone()), mname.clone(), Vec::new());
-            out.push(Stmt::SendSet(n, recv, mname, Expr::Bin(op, Box::new(cur), Box::new(e))));
-        }
-    }
-    Ok(true)
-}
-
 fn parse_stmts(lines: &[(usize, Vec<Tok>)], i: &mut usize, out: &mut Vec<Stmt>, depth: usize) -> Result<(), String> {
     if depth == 0 { LAST_LOCATE.with(|l| *l.borrow_mut() = None); SCAN_ST.with(|c| *c.borrow_mut() = (0, false, false, Vec::new())); }
     if depth > MAX_DEPTH {
@@ -4466,7 +4423,6 @@ fn parse_stmts(lines: &[(usize, Vec<Tok>)], i: &mut usize, out: &mut Vec<Stmt>, 
                 if toks.len() >= 3 && toks[1] == Tok::Colon {
                     // o:name := e (simple receiver) or o:M(...) / o:name as
                     // a statement whose value is discarded (oracle cl2).
-                    if toks.len() >= 4 && toks.iter().any(|t| matches!(t, Tok::Plus | Tok::Minus | Tok::Star | Tok::Slash)) && parse_send_assign_stmt(toks, n, out)? { *i += 1; continue; }
                     if toks.len() >= 4 {
                         if let [_, Tok::Colon, Tok::Ident(mname), Tok::Assign, rest @ ..] = toks.as_slice() {
                             check_ident(mname, n)?;
@@ -4735,7 +4691,6 @@ fn parse_stmts(lines: &[(usize, Vec<Tok>)], i: &mut usize, out: &mut Vec<Stmt>, 
                     [Tok::ColonColon, Tok::Ident(_), Tok::Slash, Tok::Eq, ..] => {
                         return Err(format!("line {}: `::name /= e` is not in this increment: Harbour division yields decimals (oracle hk246) and the float/decimal design is parked (hk226-hk233)", n));
                     }
-                    _ if parse_send_assign_stmt(toks, n, out)? => { *i += 1; }
                     _ => {
                         let e = parse_expr_tokens(toks.to_vec(), n)?;
                         match e {
@@ -4777,16 +4732,6 @@ fn parse_stmts(lines: &[(usize, Vec<Tok>)], i: &mut usize, out: &mut Vec<Stmt>, 
                 let e = parse_expr_tokens(toks.clone(), n)?;
                 out.push(Stmt::CallStmt(n, e));
                 *i += 1;
-            }
-            // `Self:name := e`, `Self:name op= e`, `Self:M(...)`, `Self:peer:n := e` as statements
-            // (Self is the method receiver, the same object as `::`).
-            Tok::KwSelfTok if toks.len() >= 3 && toks[1] == Tok::Colon => {
-                if parse_send_assign_stmt(&toks, n, out)? { *i += 1; continue; }
-                let e = parse_expr_tokens(toks.to_vec(), n)?;
-                match e {
-                    Expr::Send(..) => { out.push(Stmt::SendStmt(n, e)); *i += 1; continue; }
-                    _ => return Err(format!("line {}: message-send statement not in the subset", n)),
-                }
             }
             t => return Err(format!("line {}: statement not in the subset ({:?})", n, t)),
         }
@@ -5697,7 +5642,6 @@ struct Local {
 // class table: parent's DATA casillas first, own DATA appended; method slots
 // are hierarchy-wide constants (the parent's slot table is cloned and
 // overrides patched in place) so a send is 2 loads + an indirect call.
-thread_local! { static SEND_SITES: std::cell::RefCell<std::collections::BTreeSet<(String, u32, bool)>> = std::cell::RefCell::new(std::collections::BTreeSet::new()); static STMT_SEND: std::cell::Cell<bool> = std::cell::Cell::new(false); }
 #[derive(Clone)]
 struct ClassInfo {
     name: String,                    // original case, for diagnostics
@@ -5789,60 +5733,6 @@ fn class_is_a(d: u32, b: u32) -> bool {
         }
         false
     })
-}
-// Object-valued DATA (package 1): one static class per DATA slot, inferred from
-// every `::name := X():New(...)` style store (a store typed Obj). Key: the
-// declaring class and the flat offset. NIL stays allowed (nullable slot).
-thread_local! {
-    static DATA_OBJ: std::cell::RefCell<std::collections::BTreeMap<(u32, u32), u32>> = std::cell::RefCell::new(std::collections::BTreeMap::new());
-}
-fn data_obj_key(ci: u32, lname: &str) -> Option<(u32, u32)> {
-    CLASSES.with(|c| {
-        let t = c.borrow();
-        let mut cur = Some(ci);
-        while let Some(k) = cur {
-            if let Some((_, off)) = t[k as usize].datas.iter().find(|(n, _)| n == lname) { return Some((k, *off)); }
-            cur = t[k as usize].parent;
-        }
-        None
-    })
-}
-fn data_obj_get(ci: u32, lname: &str) -> Option<u32> {
-    let k = data_obj_key(ci, lname)?;
-    DATA_OBJ.with(|m| m.borrow().get(&k).copied())
-}
-fn nullable_objs() -> bool { module_static::has_objects() || DATA_OBJ.with(|m| !m.borrow().is_empty()) }
-// A store into DATA `name` of class `ci`: an object value fixes (or widens to a
-// common ancestor is NOT done: a subclass of the slot class is accepted, an
-// unrelated class is a named rejection); a scalar into an object slot is
-// rejected; literal NIL is always fine.
-fn data_store_check(n: usize, ci: u32, name: &str, t: Ty, e: &Expr) -> Result<(), String> {
-    let lname = name.to_lowercase();
-    let key = data_obj_key(ci, &lname);
-    if let (Ty::Obj(cj), Some(k)) = (t, key) {
-        if method_results::active() || timestamp::object_lifetimes() { return Err(format!("line {}: object DATA `{}` is not supported in the method-results / object-lifetime runtime profile", n, name)); }
-        return DATA_OBJ.with(|m| {
-            let mut m = m.borrow_mut();
-            match m.get(&k).copied() {
-                None => { m.insert(k, cj); Ok(()) }
-                Some(cur) if class_is_a(cj, cur) => Ok(()),
-                Some(cur) if class_is_a(cur, cj) => { m.insert(k, cj); Ok(()) }
-                Some(cur) => Err(format!("line {}: DATA `{}` is assigned objects of unrelated classes `{}` and `{}`; an object DATA holds one static class (or its subclasses) in this increment", n, name, class_name(cur), class_name(cj))),
-            }
-        });
-    }
-    if let Some(k) = key {
-        if DATA_OBJ.with(|m| m.borrow().contains_key(&k)) {
-            if matches!(e, Expr::Nil) { return Ok(()); }
-            return Err(format!("line {}: DATA `{}` holds objects elsewhere in the program; storing a value that is not provably an object of that class (or NIL) is not in this increment", n, name));
-        }
-    }
-    check_data_value(n, name, t)?;
-    Ok(())
-}
-fn cg_obj_slot_read(out: &mut String, off: u32) {
-    let k = fresh_lbl();
-    out.push_str(&format!("    mov {}(%rax), %rcx\n    mov {}(%rax), %rax\n    cmp $13, %rcx\n    je .Lodr{k}\n    xor %eax, %eax\n    jmp .Lodd{k}\n.Lodr{k}:\n    test %rax, %rax\n    je .Lodd{k}\n    sub $16, %rsp\n    mov %rax, (%rsp)\n    mov %rax, %rdi\n    call hrobj_retain\n    mov (%rsp), %rax\n    add $16, %rsp\n.Lodd{k}:\n", 16 + off * 16, 16 + off * 16 + 8));
 }
 // DATA INIT expressions: scalar shapes only in this increment (literals,
 // arithmetic on them, plain function calls like nextid()). No arrays,
@@ -11848,7 +11738,6 @@ fn type_expr(e: &Expr, env: &mut [Local], sigs: &mut Vec<Sig>, n: usize) -> Resu
             _ => Err(format!("line {}: `Self` outside a method", n)),
         },
         Expr::Send(recv, name, args) => {
-            let send_discarded = STMT_SEND.with(|f| f.replace(false));
             if let Some(id) = refeval_root(recv) {
                 // `(@x):msg` (S7, chains S8): Harbour compiles the form, and every
                 // message through it fails at runtime - oracle re3/a7:
@@ -12036,7 +11925,6 @@ fn type_expr(e: &Expr, env: &mut [Local], sigs: &mut Vec<Sig>, n: usize) -> Resu
             }
             if method_results::active() && matches!(recv.as_ref(),Expr::Call(..)|Expr::Send(..)) && method_lookup(ci,&name.to_lowercase()).is_none() && name.to_lowercase()!="classname"{return Err(format!("line {}: B1 temporary DATA receivers must first be stored in a local",n));}
             let lname = name.to_lowercase();
-            if method_lookup(ci, &lname).is_some() { SEND_SITES.with(|ss| { ss.borrow_mut().insert((lname.clone(), ci, !send_discarded)); }); }
             if let Some((_, fname)) = method_lookup(ci, &lname) {
                 if args.iter().any(|a| matches!(a, Expr::ByRef(_))) {
                     return Err(format!("line {}: by-reference `@` message arguments are not in this increment", n));
@@ -12064,7 +11952,6 @@ fn type_expr(e: &Expr, env: &mut [Local], sigs: &mut Vec<Sig>, n: usize) -> Resu
                 if !args.is_empty() {
                     return Err(format!("line {}: `{}` is a DATA of class `{}`, not a method (codeblock DATA is not in this increment)", n, name, class_name(ci)));
                 }
-                if let Some(cj) = data_obj_get(ci, &lname) { return Ok(Ty::Obj(cj)); }
                 return Ok(Ty::Dyn); // DATA casilla read (tag-13 object)
             }
             Err(format!("line {}: class `{}` has no member `{}`", n, class_name(ci), name))
@@ -12079,7 +11966,6 @@ fn type_expr(e: &Expr, env: &mut [Local], sigs: &mut Vec<Sig>, n: usize) -> Resu
                 return Err(format!("line {}: `Self:{}` names a method - call it with `Self:{}(...)`", n, name, name));
             }
             if data_lookup(ci, &lname).is_some() {
-                if let Some(cj) = data_obj_get(ci, &lname) { return Ok(Ty::Obj(cj)); }
                 return Ok(Ty::Dyn);
             }
             Err(format!("line {}: class `{}` has no member `{}`", n, class_name(ci), name))
@@ -13325,9 +13211,7 @@ fn check_stmts(stmts: &[Stmt], env: &mut Vec<Local>, sigs: &mut Vec<Sig>, ret: &
         match s {
             Stmt::SendStmt(n, e) => {
                 // Method call for effect (or an inert DATA read).
-                if matches!(e, Expr::Send(..)) { STMT_SEND.with(|f| f.set(true)); }
                 type_expr(e, env, sigs, *n)?;
-                STMT_SEND.with(|f| f.set(false));
             }
             Stmt::SelfSet(n, name, e) => {
                 let ci = match CUR_METHOD_CLASS.with(|c| c.get()) {
@@ -13341,7 +13225,7 @@ fn check_stmts(stmts: &[Stmt], env: &mut Vec<Local>, sigs: &mut Vec<Sig>, ret: &
                 if data_lookup(ci, &lname).is_none() {
                     return Err(format!("line {}: class `{}` has no DATA `{}`", n, class_name(ci), name));
                 }
-                data_store_check(*n, ci, name, type_expr(e, env, sigs, *n)?, e)?;
+                check_data_value(*n, name, type_expr(e, env, sigs, *n)?)?;
                 apply_moves(e, env, sigs, true);
             }
             Stmt::SendSet(n, recv, name, e) => {
@@ -13384,7 +13268,6 @@ fn check_stmts(stmts: &[Stmt], env: &mut Vec<Local>, sigs: &mut Vec<Sig>, ret: &
                 if data_lookup(ci, &lname).is_none() {
                     return Err(format!("line {}: class `{}` has no DATA `{}`", n, class_name(ci), name));
                 }
-                if data_obj_get(ci, &lname).is_some() { return Err(format!("line {}: object DATA `{}` cannot be assigned through a send (`o:{} := v`) in this increment; assign it with `::{} := v` inside a method", n, name, name, name)); }
                 check_data_value(*n, name, type_expr(e, env, sigs, *n)?)?;
                 apply_moves(e, env, sigs, true);
                 }
@@ -18206,14 +18089,6 @@ fn cg_data_value(e: &Expr, env: &[CgLocal], sigs: &[Sig], strs: &mut Vec<String>
         Ty::Bool => { cg_value(e, env, sigs, strs, out, target); out.push_str("    mov %rax, %rdx\n    mov $3, %eax\n"); }
         Ty::Date => { cg_value(e, env, sigs, strs, out, target); out.push_str("    mov %rax, %rdx\n    mov $11, %eax\n"); }
         Ty::Dyn => { cg_expr(e, env, sigs, strs, out, target); if !dyn_expr_owned(e) { cg_dyn_clone_if_str(out); } if method_arrays::active(){method_arrays::screen_data(out);} }
-        Ty::Obj(_) => {
-            cg_value(e, env, sigs, strs, out, target);
-            // An empty object slot reads as payload 0: it stays NIL (tag 1) and is
-            // never retained, so `::b := ::a` with `a` empty writes a NIL slot.
-            let k = fresh_lbl();
-            if !obj_fresh(e, env, sigs) { out.push_str(&format!("    test %rax, %rax\n    je .Lobjnp{k}\n    sub $16, %rsp\n    mov %rax, (%rsp)\n    mov %rax, %rdi\n    call hrobj_retain\n    mov (%rsp), %rax\n    add $16, %rsp\n.Lobjnp{k}:\n")); }
-            out.push_str(&format!("    mov %rax, %rdx\n    mov $13, %eax\n    test %rdx, %rdx\n    jne .Lobjnt{k}\n    mov $1, %eax\n.Lobjnt{k}:\n"));
-        }
         _ => unreachable!("checked: scalar DATA only"),
     }
 }
@@ -18257,25 +18132,10 @@ fn emit_class_runtime(sigs: &[Sig], strs: &mut Vec<String>, out: &mut String, ta
         (false, true) => HROBJ_BLOB_WIN,
         (true, true) => HROBJ_BLOB_MT_WIN,
     };
-    // Object-valued DATA: the release routine also frees tag-13 (object) slots,
-    // by recursive release. Only programs with an object DATA get this text;
-    // every other program keeps the original blob byte for byte.
-    let patched: String;
-    let blob = if !blob.is_empty() && DATA_OBJ.with(|m| !m.borrow().is_empty()) { patched = hrobj_blob_object_slots(blob); patched.as_str() } else { blob };
     out.push_str(blob);
     // The Linux blobs end in `.note` marker sections and the Windows
     // ones may end mid-body; re-enter .text for whatever comes next.
     out.push_str("\n    .text\n");
-}
-
-fn hrobj_blob_object_slots(blob: &str) -> String {
-    // Author's reading (not a measured guarantee): hrobj_release starts with `testq %rdi,%rdi; je`,
-    // so a null payload is tolerated; the codegen also never retains or releases payload 0.
-    let a = "\tje\t.Lhrobj_payload_free\n";
-    let b = "\n.Lhrobj_44:\n";
-    assert!(blob.matches(a).count() == 1 && blob.matches(b).count() == 1, "object runtime blob anchors changed");
-    let blob = blob.replacen(a, &format!("{}\tcmpq\t$13, 16(%rax)\n\tje\t.Lhrobj_objfree\n", a), 1);
-    blob.replacen(b, "\n.Lhrobj_objfree:\n\tmovq\t24(%rax), %rdi\n\taddl\t$1, %ebx\n\tcall\throbj_release\n\tmovq\t0(%rbp), %rdx\n\tcmpl\t%ebx, 20(%rdx)\n\tja\t.Lhrobj_41\n\tjmp\t.Lhrobj_39\n.Lhrobj_44:\n", 1)
 }
 
 fn cg_i64_tagged(out: &mut String) {
@@ -18491,11 +18351,6 @@ fn cg_expr_inner(e: &Expr, env: &[CgLocal], sigs: &[Sig], strs: &mut Vec<String>
             let ci = if ci >= 0 { ci as u32 } else { unreachable!("checked") };
             let off = data_lookup(ci, &name.to_lowercase()).expect("checked");
             let sv = env.iter().rev().find(|x| x.name == "Self").expect("method env has Self");
-            if matches!(expr_ty(e, env, sigs), Ty::Obj(_)) {
-                out.push_str(&format!("    mov -{}(%rbp), %rax\n", sv.off));
-                cg_obj_slot_read(out, off);
-                return;
-            }
             out.push_str(&format!("    mov -{}(%rbp), %rax\n    mov {}(%rax), %rdx\n    mov {}(%rax), %rax\n    call hbc_float_clone\n\n    cmp $4, %rax\n    jne 83f\n    mov %rdx, %rdi\n    mov -8(%rdx), %rsi\n    call hbc_strcpy\n    mov %rax, %rdx\n    mov $4, %eax\n83:\n", sv.off, 16 + off * 16 + 8, 16 + off * 16));
         }
         Expr::Send(recv, name, args) => {
@@ -18769,7 +18624,7 @@ fn cg_expr_inner(e: &Expr, env: &[CgLocal], sigs: &[Sig], strs: &mut Vec<String>
                 // Read the runtime descriptor, not the receiver's inferred
                 // class: an inherited method still names the child instance.
                 cg_value(recv, env, sigs, strs, out, target);
-                if nullable_objs() { out.push_str("    test %rax, %rax\n    je hbc_objnil_error\n"); }
+                if module_static::has_objects() { out.push_str("    test %rax, %rax\n    je hbc_objnil_error\n"); }
                 let fresh_receiver = obj_fresh(recv, env, sigs);
                 if fresh_receiver { out.push_str("    sub $32, %rsp\n    mov %rax, (%rsp)\n"); }
                 out.push_str("    mov (%rax), %rax\n");
@@ -18790,16 +18645,8 @@ fn cg_expr_inner(e: &Expr, env: &[CgLocal], sigs: &[Sig], strs: &mut Vec<String>
             // DATA casilla read: compile-time offset, borrowed Dyn pair.
             let off = data_lookup(ci, &lname).expect("checked");
             cg_value(recv, env, sigs, strs, out, target);
-            if nullable_objs(){out.push_str("    test %rax, %rax\n    je hbc_objnil_error\n");}
-            // A FRESH receiver (an object DATA read or a call result) is an owned
-            // reference: the value is read out of it and the receiver is then
-            // released, so `b:peer:n` does not leak one reference per evaluation.
-            let fresh_recv = obj_fresh(recv, env, sigs);
-            if fresh_recv { out.push_str("    sub $32, %rsp\n    mov %rax, (%rsp)\n"); }
-            let fin = |out: &mut String| { if fresh_recv { out.push_str("    mov %rax, 8(%rsp)\n    mov %rdx, 16(%rsp)\n    mov (%rsp), %rdi\n    call hrobj_release\n    mov 8(%rsp), %rax\n    mov 16(%rsp), %rdx\n    add $32, %rsp\n"); } };
-            if matches!(expr_ty(e, env, sigs), Ty::Obj(_)) { cg_obj_slot_read(out, off); fin(out); return; }
+            if module_static::has_objects(){out.push_str("    test %rax, %rax\n    je hbc_objnil_error\n");}
             out.push_str(&format!("    mov {}(%rax), %rdx\n    mov {}(%rax), %rax\n    call hbc_float_clone\n\n    cmp $4, %rax\n    jne 83f\n    mov %rdx, %rdi\n    mov -8(%rdx), %rsi\n    call hbc_strcpy\n    mov %rax, %rdx\n    mov $4, %eax\n83:\n", 16 + off * 16 + 8, 16 + off * 16));
-            fin(out);
         }
         Expr::ByRef(_) => unreachable!("`@` arguments are emitted at the call site"),
         Expr::RefEval(_) => unreachable!("checked: `(@x)` sends raise before receiver emission"),
@@ -23053,7 +22900,7 @@ fn cg_expr_inner(e: &Expr, env: &[CgLocal], sigs: &[Sig], strs: &mut Vec<String>
                 // Virtual send: Self is the FIRST (deepest) casilla, its
                 // pointer at casilla+0. Two loads + indirect call.
                 out.push_str(&format!("    mov {}(%rsp), %rax\n",16*(total-1)));
-                if nullable_objs(){
+                if module_static::has_objects(){
                     let k = fresh_lbl();
                     out.push_str(&format!("    test %rax, %rax\n    jne .Lobjcallok{k}\n"));
                     // The callee never starts on NIL. Release exactly its
@@ -24570,11 +24417,7 @@ fn expr_ty(e: &Expr, env: &[CgLocal], sigs: &[Sig]) -> Ty {
             ci if ci >= 0 => Ty::Obj(ci as u32),
             _ => Ty::Dyn,
         },
-        Expr::SelfGet(name) => {
-            let ci = CUR_METHOD_CLASS.with(|c| c.get());
-            if ci >= 0 { if let Some(cj) = data_obj_get(ci as u32, &name.to_lowercase()) { return Ty::Obj(cj); } }
-            Ty::Dyn // DATA casilla
-        }
+        Expr::SelfGet(_) => Ty::Dyn, // DATA casilla
         Expr::Send(recv, name, _) => {
             if refeval_root(recv).is_some() { return Ty::Dyn; }
             if (name.eq_ignore_ascii_case("__enumisfirst")||name.eq_ignore_ascii_case("__enumislast")) && matches!(recv.as_ref(),Expr::Var(id) if ENUM_END_EMIT.with(|v|v.borrow().iter().any(|(n,_,_,_)|n==id))) && matches!(expr_ty(recv,env,sigs),Ty::Dyn|Ty::Str) {return Ty::Bool;}
@@ -24607,9 +24450,6 @@ fn expr_ty(e: &Expr, env: &[CgLocal], sigs: &[Sig]) -> Ty {
                 if let Ty::Obj(ci) = expr_ty(recv, env, sigs) {
                     if data_lookup(ci, "classname").is_none() { return Ty::StrOwn; }
                 }
-            }
-            if let Ty::Obj(ci) = expr_ty(recv, env, sigs) {
-                if let Some(cj) = data_obj_get(ci, &name.to_lowercase()) { return Ty::Obj(cj); }
             }
             Ty::Dyn // DATA casilla
         }
@@ -25040,7 +24880,7 @@ fn cg_ext_call(id: &str, args: &[Expr], env: &[CgLocal], sigs: &[Sig], strs: &mu
 // site (borrowed returns are retained, fresh returns transfer; hrobj_new
 // starts at 1). Vars and everything else are shared and need a retain.
 fn obj_fresh(e: &Expr, env: &[CgLocal], sigs: &[Sig]) -> bool {
-    matches!(e, Expr::Call(..) | Expr::Send(..) | Expr::SelfGet(..)) && matches!(expr_ty(e, env, sigs), Ty::Obj(_))
+    matches!(e, Expr::Call(..) | Expr::Send(..)) && matches!(expr_ty(e, env, sigs), Ty::Obj(_))
 }
 
 // rax=tag, rdx=payload -> the pair with any string (tag 2 or 4) cloned
@@ -27181,9 +27021,6 @@ fn cg_stmts(stmts: &[Stmt], env: &mut Vec<CgLocal>, frame: &mut usize, sigs: &[S
                 // tag 13 impossible in this increment).
                 out.push_str(&format!("    mov {}(%rax), %rdx\n    mov {}(%rax), %rax\n    call hbc_float_release\n    mov 16(%rsp), %rax\n",16+off*16+8,16+off*16));
                 out.push_str(&format!("    cmpq $4, {}(%rax)\n    jne 84f\n    mov {}(%rax), %rdi\n    test %rdi, %rdi\n    je 84f\n    call hbc_freestr\n84:\n", 16 + off * 16, 16 + off * 16 + 8));
-                if DATA_OBJ.with(|m| !m.borrow().is_empty()) {
-                    out.push_str(&format!("    mov 16(%rsp), %rax\n    cmpq $13, {}(%rax)\n    jne 85f\n    mov {}(%rax), %rdi\n    call hrobj_release\n85:\n", 16 + off * 16, 16 + off * 16 + 8));
-                }
                 out.push_str(&format!("    mov 16(%rsp), %rax\n    mov (%rsp), %rcx\n    mov %rcx, {}(%rax)\n    mov 8(%rsp), %rcx\n    mov %rcx, {}(%rax)\n    add $32, %rsp\n", 16 + off * 16, 16 + off * 16 + 8));
             }
             Stmt::SendSet(_, recv, name, e) => {
@@ -43699,10 +43536,8 @@ fn main() {
             eprintln!("error: internal: type inference did not converge after {} rounds (monotone-refinement bound exceeded; please report this input)", cap);
             process::exit(1);
         }
-        SEND_SITES.with(|ss| ss.borrow_mut().clear());
         let mut cur: Vec<Sig> = Vec::with_capacity(funcs.len());
         let before = view.clone();
-        let dobj_before = DATA_OBJ.with(|m| m.borrow().clone());
         let aview_safe = aview_candidates(&funcs, &view, true);
         let aview_intent = aview_candidates(&funcs, &view, false);
         // Argument evidence (arg_ev) is NOT reset between rounds: the
@@ -43880,7 +43715,6 @@ fn main() {
         // (monotone false -> true), so a late caller in this round is
         // not lost by an early copy.
         let converged = cur.len() == before.len()
-            && DATA_OBJ.with(|m| *m.borrow() == dobj_before)
             && cur.iter().zip(before.iter()).all(|(c, b)| c.name == b.name && c.params == b.params && c.ret == b.ret && c.inferred == b.inferred)
             && view.iter().zip(before.iter()).all(|(v, b)| v.name == b.name && v.borrowed == b.borrowed && v.arr_moved == b.arr_moved && v.aview == b.aview
                 // New float-argument evidence recorded THIS round feeds
@@ -43897,24 +43731,6 @@ fn main() {
                 if v.borrowed != b.borrowed || v.arr_moved != b.arr_moved || v.aview != b.aview {
                     eprintln!("infer round {}: {} flags borrowed {:?} -> {:?} arr_moved {:?} -> {:?} aview {:?} -> {:?}", round, v.name, b.borrowed, v.borrowed, b.arr_moved, v.arr_moved, b.aview, v.aview);
                 }
-            }
-        }
-        if converged && DATA_OBJ.with(|m| !m.borrow().is_empty()) {
-            // Object-valued DATA uses a non-atomic reference count: sharing such a
-            // slot across threads would be a silent miscompile. Any thread or
-            // mutex call in the program is a named rejection (declared limit).
-            let mut thr = false;
-            for f in funcs.iter() {
-                visit_stmts_ref(&f.stmts, &mut |_| {}, &mut |e: &Expr| {
-                    if let Expr::Call(id, _) = e {
-                        let l = id.to_ascii_lowercase();
-                        if l.starts_with("hb_thread") || l.starts_with("hb_mutex") { thr = true; }
-                    }
-                });
-            }
-            if thr {
-                eprintln!("error: object-valued DATA together with threads (hb_threadStart / hb_mutex*) is not in this increment: the object reference count is not atomic, so the program is rejected instead of compiled with a possible data race");
-                process::exit(1);
             }
         }
         if converged {
@@ -43950,45 +43766,6 @@ fn main() {
                 c.borrowed = v.borrowed.clone();
                 c.arr_moved = v.arr_moved.clone();
                 c.aview = v.aview.clone();
-            }
-            // Virtual dispatch: a send whose static receiver class is R reaches R's method for the
-            // message or any override declared in a descendant of R, through one slot. Those methods
-            // must agree on each parameter's representation and on the return representation, or the
-            // program is a named rejection (oracle min1 / g6: an integer and a string override reached
-            // by one forwarding method compiled and failed at run time). Overrides no send can reach
-            // (receiver statically a leaf, or unrelated classes) are not compared.
-            {
-                let all_sites: Vec<(String, u32, bool)> = SEND_SITES.with(|ss| ss.borrow().iter().cloned().collect());
-                let mut sites: Vec<(String, u32)> = all_sites.iter().map(|(m, r, _)| (m.clone(), *r)).collect();
-                sites.dedup();
-                for (msg, r) in sites {
-                    let value_used = all_sites.iter().any(|(m, rr, u)| *m == msg && *rr == r && *u);
-                    let mut reach: Vec<String> = Vec::new();
-                    if let Some((_, f)) = method_lookup(r, &msg) { reach.push(f); }
-                    let ncls = CLASSES.with(|c| c.borrow().len() as u32);
-                    for q in 0..ncls {
-                        if q != r && class_is_a(q, r) {
-                            let own = CLASSES.with(|c| { let t = c.borrow(); t[q as usize].slots.iter().find(|(n, _)| *n == msg).map(|(_, f)| f.clone()) });
-                            if let Some(f) = own { if !reach.contains(&f) { reach.push(f); } }
-                        }
-                    }
-                    if reach.len() < 2 { continue; }
-                    let idxs: Vec<usize> = reach.iter().filter_map(|f| cur.iter().position(|sg| sg.name == *f)).collect();
-                    let maxp = idxs.iter().map(|&i| cur[i].params.len()).max().unwrap_or(0);
-                    for p in 1..maxp {
-                        let tys: std::collections::BTreeSet<String> = idxs.iter().filter(|&&i| p < cur[i].params.len()).map(|&i| ty_name(cur[i].params[p].clone()).to_string()).collect();
-                        if tys.len() > 1 {
-                            eprintln!("error: overrides of message `{}` declare incompatible representations for parameter {} ({}) and a send on class `{}` can reach them through one virtual slot (Harbour accepts it; named rejection, oracle min1)", msg, p, tys.iter().cloned().collect::<Vec<_>>().join(" vs "), CLASSES.with(|c| c.borrow()[r as usize].name.clone()));
-                            process::exit(1);
-                        }
-                    }
-                    if !value_used { continue; }
-                    let rets: std::collections::BTreeSet<String> = idxs.iter().map(|&i| match &cur[i].ret { Some(t) => ty_name(t.clone()).to_string(), None => "none".to_string() }).collect();
-                    if rets.len() > 1 {
-                        eprintln!("error: overrides of message `{}` return incompatible representations ({}) and a send on class `{}` can reach them through one virtual slot (Harbour accepts it; named rejection)", msg, rets.iter().cloned().collect::<Vec<_>>().join(" vs "), CLASSES.with(|c| c.borrow()[r as usize].name.clone()));
-                        process::exit(1);
-                    }
-                }
             }
             sigs = cur;
             break;
@@ -47294,17 +47071,3 @@ hbc_milliseconds:
     add $24, %rsp
     ret
 "#;
-
-#[cfg(test)]
-mod object_data_blob_tests {
-    use super::*;
-    #[test]
-    fn object_slot_release_patch_applies_to_every_blob() {
-        for (name, blob) in [("linux", HROBJ_BLOB), ("linux-mt", HROBJ_BLOB_MT), ("windows", HROBJ_BLOB_WIN), ("windows-mt", HROBJ_BLOB_MT_WIN)] {
-            let p = hrobj_blob_object_slots(blob);
-            assert!(p.len() > blob.len(), "{}: patch did not grow the blob", name);
-            assert_eq!(p.matches(".Lhrobj_objfree:").count(), 1, "{}", name);
-            assert_eq!(p.matches("\tcmpq\t$13, 16(%rax)\n\tje\t.Lhrobj_objfree\n").count(), 1, "{}", name);
-        }
-    }
-}

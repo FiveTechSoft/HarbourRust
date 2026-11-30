@@ -9,33 +9,19 @@ panics. No network, installed-runtime changes, or repository fixture mutation.
 from pathlib import Path
 import argparse, subprocess, sys, tempfile
 
-POSITIVE = ["p127_fresh_receiver_data_read_no_leak_300000","p123_object_data_owner_discard_chain_ops_200000","p124_compound_send_operand_reassigns_receiver_data","p125_expanded_send_operand_reassigns_receiver_data","p03_readwrite","p116_self_member_chain_assign_compound","p117_self_led_statements","p112_object_data_empty_copy_then_live_alias","p113_object_data_chain_10000_release","p115_object_data_error_in_store_sequence_with","p114_object_data_tree_two_slots_release","p102_object_data_empty_copy","p103_object_data_alias_reassign","p104_object_data_subclass_in_slot","p105_object_data_deep_release","p106_object_data_break_during_store","p107_object_data_nil_over_aliased","p97_object_data_loop_nil_store","p100_object_data_retained_discard_stmt_send","p101_object_data_chain_cycle","p90_override_return_none_discarded","p91_override_return_self_both","p92_override_return_leaf_receiver","p93_unrelated_classes_same_message","p94_override_none_return_stmt_send","p95_override_param_unused_body","p01_defaults","p02_nil_default","p04_method_ret","p05_method_over_data",
+POSITIVE = ["p01_defaults","p02_nil_default","p04_method_ret","p05_method_over_data",
     "p09","p10_init_per_inst","p10b_init_rerun","p11_sharing_assign","p12_sharing_param",
     "p13_virtual","p14_inherit_data","p15_inherit_method","p16","p17_arity","p18_identity",
     "p22_nodata","p23_print_obj","p24_param_virtual","p25_stress","p_sep","neg4",
     "t1","t1b","t2","t3","t4","neg15_dyn_concat","p26_qual_base","p27_qual_grand","p28_qual_data","p29_qual_ctor","p30_qual_inline","p31_var_as_export","p32_var_as_init_mismatch","p34_var_list_as","p35_var_as_case","p36_qual_base_typed_data","p37_var_list_as_only"]
 DECLARED_LIMITS = {
-    "p108_object_data_two_classes_one_slot": "an object DATA assigned objects of two unrelated classes is a named rejection (one static class per slot, or its subclasses); Harbour prints 1 then 2",
-    "p109_object_data_scalar_in_object_slot": "an object DATA that also receives a scalar is a named rejection; Harbour prints 1 then 42",
-    "p110_object_data_threads_codeblock": "object DATA with hb_threadStart on a codeblock is a named rejection (non-atomic reference count); Harbour -mt prints 3",
-    "p111_object_data_threads_mutex_only": "object DATA in a program that only creates and locks a mutex is a named rejection (non-atomic reference count); Harbour -mt prints 3",
-    "p118_compound_through_chained_receiver": "`a:peer:n += e` through a chained receiver is a named rejection (the receiver would be evaluated twice); Harbour prints 15",
-    "p119_object_data_store_through_chain_send": "storing an object into an object DATA through a chained send (`::peer:item := t`) is a named rejection; Harbour prints 200000",
-    "p120_call_receiver_member_assign": "`f():n := 5` (a call result as the assignment receiver) is a named parse rejection; Harbour prints 0",
-    "p121_index_receiver_member_assign": "`a[1]:n := 7` (an indexed element as the assignment receiver) is a named parse rejection; Harbour prints 7",
-    "p126_self_peer_compound_assign": "`Self:peer:n += 5` (a compound assignment through a chained `Self:` receiver) is a named rejection; Harbour prints 30",
-    "p122_compound_receiver_rebound_by_operand": "`a:n += f(@a)` where the operand rebinds the receiver is outside the subset (@ on an object); Harbour prints 7",
-    "p98_object_data_threads": "object-valued DATA in a program that starts threads or uses mutexes is a named rejection (the object reference count is not atomic); Harbour needs -mt and prints 3",
-    "p99_self_forwarder_override_param": "a Self forwarder (::Setup(k)) whose message is overridden with a different body is rejected by the parameter-without-type-evidence screen (its wording says object argument although k is a number); Harbour prints 7 1007 / 11 1011",
-    "p96_override_param_int_vs_string_exact_receivers": "a message overridden with an integer and a string parameter is a named rejection even when each send has an exact receiver (the receiver class is static, a base-typed receiver could hold a subclass); Harbour prints 2 3",
-    "p79_override_param_types_differ": "overrides of one message whose parameter representations differ (integer vs string) reached by one forwarding send are a named rejection; Harbour prints 101 sx",
-    "p88_return_types_differ": "overrides of one message that return different representations (integer vs string) reached by one send are a named rejection; Harbour prints 7 text",
+    "p03_readwrite":     "compound assignment `+=` is outside the supported expression subset",
     "p07_self_chain":    "the T():New():Bump() send chain as a statement is outside the supported subset (the `::a += 10` member compound is accepted since the ::name op= e increment)",
     "p21_multi_inherit": "multiple inheritance is a named compile-time rejection",
     "p33_var_as_date":   "VAR ... AS DATE is a named compile-time rejection (only NUMERIC, CHARACTER, STRING, LOGICAL are supported)",
 }
 NEGATIVES = ["neg1","neg2","neg3","neg5","neg6","neg7","neg8","neg9","neg10",
-    "neg11","neg12","neg13","neg14_ambig_member","neg16_qual_datacoll","neg17_qual_nonancestor","neg20_var_init_noexpr","neg21_exported_nocolon","neg22_self_outside_method"]
+    "neg11","neg12","neg13","neg14_ambig_member","neg16_qual_datacoll","neg17_qual_nonancestor","neg20_var_init_noexpr","neg21_exported_nocolon"]
 
 def run(cmd, cwd, label, timeout=120):
     p = subprocess.run([str(v) for v in cmd], cwd=cwd, capture_output=True, timeout=timeout)
@@ -57,8 +43,7 @@ def hbc_compile(hbc, src, work, tag):
 
 def harbour_compile(hbmk2, src, work, tag):
     out = work / (tag + "_hb")
-    mt = ["-mt"] if "threads" in tag else []
-    p = run([hbmk2, "-quiet"] + mt + ["-gtstd", "-w0", "-o" + str(out), src], work, tag + ".hbmk2", timeout=300)
+    p = run([hbmk2, "-quiet", "-gtstd", "-w0", "-o" + str(out), src], work, tag + ".hbmk2", timeout=300)
     if p.returncode != 0 or not out.exists():
         return None
     return out
