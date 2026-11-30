@@ -4947,6 +4947,12 @@ fn fd2_store_deps(e: &Expr, env: &[Local], out: &mut Vec<String>) -> bool {
         _ => false,
     }
 }
+// FD2b: a RETURN with a float literal keeps its old route (pinned negative tests/t1366: omitted parameter pinned to float).
+fn fd2b_has_float_lit(e: &Expr) -> bool {
+    let mut hit = false;
+    visit_expr_ref(e, &mut |x| { if matches!(x, Expr::Float(..) | Expr::FloatV(..)) { hit = true; } });
+    hit
+}
 fn fd2_set_deps(e: &Expr, env: &[Local]) {
     let mut d = Vec::new();
     let r = matches!(e, Expr::Bin(..)) && fd2_store_deps(e, env, &mut d);
@@ -14016,9 +14022,10 @@ fn check_stmts(stmts: &[Stmt], env: &mut Vec<Local>, sigs: &mut Vec<Sig>, ret: &
                     return Err(format!("line {}: `return` from within a FINALLY block is not in this increment (Harbour defers it through the unwind; CATCH bodies take a normal `return`)", n));
                 }
                 allow_mixed_iif(e);
+                // FD2b: a `+ - *` RETURN takes the by-kind Dyn route (a float payload is combined by kind).
                 // Return expressions in the opted-in functions must retain
                 // runtime numeric kinds just as assignments and print do.
-                if RETYPED_VAL_FUNCTIONS.with(|v|v.borrow().contains(&CUR_FN.with(|c|c.borrow().clone()))) {mark_dynplus(e,env,sigs,*n);}
+                if RETYPED_VAL_FUNCTIONS.with(|v|v.borrow().contains(&CUR_FN.with(|c|c.borrow().clone()))) || (matches!(e, Expr::Bin('+' | '-' | '*', ..)) && !fd2b_has_float_lit(e)) { mark_dynplus(e,env,sigs,*n);}
                 let t = type_expr(e, env, sigs, *n)?;
                 if t==Ty::NumLocal {return Err(format!("line {}: mixed numeric LOCAL return ABI is not in this increment",n));}
                 if t == Ty::F64 {
