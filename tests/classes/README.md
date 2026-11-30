@@ -10,7 +10,7 @@ Run it (Linux x86-64, needs GNU binutils and a real Harbour `hbmk2`):
         --compiler ./hbc \
         --hbmk2 /path/to/real/harbour/bin/hbmk2
 
-Expected result: `classes gate: 86/86 pass (56 differential, 13 declared
+Expected result: `classes gate: 87/87 pass (57 differential, 13 declared
 limits, 17 named negatives)`, exit status 0. Per-probe evidence (both
 build logs, both run outputs) is written to the evidence directory the
 gate prints.
@@ -128,3 +128,22 @@ not proof of loading or execution on a Mac.
 Bounded Dyn/string update: the former concat negative now has a fresh
 Harbour3.2 GTSTD pin. The current inventory is27 runnable +16 rejected.
 The historical counts above describe the original baseline, not this update.
+
+## Object-valued DATA: declared limits and notes
+
+- Reference cycles are not collected. Objects are reference counted and hbc has no
+  collector, so an object cycle (a:peer -> b, b:peer -> a) is never freed, while Harbour's
+  collector frees it (parent-measured with 2M cycles: 94 MB in Harbour vs 315 MB in hbc).
+  p101 builds a cycle; there is no parity test for its release.
+- Releasing a deep chain recurses once per node. On Linux a 20000-node chain releases
+  fine, but the Windows PE reserves a 2 MB stack (SizeOfStackReserve 2097152, about 128-130
+  bytes per level). Bridge measurement under wine 6.0.3 on the R2b build: a chain releases
+  up to 16000 levels and overflows the stack from 16500. p105 (2000 nodes) and p113
+  (10000 nodes) stay below that on both targets; deeper chains are a declared limit on
+  Windows (about 16000 levels). Raising the PE stack reserve is a
+  separate package.
+- `hrobj_release(0)` tolerating a null payload is the author's reading of the first two
+  instructions of `hrobj_release` in src/hrobj_blob.s (`testq %rdi,%rdi; je`), not a
+  measured guarantee; the empty-slot path in p102/p112 never calls it with a null.
+- An error raised while a value is stored (`::p := ::o:q` on an empty slot) is caught with
+  BEGIN SEQUENCE WITH {|e| Break(e)} in p115; ErrorBlock itself is outside the subset.

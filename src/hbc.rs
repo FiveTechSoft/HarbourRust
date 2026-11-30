@@ -18214,6 +18214,8 @@ fn emit_class_runtime(sigs: &[Sig], strs: &mut Vec<String>, out: &mut String, ta
 }
 
 fn hrobj_blob_object_slots(blob: &str) -> String {
+    // Author's reading (not a measured guarantee): hrobj_release starts with `testq %rdi,%rdi; je`,
+    // so a null payload is tolerated; the codegen also never retains or releases payload 0.
     let a = "\tje\t.Lhrobj_payload_free\n";
     let b = "\n.Lhrobj_44:\n";
     assert!(blob.matches(a).count() == 1 && blob.matches(b).count() == 1, "object runtime blob anchors changed");

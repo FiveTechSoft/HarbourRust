@@ -20,7 +20,7 @@ CREATE CLASS Holder
 ENDCLASS
 METHOD Build() CLASS Holder
    LOCAL r := Node():New()
-   r:Grow( 20000 )
+   r:Grow( 10000 )
    ::root := r
    RETURN Self
 METHOD Drop() CLASS Holder
