@@ -233,6 +233,12 @@ enum Tok {
 #[derive(Clone, Copy, PartialEq, Debug)]
 enum CmpOp { Eq, EqEq, Ne, Lt, Le, Gt, Ge, Contains } // EqEq: == measured for integers (hk124) and DArr identity (hk126)
 
+thread_local! {
+    static DYN_SEND_ID: std::cell::Cell<usize> = std::cell::Cell::new(0);
+    // lowered `o:&m(args)` per (site id, receiver class): the ordinary static if-chain
+    static DYN_SEND_LOWER: std::cell::RefCell<std::collections::HashMap<(String, u32), Expr>> = std::cell::RefCell::new(std::collections::HashMap::new());
+}
+
 static BLOCK_ID: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
 
 // Compiler version. Bumped to the release tag's version (without the "v")
@@ -1582,9 +1588,23 @@ impl P {
         }
         while self.peek() == Some(&Tok::Colon) {
             self.pos += 1;
+            let mut dyn_name: Option<Expr> = None;
             let name = match self.bump() {
                 Some(Tok::Ident(id)) => { check_ident(&id, self.n)?; id }
-                Some(Tok::Macro) => return Err(macro_m1::limit(self.n, "dynamic-send context requires the later evaluator")),
+                Some(Tok::Macro) => {
+                    // `o:&m(args)` / `o:&("expr")(args)`: dynamic message by name; lowered once the receiver class is known (type_expr).
+                    match self.bump() {
+                        Some(Tok::Ident(id)) => { check_ident(&id, self.n)?; dyn_name = Some(Expr::Var(id)); }
+                        Some(Tok::LParen) => {
+                            let ne = self.expr()?;
+                            if self.bump() != Some(Tok::RParen) { return Err(format!("line {}: expected `)` after the dynamic message name expression", self.n)); }
+                            dyn_name = Some(ne);
+                        }
+                        _ => return Err(macro_m1::limit(self.n, "dynamic-send context requires a name variable or a parenthesized name expression")),
+                    }
+                    let id = DYN_SEND_ID.with(|c| { let v = c.get() + 1; c.set(v); v });
+                    format!("&dyn#{}", id)
+                }
                 other => return Err(format!("line {}: expected a member name after `:`, got {:?}", self.n, other)),
             };
             let mut args: Vec<Expr> = Vec::new();
@@ -1603,6 +1623,7 @@ impl P {
                     self.pos += 1;
                 }
             }
+            if let Some(dn) = dyn_name { args.insert(0, dn); }
             e = if matches!(&e, Expr::SelfGet(n) if n.eq_ignore_ascii_case("super")) {
                 Expr::Send(Box::new(Expr::SelfObj), format!("@super/{}", name), args)
             } else { Expr::Send(Box::new(e), name, args) };
@@ -8666,7 +8687,75 @@ fn refeval_root(e: &Expr) -> Option<String> {
     }
 }
 
+// `o:&name(args)` for a receiver of a declared class: a chain of the class's methods (own and inherited)
+// whose parameter count equals the argument count, each guarded by a case-insensitive name compare and
+// calling the ordinary static send. No candidate matches (unknown name, other arity, DATA, hidden member):
+// a loud runtime stop (Harbour raises a catchable error 1004 there: declared false stop).
+fn dyn_name_pure(e: &Expr) -> bool {
+    match e {
+        Expr::Var(_) | Expr::Str(_) => true,
+        Expr::Bin('+', a, b) => dyn_name_pure(a) && dyn_name_pure(b),
+        _ => false,
+    }
+}
+fn lower_dyn_send(recv: &Expr, name: &str, args: &[Expr], ci: u32, env: &mut [Local], sigs: &mut Vec<Sig>, n: usize) -> Result<Expr, String> {
+    let (nm, rest) = match args.split_first() { Some(x) => x, None => return Err(format!("line {}: malformed dynamic send", n)) };
+    let _ = name;
+    if !dyn_name_pure(nm) {
+        return Err(format!("line {}: the message name of `obj:&(expr)` must be a variable, a string literal or a concatenation of those in this increment (the name is compared once per candidate method)", n));
+    }
+    if type_expr(nm, env, sigs, n)? != Ty::Str && !matches!(type_expr(nm, env, sigs, n)?, Ty::StrOwn) {
+        return Err(format!("line {}: the message name of `obj:&name` must be a string (Harbour: runtime error on a non-string name)", n));
+    }
+    let slots: Vec<(String, String)> = CLASSES.with(|c| c.borrow()[ci as usize].slots.clone());
+    let mut cands: Vec<(String, Expr)> = Vec::new();
+    let mut first_err: Option<String> = None;
+    for (lname, fname) in slots {
+        if lname.starts_with('@') || lname.starts_with('_') || cands.iter().any(|(l, _)| *l == lname) { continue; }
+        let np = match sigs.iter().find(|s| s.name == fname) { Some(s) => s.params.len(), None => continue };
+        if np != rest.len() + 1 { continue; }
+        if scope_check(ci, &lname, false, n).is_err() { continue; }
+        if CLASSES.with(|c| c.borrow()[ci as usize].ctor.as_deref() == Some(fname.as_str())) { continue; } // constructor: returns the instance, outside this increment
+        let call = Expr::Send(Box::new(recv.clone()), lname.clone(), rest.to_vec());
+        // A method whose static parameter types do not accept these arguments is left out of the chain: reaching it
+        // at run time is the loud "not resolved" stop (Harbour would run it: declared false stop).
+        match type_expr(&call, env, sigs, n) { Ok(_) => cands.push((lname, call)), Err(e) => { if first_err.is_none() { first_err = Some(e); } } }
+    }
+    if cands.is_empty() && first_err.is_some() { return Err(first_err.unwrap()); }
+    if cands.is_empty() {
+        return Err(format!("line {}: class `{}` has no method taking {} argument(s) for `obj:&name(...)` (Harbour: runtime error 1004 Message not found; loud rejection here)", n, class_name(ci), rest.len()));
+    }
+    // A name known at compile time (string literal or concatenation of literals) selects its method statically
+    // (one branch: the expression takes that method's type; an unknown name or arity stays a loud stop).
+    fn const_name(e: &Expr) -> Option<String> {
+        match e { Expr::Str(s) => Some(s.to_lowercase()), Expr::Bin('+', a, b) => Some(const_name(a)? + &const_name(b)?), _ => None }
+    }
+    if let Some(cn) = const_name(nm) { cands.retain(|(l, _)| *l == cn); }
+    if cands.is_empty() {
+        return Err(format!("line {}: class `{}` has no method `{}` taking {} argument(s) for `obj:&name(...)` (Harbour: runtime error 1004 Message not found; loud rejection here)", n, class_name(ci), const_name(nm).unwrap_or_default(), rest.len()));
+    }
+    let mut parts = vec![nm.clone()];
+    for (lname, call) in cands { parts.push(Expr::Str(lname)); parts.push(call); }
+    Ok(Expr::Call("@dynchain".to_string(), parts))
+}
 fn type_expr(e: &Expr, env: &mut [Local], sigs: &mut Vec<Sig>, n: usize) -> Result<Ty, String> {
+    if let Expr::Call(id, a) = e { if id == "@dynchain_d" {
+        // statement position: the result is discarded inside each branch, so the branches may differ in type
+        for c in a[1..].chunks(2) {
+            STMT_SEND.with(|f| f.set(true));
+            type_expr(&c[1], env, sigs, n)?;
+            STMT_SEND.with(|f| f.set(false));
+        }
+        return Ok(Ty::I64);
+    } }
+    if let Expr::Call(id, a) = e { if id == "@dynchain" {
+        let mut ty: Option<Ty> = None;
+        for c in a[1..].chunks(2) {
+            let t = type_expr(&c[1], env, sigs, n)?;
+            match &ty { None => ty = Some(t), Some(p) if *p == t => {}, Some(p) => return Err(format!("line {}: the methods `obj:&name(...)` can reach return different types ({:?} and {:?}); not in this increment", n, p, t)) }
+        }
+        return Ok(ty.expect("dynamic send candidates"));
+    } }
     if matches!(e,Expr::Bin(_,a,b) if timestamp::known(a)||timestamp::known(b)){
         return Err(format!("line {}: timestamp arithmetic and comparison are not in phase 1",n));
     }
@@ -12610,6 +12699,17 @@ fn type_expr(e: &Expr, env: &mut [Local], sigs: &mut Vec<Sig>, n: usize) -> Resu
             ci if ci >= 0 => Ok(Ty::Obj(ci as u32)),
             _ => Err(format!("line {}: `Self` outside a method", n)),
         },
+        Expr::Send(recv, name, args) if name.starts_with("&dyn#") => {
+            let disc = STMT_SEND.with(|f| f.replace(false));
+            let ci = match type_expr(recv, env, sigs, n)? {
+                Ty::Obj(ci) => ci,
+                _ => return Err(format!("line {}: `obj:&name(...)` needs a receiver of a declared class (dynamic receiver dispatch is not in this increment)", n)),
+            };
+            let mut low = lower_dyn_send(recv, name, args, ci, env, sigs, n)?;
+            if disc { if let Expr::Call(id, _) = &mut low { *id = "@dynchain_d".to_string(); } }
+            DYN_SEND_LOWER.with(|m| { m.borrow_mut().insert((name.clone(), ci), low.clone()); });
+            type_expr(&low, env, sigs, n)
+        }
         Expr::Send(recv, name, args) => {
             let send_discarded = STMT_SEND.with(|f| f.replace(false));
             if let Some(id) = refeval_root(recv) {
@@ -19353,6 +19453,34 @@ fn cg_expr_inner(e: &Expr, env: &[CgLocal], sigs: &[Sig], strs: &mut Vec<String>
             }
             out.push_str(&format!("    mov -{}(%rbp), %rax\n    mov {}(%rax), %rdx\n    mov {}(%rax), %rax\n    call hbc_float_clone\n\n    cmp $4, %rax\n    jne 83f\n    mov %rdx, %rdi\n    mov -8(%rdx), %rsi\n    call hbc_strcpy\n    mov %rax, %rdx\n    mov $4, %eax\n83:\n", sv.off, 16 + off * 16 + 8, 16 + off * 16));
         }
+        Expr::Call(id, a) if id == "@dynchain" || id == "@dynchain_d" => {
+            let disc = id == "@dynchain_d";
+            let k = fresh_lbl();
+            for (i, c) in a[1..].chunks(2).enumerate() {
+                let Expr::Str(l) = &c[0] else { unreachable!("dynamic send candidate name") };
+                let cond = Expr::Cmp(CmpOp::EqEq, Box::new(Expr::Call("lower".to_string(), vec![a[0].clone()])), Box::new(Expr::Str(l.clone())));
+                cg_cond_jump(&cond, env, sigs, strs, out, target, &format!(".Ldyny{k}_{i}"));
+            }
+            // no candidate method matched the name: loud stop (Harbour: catchable error 1004 Message not found)
+            let msg = "Limit: dynamic message not resolved (no method of that name and arity)\n";
+            let bytes: Vec<String> = msg.bytes().map(|b| b.to_string()).collect();
+            out.push_str(&format!("    jmp .Ldynsm{k}\n.Ldynsmsg{k}:\n    .byte {}\n.Ldynsm{k}:\n    lea .Ldynsmsg{k}(%rip), %rsi\n    mov ${}, %edx\n    mov $2, %edi\n    mov $1, %eax\n    syscall\n    mov $60, %eax\n    mov $1, %edi\n    syscall\n", bytes.join(","), msg.len()));
+            for (i, c) in a[1..].chunks(2).enumerate() {
+                out.push_str(&format!(".Ldyny{k}_{i}:\n"));
+                if disc { cg_send_discard(&c[1], env, sigs, strs, out, target); } else { cg_expr(&c[1], env, sigs, strs, out, target); }
+                out.push_str(&format!("    jmp .Ldyne{k}\n"));
+            }
+            out.push_str(&format!(".Ldyne{k}:\n"));
+        }
+        Expr::Send(recv, name, _) if name.starts_with("&dyn#") => {
+            match expr_ty(recv, env, sigs) {
+                Ty::Obj(ci) => {
+                    let l = DYN_SEND_LOWER.with(|m| m.borrow().get(&(name.clone(), ci)).cloned()).expect("dynamic send lowered while typing");
+                    cg_expr_inner(&l, env, sigs, strs, out, target);
+                }
+                _ => unreachable!("dynamic send receiver typed as a class"),
+            }
+        }
         Expr::Send(recv, name, args) => {
             if refeval_root(recv).is_some() {
                 // checked: `(@x):msg` (and chains, which fail at the first
@@ -25722,6 +25850,14 @@ fn expr_ty(e: &Expr, env: &[CgLocal], sigs: &[Sig]) -> Ty {
             }
             Ty::Dyn // DATA casilla
         }
+        Expr::Call(id, _) if id == "@dynchain_d" => Ty::I64,
+        Expr::Call(id, a) if id == "@dynchain" => expr_ty(&a[2], env, sigs),
+        Expr::Send(recv, name, _) if name.starts_with("&dyn#") => {
+            match expr_ty(recv, env, sigs) {
+                Ty::Obj(ci) => match DYN_SEND_LOWER.with(|m| m.borrow().get(&(name.clone(), ci)).cloned()) { Some(l) => expr_ty(&l, env, sigs), None => Ty::Dyn },
+                _ => Ty::Dyn,
+            }
+        }
         Expr::Send(recv, name, _) => {
             if refeval_root(recv).is_some() { return Ty::Dyn; }
             if (name.eq_ignore_ascii_case("__enumisfirst")||name.eq_ignore_ascii_case("__enumislast")) && matches!(recv.as_ref(),Expr::Var(id) if ENUM_END_EMIT.with(|v|v.borrow().iter().any(|(n,_,_,_)|n==id))) && matches!(expr_ty(recv,env,sigs),Ty::Dyn|Ty::Str) {return Ty::Bool;}
@@ -26769,6 +26905,28 @@ fn cg_dbf_scalar_container(e:&Expr,env:&[CgLocal],sigs:&[Sig],out:&mut String){
     }
 }
 
+fn cg_send_discard(e: &Expr, env: &[CgLocal], sigs: &[Sig], strs: &mut Vec<String>, out: &mut String, target: Target) {
+        cg_value(e, env, sigs, strs, out, target);
+        match expr_ty(e, env, sigs) {
+            Ty::Dyn => {
+                // Discarded casilla: owned string or object. Tag
+                // 13 exists only when classes are in the program
+                // (ungated hrobj_release breaks classless Dyn
+                // sends such as `__enumvalue` write-back). A
+                // borrowed `__enumvalue()` read is never
+                // released (it is the container's own cell).
+                if !dyn_expr_owned(e) {
+                } else if CLASSES.with(|c| !c.borrow().is_empty()) {
+                    out.push_str("    call hbc_float_release\n    @HBC_TAG_KIND@cmp $4, %rax@HBC_TAG_END@\n    jne 82f\n    mov %rdx, %rdi\n    call hbc_freestr\n    jmp 81f\n82:\n    @HBC_TAG_KIND@cmp $13, %rax@HBC_TAG_END@\n    jne 81f\n    mov %rdx, %rdi\n    call hrobj_release\n81:\n");
+                } else {
+                    out.push_str("    call hbc_float_release\n    @HBC_TAG_KIND@cmp $4, %rax@HBC_TAG_END@\n    jne 81f\n    mov %rdx, %rdi\n    call hbc_freestr\n81:\n");
+                }
+            }
+            Ty::Obj(_) => out.push_str("    mov %rax, %rdi\n    call hrobj_release\n"),
+            Ty::StrOwn => out.push_str("    mov %rax, %rdi\n    call hbc_freestr\n"),
+            _ => {}
+        }
+}
 fn cg_cond_jump(cond: &Expr, env: &[CgLocal], sigs: &[Sig], strs: &mut Vec<String>, out: &mut String, target: Target, true_label: &str) {
     // Owned Dyn call operands need one owner until comparison
     // ends on EITHER branch. Materialize in reserved frame scratch, borrow
@@ -28435,28 +28593,7 @@ fn cg_stmts(stmts: &[Stmt], env: &mut Vec<CgLocal>, frame: &mut usize, sigs: &[S
         OVF_SITES.with(|v| v.borrow_mut().push(if traced { None } else { Some((name.to_string(), stmt_line(s), None)) }));
         open = true;
         match s {
-            Stmt::SendStmt(_, e) => {
-                cg_value(e, env, sigs, strs, out, target);
-                match expr_ty(e, env, sigs) {
-                    Ty::Dyn => {
-                        // Discarded casilla: owned string or object. Tag
-                        // 13 exists only when classes are in the program
-                        // (ungated hrobj_release breaks classless Dyn
-                        // sends such as `__enumvalue` write-back). A
-                        // borrowed `__enumvalue()` read is never
-                        // released (it is the container's own cell).
-                        if !dyn_expr_owned(e) {
-                        } else if CLASSES.with(|c| !c.borrow().is_empty()) {
-                            out.push_str("    call hbc_float_release\n    @HBC_TAG_KIND@cmp $4, %rax@HBC_TAG_END@\n    jne 82f\n    mov %rdx, %rdi\n    call hbc_freestr\n    jmp 81f\n82:\n    @HBC_TAG_KIND@cmp $13, %rax@HBC_TAG_END@\n    jne 81f\n    mov %rdx, %rdi\n    call hrobj_release\n81:\n");
-                        } else {
-                            out.push_str("    call hbc_float_release\n    @HBC_TAG_KIND@cmp $4, %rax@HBC_TAG_END@\n    jne 81f\n    mov %rdx, %rdi\n    call hbc_freestr\n81:\n");
-                        }
-                    }
-                    Ty::Obj(_) => out.push_str("    mov %rax, %rdi\n    call hrobj_release\n"),
-                    Ty::StrOwn => out.push_str("    mov %rax, %rdi\n    call hbc_freestr\n"),
-                    _ => {}
-                }
-            }
+            Stmt::SendStmt(_, e) => { cg_send_discard(e, env, sigs, strs, out, target); }
             Stmt::SelfSet(_, name, e) => {
                 let ci = CUR_METHOD_CLASS.with(|c| c.get());
                 let ci = if ci >= 0 { ci as u32 } else { unreachable!("checked") };
