@@ -28,6 +28,7 @@ Captures nth, nth2, nth3:
   digits. Uppercase.
 - width form: w = max(nWidth, 1); w <= 16 masks the value to w*4 bits
   and renders exactly w digits; w > 16 renders the 16 digits zero-padded
-  left to w.
+  left to w; the width is capped at 32
+  (oracle-measured, capture nthw).
 
 Named rejections: non-integer arguments; arity outside 1-2.

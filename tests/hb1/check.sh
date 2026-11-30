@@ -13,9 +13,10 @@
 # p4: an embedded NUL byte stops the scan (path via Chr(0)).
 # nth/nth2/nth3: hb_NumToHex natural minimal-nibble form, negatives as 16
 #   two's-complement digits, width w = max(digits,1), w <= 16 masks to w*4
-#   bits, w > 16 zero-pads left.
+#   bits, w > 16 zero-pads left; nthw pins the oracle width cap of 32
+#   (widths 100 and 100000 both produce a 32-byte string).
 H=${1:-./hbc}; D=tests/hb1; T=$(mktemp -d); fail=0
-for p in p1 p2 p3 p4 nth nth2 nth3; do
+for p in p1 p2 p3 p4 nth nth2 nth3 nthw; do
   $H $D/$p.prg $T/c >/dev/null 2>&1 && $T/c </dev/null 2>&1 | sed 's/[ \t]*$//' > $T/c.out
   cmp -s $T/c.out $D/$p.oracle && echo "PASS $p == oracle capture" || { echo "FAIL $p"; fail=1; }
 done

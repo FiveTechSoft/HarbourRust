@@ -3,7 +3,9 @@
 # minimal nibble count, a negative value renders as 16 two's-complement
 # digits. Width form: w = max(digits, 1); w <= 16 masks the value to
 # w*4 bits and renders exactly w digits; w > 16 renders the 16 digits
-# zero-padded left to w. Uppercase alphabet.
+# zero-padded left to w; the oracle clamps w to 32 (probe nthw:
+# widths 100, 100000 and 1000000000 all yield a 32-byte string).
+# Uppercase alphabet.
 # rdi = value, rsi = digits, rdx = width-present flag -> rax/rdx owned.
 .text
 hbc_numtohex_linux:
@@ -23,6 +25,10 @@ hbc_numtohex_linux:
     jge .Lnth_wok
     mov $1, %r12d
 .Lnth_wok:
+    cmp $32, %r12
+    jle .Lnth_capped
+    mov $32, %r12d
+.Lnth_capped:
     cmp $16, %r12
     ja .Lnth_wide
     mov %r12, %rcx
