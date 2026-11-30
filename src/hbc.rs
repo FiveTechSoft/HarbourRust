@@ -4825,7 +4825,7 @@ fn parse_stmts(lines: &[(usize, Vec<Tok>)], i: &mut usize, out: &mut Vec<Stmt>, 
             }
             Tok::Macro => return Err(macro_m1::limit(n, "statement and lvalue macro contexts require the later evaluator")),
             Tok::LParen => {
-                // HB_SYMBOL_UNUSED expands to ((symbol)). Evaluate the
+                // HB_SYMBOL_UNUSED becomes a parenthesized expression. Evaluate the
                 // expression; a bare variable is only read, never moved.
                 let e = parse_expr_tokens(toks.clone(), n)?;
                 out.push(Stmt::CallStmt(n, e));

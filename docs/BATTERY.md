@@ -3333,8 +3333,8 @@ archived-probe:hk424-linux-benchmark.json. No Windows/general performance claim.
 
 ## 64aa - parenthesized expression statements
 
-A parenthesized expression can now run as a statement, including the exact
-HB_SYMBOL_UNUSED(symbol) expansion ((symbol)) (no recorded probe or capture backs this expansion; unverified by the oracle). A bare
+A parenthesized expression can now run as a statement, including the
+HB_SYMBOL_UNUSED(symbol) statement form (parenthesized expression; see probe hk458). A bare
 variable is type-checked and borrowed, never moved or freed. Calls and
 computed expressions retain effects; a discarded owned string/array uses
 the existing release discipline. Scalar/Dyn/F64 channels stay distinct;
@@ -3668,8 +3668,7 @@ overall Harbour compatibility or Rust/LLVM parity. Raw pairs/output retained.
 
 ## 64ap - default HB_SYMBOL_UNUSED standard macro
 
-The default preprocessor environment now supplies ONLY the exact
-HB_SYMBOL_UNUSED(symbol) -> ((symbol)) definition (no recorded probe or capture backs it; unverified by the oracle).
+The default environment supplies a scoped HB_SYMBOL_UNUSED(symbol) definition (probe hk458); its exact expansion text is not recorded here.
 The existing parenthesized statement implementation evaluates expressions
 and borrows bare variables; this adds the default macro availability
 seen in Harbour without loading the entire unsupported standard command set.
