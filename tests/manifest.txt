@@ -1968,3 +1968,6 @@ pos2 tests/main-return/programs/main_return_call.prg tests/main-return/expected/
 pos2 tests/main-return/programs/main_return_value.prg tests/main-return/expected/main_return_value.linux.out tests/main-return/expected/main_return_value.windows.out
 pos2 tests/main-params/programs/main_params_nil.prg tests/main-params/expected/main_params_nil.linux.out tests/main-params/expected/main_params_nil.windows.out
 pos2 tests/main-params/programs/main_params_assign.prg tests/main-params/expected/main_params_assign.linux.out tests/main-params/expected/main_params_assign.windows.out
+neg tests/macro-string/programs/ms02_private_string_substituted.prg string literal with macro text
+neg tests/macro-string/programs/ms03_nonstring_memvar_stays_literal.prg string literal with macro text
+neg tests/macro-string/programs/ms04_local_of_same_name.prg string literal with macro text

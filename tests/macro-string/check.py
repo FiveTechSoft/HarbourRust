@@ -1,0 +1,59 @@
+#!/usr/bin/env python3
+"""Macro text inside string literals: differential (ms01) and named rejections (ms02-ms04).
+
+Usage: check.py --compiler ./hbc --hbmk2 /path/to/hbmk2
+ms01  : compiles; output equals Harbour's (text that Harbour leaves literal).
+ms02  : Harbour substitutes a PRIVATE string variable; hbc rejects by name. Declared limit.
+ms03  : non-string/missing memvar: Harbour leaves the text literal; hbc rejects by name. Declared limit (false reject).
+ms04  : a LOCAL of the same name: Harbour compile error E0042; hbc rejects by name.
+The Harbour captures in expected/ are compared with a fresh oracle run for ms01-ms03.
+"""
+import argparse, os, subprocess, sys, tempfile
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+MSG = "string literal with macro text"
+
+def run(cmd, **kw):
+    return subprocess.run(cmd, capture_output=True, text=True, timeout=60, **kw)
+
+def oracle(hbmk2, prg, out):
+    r = run([hbmk2, "-quiet", "-gtstd", "-w0", "-o" + out, prg])
+    if not os.path.exists(out):
+        return None, r.stdout + r.stderr
+    p = subprocess.run([out], capture_output=True, text=True, timeout=5, stdin=subprocess.DEVNULL)
+    return p.stdout, ""
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--compiler", required=True)
+    ap.add_argument("--hbmk2", required=True)
+    a = ap.parse_args()
+    tmp = tempfile.mkdtemp(prefix="macro-string-")
+    fails = 0
+    names = sorted(f[:-4] for f in os.listdir(os.path.join(HERE, "programs")) if f.endswith(".prg"))
+    for n in names:
+        prg = os.path.join(HERE, "programs", n + ".prg")
+        cap = open(os.path.join(HERE, "expected", n + ".harbour-capture.txt")).read()
+        h = run([a.compiler, prg, os.path.join(tmp, n + ".hbc")])
+        if n.startswith("ms01"):
+            ok = h.returncode == 0
+            got = ""
+            if ok:
+                got = subprocess.run([os.path.join(tmp, n + ".hbc")], capture_output=True, text=True, timeout=5, stdin=subprocess.DEVNULL).stdout
+            fresh, _ = oracle(a.hbmk2, prg, os.path.join(tmp, n + ".hb"))
+            ok = ok and got == cap and fresh == cap
+            print(("PASS " if ok else "FAIL ") + n + " (equal to Harbour)")
+        else:
+            rejected = h.returncode != 0 and MSG in (h.stdout + h.stderr)
+            if n.startswith("ms04"):
+                fresh, err = oracle(a.hbmk2, prg, os.path.join(tmp, n + ".hb"))
+                ok = rejected and fresh is None and "E0042" in err and "E0042" in cap
+            else:
+                fresh, _ = oracle(a.hbmk2, prg, os.path.join(tmp, n + ".hb"))
+                ok = rejected and fresh == cap
+            print(("PASS " if ok else "FAIL ") + n + " (named rejection)")
+        fails += 0 if ok else 1
+    print("macro-string: %d/%d pass" % (len(names) - fails, len(names)))
+    return 1 if fails else 0
+
+sys.exit(main())

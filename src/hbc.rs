@@ -98,6 +98,9 @@ fn hb_rdd() -> bool { HB_RDD.with(|v| v.get()) }
 thread_local! {
     static CG_MEMVAR_NAMES: std::cell::RefCell<std::collections::HashSet<String>> = std::cell::RefCell::new(std::collections::HashSet::new());
     // names a PRIVATE/PUBLIC statement bound in the function being parsed
+    // M-A: string literals with `&name` seen by the parser, and every name the program can bind as a memvar/local.
+    static AMP_STRINGS: std::cell::RefCell<Vec<(String, usize)>> = std::cell::RefCell::new(Vec::new());
+    static AMP_MEMVARS: std::cell::RefCell<std::collections::HashSet<String>> = std::cell::RefCell::new(std::collections::HashSet::new());
     static PARSE_MEMVARS: std::cell::RefCell<std::collections::HashSet<String>> = std::cell::RefCell::new(std::collections::HashSet::new());
     static MACRO_CONTEXT: std::cell::Cell<bool> = const {std::cell::Cell::new(false)};
     // Str(Dyn) seen by the checker. Single-thread programs validate it
@@ -1724,7 +1727,24 @@ impl P {
                 Ok(Expr::Float(txt, dec))
             }
             Some(Tok::Date(s)) => Ok(Expr::Call(INTERNAL_STOD.to_string(),vec![Expr::Str(s)])),
-            Some(Tok::Str(s)) => Ok(Expr::Str(s)),
+            Some(Tok::Str(s)) => {
+                // Harbour treats `&name` inside a string literal as macro text: a PRIVATE/PUBLIC string
+                // variable of that name is substituted at run time (`"t &v. m"` -> `t A m`), a LOCAL of
+                // that name is compile error E0042, and a missing or non-string variable leaves the text
+                // alone (oracle ms1/ms2). Substitution is not in this increment: the parser records the
+                // name here and parse() rejects the program when the name is also a memvar or declared
+                // variable anywhere in it. A name nothing in the program can bind stays literal, as in Harbour.
+                let b = s.as_bytes();
+                for w in 0..b.len().saturating_sub(1) {
+                    if b[w] == b'&' && (b[w + 1].is_ascii_alphabetic() || b[w + 1] == b'_') {
+                        let mut e = w + 1;
+                        while e < b.len() && (b[e].is_ascii_alphanumeric() || b[e] == b'_') { e += 1; }
+                        let name = s[w + 1..e].to_ascii_uppercase();
+                        AMP_STRINGS.with(|v| v.borrow_mut().push((name, self.n)));
+                    }
+                }
+                Ok(Expr::Str(s))
+            }
             Some(Tok::KwNil) => Ok(Expr::Nil),
             Some(Tok::KwSelfTok) => Ok(Expr::SelfObj),
             Some(Tok::ColonColon) => {
@@ -3838,7 +3858,7 @@ fn parse_stmts(lines: &[(usize, Vec<Tok>)], i: &mut usize, out: &mut Vec<Stmt>, 
                 for(k,t)in rest.iter().enumerate(){match t {Tok::LParen|Tok::LBracket|Tok::LBrace=>depth+=1,Tok::RParen|Tok::RBracket|Tok::RBrace=>depth-=1,Tok::Comma if depth==0=>{spans.push(&rest[start..k]);start=k+1;},_=>{}}}spans.push(&rest[start..]);
                 for it in spans {
                     let id=match it {[Tok::Ident(id)]=>{check_global_ident(id,n)?;id.clone()},_=>return Err(format!("line {}: MEMVAR declaration expects an identifier",n))};
-                    PARSE_MEMVARS.with(|c| c.borrow_mut().insert(id.to_ascii_uppercase()));
+                    { PARSE_MEMVARS.with(|c| c.borrow_mut().insert(id.to_ascii_uppercase())); AMP_MEMVARS.with(|c| c.borrow_mut().insert(id.to_ascii_uppercase())); }
                     // MemvarUse registers the name as a runtime memvar
                     // slot but CREATES nothing (oracle mm6: reading a
                     // never-created name raises BASE/1003 at runtime;
@@ -4723,7 +4743,7 @@ fn parse_stmts(lines: &[(usize, Vec<Tok>)], i: &mut usize, out: &mut Vec<Stmt>, 
                 for(k,t)in rest.iter().enumerate(){match t {Tok::LParen|Tok::LBracket|Tok::LBrace=>depth+=1,Tok::RParen|Tok::RBracket|Tok::RBrace=>depth-=1,Tok::Comma if depth==0=>{spans.push(&rest[start..k]);start=k+1;},_=>{}}}spans.push(&rest[start..]);
                 for it in spans {
                     let id=match it.first(){Some(Tok::Ident(id))=>{check_global_ident(id,n)?;id.clone()},_=>return Err(format!("line {}: MEMVAR declaration expects an identifier",n))};
-                    PARSE_MEMVARS.with(|c| c.borrow_mut().insert(id.to_ascii_uppercase()));
+                    { PARSE_MEMVARS.with(|c| c.borrow_mut().insert(id.to_ascii_uppercase())); AMP_MEMVARS.with(|c| c.borrow_mut().insert(id.to_ascii_uppercase())); }
                     if it.len()==1 {out.push(Stmt::MemvarDecl(n,private,id));}
                     else if it.len()>=3&&matches!(it[1],Tok::Assign|Tok::Eq){out.push(Stmt::MemvarSet(n,private,id,parse_expr_tokens(it[2..].to_vec(),n)?));}
                     else{return Err(format!("line {}: MEMVAR declaration expects name [:= expression]",n));}
@@ -4855,6 +4875,8 @@ struct Prog {
 
 thread_local! {static VARIADIC_HEADERS: std::cell::RefCell<std::collections::HashMap<String,usize>>=std::cell::RefCell::new(std::collections::HashMap::new());}
 fn parse(src: &str) -> Result<Prog, String> {
+    AMP_STRINGS.with(|v| v.borrow_mut().clear());
+    AMP_MEMVARS.with(|v| v.borrow_mut().clear());
     VARIADIC_HEADERS.with(|v|v.borrow_mut().clear());
     module_static::reset();
     FOR_INLINE_BLOCKS.with(|v|v.borrow_mut().clear());
@@ -5340,6 +5362,20 @@ fn parse(src: &str) -> Result<Prog, String> {
             _=>false,
         });
         if safe&&returns==1{MODULE_SCALAR_GETTERS.with(|v|v.borrow_mut().insert(f.name.clone()));}
+    }
+    {
+        let mut bound: std::collections::HashSet<String> = AMP_MEMVARS.with(|v| v.borrow().clone());
+        for f in funcs.iter().chain(methods.iter().map(|m| &m.f)) {
+            for p in f.params.iter() { bound.insert(p.to_ascii_uppercase()); }
+            visit_stmts_ref(&f.stmts, &mut |st| match st {
+                Stmt::Local(_, id, _) | Stmt::Static(_, id, _) | Stmt::MemvarDecl(_, _, id) | Stmt::MemvarSet(_, _, id, _) | Stmt::MemvarUse(_, id) => { bound.insert(id.to_ascii_uppercase()); }
+                Stmt::For(_, id, ..) | Stmt::ForEach(_, id, ..) => { bound.insert(id.to_ascii_uppercase()); }
+                _ => {}
+            }, &mut |_| {});
+        }
+        if let Some((name, line)) = AMP_STRINGS.with(|v| v.borrow().iter().find(|(nm, _)| bound.contains(nm)).cloned()) {
+            return Err(format!("line {}: string literal with macro text `&{}`: the program also binds a variable of that name, and Harbour substitutes a PRIVATE/PUBLIC string variable at run time (a declared LOCAL is E0042); not in this increment", line, name.to_ascii_lowercase()));
+        }
     }
     Ok(Prog { funcs, classes, methods, externs })
 }
