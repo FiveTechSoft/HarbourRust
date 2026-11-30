@@ -22,3 +22,5 @@ neg21_exported_nocolon	error: line 2: class scopes (exported:, ...) are not in t
 p79_override_param_types_differ	error: overrides of message `put` declare incompatible representations for parameter 1 (a string vs
 p88_return_types_differ	error: overrides of message `get` return incompatible representations (a string vs an integer) and a
 p96_override_param_int_vs_string_exact_receivers	error: overrides of message `put` declare incompatible representations for parameter 1 (a string vs
+p98_object_data_threads	error: object-valued DATA together with threads (hb_threadStart / hb_mutex*) is not in this increment: the object reference count is not atomic, so the program is rejected instead of compiled with a possible data race
+p99_self_forwarder_override_param	error: line 10: an object argument (argument 1) in a call to `a__setup`, which has a parameter without type evidence, is outside the dynamic increment in this increment (the boundary screen for object values could not release its reference) (in function `a__pass`; callers only see a never-returns-a-value symptom)
