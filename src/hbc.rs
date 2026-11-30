@@ -5028,6 +5028,8 @@ fn fd1_floaty(src: &str) -> bool {
     if l.contains('&') || l.contains("->") { return true; }
     let b = l.as_bytes();
     for i in 1..b.len().saturating_sub(1) { if b[i] == b'.' && b[i - 1].is_ascii_digit() && b[i + 1].is_ascii_digit() { return true; } }
+    // FD2d-3: `.5` (no digit before the dot) is a float literal too (measured: d := .5 gave a typed-integer path and a run-time Type error).
+    for i in 0..b.len().saturating_sub(1) { if b[i] == b'.' && b[i + 1].is_ascii_digit() && (i == 0 || !(b[i - 1].is_ascii_alphanumeric() || b[i - 1] == b'_')) { return true; } }
     // identifier tokens
     let mut toks: Vec<(usize, usize)> = Vec::new();
     let mut i = 0;
