@@ -44007,8 +44007,31 @@ fn main() {
                 // when g's own body failed with a different error: report
                 // that real error instead of the masked symptom.
                 if m.contains("never returns a value") {
-                    if let Some((g, real)) = fn_errs.iter().find(|(g, e)| m.contains(&format!("`{}`", g)) && !e.contains("never returns a value")) {
+                    // Follow the chain of symptoms to the first real error (C11: a synthesized
+                    // default New sits between the caller and the Init that actually failed).
+                    let mut text = m.clone();
+                    let mut hops = 0;
+                    let mut found: Option<(String, String)> = None;
+                    while hops < 6 {
+                        hops += 1;
+                        match fn_errs.iter().find(|(g, e)| text.contains(&format!("`{}`", g)) && *e != text && !text.contains(e.as_str())) {
+                            Some((g, e)) if !e.contains("never returns a value") => { found = Some((g.clone(), e.clone())); break; }
+                            Some((_, e)) => { text = e.clone(); }
+                            None => break,
+                        }
+                    }
+                    if let Some((g, real)) = found {
                         m = format!("{} (in function `{}`; callers only see a never-returns-a-value symptom)", real, g);
+                    }
+                }
+                {
+                    let named: Vec<String> = SYNTH_NEW.with(|x| x.borrow().iter().cloned().collect());
+                    if let Some(nn) = named.iter().find(|x| m.contains(&format!("`{}`", x))) {
+                        if m.contains(" takes ") {
+                            m = format!("{} [`{}` is the default New of a class that has an Init and takes Init's parameters: Harbour ignores extra arguments, this increment rejects them; declared limit, see tests/classes/README.md (C11)]", m, nn);
+                        } else {
+                        m = format!("{} [`{}` is the default New of a class that has an Init: it forwards its own arguments to Init, which this increment cannot always type; declared limit, see tests/classes/README.md (C11). Workaround: pass a literal for each parameter at some call, or write your own METHOD New CONSTRUCTOR]", m, nn);
+                        }
                     }
                 }
                 eprintln!("error: {}", m);
