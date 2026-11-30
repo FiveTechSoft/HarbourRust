@@ -9,12 +9,13 @@ panics. No network, installed-runtime changes, or repository fixture mutation.
 from pathlib import Path
 import argparse, subprocess, sys, tempfile
 
-POSITIVE = ["p01_defaults","p02_nil_default","p04_method_ret","p05_method_over_data",
+POSITIVE = ["p90_override_return_none_discarded","p91_override_return_self_both","p92_override_return_leaf_receiver","p93_unrelated_classes_same_message","p94_override_none_return_stmt_send","p95_override_param_unused_body","p01_defaults","p02_nil_default","p04_method_ret","p05_method_over_data",
     "p09","p10_init_per_inst","p10b_init_rerun","p11_sharing_assign","p12_sharing_param",
     "p13_virtual","p14_inherit_data","p15_inherit_method","p16","p17_arity","p18_identity",
     "p22_nodata","p23_print_obj","p24_param_virtual","p25_stress","p_sep","neg4",
     "t1","t1b","t2","t3","t4","neg15_dyn_concat","p26_qual_base","p27_qual_grand","p28_qual_data","p29_qual_ctor","p30_qual_inline","p31_var_as_export","p32_var_as_init_mismatch","p34_var_list_as","p35_var_as_case","p36_qual_base_typed_data","p37_var_list_as_only"]
 DECLARED_LIMITS = {
+    "p96_override_param_int_vs_string_exact_receivers": "a message overridden with an integer and a string parameter is a named rejection even when each send has an exact receiver (the receiver class is static, a base-typed receiver could hold a subclass); Harbour prints 2 3",
     "p79_override_param_types_differ": "overrides of one message whose parameter representations differ (integer vs string) reached by one forwarding send are a named rejection; Harbour prints 101 sx",
     "p88_return_types_differ": "overrides of one message that return different representations (integer vs string) reached by one send are a named rejection; Harbour prints 7 text",
     "p03_readwrite":     "compound assignment `+=` is outside the supported expression subset",

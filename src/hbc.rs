@@ -5642,7 +5642,7 @@ struct Local {
 // class table: parent's DATA casillas first, own DATA appended; method slots
 // are hierarchy-wide constants (the parent's slot table is cloned and
 // overrides patched in place) so a send is 2 loads + an indirect call.
-thread_local! { static SEND_SITES: std::cell::RefCell<std::collections::BTreeSet<(String, u32)>> = std::cell::RefCell::new(std::collections::BTreeSet::new()); }
+thread_local! { static SEND_SITES: std::cell::RefCell<std::collections::BTreeSet<(String, u32, bool)>> = std::cell::RefCell::new(std::collections::BTreeSet::new()); static STMT_SEND: std::cell::Cell<bool> = std::cell::Cell::new(false); }
 #[derive(Clone)]
 struct ClassInfo {
     name: String,                    // original case, for diagnostics
@@ -11739,6 +11739,7 @@ fn type_expr(e: &Expr, env: &mut [Local], sigs: &mut Vec<Sig>, n: usize) -> Resu
             _ => Err(format!("line {}: `Self` outside a method", n)),
         },
         Expr::Send(recv, name, args) => {
+            let send_discarded = STMT_SEND.with(|f| f.replace(false));
             if let Some(id) = refeval_root(recv) {
                 // `(@x):msg` (S7, chains S8): Harbour compiles the form, and every
                 // message through it fails at runtime - oracle re3/a7:
@@ -11926,7 +11927,7 @@ fn type_expr(e: &Expr, env: &mut [Local], sigs: &mut Vec<Sig>, n: usize) -> Resu
             }
             if method_results::active() && matches!(recv.as_ref(),Expr::Call(..)|Expr::Send(..)) && method_lookup(ci,&name.to_lowercase()).is_none() && name.to_lowercase()!="classname"{return Err(format!("line {}: B1 temporary DATA receivers must first be stored in a local",n));}
             let lname = name.to_lowercase();
-            if method_lookup(ci, &lname).is_some() { SEND_SITES.with(|ss| { ss.borrow_mut().insert((lname.clone(), ci)); }); }
+            if method_lookup(ci, &lname).is_some() { SEND_SITES.with(|ss| { ss.borrow_mut().insert((lname.clone(), ci, !send_discarded)); }); }
             if let Some((_, fname)) = method_lookup(ci, &lname) {
                 if args.iter().any(|a| matches!(a, Expr::ByRef(_))) {
                     return Err(format!("line {}: by-reference `@` message arguments are not in this increment", n));
@@ -13213,7 +13214,9 @@ fn check_stmts(stmts: &[Stmt], env: &mut Vec<Local>, sigs: &mut Vec<Sig>, ret: &
         match s {
             Stmt::SendStmt(n, e) => {
                 // Method call for effect (or an inert DATA read).
+                if matches!(e, Expr::Send(..)) { STMT_SEND.with(|f| f.set(true)); }
                 type_expr(e, env, sigs, *n)?;
+                STMT_SEND.with(|f| f.set(false));
             }
             Stmt::SelfSet(n, name, e) => {
                 let ci = match CUR_METHOD_CLASS.with(|c| c.get()) {
@@ -43777,8 +43780,11 @@ fn main() {
             // by one forwarding method compiled and failed at run time). Overrides no send can reach
             // (receiver statically a leaf, or unrelated classes) are not compared.
             {
-                let sites: Vec<(String, u32)> = SEND_SITES.with(|ss| ss.borrow().iter().cloned().collect());
+                let all_sites: Vec<(String, u32, bool)> = SEND_SITES.with(|ss| ss.borrow().iter().cloned().collect());
+                let mut sites: Vec<(String, u32)> = all_sites.iter().map(|(m, r, _)| (m.clone(), *r)).collect();
+                sites.dedup();
                 for (msg, r) in sites {
+                    let value_used = all_sites.iter().any(|(m, rr, u)| *m == msg && *rr == r && *u);
                     let mut reach: Vec<String> = Vec::new();
                     if let Some((_, f)) = method_lookup(r, &msg) { reach.push(f); }
                     let ncls = CLASSES.with(|c| c.borrow().len() as u32);
@@ -43798,6 +43804,7 @@ fn main() {
                             process::exit(1);
                         }
                     }
+                    if !value_used { continue; }
                     let rets: std::collections::BTreeSet<String> = idxs.iter().map(|&i| match &cur[i].ret { Some(t) => ty_name(t.clone()).to_string(), None => "none".to_string() }).collect();
                     if rets.len() > 1 {
                         eprintln!("error: overrides of message `{}` return incompatible representations ({}) and a send on class `{}` can reach them through one virtual slot (Harbour accepts it; named rejection)", msg, rets.iter().cloned().collect::<Vec<_>>().join(" vs "), CLASSES.with(|c| c.borrow()[r as usize].name.clone()));

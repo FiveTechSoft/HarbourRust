@@ -21,3 +21,4 @@ neg20_var_init_noexpr	error: line 2: missing expression
 neg21_exported_nocolon	error: line 2: class scopes (exported:, ...) are not in this increment - Harbour enforces them at runtime (oracle cl8)
 p79_override_param_types_differ	error: overrides of message `put` declare incompatible representations for parameter 1 (a string vs
 p88_return_types_differ	error: overrides of message `get` return incompatible representations (a string vs an integer) and a
+p96_override_param_int_vs_string_exact_receivers	error: overrides of message `put` declare incompatible representations for parameter 1 (a string vs
