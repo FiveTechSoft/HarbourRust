@@ -109,7 +109,7 @@ class TimingTests(unittest.TestCase):
         try:
             for target in ('macho', 'macho-arm64'):
                 m.configure_target(target)
-                self.assertEqual(m.EXPECTED_REJ, dict(m.DYN_INC_REJ, **m.DYNAMIC_STEP_REJ, **m.MODULE_NIL_REJ, **m.SCALAR_EMPTY_REJ, **m.CONVERTED_LINUX_REJ))
+                self.assertEqual(m.EXPECTED_REJ, dict(m.DYN_INC_REJ, **m.DYNAMIC_STEP_REJ, **m.MODULE_NIL_REJ, **m.SCALAR_EMPTY_REJ, **m.CONVERTED_LINUX_REJ, **m.DBF_REJ))
                 self.assertEqual(m.TARGET, '--target=' + target)
         finally:
             m.configure_target('macho-arm64')
@@ -218,7 +218,7 @@ class ManifestInventoryTests(unittest.TestCase):
             self.assertNotIn('tests/t896_inc_dyn_neg.prg',m.EXPECTED_REJ)
             for target in ('macho','macho-arm64'):
                 m.configure_target(target)
-                self.assertEqual(m.EXPECTED_REJ,dict(m.DYN_INC_REJ, **m.DYNAMIC_STEP_REJ, **m.MODULE_NIL_REJ, **m.SCALAR_EMPTY_REJ, **m.CONVERTED_LINUX_REJ))
+                self.assertEqual(m.EXPECTED_REJ,dict(m.DYN_INC_REJ, **m.DYNAMIC_STEP_REJ, **m.MODULE_NIL_REJ, **m.SCALAR_EMPTY_REJ, **m.CONVERTED_LINUX_REJ, **m.DBF_REJ))
         finally:
             m.configure_target('macho-arm64')
 
