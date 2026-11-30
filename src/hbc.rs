@@ -40367,6 +40367,13 @@ hbc_str_f64:
 .Lsf_decpos:
     test $1, %ecx
     jz .Lsf_size
+    # A given width of 1 leaves no room for a decimal point: the oracle
+    # prints the rounded integer digit (Str(1.5,1,1) = "2"), STR1 grid.
+    cmp $1, %rsi
+    jne .Lsf_decsub
+    xor %r9d, %r9d
+    jmp .Lsf_size
+.Lsf_decsub:
     sub %r9, %r8
     dec %r8
 .Lsf_size:
