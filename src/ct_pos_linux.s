@@ -1,14 +1,14 @@
 # Own MIT hbct-style AscPos/ValPos. rdi/rsi=string ptr,len; rdx=position
-# (1-based, INT64_MIN = default, last byte); ecx=0 AscPos (byte value), 1 ValPos (digit value
-# or 0). Returns the number in rax; 0 when the position is out of range.
+# (1-based); r8d=1 when no position was given (default = last byte);
+# ecx=0 AscPos (byte value), 1 ValPos (digit value or 0).
+# Returns the number in rax; 0 when the position is out of range.
 .text
 hbc_ctpos_linux:
-    xor %eax, %eax
-    movabs $0x8000000000000000, %r8
-    cmp %r8, %rdx
-    jne .Lctpos_given
+    test %r8d, %r8d
+    jz .Lctpos_given
     mov %rsi, %rdx
 .Lctpos_given:
+    xor %eax, %eax
     test %rdx, %rdx
     jle .Lctpos_ret
     cmp %rsi, %rdx

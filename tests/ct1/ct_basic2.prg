@@ -1,0 +1,38 @@
+#require "hbct"
+function main()
+   local e := "", s := "abcdef", t := .T., f := .F.
+   ps("Swap even", CharSwap(s))
+   ps("Swap odd", CharSwap("abcde"))
+   ps("Swap empty", CharSwap(e))
+   ps("Swap one", CharSwap("a"))
+   ps("Rem", CharRem("ab", "aabbcc"))
+   ps("Rem empty set", CharRem(e, "abc"))
+   ps("Rem empty s", CharRem("a", e))
+   ps("Rem all", CharRem("abc", "cab"))
+   ps("One1", CharOne("aabbbcdd"))
+   ps("One set", CharOne("ab", "aabbbaabb"))
+   ps("One set2", CharOne(" ", "A  B  A  B"))
+   ps("One empty", CharOne(e))
+   ps("One empty set", CharOne(e, "aabb"))
+   ps("Only", CharOnly("ab", "abcabc"))
+   ps("Only empty set", CharOnly(e, "abc"))
+   ps("Only empty s", CharOnly("a", e))
+   ps("Mirr", CharMirr("abc"))
+   ps("Mirr keep", CharMirr("abc  ", t))
+   ps("Mirr nokeep", CharMirr("abc  ", f))
+   ps("Mirr spaces", CharMirr("   ", t))
+   ps("Mirr empty", CharMirr(e))
+   ps("Mirr one", CharMirr("a"))
+   ps("WSwap", WordSwap("abcdefgh"))
+   ps("WSwap rev", WordSwap("abcdefgh", t))
+   ps("WSwap noRev", WordSwap("abcdefgh", f))
+   ps("WSwap odd", WordSwap("abcdefghi"))
+   ps("WSwap six", WordSwap("abcdef"))
+   ps("WSwap short", WordSwap("abc"))
+   ps("WSwap empty", WordSwap(e))
+   ps("Nest", CharSwap(CharMirr(CharRem("x", "axbxcxdxe"))))
+   return nil
+
+procedure ps(l, v)
+   ? l, "[" + hb_StrToHex(v) + "]"
+   return

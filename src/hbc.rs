@@ -6626,6 +6626,7 @@ fn pin_params(f: &Func, sigs: &[Sig]) -> Result<(Vec<Option<Ty>>, Option<String>
                     for a in args { pin_vars(f,a,Ty::Str,pin,n)?; walk(f,a,sigs,lit,pin,printed,n)?; }
                     return Ok(());
                 }
+                if (is_builtin(id,"charswap")||is_builtin(id,"charrem")||is_builtin(id,"charone")||is_builtin(id,"charonly")||is_builtin(id,"charmirr")||is_builtin(id,"wordswap")) {for (k,a) in args.iter().enumerate() {if k==1 && (is_builtin(id,"charmirr")||is_builtin(id,"wordswap")) {walk(f,a,sigs,lit,pin,printed,n)?;} else {pin_vars(f,a,Ty::Str,pin,n)?;walk(f,a,sigs,lit,pin,printed,n)?;}}return Ok(());}
                 if is_builtin(id,"charadd")||is_builtin(id,"charand")||is_builtin(id,"charor")||is_builtin(id,"charxor") {for a in args {pin_vars(f,a,Ty::Str,pin,n)?;walk(f,a,sigs,lit,pin,printed,n)?;}return Ok(());}
                 if is_builtin(id,"hb_bat")||is_builtin(id,"hb_brat") {for a in args {pin_vars(f,a,Ty::Str,pin,n)?;walk(f,a,sigs,lit,pin,printed,n)?;}return Ok(());}
                 if is_builtin(id,"hb_bsubstr") {
@@ -8690,6 +8691,19 @@ fn type_expr(e: &Expr, env: &mut [Local], sigs: &mut Vec<Sig>, n: usize) -> Resu
                 if !DECIMAL_LOCAL_PROFILE.with(|v|v.get()) || MACRO_CONTEXT.with(|v|v.get()) {return Err(format!("line {}: hbct CharAdd/CharAnd/CharOr/CharXor require ordinary Linux without threads or macros",n));}
                 if args.len()!=2 {return Err(format!("line {}: hbct CharAdd/CharAnd/CharOr/CharXor require exactly two typed string arguments (NIL/missing/other-type behavior is not in this increment)",n));}
                 for a in args {if !matches!(type_expr(a,env,sigs,n)?,Ty::Str|Ty::StrOwn) {return Err(format!("line {}: hbct CharAdd/CharAnd/CharOr/CharXor require typed strings",n));}}
+                return Ok(Ty::StrOwn);
+            }
+            if (is_builtin(id,"charswap")||is_builtin(id,"charrem")||is_builtin(id,"charone")||is_builtin(id,"charonly")||is_builtin(id,"charmirr")||is_builtin(id,"wordswap")) {
+                if !DECIMAL_LOCAL_PROFILE.with(|v|v.get()) || MACRO_CONTEXT.with(|v|v.get()) {return Err(format!("line {}: hbct CharSwap/CharRem/CharOne/CharOnly/CharMirr/WordSwap require ordinary Linux without threads or macros",n));}
+                let two_str = is_builtin(id,"charrem")||is_builtin(id,"charonly");
+                let ok = if two_str {args.len()==2} else if is_builtin(id,"charswap") {args.len()==1} else {args.len()==1||args.len()==2};
+                if !ok {return Err(format!("line {}: hbct string function argument count not in this increment (missing/extra arguments not measured)",n));}
+                let flag = args.len()==2 && (is_builtin(id,"charmirr")||is_builtin(id,"wordswap"));
+                for (k,a) in args.iter().enumerate() {
+                    let t=type_expr(a,env,sigs,n)?;
+                    if flag && k==1 {if t!=Ty::Bool {return Err(format!("line {}: hbct CharMirr/WordSwap flag must be a typed logical (NIL/other types not in this increment)",n));}}
+                    else if !matches!(t,Ty::Str|Ty::StrOwn) {return Err(format!("line {}: hbct string functions require typed strings (NIL/other types not in this increment)",n));}
+                }
                 return Ok(Ty::StrOwn);
             }
             if is_builtin(id,"ascpos")||is_builtin(id,"valpos") {
@@ -15654,6 +15668,7 @@ fn apply_moves(e: &Expr, env: &mut [Local], sigs: &[Sig], moving: bool) {
                 for a in args { apply_moves(a,env,sigs,false); }
                 return;
             }
+            if (is_builtin(id,"charswap")||is_builtin(id,"charrem")||is_builtin(id,"charone")||is_builtin(id,"charonly")||is_builtin(id,"charmirr")||is_builtin(id,"wordswap")) {for a in args {apply_moves(a,env,sigs,false);}return;}
             if is_builtin(id,"charadd")||is_builtin(id,"charand")||is_builtin(id,"charor")||is_builtin(id,"charxor")||is_builtin(id,"ascpos")||is_builtin(id,"valpos") {for a in args {apply_moves(a,env,sigs,false);}return;}
             if is_builtin(id,"hb_bat")||is_builtin(id,"hb_brat")||is_builtin(id,"hb_bsubstr")||is_builtin(id,"hb_bleft")||is_builtin(id,"hb_bright") {for a in args {apply_moves(a,env,sigs,false);}return;}
             if is_builtin(id,"hb_fileexists")||is_builtin(id,"hb_direxists")||is_builtin(id,"hb_strisutf8")||is_builtin(id,"hb_blen") {for a in args {apply_moves(a,env,sigs,false);}return;}
@@ -20581,11 +20596,29 @@ fn cg_expr_inner(e: &Expr, env: &[CgLocal], sigs: &[Sig], strs: &mut Vec<String>
             }
             out.push_str("    mov 32(%rsp), %rax\n    mov 40(%rsp), %rdx\n    add $64, %rsp\n");
         }
+        Expr::Call(id,args) if (is_builtin(id,"charswap")||is_builtin(id,"charrem")||is_builtin(id,"charone")||is_builtin(id,"charonly")||is_builtin(id,"charmirr")||is_builtin(id,"wordswap")) => {
+            let mode=if is_builtin(id,"charswap"){0}else if is_builtin(id,"charrem"){1}else if is_builtin(id,"charone"){if args.len()==2{3}else{2}}else if is_builtin(id,"charonly"){4}else if is_builtin(id,"charmirr"){5}else{6};
+            let two_str = mode==1||mode==3||mode==4;
+            out.push_str("    sub $96, %rsp\n");
+            for (k,a) in args.iter().enumerate() {
+                cg_value(a,env,sigs,strs,out,target);
+                out.push_str(&format!("    mov %rax, {}(%rsp)\n    mov %rdx, {}(%rsp)\n",k*16,k*16+8));
+            }
+            let (si,ti,fi):(usize,Option<usize>,Option<usize>)=if two_str {(1,Some(0),None)} else {(0,None,if args.len()==2{Some(1)}else{None})};
+            out.push_str(&format!("    mov {}(%rsp), %rdi\n    mov {}(%rsp), %rsi\n",si*16,si*16+8));
+            if let Some(ti)=ti {out.push_str(&format!("    mov {}(%rsp), %rdx\n    mov {}(%rsp), %rcx\n",ti*16,ti*16+8));} else {out.push_str("    xor %edx, %edx\n    xor %ecx, %ecx\n");}
+            if let Some(fi)=fi {out.push_str(&format!("    mov {}(%rsp), %r9\n",fi*16));} else {out.push_str("    xor %r9d, %r9d\n");}
+            out.push_str(&format!("    mov ${}, %r8d\n    call hbc_ctstr_linux\n    mov %rax, 64(%rsp)\n    mov %rdx, 72(%rsp)\n",mode));
+            for (k,a) in args.iter().enumerate() {
+                if expr_ty(a,env,sigs)==Ty::StrOwn && !matches!(a,Expr::Var(_)) {out.push_str(&format!("    mov {}(%rsp), %rdi\n    call hbc_freestr\n",k*16));}
+            }
+            out.push_str("    mov 64(%rsp), %rax\n    mov 72(%rsp), %rdx\n    add $96, %rsp\n");
+        }
         Expr::Call(id,args) if is_builtin(id,"ascpos")||is_builtin(id,"valpos") => {
             cg_value(&args[0],env,sigs,strs,out,target);
             out.push_str("    sub $48, %rsp\n    mov %rax, (%rsp)\n    mov %rdx, 8(%rsp)\n");
-            if args.len()==2 {cg_value(&args[1],env,sigs,strs,out,target);out.push_str("    mov %rax, 16(%rsp)\n");}else{out.push_str("    movabs $0x8000000000000000, %rax\n    mov %rax, 16(%rsp)\n");}
-            out.push_str(&format!("    mov (%rsp), %rdi\n    mov 8(%rsp), %rsi\n    mov 16(%rsp), %rdx\n    mov ${}, %ecx\n    call hbc_ctpos_linux\n    mov %rax, 24(%rsp)\n",if is_builtin(id,"valpos"){1}else{0}));
+            if args.len()==2 {cg_value(&args[1],env,sigs,strs,out,target);out.push_str("    mov %rax, 16(%rsp)\n");}else{out.push_str("    movq $0, 16(%rsp)\n");}
+            out.push_str(&format!("    mov (%rsp), %rdi\n    mov 8(%rsp), %rsi\n    mov 16(%rsp), %rdx\n    mov ${}, %ecx\n    mov ${}, %r8d\n    call hbc_ctpos_linux\n    mov %rax, 24(%rsp)\n",if is_builtin(id,"valpos"){1}else{0},if args.len()==1{1}else{0}));
             if expr_ty(&args[0],env,sigs)==Ty::StrOwn && !matches!(&args[0],Expr::Var(_)) {out.push_str("    mov (%rsp), %rdi\n    call hbc_freestr\n");}
             out.push_str("    mov 24(%rsp), %rax\n    add $48, %rsp\n    xor %edx, %edx\n");
         }
@@ -24857,6 +24890,7 @@ fn expr_ty(e: &Expr, env: &[CgLocal], sigs: &[Sig]) -> Ty {
             if is_builtin(id,"altd")||is_builtin(id,"ctinit")||is_builtin(id,"ctexit") {return Ty::I64;}
             if is_builtin(id,"setcursor") || is_builtin(id,"dirmake") || is_builtin(id,"inkey") {return Ty::I64;}
             if is_builtin(id,"hb_bsubstr")||is_builtin(id,"hb_bleft")||is_builtin(id,"hb_bright") {return Ty::StrOwn;}
+            if (is_builtin(id,"charswap")||is_builtin(id,"charrem")||is_builtin(id,"charone")||is_builtin(id,"charonly")||is_builtin(id,"charmirr")||is_builtin(id,"wordswap")) {return Ty::StrOwn;}
             if is_builtin(id,"ascpos")||is_builtin(id,"valpos") {return Ty::I64;}
             if is_builtin(id,"charadd")||is_builtin(id,"charand")||is_builtin(id,"charor")||is_builtin(id,"charxor") {return Ty::StrOwn;}
             if is_builtin(id,"hb_bat")||is_builtin(id,"hb_brat")||is_builtin(id,"hb_blen") {return Ty::I64;}
@@ -39033,6 +39067,7 @@ hbc_free_lists: .skip 10240
     if out.contains("call hbc_base64decode_linux") {out.push_str(lf_str!("base64decode_linux.s"));}
     if out.contains("call hbc_base64_linux") {out.push_str(lf_str!("base64_linux.s"));}
     if out.contains("call hbc_asciilower_linux") {out.push_str(lf_str!("asciilower_linux.s"));}
+    if out.contains("call hbc_ctstr_linux") {out.push_str(lf_str!("ct_str_linux.s"));}
     if out.contains("call hbc_ctbin_linux") {out.push_str(lf_str!("ct_bin_linux.s"));}
     if out.contains("call hbc_ctpos_linux") {out.push_str(lf_str!("ct_pos_linux.s"));}
     if out.contains("call hbc_asciiupper_linux") {out.push_str(lf_str!("asciiupper_linux.s"));}
