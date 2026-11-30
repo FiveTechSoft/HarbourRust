@@ -1,0 +1,15 @@
+
+         1 ||C:\dir\file|.ext|| U
+         2 ||C:file|.ext|| U
+         3 ||C:\file||| U
+         4 ||\\server\share\f|.txt|| U
+         5 ||a\b\c||| U
+         6 |a/|b\c|.d|| U
+         7 ||.||| U
+         8 ||.|.|| U
+         9 |/|||| U
+        10 |x/|||| U
+        11 ||na me|.prg|| U
+        12 ||.prg||| U
+        13 ||a |.prg|| U
+1arg ok

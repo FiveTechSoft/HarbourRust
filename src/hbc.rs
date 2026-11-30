@@ -2271,7 +2271,7 @@ const ASM_RESERVED: &[&str] = &[
     // hbc itself emits; a user function with one of these names would
     // collide with a helper symbol.
     "dtos", "stod", "year", "day", "month", "dow", "cdow", "cmonth", "dtoc", "sqrt", "exp", "log", "mod", "padc", "rat", "stuff", "isdigit", "isalpha", "isupper", "islower", "strzero", "ischar", "strzero_fix", "str_f64", "fmt_f64", "date_add", "date_diff", "date_days", "date_from_days", "seconds", "hb_milliseconds",
-    "hb_dirbase", "hb_diskspace", "hb_osdriveseparator", "hb_osfilemask", "hb_fnameext", "hb_fnameextset", "hb_fnameextsetdef", "hb_fnamenameext", "hb_fnamename", "hb_fnamedir", "hb_dirsepdel", "hb_dirseptoos", "hb_hextostr", "hb_fileexists", "hb_direxists", "hb_strisutf8", "hb_blen", "hb_bleft", "hb_bright", "hb_bsubstr", "hb_bat", "hb_brat", "hb_strformat", "hb_base64decode", "hb_base64encode", "hb_stod", "hb_hextonum", "hb_asciiupper", "hb_asciilower", "hb_strtohex", "hb_dirsepadd", "getenv", "hb_at", "hb_bchar", "hb_bcode", "__defaultnil", "hb_default", "hb_defaultvalue", "hb_sha1", "hb_hmac_sha1", "tr_dims", "tr_apply", "strtran", "space", "substr", "date", "ctod", "date_pack", "date_render", "date_today", "dispbox", "hrbase_wait", "setcursor", "hb_flink", "hb_flinksym", "hb_flinkread", "hb_memowrit", "hb_dircreate", "ferror", "curdir", "fread", "fcreate", "fopen", "fwrite", "fclose", "freadstr", "hb_memoread", "hb_libname", "hb_ps", "os", "dirmake", "inkey", "file", "hrfile_setdefault", "hrfile_setpath", "qout", "qqout", "outstd", "outerr", "empty", "procname", "min", "max", "str", "padr", "hb_ntos", "replicate", "aeval", "hb_isnumeric", "hb_isarray", "hb_isstring", "dfree", "upper", "lower", "left", "right", "at", "int", "abs", "padl", "val", "ascan", "aclone", "atail", "asort", "hb_bitand", "hb_bitor", "hb_bitxor", "hb_bitnot", "hb_bittest", "hb_bitset", "hb_bitreset", "eprint_str", "eprint_sep", "eprint_i64", "eprint_i64c", "eprint_dyn", "eprint_dynlit", "print_dynlit", "eprint_f64", "hb_eol", "procline", "asc", "trim", "ltrim", "rtrim", "alltrim", "chr", "trace_top", "print_trace", "panic_exit", "print_i64", "print_str", "bound_error", "eval", "len", "round", "round_arg_error", "val_arg_error", "atokens_arg_error", "hb_memcheck", "aadd", "asize", "afill", "alloc", "free", "oom", "asize_neg", "mem_allocs", "mem_frees", "hb_hdel", "hb_hhaskey", "hb_hget", "hb_hgetdef", "hb_hsetdef", "hb_hset", "hb_hpos", "hb_hmerge", "hb_hcopy", "hb_hclone", "hb_hcasematch", "hb_hsetcasematch", "hb_hscan", "hb_hkeyat", "hb_hvalueat", "hb_hdelat", "hb_hclear", "hb_hfill",
+    "hb_dirbase", "hb_diskspace", "hb_osdriveseparator", "hb_osfilemask", "hb_fnameext", "hb_fnameextset", "hb_fnameextsetdef", "hb_fnamenameext", "hb_fnamename", "hb_fnamedir", "hb_fnamesplit", "hb_dirsepdel", "hb_dirseptoos", "hb_hextostr", "hb_fileexists", "hb_direxists", "hb_strisutf8", "hb_blen", "hb_bleft", "hb_bright", "hb_bsubstr", "hb_bat", "hb_brat", "hb_strformat", "hb_base64decode", "hb_base64encode", "hb_stod", "hb_hextonum", "hb_numtohex", "hb_asciiupper", "hb_asciilower", "hb_strtohex", "hb_dirsepadd", "getenv", "hb_at", "hb_bchar", "hb_bcode", "__defaultnil", "hb_default", "hb_defaultvalue", "hb_sha1", "hb_hmac_sha1", "tr_dims", "tr_apply", "strtran", "space", "substr", "date", "ctod", "date_pack", "date_render", "date_today", "dispbox", "hrbase_wait", "setcursor", "hb_flink", "hb_flinksym", "hb_flinkread", "hb_memowrit", "hb_dircreate", "ferror", "curdir", "fread", "fcreate", "fopen", "fwrite", "fclose", "freadstr", "hb_memoread", "hb_libname", "hb_ps", "os", "dirmake", "inkey", "file", "hrfile_setdefault", "hrfile_setpath", "qout", "qqout", "outstd", "outerr", "empty", "procname", "min", "max", "str", "padr", "hb_ntos", "replicate", "aeval", "hb_isnumeric", "hb_isarray", "hb_isstring", "dfree", "upper", "lower", "left", "right", "at", "int", "abs", "padl", "val", "ascan", "aclone", "atail", "asort", "hb_bitand", "hb_bitor", "hb_bitxor", "hb_bitnot", "hb_bittest", "hb_bitset", "hb_bitreset", "eprint_str", "eprint_sep", "eprint_i64", "eprint_i64c", "eprint_dyn", "eprint_dynlit", "print_dynlit", "eprint_f64", "hb_eol", "procline", "asc", "trim", "ltrim", "rtrim", "alltrim", "chr", "trace_top", "print_trace", "panic_exit", "print_i64", "print_str", "bound_error", "eval", "len", "round", "round_arg_error", "val_arg_error", "atokens_arg_error", "hb_memcheck", "aadd", "asize", "afill", "alloc", "free", "oom", "asize_neg", "mem_allocs", "mem_frees", "hb_hdel", "hb_hhaskey", "hb_hget", "hb_hgetdef", "hb_hsetdef", "hb_hset", "hb_hpos", "hb_hmerge", "hb_hcopy", "hb_hclone", "hb_hcasematch", "hb_hsetcasematch", "hb_hscan", "hb_hkeyat", "hb_hvalueat", "hb_hdelat", "hb_hclear", "hb_hfill",
 ];
 
 fn dbf_result(id: &str) -> Option<Ty> {
@@ -6950,6 +6950,15 @@ fn pin_params(f: &Func, sigs: &[Sig]) -> Result<(Vec<Option<Ty>>, Option<String>
                     return Ok(());
                 }
                 if is_builtin(id,"hb_fileexists")||is_builtin(id,"hb_direxists")||is_builtin(id,"hb_strisutf8")||is_builtin(id,"hb_blen") {for a in args {pin_vars(f,a,Ty::Str,pin,n)?;walk(f,a,sigs,lit,pin,printed,n)?;}return Ok(());}
+                if is_builtin(id,"hb_numtohex") {
+                    for a in args { pin_vars(f,a,Ty::I64,pin,n)?; walk(f,a,sigs,lit,pin,printed,n)?; }
+                    return Ok(());
+                }
+                if is_builtin(id,"hb_fnamesplit") {
+                    if !args.is_empty() { pin_vars(f,&args[0],Ty::Str,pin,n)?; walk(f,&args[0],sigs,lit,pin,printed,n)?; }
+                    for a in args.iter().skip(1) { if let Expr::ByRef(vn)=a {pin_vars(f,&Expr::Var(vn.clone()),Ty::Dyn,pin,n)?;} }
+                    return Ok(());
+                }
                 if is_builtin(id,"hb_memoread") || is_builtin(id,"getenv") || is_builtin(id,"hb_dirsepadd") || is_builtin(id,"hb_dirsepdel") || is_builtin(id,"hb_dirseptoos") || is_builtin(id,"hb_hextostr") || is_builtin(id,"hb_fnameext") || is_builtin(id,"hb_fnameextset") || is_builtin(id,"hb_fnameextsetdef") || is_builtin(id,"hb_fnamenameext") || is_builtin(id,"hb_fnamename") || is_builtin(id,"hb_fnamedir") || is_builtin(id,"hb_strtohex") || is_builtin(id,"hb_asciiupper") || is_builtin(id,"hb_asciilower") || is_builtin(id,"hb_hextonum") || is_builtin(id,"hb_base64encode") {
                     for a in args {pin_vars(f,a,Ty::Str,pin,n)?;walk(f,a,sigs,lit,pin,printed,n)?;}
                     return Ok(());
@@ -8914,6 +8923,12 @@ fn type_expr(e: &Expr, env: &mut [Local], sigs: &mut Vec<Sig>, n: usize) -> Resu
                 if !matches!(type_expr(&args[0],env,sigs,n)?,Ty::Str|Ty::StrOwn) {return Err(format!("line {}: hb_StrToHex requires a typed string in this increment",n));}
                 return Ok(Ty::StrOwn);
             }
+            if is_builtin(id,"hb_numtohex") {
+                if !DECIMAL_LOCAL_PROFILE.with(|v|v.get()) || MACRO_CONTEXT.with(|v|v.get()) {return Err(format!("line {}: hb_NumToHex requires ordinary Linux without threads or macros in this increment",n));}
+                if args.is_empty() || args.len()>2 {return Err(format!("line {}: hb_NumToHex takes one or two typed integers in this increment",n));}
+                for a in args { if type_expr(a,env,sigs,n)?!=Ty::I64 {return Err(format!("line {}: hb_NumToHex requires typed integers in this increment",n));} }
+                return Ok(Ty::StrOwn);
+            }
             if is_builtin(id,"hb_dirsepadd") {
                 if !DECIMAL_LOCAL_PROFILE.with(|v|v.get()) || MACRO_CONTEXT.with(|v|v.get()) {return Err(format!("line {}: hb_DirSepAdd requires ordinary Linux without threads or macros in this increment",n));}
                 if args.len()!=1 {return Err(format!("line {}: hb_DirSepAdd requires exactly one typed string in this increment",n));}
@@ -8979,6 +8994,24 @@ fn type_expr(e: &Expr, env: &mut [Local], sigs: &mut Vec<Sig>, n: usize) -> Resu
                 if args.len()!=1 {return Err(format!("line {}: hb_fnamedir requires exactly one typed string in this increment",n));}
                 if !matches!(type_expr(&args[0],env,sigs,n)?,Ty::Str|Ty::StrOwn) {return Err(format!("line {}: hb_fnamedir requires a typed string in this increment",n));}
                 return Ok(Ty::StrOwn);
+            }
+            if is_builtin(id,"hb_fnamesplit") {
+                if !DECIMAL_LOCAL_PROFILE.with(|v|v.get()) || MACRO_CONTEXT.with(|v|v.get()) {return Err(format!("line {}: hb_fnamesplit requires ordinary Linux without threads or macros in this increment",n));}
+                if args.is_empty() || args.len()>5 {return Err(format!("line {}: hb_fnamesplit takes a typed string path and up to four `@` output variables in this increment",n));}
+                if !matches!(type_expr(&args[0],env,sigs,n)?,Ty::Str|Ty::StrOwn) {return Err(format!("line {}: hb_fnamesplit requires a typed string path in this increment",n));}
+                let mut seen: Vec<&str> = Vec::new();
+                for a in args.iter().skip(1) {
+                    match a {
+                        Expr::ByRef(vn) => {
+                            let var = env.iter().rev().find(|x| x.name == *vn);
+                            if !matches!(var, Some(v) if v.ty == Ty::Dyn) {return Err(format!("line {}: hb_fnamesplit's `@` outputs must be dynamic LOCAL variables in this increment",n));}
+                            if seen.contains(&vn.as_str()) {return Err(format!("line {}: hb_fnamesplit's `@` outputs must be distinct variables in this increment",n));}
+                            seen.push(vn.as_str());
+                        }
+                        _ => return Err(format!("line {}: hb_fnamesplit's outputs must be `@` variables in this increment",n)),
+                    }
+                }
+                return Ok(Ty::Dyn);
             }
             if is_builtin(id,"getenv") {
                 if !DECIMAL_LOCAL_PROFILE.with(|v|v.get()) || MACRO_CONTEXT.with(|v|v.get()) || EXTERNS.with(|v|!v.borrow().is_empty()) {return Err(format!("line {}: GetEnv requires ordinary Linux without threads, macros or C extensions in this increment",n));}
@@ -16054,6 +16087,8 @@ fn apply_moves(e: &Expr, env: &mut [Local], sigs: &[Sig], moving: bool) {
             if is_builtin(id,"charadd")||is_builtin(id,"charand")||is_builtin(id,"charor")||is_builtin(id,"charxor")||is_builtin(id,"charsub")||is_builtin(id,"ascpos")||is_builtin(id,"valpos") {for a in args {apply_moves(a,env,sigs,false);}return;}
             if is_builtin(id,"hb_bat")||is_builtin(id,"hb_brat")||is_builtin(id,"hb_bsubstr")||is_builtin(id,"hb_bleft")||is_builtin(id,"hb_bright") {for a in args {apply_moves(a,env,sigs,false);}return;}
             if is_builtin(id,"hb_fileexists")||is_builtin(id,"hb_direxists")||is_builtin(id,"hb_strisutf8")||is_builtin(id,"hb_blen") {for a in args {apply_moves(a,env,sigs,false);}return;}
+            if is_builtin(id,"hb_fnamesplit") { if !args.is_empty() {apply_moves(&args[0],env,sigs,false);} return; } // `@` outputs are overwritten, never moved
+            if is_builtin(id,"hb_numtohex") {for a in args {apply_moves(a,env,sigs,false);}return;}
             if is_builtin(id,"getenv") || is_builtin(id,"hb_dirsepadd") || is_builtin(id,"hb_dirsepdel") || is_builtin(id,"hb_dirseptoos") || is_builtin(id,"hb_hextostr") || is_builtin(id,"hb_fnameext") || is_builtin(id,"hb_fnameextset") || is_builtin(id,"hb_fnameextsetdef") || is_builtin(id,"hb_fnamenameext") || is_builtin(id,"hb_fnamename") || is_builtin(id,"hb_fnamedir") || is_builtin(id,"hb_strtohex") || is_builtin(id,"hb_asciiupper") || is_builtin(id,"hb_asciilower") || is_builtin(id,"hb_hextonum") || is_builtin(id,"hb_base64encode") {for a in args {apply_moves(a,env,sigs,false);}return;}
             if is_builtin(id,"hb_libname") {
                 // The builtin borrows its results, but nested calls still
@@ -20895,6 +20930,20 @@ fn cg_expr_inner(e: &Expr, env: &[CgLocal], sigs: &[Sig], strs: &mut Vec<String>
             if expr_ty(&args[0],env,sigs)==Ty::StrOwn && !matches!(&args[0],Expr::Var(_)) {out.push_str("    mov (%rsp), %rdi\n    call hbc_freestr\n");}
             out.push_str("    mov 8(%rsp), %rax\n    mov 16(%rsp), %rdx\n    add $32, %rsp\n");
         }
+        Expr::Call(id,args) if is_builtin(id,"hb_numtohex") => {
+            // hb_NumToHex(n [, width]) (oracles nth/nth2/nth3): integer
+            // arguments only; hbc_numtohex_linux owns the masking,
+            // padding and two's-complement rendering rules.
+            cg_expr(&args[0],env,sigs,strs,out,target);
+            out.push_str("    sub $16, %rsp\n    mov %rax, (%rsp)\n");
+            if args.len()==2 {
+                cg_expr(&args[1],env,sigs,strs,out,target);
+                out.push_str("    mov %rax, %rsi\n    mov $1, %edx\n");
+            } else {
+                out.push_str("    xor %esi, %esi\n    xor %edx, %edx\n");
+            }
+            out.push_str("    mov (%rsp), %rdi\n    add $16, %rsp\n    call hbc_numtohex_linux\n");
+        }
         Expr::Call(id,args) if is_builtin(id,"hb_dirsepadd") => {
             cg_value(&args[0],env,sigs,strs,out,target);
             out.push_str("    sub $32, %rsp\n    mov %rax, (%rsp)\n    mov %rax, %rdi\n    mov %rdx, %rsi\n    call hbc_dirsepadd_linux\n    mov %rax, 8(%rsp)\n    mov %rdx, 16(%rsp)\n");
@@ -20954,6 +21003,32 @@ fn cg_expr_inner(e: &Expr, env: &[CgLocal], sigs: &[Sig], strs: &mut Vec<String>
             out.push_str("    sub $32, %rsp\n    mov %rax, (%rsp)\n    mov %rax, %rdi\n    mov %rdx, %rsi\n    mov $2, %edx\n    call hbc_fname_linux\n    mov %rax, 8(%rsp)\n    mov %rdx, 16(%rsp)\n");
             if expr_ty(&args[0],env,sigs)==Ty::StrOwn && !matches!(&args[0],Expr::Var(_)) {out.push_str("    mov (%rsp), %rdi\n    call hbc_freestr\n");}
             out.push_str("    mov 8(%rsp), %rax\n    mov 16(%rsp), %rdx\n    add $32, %rsp\n");
+        }
+        Expr::Call(id,args) if is_builtin(id,"hb_fnamesplit") => {
+            // hb_FNameSplit(cPath, @cDir, @cName, @cExt, @cDrive) -> NIL
+            // (oracles p1-p4): the path is COPIED before the output
+            // slots release their old payloads (a slot may alias the
+            // path), each present `@` slot (a LOCAL Dyn; statics,
+            // parameters and repeated variables are named rejections)
+            // is overwritten with a tag-4 owned string, absent slots
+            // pass 0. The call itself is NIL (tag 1).
+            cg_value(&args[0],env,sigs,strs,out,target);
+            out.push_str("    sub $64, %rsp\n    mov %rax, (%rsp)\n    mov %rax, %rdi\n    mov %rdx, %rsi\n    call hbc_strcpy\n    mov %rax, 8(%rsp)\n    mov %rdx, 16(%rsp)\n");
+            let mut fns_offs: Vec<usize> = Vec::new();
+            for i in 1..=4 {
+                if let Some(Expr::ByRef(vn)) = args.get(i) {
+                    let var = env.iter().rev().find(|x| x.name == *vn).expect("checked");
+                    fns_offs.push(var.off);
+                    out.push_str(&format!("    lea -{}(%rbp), %rax\n    mov %rax, {}(%rsp)\n", var.off, 16 + i*8));
+                } else {
+                    out.push_str(&format!("    movq $0, {}(%rsp)\n", 16 + i*8));
+                }
+            }
+            for off in &fns_offs { cg_dyn_free_old(out, *off); }
+            out.push_str("    mov 8(%rsp), %rdi\n    mov 16(%rsp), %rsi\n    mov 24(%rsp), %rdx\n    mov 32(%rsp), %rcx\n    mov 40(%rsp), %r8\n    mov 48(%rsp), %r9\n    call hbc_fnamesplit_linux\n");
+            out.push_str("    mov 8(%rsp), %rdi\n    call hbc_freestr\n");
+            if expr_ty(&args[0],env,sigs)==Ty::StrOwn && !matches!(&args[0],Expr::Var(_)) {out.push_str("    mov (%rsp), %rdi\n    call hbc_freestr\n");}
+            out.push_str("    add $64, %rsp\n    mov $1, %eax\n    xor %edx, %edx\n");
         }
         Expr::Call(id,args) if is_builtin(id,"getenv") => {
             cg_value(&args[0],env,sigs,strs,out,target);
@@ -25342,7 +25417,8 @@ fn expr_ty(e: &Expr, env: &[CgLocal], sigs: &[Sig]) -> Ty {
             if ["fread","fcreate","fopen","fwrite"].iter().any(|b|is_builtin(id,b)) {return Ty::I64;}
             if is_builtin(id,"hb_hextonum") {return Ty::I64;}
             if is_builtin(id,"hb_strformat") || is_builtin(id,"hb_base64decode") {return Ty::StrOwn;}
-            if is_builtin(id,"hb_osfilemask") || is_builtin(id,"hb_osdriveseparator") || is_builtin(id,"hb_base64encode") || is_builtin(id,"hb_asciiupper") || is_builtin(id,"hb_asciilower") || is_builtin(id,"hb_strtohex") || is_builtin(id,"hb_dirsepadd") || is_builtin(id,"hb_dirsepdel") || is_builtin(id,"hb_dirseptoos") || is_builtin(id,"hb_hextostr") || is_builtin(id,"hb_fnameext") || is_builtin(id,"hb_fnameextset") || is_builtin(id,"hb_fnameextsetdef") || is_builtin(id,"hb_fnamenameext") || is_builtin(id,"hb_fnamename") || is_builtin(id,"hb_fnamedir") || is_builtin(id,"getenv") || is_builtin(id,"hb_libname") || is_builtin(id,"hb_ps") || is_builtin(id, "os") || is_builtin(id, "curdir") || is_builtin(id, "chr") || is_builtin(id, "str") || is_builtin(id, "hb_ntos") || is_builtin(id, "hb_cstr") || is_builtin(id, "padr") || is_builtin(id, "replicate") { return Ty::StrOwn; }
+            if is_builtin(id,"hb_fnamesplit") { return Ty::Dyn; } // NIL
+            if is_builtin(id,"hb_osfilemask") || is_builtin(id,"hb_osdriveseparator") || is_builtin(id,"hb_base64encode") || is_builtin(id,"hb_asciiupper") || is_builtin(id,"hb_asciilower") || is_builtin(id,"hb_strtohex") || is_builtin(id,"hb_numtohex") || is_builtin(id,"hb_dirsepadd") || is_builtin(id,"hb_dirsepdel") || is_builtin(id,"hb_dirseptoos") || is_builtin(id,"hb_hextostr") || is_builtin(id,"hb_fnameext") || is_builtin(id,"hb_fnameextset") || is_builtin(id,"hb_fnameextsetdef") || is_builtin(id,"hb_fnamenameext") || is_builtin(id,"hb_fnamename") || is_builtin(id,"hb_fnamedir") || is_builtin(id,"getenv") || is_builtin(id,"hb_libname") || is_builtin(id,"hb_ps") || is_builtin(id, "os") || is_builtin(id, "curdir") || is_builtin(id, "chr") || is_builtin(id, "str") || is_builtin(id, "hb_ntos") || is_builtin(id, "hb_cstr") || is_builtin(id, "padr") || is_builtin(id, "replicate") { return Ty::StrOwn; }
             if is_builtin(id, "round") { return Ty::F64; } // hk384-hk386
             if is_builtin(id, "iif") {
                 if optional_empty::active(e,env).is_some(){return Ty::AView;}
@@ -25490,7 +25566,7 @@ fn collect_byref_variants(funcs: &[Func]) -> std::collections::BTreeSet<(String,
                 let mask: Vec<bool> = args.iter().map(|a| matches!(a, Expr::ByRef(_))).collect();
                 // Extern C calls emit their `@` casillas inline at the
                 // call site (milestone 2.2); no callee variant exists.
-                if mask.iter().any(|b| *b) && !EXTERNS.with(|c| c.borrow().contains(id)) && !is_builtin(id,"__defaultnil") && !is_builtin(id,"hb_default") && !is_builtin(id, "fread") && !is_builtin(id, "hb_threadjoin") && !is_builtin(id, "hb_mutexsubscribe") && !is_builtin(id, "hb_mutexsubscribenow") && !is_builtin(id, "hb_mutexqueueinfo") && !is_builtin(id, "hb_threadonce") {
+                if mask.iter().any(|b| *b) && !EXTERNS.with(|c| c.borrow().contains(id)) && !is_builtin(id,"__defaultnil") && !is_builtin(id,"hb_default") && !is_builtin(id, "fread") && !is_builtin(id, "hb_threadjoin") && !is_builtin(id, "hb_mutexsubscribe") && !is_builtin(id, "hb_mutexsubscribenow") && !is_builtin(id, "hb_mutexqueueinfo") && !is_builtin(id, "hb_threadonce") && !is_builtin(id, "hb_fnamesplit") {
                     out.insert((id.clone(), mask));
                 }
                 for a in args { if !matches!(a, Expr::ByRef(_)) { ex(a, out); } }
@@ -39679,9 +39755,10 @@ hbc_free_lists: .skip 10240
     if out.contains("call hbc_ctpos_linux") {out.push_str(lf_str!("ct_pos_linux.s"));}
     if out.contains("call hbc_asciiupper_linux") {out.push_str(lf_str!("asciiupper_linux.s"));}
     if out.contains("call hbc_strtohex_linux") {out.push_str(lf_str!("strtohex_linux.s"));}
+    if out.contains("call hbc_numtohex_linux") {out.push_str(lf_str!("numtohex_linux.s"));}
     if out.contains("call hbc_dirsepadd_linux") {out.push_str(lf_str!("dirsepadd_linux.s"));}
     if out.contains("call hbc_fnameextset_linux") || out.contains("call hbc_fnameextsetdef_linux") {out.push_str(lf_str!("fnameextset_linux.s"));}
-    if out.contains("call hbc_fname_linux") {out.push_str(lf_str!("fname_linux.s"));}
+    if out.contains("call hbc_fname_linux") || out.contains("call hbc_fnamesplit_linux") {out.push_str(lf_str!("fname_linux.s"));}
     if out.contains("call hbc_hextostr_linux") {out.push_str(lf_str!("hextostr_linux.s"));}
     if out.contains("call hbc_dirseptoos_linux") {out.push_str(lf_str!("dirseptoos_linux.s"));}
     if out.contains("call hbc_dirsepdel_linux") {out.push_str(lf_str!("dirsepdel_linux.s"));}

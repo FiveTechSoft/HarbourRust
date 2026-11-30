@@ -1988,3 +1988,10 @@ neg tests/macro-string/programs/ms17_parameters_substituted.prg statement not in
 neg tests/macro-string/programs/ms18_block_parameter_without_private.prg codeblock bodies
 neg tests/macro-string/programs/ms19_file_static_of_same_name.prg string literal with macro text
 neg tests/macro-string/programs/ms20_try_catch_variable_extension.prg string literal with macro text
+neg tests/t800_neg_fnsplit_path.prg hb_fnamesplit requires a typed string path
+neg tests/t801_neg_fnsplit_out.prg outputs must be `@` variables
+neg tests/t802_neg_fnsplit_dup.prg outputs must be distinct variables
+neg tests/t803_neg_fnsplit_static.prg persistent tagged STATIC cannot escape
+neg tests/t804_neg_fnsplit_arity.prg up to four `@` output variables
+neg tests/t805_neg_numtohex_type.prg hb_NumToHex requires typed integers
+neg tests/t806_neg_numtohex_arity.prg one or two typed integers

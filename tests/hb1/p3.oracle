@@ -1,0 +1,8 @@
+
+||file.|.ext|
+|dir.with.dots/|file||
+|a/b.c/|d||
+       201         62          0
+|aaaaaaaa|aaa/|bbbbbbbb|bbbb|
+         0        263          0
+|cccccccc|cccc|
