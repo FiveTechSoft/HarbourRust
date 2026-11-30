@@ -8,10 +8,12 @@ compiled, not interpreted, so its output is byte-identical to what the real
 oracle produces on this host.
 
 This record documents how the oracle was set up and what it says for the
-16 Linux-subset `neg` cases recorded on 2026-11-23/24 (four stale on Linux
-since the Linux-only gates, plus three more stale since the Set/fixed-cell/
-shared-array landings of 2026-11-24), plus the hello.prg sanity check at the
-start.
+16 Linux-subset `neg` cases recorded on 2026-11-23/26, plus the hello.prg
+sanity check at the start and the native-oracle captures of the newest
+landings (shared-scalar-root, bare-FOR). The nine Linux-stale rows in it
+(t436, t813, t897, t988, t1043, t1068, t1691, t793, t795) were converted to
+positive tests on main 2026-11-28 (80033505); the 2026-11-24/26 narrative
+below is kept as the historical record of the stale state.
 
 ## Setup (no Harbour tree was modified)
 
