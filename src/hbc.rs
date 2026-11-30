@@ -565,6 +565,23 @@ fn cg_loaded_int_trunc(owned:bool,out:&mut String) {
     // truncated floats are runtime results. Read the saved tag after release.
     out.push_str("    mov 24(%rsp), %rcx\n    mov 16(%rsp), %rax\n    xor %edx, %edx\n    cmpq $9, (%rsp)\n    sete %dl\n    add $32, %rsp\n    test %rcx, %rcx\n    jne hbc_type_error\n");
 }
+
+// Dyn count of Right/PadL: Harbour defaults a non-numeric count to 0 (an
+// empty result; oracle probes dc_str_r/dc_log_r/dc_str_p/dc_log_p), while
+// Left raises an argument error there (the registered difference). RCX is
+// the invalid-kind flag; Left releases its snapshot before throwing. Integer
+// tags are exact, a float payload truncates toward zero, anything else is 0.
+fn cg_dyn_count_or_zero(e: &Expr, env: &[CgLocal], sigs: &[Sig], strs: &mut Vec<String>, out: &mut String, target: Target) {
+    cg_expr(e, env, sigs, strs, out, target);
+    cg_loaded_count_or_zero(dyn_expr_owned(e),out);
+}
+fn cg_loaded_count_or_zero(owned:bool,out:&mut String) {
+    let k=fresh_lbl();
+    out.push_str("    sub $32, %rsp\n    mov %rax, (%rsp)\n    mov %rdx, 8(%rsp)\n    movq $0, 24(%rsp)\n");
+    out.push_str(&format!("    cmp $5, %al\n    je .Ldzfloat{k}\n    test %rax, %rax\n    je .Ldzint{k}\n    cmp $9, %rax\n    je .Ldzint{k}\n    movq $1, 24(%rsp)\n    movq $0, 16(%rsp)\n    jmp .Ldzsave{k}\n.Ldzfloat{k}:\n    call hbc_float_unpack\n    cvttsd2si %xmm0, %rax\n    mov %rax, 16(%rsp)\n    jmp .Ldzsave{k}\n.Ldzint{k}:\n    mov %rdx, 16(%rsp)\n.Ldzsave{k}:\n"));
+    cg_dyn_owned_release32(owned, k, out);
+    out.push_str("    mov 24(%rsp), %rcx\n    mov 16(%rsp), %rax\n    xor %edx, %edx\n    add $32, %rsp\n");
+}
 fn cg_div_operand(e: &Expr, env: &[CgLocal], sigs: &[Sig], strs: &mut Vec<String>, out: &mut String, target: Target) {
     if expr_ty(e, env, sigs) != Ty::Dyn {
         cg_f64_operand(e, env, sigs, strs, out, target);
@@ -21394,7 +21411,17 @@ fn cg_expr_inner(e: &Expr, env: &[CgLocal], sigs: &[Sig], strs: &mut Vec<String>
                 cg_value(&args[0],env,sigs,strs,out,target);
                 out.push_str("    sub $48, %rsp\n    mov %rax, (%rsp)\n    mov %rax, %rdi\n    mov %rdx, %rsi\n    call hbc_strcpy\n    mov %rax, 8(%rsp)\n    mov %rdx, 16(%rsp)\n");
                 if temp { out.push_str("    mov (%rsp), %rdi\n    call hbc_freestr\n"); }
-                cg_expr(&args[1],env,sigs,strs,out,target);
+                if expr_ty(&args[1],env,sigs)==Ty::Dyn {
+                    // DC1: extract a Dyn count by value; the plain path read
+                    // the tag as the count. Left keeps Harbour's argument
+                    // error for a non-numeric count (registered difference);
+                    // Right defaults it to 0 (oracle dc_str_r/dc_log_r).
+                    cg_dyn_count_or_zero(&args[1],env,sigs,strs,out,target);
+                    if is_builtin(id,"left") {
+                        let k=fresh_lbl();
+                        out.push_str(&format!("    test %rcx, %rcx\n    je .Ldcvalid{k}\n    mov 8(%rsp), %rdi\n    call hbc_freestr\n    add $48, %rsp\n    jmp hbc_type_error\n.Ldcvalid{k}:\n"));
+                    }
+                } else { cg_expr(&args[1],env,sigs,strs,out,target); }
                 out.push_str("    mov %rax, %rdx\n    mov 8(%rsp), %rdi\n    mov 16(%rsp), %rsi\n");
                 out.push_str(if is_builtin(id,"left") { "    call hbc_left\n" } else { "    call hbc_right\n" });
                 out.push_str("    mov %rax, 32(%rsp)\n    mov %rdx, 40(%rsp)\n    mov 8(%rsp), %rdi\n    call hbc_freestr\n    mov 32(%rsp), %rax\n    mov 40(%rsp), %rdx\n    add $48, %rsp\n");
@@ -21617,7 +21644,12 @@ fn cg_expr_inner(e: &Expr, env: &[CgLocal], sigs: &[Sig], strs: &mut Vec<String>
             let temp=expr_ty(&args[0],env,sigs)==Ty::StrOwn && !matches!(&args[0],Expr::Var(_));
             cg_value(&args[0],env,sigs,strs,out,target);
             out.push_str("    sub $96, %rsp\n    mov %rax, (%rsp)\n    mov %rdx, 8(%rsp)\n");
-            cg_expr(&args[1],env,sigs,strs,out,target);
+            if expr_ty(&args[1],env,sigs)==Ty::Dyn {
+                // DC1: extract a Dyn width by value (the tag was read as the
+                // width); Harbour defaults a non-numeric PadL width to 0
+                // (oracle dc_str_p/dc_log_p), so the or-zero extraction.
+                cg_dyn_count_or_zero(&args[1],env,sigs,strs,out,target);
+            } else { cg_expr(&args[1],env,sigs,strs,out,target); }
             out.push_str("    mov %rax, 16(%rsp)\n    movq $0, 32(%rsp)\n    movq $0, 40(%rsp)\n");
             if args.len()==3 {
                 cg_value(&args[2],env,sigs,strs,out,target);
