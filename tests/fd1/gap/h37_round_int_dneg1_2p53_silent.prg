@@ -1,0 +1,4 @@
+PROCEDURE Main()
+   ? Round( 9007199254740993, -1 )
+   ? Round( 16669026561270393, -1 )
+RETURN
