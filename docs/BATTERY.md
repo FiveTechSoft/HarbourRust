@@ -4112,9 +4112,10 @@ base f70407f1d3). The PE compile-only gate with this fresh binary is 0 FAIL
 13 diagnostic-contract cases are either Linux-only acceptance or PE
 known-mismatch, not fresh regressions.
 
-Four `neg` rows are stale on Linux only; Linux now
-compiles them (Windows still rejects, with a message matching the
-manifest substring). The Windows diagnostic matches the manifest substring:
+Four `neg` rows were stale on Linux only; Linux now
+compiled them (Windows still rejected, with a message matching the
+manifest substring). These rows were later converted to positive tests on
+main (80033505). The Windows diagnostic matches the manifest substring:
 
 | Case | Manifest expects (both targets) | Linux today | Windows today |
 | --- | --- | --- | --- |
@@ -4161,11 +4162,12 @@ rejects, not mismatches). Re-run this battery + the PE gate before any baseline
 re-cut.
 
 Three additional stale rows appeared on 2026-11-24 after the Linux-only
-landings below; each is a manifest-sync gap in its feature commit (repo
+landings below; each was a manifest-sync gap in its feature commit (repo
 convention - re-pin in the same PR - was missed), not a rejection
-regression, and each passes the Linux `neg` check with ACCEPT + the
-Harbour oracle agrees (compiles and runs; oracle outputs in
-`docs/HARBOUR-ORACLE-2026-11-23.md`, third table):
+regression, and each passed the Linux `neg` check with ACCEPT + the
+Harbour oracle agreed (compiles and runs; oracle outputs in
+`docs/HARBOUR-ORACLE-2026-11-23.md`, third table). All three were later
+converted to positive tests on main (80033505):
 
 | Case | Feature commit | Manifest expectation (deleted) | Oracle behaviour |
 | --- | --- | --- | --- |
