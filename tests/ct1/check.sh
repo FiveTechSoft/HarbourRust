@@ -6,6 +6,7 @@ $T/b </dev/null > $T/b.out 2>&1; cmp -s $T/b.out $D/ct_basic.oracle && echo "PAS
 $H $D/rej/user_override.prg $T/u >/dev/null 2>&1 && [ "$($T/u </dev/null | sed "/^$/d")" = "x-y" ] && echo "PASS user function overrides builtin" || { echo "FAIL user_override"; fail=1; }
 $H $D/ct_basic2.prg $T/b2 >/dev/null 2>&1 && $T/b2 </dev/null > $T/b2.out 2>&1; cmp -s $T/b2.out $D/ct_basic2.oracle && echo "PASS ct_basic2 == oracle capture" || { echo "FAIL ct_basic2"; fail=1; }
 $H $D/ct_flag.prg $T/fl >/dev/null 2>&1 && $T/fl </dev/null > $T/fl.out 2>&1; cmp -s $T/fl.out $D/ct_flag.oracle && echo "PASS ct_flag (computed logical flags) == oracle capture" || { echo "FAIL ct_flag"; fail=1; }
+$H $D/ct_basic3.prg $T/b3 >/dev/null 2>&1 && $T/b3 </dev/null > $T/b3.out 2>&1; cmp -s $T/b3.out $D/ct_basic3.oracle && echo "PASS ct_basic3 == oracle capture" || { echo "FAIL ct_basic3"; fail=1; }
 $H $D/pos_int64.prg $T/pi >/dev/null 2>&1 && $T/pi </dev/null > $T/pi.out 2>&1; cmp -s $T/pi.out $D/pos_int64.oracle && echo "PASS AscPos/ValPos with INT64_MIN/INT64_MAX position == oracle (0)" || { echo "FAIL pos_int64"; fail=1; }
 $H $D/require_any.prg $T/q >/dev/null 2>&1 && [ "$($T/q </dev/null | sed "/^$/d")" = "ok" ] && echo "PASS #require of an unknown package is an inert directive (oracle: accepted, rc 0)" || { echo "FAIL require_any"; fail=1; }
 while read f pat; do
@@ -24,5 +25,11 @@ t2_num_arg require typed strings
 t2_missing argument count not in this increment
 t2_flag_num flag must be a typed logical
 t2_noargs argument count not in this increment
+t3_nil_arg require typed strings
+t3_num_arg require typed strings
+t3_missing_n argument count not in this increment
+t3_float_n count must be a typed integer
+t3_str_n count must be a typed integer
+t3_noargs argument count not in this increment
 LIST
 rm -rf $T; [ $fail = 0 ] && echo "ALL GREEN" || { echo "FAILED"; exit 1; }
