@@ -31,6 +31,8 @@ typedef unsigned char u8;
 #define F_L 64u
 #define F_R 128u
 #define F_UP 256u
+#define F_PL 512u /* @( : parenthesis in the first column */
+#define F_PR 1024u /* @) : parenthesis next to the number */
 
 #define MAXTMP 1024
 #define MAXPIC 500 /* picture body columns honoured for numbers; the rest is ignored */
@@ -53,7 +55,8 @@ static unsigned parse(const u8 *t, u64 n, const u8 **body, u64 *blen)
 		else if (c == 'B') f |= F_B;
 		else if (c == 'X') f |= F_X;
 		else if (c == 'C') f |= F_C;
-		else if (c == '(' || c == ')') f |= F_PAREN;
+		else if (c == '(') f |= F_PAREN | F_PL;
+		else if (c == ')') f |= F_PAREN | F_PR;
 		else if (c == 'L') f |= F_L;
 		else if (c == 'R') f |= F_R;
 		else if (c == '!') f |= F_UP;
@@ -109,11 +112,12 @@ u64 hbc_tr_dims(const u8 *t, u64 n)
 	return r;
 }
 
-static u64 num(const u8 *s, u64 sl, const u8 *t, u64 tl, int neg, u8 *tmp)
+static u64 num(const u8 *s, u64 sl, const u8 *t, u64 tl, int neg, int exz, u8 *tmp)
 {
 	const u8 *b;
 	u64 bl, i, j, tw = 0, d = 0, n = 0;
-	int dot = 0, over = 0, seendot = 0, zero = 1, anydigit = 0;
+	int dot = 0, over = 0, seendot = 0;
+	u64 eff;
 	unsigned f = parse(t, tl, &b, &bl);
 	u8 sb[MAXTMP];
 	u64 sn = 0;
@@ -124,13 +128,7 @@ static u64 num(const u8 *s, u64 sl, const u8 *t, u64 tl, int neg, u8 *tmp)
 		/* no picture body: the plain text, only the flags act */
 		for (i = 0; i < sl && n < MAXTMP - 8; i++)
 			tmp[n++] = s[i];
-		for (i = 0; i < n; i++) {
-			if (tmp[i] >= '1' && tmp[i] <= '9')
-				zero = 0;
-			if (tmp[i] >= '0' && tmp[i] <= '9')
-				anydigit = 1;
-		}
-		if ((f & F_Z) && zero && anydigit)
+		if ((f & F_Z) && exz)
 			for (i = 0; i < n; i++)
 				tmp[i] = ' ';
 		goto flags;
@@ -149,24 +147,21 @@ static u64 num(const u8 *s, u64 sl, const u8 *t, u64 tl, int neg, u8 *tmp)
 	 * blank or the leading zero, otherwise the value does not fit. */
 	if (sl > MAXPIC + 1)
 		over = 1;
+	/* a point with no decimal slot after it prints as a literal: the
+	 * number only has the digit slots in front of it */
+	eff = (dot && d == 0) ? tw - 1 : tw;
 	for (i = 0; i < sl && !over; i++)
 		if (s[i] == '*')
 			over = 1;
 	if (!over) {
-		if (sl == tw + 1 && s[0] == ' ') {
+		while (sl > eff && sl > 0 && s[0] == ' ') {
 			s++;
 			sl--;
-		} else if (sl == tw + 1 && s[0] == '0' && sl > 1 && s[1] == '.') {
+		}
+		if (sl == eff + 1 && s[0] == '0' && sl > 1 && s[1] == '.') {
 			s++;
 			sl--;
-		} else if (sl == tw + 1 && s[0] == '-' && sl > 2 && s[1] == '0' &&
-			   s[2] == '.') {
-			sb[0] = '-';
-			for (i = 2; i < sl; i++)
-				sb[i - 1] = s[i];
-			s = sb;
-			sl--;
-		} else if (sl > tw) {
+		} else if (sl > eff) {
 			over = 1;
 		}
 	}
@@ -178,23 +173,43 @@ static u64 num(const u8 *s, u64 sl, const u8 *t, u64 tl, int neg, u8 *tmp)
 		s = sb;
 		sl = tw;
 	} else {
-		for (i = 0; i < sl; i++) {
+		for (i = 0; i < sl; i++)
 			sb[i] = s[i];
-			if (s[i] >= '1' && s[i] <= '9')
-				zero = 0;
-			if (s[i] >= '0' && s[i] <= '9')
-				anydigit = 1;
-		}
 		s = sb;
 	}
 	sn = sl;
 	if ((f & F_PAREN) && neg && sn > 0) {
-		for (i = 0; i < sn; i++)
-			if (sb[i] == '-')
-				sb[i] = ' ';
-		sb[0] = '(';
+		if (f & F_PL) {
+			for (i = 0; i < sn; i++)
+				if (sb[i] == '-')
+					sb[i] = ' ';
+			sb[0] = '(';
+		} else {
+			u64 k = 0;
+			while (k < sn && sb[k] == ' ')
+				k++;
+			if (k < sn && sb[k] == '-')
+				sb[k] = '(';
+			else if (k > 0)
+				sb[k - 1] = '(';
+			else
+				sb[0] = '(';
+		}
 	}
-	if ((f & F_Z) && !over && zero && anydigit) {
+	if ((f & F_L) && neg && !over) {
+		/* the sign hugs the left edge and the pad between it and
+		 * the digits is zeros: "-01", not "0-1" */
+		u64 k = 0;
+		while (k < sn && sb[k] != '-')
+			k++;
+		if (k > 0 && k < sn) {
+			sb[k] = '0';
+			sb[0] = '-';
+			for (i = 1; i < k; i++)
+				sb[i] = '0';
+		}
+	}
+	if ((f & F_Z) && !over && exz) {
 		for (i = 0; i < bl && n < MAXTMP - 8; i++)
 			tmp[n++] = ' ';
 		goto flags;
@@ -206,22 +221,25 @@ static u64 num(const u8 *s, u64 sl, const u8 *t, u64 tl, int neg, u8 *tmp)
 			u8 ch = j < sn ? s[j] : ' ';
 			j++;
 			if (ch == ' ') {
-				if (c == '*' || c == '$')
-					ch = c;
-				else if (f & F_L)
+				if (f & F_L)
 					ch = '0';
+				else if (c == '*' || c == '$')
+					ch = c;
 			}
 			tmp[n++] = ch;
 		} else if (c == '.' && !seendot) {
 			seendot = 1;
 			tmp[n++] = '.';
-			j++;
+			if (d != 0)
+				j++;
 		} else if (c == ',') {
 			u8 p = n ? tmp[n - 1] : ' ';
 			if ((p >= '0' && p <= '9') || p == '(')
 				tmp[n++] = ',';
-			else if (p == '-')
-				tmp[n++] = ' ';
+			else if (p == '-') {
+				tmp[n - 1] = ' ';
+				tmp[n++] = '-';
+			}
 			else
 				tmp[n++] = p;
 		} else if (c == '.') {
@@ -259,7 +277,7 @@ flags:
 		tmp[n++] = ' ';
 		tmp[n++] = 'D';
 		tmp[n++] = 'B';
-	} else if ((f & F_C) && !neg && n + 3 <= MAXTMP) {
+	} else if ((f & F_C) && !neg && !exz && n + 3 <= MAXTMP) {
 		tmp[n++] = ' ';
 		tmp[n++] = 'C';
 		tmp[n++] = 'R';
@@ -278,13 +296,14 @@ u64 hbc_tr_apply(u64 kindneg, const u8 *s, u64 sl, const u8 *t, u64 tl, u8 *out)
 {
 	unsigned kind = (unsigned)(kindneg & 0xff);
 	int neg = (int)((kindneg >> 8) & 1);
+	int exz = (int)((kindneg >> 9) & 1);
 	const u8 *b;
 	u64 bl, i, j, n = 0;
 	unsigned f;
 	u8 tmp[MAXTMP];
 
 	if (kind == K_NUM) {
-		n = num(s, sl, t, tl, neg, tmp);
+		n = num(s, sl, t, tl, neg, exz, tmp);
 		if (out)
 			for (i = 0; i < n; i++)
 				out[i] = tmp[i];
