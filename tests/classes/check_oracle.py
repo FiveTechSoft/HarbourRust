@@ -26,6 +26,13 @@ DECLARED_LIMITS = {
     "p135_class_var_keyword_name": "`CLASS VAR next INIT 5` (a class variable, with a keyword name or any other) is a named rejection; Harbour prints 5",
     "p136_access_assign_keyword_name": "`ACCESS loop INLINE ...` / `ASSIGN loop(x) INLINE ...` is a named rejection; Harbour prints 10",
     "p137_method_init_not_called_by_new": "`METHOD Init()` in a class is a named rejection: Harbour calls Init from :New() (prints 10 15 25 for the probe), this compiler does not, and accepting the name would compile silently without that call",
+    "p138_inherited_method_init": "`METHOD Init()` in a parent class reached through a subclass (INHERIT) is a named rejection (Init is called implicitly by :New()); Harbour prints 10 2",
+    "p139_method_init_inline": "`METHOD Init() INLINE ...` is a named rejection; Harbour prints 10",
+    "p140_destructor_declaration": "`DESTRUCTOR Bye()` with `PROCEDURE Bye() CLASS P` is a named rejection; Harbour prints made, bye, end",
+    "p141_user_new_constructor_and_init": "a class that defines both `METHOD New() CONSTRUCTOR` and `METHOD Init()` is a named rejection; Harbour prints 101 (the user New replaces the default one, Init is not called)",
+    "p142_error_handler": "`ERROR HANDLER Handler` is a named rejection; Harbour prints handler, NOTHING, end",
+    "p143_on_error": "`ON ERROR Fallback` is a named rejection; Harbour prints fallback, end",
+    "p144_init_exit_procedure": "`INIT PROCEDURE` / `EXIT PROCEDURE` are named rejections (only FUNCTION/PROCEDURE with a name is parsed at top level); Harbour prints boot, main, fin",
     "p131_len_of_string_data_member": "`Len(p:s)` where `s` is a string DATA is a named rejection (`len` expects an array); Harbour prints 3",
     "p126_self_peer_compound_assign": "`Self:peer:n += 5` (a compound assignment through a chained `Self:` receiver) is a named rejection; Harbour prints 30",
     "p122_compound_receiver_rebound_by_operand": "`a:n += f(@a)` where the operand rebinds the receiver is outside the subset (@ on an object); Harbour prints 7",
@@ -39,7 +46,7 @@ DECLARED_LIMITS = {
     "p33_var_as_date":   "VAR ... AS DATE is a named compile-time rejection (only NUMERIC, CHARACTER, STRING, LOGICAL are supported)",
 }
 NEGATIVES = ["neg1","neg2","neg3","neg5","neg6","neg7","neg8","neg9","neg10",
-    "neg11","neg12","neg13","neg14_ambig_member","neg16_qual_datacoll","neg17_qual_nonancestor","neg20_var_init_noexpr","neg21_exported_nocolon","neg22_self_outside_method","neg23_keyword_class_as_data_name","neg24_keyword_if_as_method_name"]
+    "neg11","neg12","neg13","neg14_ambig_member","neg16_qual_datacoll","neg17_qual_nonancestor","neg20_var_init_noexpr","neg21_exported_nocolon","neg22_self_outside_method","neg23_keyword_class_as_data_name","neg24_keyword_if_as_method_name","neg25_visibility_same_line_exported_data","neg26_visibility_same_line_hidden_protected","neg27_visibility_same_line_export_var","neg28_method_destructor_spelling","neg29_onerror_name_without_handler"]
 
 def run(cmd, cwd, label, timeout=120):
     p = subprocess.run([str(v) for v in cmd], cwd=cwd, capture_output=True, timeout=timeout)

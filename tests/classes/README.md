@@ -10,8 +10,8 @@ Run it (Linux x86-64, needs GNU binutils and a real Harbour `hbmk2`):
         --compiler ./hbc \
         --hbmk2 /path/to/real/harbour/bin/hbmk2
 
-Expected result: `classes gate: 112/112 pass (70 differential, 22 declared
-limits, 20 named negatives)`, exit status 0. Per-probe evidence (both
+Expected result: `classes gate: 124/124 pass (70 differential, 29 declared
+limits, 25 named negatives)`, exit status 0. Per-probe evidence (both
 build logs, both run outputs) is written to the evidence directory the
 gate prints.
 
@@ -182,3 +182,7 @@ In member-name position a keyword word is an ordinary name, as in Harbour (p128 
 - `METHOD Init()` in a class stays a named rejection (p137): Harbour calls `Init` from `:New()` (probe: `10 15 25`), this compiler does not. A first version of the keyword change accepted the name and silently compiled it without that call (hbc printed `1 0 1`); it was caught by a probe without an explicit call and is now pinned. Implicit-effect matrix on the oracle (method with the name, no explicit call): only `Init` has an effect (message at :New()); `New` without CONSTRUCTOR is the called constructor (equal in hbc); `Destroy`, `Exit`, `Error`, `OnError`, `MsgNotFound`, `ClassName`, `ClassH`, `Copy`, `DeepCopy`, `Clone`, `IsDerivedFrom`, `Send`, `Dispatch`, `Super`, `Free`, `Release`, `Hash`, `ToString`, `AsString`, `Construct` have no implicit effect (nothing is called at release, p-matrix in oracle.tsv); `Class` is a Harbour compile error.
 - Same-line visibility labels (`EXPORTED: DATA x`, `HIDDEN: METHOD m()`) are compile errors in Harbour and named rejections here, unchanged from main. Member names that are not keywords come out of the lexer as before (identifiers are lower-cased anywhere); the "no member" message is unchanged from main.
 - Chains and call receivers with keyword members: p133, p134. `CLASS VAR` and `ACCESS`/`ASSIGN` are declared limits (p135, p136), keyword or not.
+
+### Implicit hooks, probed against the oracle (all named rejections here, none compiled silently)
+
+Init in a parent reached through INHERIT/FROM (p138: Harbour `10 2`), `METHOD Init() INLINE` (p139: `10`), `DESTRUCTOR Bye()` + `PROCEDURE Bye() CLASS P` (p140: made, bye, end), a class with both `METHOD New() CONSTRUCTOR` and `METHOD Init()` (p141: Harbour `101`, the user New replaces the default and Init is not called), `ERROR HANDLER` (p142: handler, NOTHING, end), `ON ERROR` (p143: fallback, end), top-level `INIT PROCEDURE` / `EXIT PROCEDURE` (p144: boot, main, fin). `METHOD Bye() DESTRUCTOR` and a method merely named `OnError` (a missing message is a run-time error in Harbour, BASE/1004) are negatives (neg28, neg29). The same-line visibility forms are Harbour compile errors (neg25-neg27; the raw Harbour compile errors are in expected/neg2*.harbour-compile-errors.txt).

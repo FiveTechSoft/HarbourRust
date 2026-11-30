@@ -40,3 +40,15 @@ neg24_keyword_if_as_method_name	error: line 2: class member line not in the subs
 p135_class_var_keyword_name	error: line 2: class member line not in the subset (DATA / METHOD / ENDCLASS)
 p136_access_assign_keyword_name	error: line 3: class member line not in the subset (DATA / METHOD / ENDCLASS)
 p137_method_init_not_called_by_new	error: line 4: class member line not in the subset (DATA / METHOD / ENDCLASS)
+p138_inherited_method_init	error: line 3: class member line not in the subset (DATA / METHOD / ENDCLASS)
+p139_method_init_inline	error: line 3: class member line not in the subset (DATA / METHOD / ENDCLASS)
+p140_destructor_declaration	error: line 3: class member line not in the subset (DATA / METHOD / ENDCLASS)
+p141_user_new_constructor_and_init	error: line 4: class member line not in the subset (DATA / METHOD / ENDCLASS)
+p142_error_handler	error: line 4: class member line not in the subset (DATA / METHOD / ENDCLASS)
+p143_on_error	error: line 3: class member line not in the subset (DATA / METHOD / ENDCLASS)
+p144_init_exit_procedure	error: line 1: expected `function name(...)`
+neg25_visibility_same_line_exported_data	error: line 2: class member line not in the subset (DATA / METHOD / ENDCLASS)
+neg26_visibility_same_line_hidden_protected	error: line 2: class member line not in the subset (DATA / METHOD / ENDCLASS)
+neg27_visibility_same_line_export_var	error: line 2: class member line not in the subset (DATA / METHOD / ENDCLASS)
+neg28_method_destructor_spelling	error: line 3: class member line not in the subset (DATA / METHOD / ENDCLASS)
+neg29_onerror_name_without_handler	error: line 10: class `p` has no member `nothing`

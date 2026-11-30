@@ -1,0 +1,1 @@
+h3b.prg(4) Error E0030  Syntax error "syntax error at 'BYE'"
