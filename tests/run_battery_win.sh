@@ -35,6 +35,7 @@ MANIFEST_SNAPSHOT="$GENDIR/manifest.snapshot"
 cp "$MANIFEST_FILE" "$MANIFEST_SNAPSHOT"
 MANIFEST_FILE="$MANIFEST_SNAPSHOT"
 echo "manifest_sha=$MANIFEST_SHA snapshot=$MANIFEST_SNAPSHOT"
+source tests/battery_neg_expectations.sh || exit 2
 fail=0
 n=0
 skip=0
@@ -64,7 +65,7 @@ run_pos_kind() { # file expected [exit]
 run_neg() { # file expected_error_substr
   local f=$1 exp=$2 w
   w=$(./hbc "$f" "$GENDIR"/neg_w.s --target=windows 2>&1); local we=$?
-  if [ $we -eq 1 ] && [[ "$w" == *"$exp"* ]]; then echo "PASS $f"; else
+  if battery_windows_neg_matches "$f" "$exp" "$we" "$w"; then echo "PASS $f"; else
     echo "FAIL $f we=$we"; echo "  win: $w"; fail=1
   fi
 }
