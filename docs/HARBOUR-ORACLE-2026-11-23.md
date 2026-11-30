@@ -218,9 +218,9 @@ The 35-entry `tests/ci/pe-known-mismatches.json` was re-verified:
   t1068, t1691) reproduce their recorded PE behavior exactly: rc=1 with
   the recorded stderr byte-for-byte (checked against the registrar's
   recorded string, e.g. t436 `error: line 8: use of moved value `a``)
-- the 26 legacy entries (CurDir rows, t110, t44, t682, nil, t1047, t896)
-  all reproduce their recorded PE behavior byte-for-byte (rc + stderr);
-  none of the nine converted rows appears here twice
+- the remaining 26 legacy entries (CurDir rows, t110, t44, t682, nil,
+  t1047, t896) plus t436 (which matches the same byte-for-byte contract)
+  all reproduce their recorded PE behavior byte-for-byte
 
 ## Converted-row fixture check (2026-11-28, native oracle)
 
