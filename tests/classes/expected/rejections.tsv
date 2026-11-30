@@ -59,3 +59,5 @@ p161_super_new_in_user_new_limit	error: line 14: an object argument (argument 1)
 p172_object_param_two_classes_limit	error: line 12: DATA `o` holds objects elsewhere in the program; storing a value that is not provably an object of that class (or NIL) is not in this increment (in function `p__put`; callers only see a never-returns-a-value symptom)
 p173_object_param_subclass_and_base_limit	error: line 12: DATA `o` holds objects elsewhere in the program; storing a value that is not provably an object of that class (or NIL) is not in this increment (in function `p__put`; callers only see a never-returns-a-value symptom)
 p174_object_param_fresh_object_then_nil_limit	error: line 16: argument 2 of `p__put` must be an object, got a dynamic value
+p175_body_pins_class_other_class_arg_limit	error: line 27: argument 1 of `f` must be an object, got an object
+p176_body_pins_class_setter_other_class_arg_limit	error: line 24: argument 1 of `f` must be an object, got an object

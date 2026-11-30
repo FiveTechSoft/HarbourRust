@@ -10,7 +10,7 @@ Run it (Linux x86-64, needs GNU binutils and a real Harbour `hbmk2`):
         --compiler ./hbc \
         --hbmk2 /path/to/real/harbour/bin/hbmk2
 
-Expected result: `classes gate: 154/154 pass (93 differential, 36 declared
+Expected result: `classes gate: 156/156 pass (93 differential, 38 declared
 limits, 25 named negatives)`, exit status 0. Per-probe evidence (both
 build logs, both run outputs) is written to the evidence directory the
 gate prints.
@@ -204,3 +204,7 @@ Each program is run alone by a helper interpreter and its own peak RSS is printe
 ### C16: an object argument is call-site evidence for its parameter
 
 Before: a method or default New parameter with no literal evidence was a tagged slot, and an object passed to it was rejected by the boundary screen (`o:Put( d )` with `::o := x`; `P():New( d )`). Now an object argument pins the parameter to that class (src/hbc.rs, one arm in the call-site evidence pass). Oracle-equal and measured (p159, p166-p170): `p:Put( d )` with `::o := x`, aliasing after the store (`d:m := 6` is seen through `p:o:m`), `x` returned, `New( d )` with `Init( x )` storing it, 300000-iteration loops at the 4.3 MB floor. Cycle through the object parameter (`p:Put( p )`) compiles and equals Harbour but leaks (14.2 MB at 300000; p171, control in the RSS gate, same declared limit as p157). Still named rejections: one parameter fed objects of two classes (p172) or a base and a subclass (p173), a fresh object plus NIL (p174). Scalar variables as arguments (p152, p160) are unchanged.
+
+### C16b: the body's class pin is never replaced by an object argument
+
+The (object, object) arm of the C16 evidence merge keeps the body's pin. The question was whether an unrelated class passed at a call could then be dispatched statically on the body's class. It cannot: p175 (method call) and p176 (member assignment) pin class D in the body and pass an unrelated class E; hbc rejects at the call with the existing "must be an object, got an object" message, the same as main 470def5a, and Harbour raises "Message not found" at run time (declared limits, with captures). Related classes (a subclass passed to a base-pinned parameter) keep working: p24.
