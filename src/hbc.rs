@@ -18153,8 +18153,11 @@ fn cg_data_value(e: &Expr, env: &[CgLocal], sigs: &[Sig], strs: &mut Vec<String>
         Ty::Dyn => { cg_expr(e, env, sigs, strs, out, target); if !dyn_expr_owned(e) { cg_dyn_clone_if_str(out); } if method_arrays::active(){method_arrays::screen_data(out);} }
         Ty::Obj(_) => {
             cg_value(e, env, sigs, strs, out, target);
-            if !obj_fresh(e, env, sigs) { out.push_str("    sub $16, %rsp\n    mov %rax, (%rsp)\n    mov %rax, %rdi\n    call hrobj_retain\n    mov (%rsp), %rax\n    add $16, %rsp\n"); }
-            out.push_str("    mov %rax, %rdx\n    mov $13, %eax\n");
+            // An empty object slot reads as payload 0: it stays NIL (tag 1) and is
+            // never retained, so `::b := ::a` with `a` empty writes a NIL slot.
+            let k = fresh_lbl();
+            if !obj_fresh(e, env, sigs) { out.push_str(&format!("    test %rax, %rax\n    je .Lobjnp{k}\n    sub $16, %rsp\n    mov %rax, (%rsp)\n    mov %rax, %rdi\n    call hrobj_retain\n    mov (%rsp), %rax\n    add $16, %rsp\n.Lobjnp{k}:\n")); }
+            out.push_str(&format!("    mov %rax, %rdx\n    mov $13, %eax\n    test %rdx, %rdx\n    jne .Lobjnt{k}\n    mov $1, %eax\n.Lobjnt{k}:\n"));
         }
         _ => unreachable!("checked: scalar DATA only"),
     }
@@ -47227,3 +47230,17 @@ hbc_milliseconds:
     add $24, %rsp
     ret
 "#;
+
+#[cfg(test)]
+mod object_data_blob_tests {
+    use super::*;
+    #[test]
+    fn object_slot_release_patch_applies_to_every_blob() {
+        for (name, blob) in [("linux", HROBJ_BLOB), ("linux-mt", HROBJ_BLOB_MT), ("windows", HROBJ_BLOB_WIN), ("windows-mt", HROBJ_BLOB_MT_WIN)] {
+            let p = hrobj_blob_object_slots(blob);
+            assert!(p.len() > blob.len(), "{}: patch did not grow the blob", name);
+            assert_eq!(p.matches(".Lhrobj_objfree:").count(), 1, "{}", name);
+            assert_eq!(p.matches("\tcmpq\t$13, 16(%rax)\n\tje\t.Lhrobj_objfree\n").count(), 1, "{}", name);
+        }
+    }
+}
