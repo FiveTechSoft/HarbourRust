@@ -714,7 +714,7 @@ fn cg_f64_load(e: &Expr, env: &[CgLocal], sigs: &[Sig], strs: &mut Vec<String>, 
                 let inst = match op { '+' => "addsd", '-' => "subsd", '*' => "mulsd", _ => unreachable!("checked") };
                 out.push_str(&format!("    {} %xmm0, %xmm1\n", inst));
                 match op {
-                    '+' | '-' => out.push_str("    mov %r8, %rdi\n    cmp %rcx, %rdi\n    cmovb %rcx, %rdi\n"),
+                    '+' | '-' => { out.push_str("    mov %r8, %rdi\n    cmp %rcx, %rdi\n    cmovb %rcx, %rdi\n"); out.push_str(&f64_intmul_guard("hbc_static_overflow", 0)); }
                     '*' => {
                         let lok = fresh_lbl();
                         out.push_str(&format!("    mov %r8, %rdi\n    add %rcx, %rdi\n    cmp $435, %rdi\n    jbe .Lf64m{lok}\n    call hbc_f64range_error\n.Lf64m{lok}:\n"));
@@ -782,7 +782,7 @@ fn cg_f64_load(e: &Expr, env: &[CgLocal], sigs: &[Sig], strs: &mut Vec<String>, 
             }
             // Result dec in %rdi: max for +,-, sum for *, SET(2) for /.
             match op {
-                '+' | '-' => out.push_str("    mov 8(%rsp), %rdi\n    cmp %rcx, %rdi\n    cmovb %rcx, %rdi\n"),
+                '+' | '-' => { out.push_str("    mov 8(%rsp), %rdi\n    cmp %rcx, %rdi\n    cmovb %rcx, %rdi\n"); out.push_str(&f64_intmul_guard("hbc_static_overflow", 32)); }
                 // dec = sum. Guard the sum against the u16 metadata and
                 // the bounded 456-byte print scratch TOGETHER: dec <= 435
                 // keeps length(<=20)+1+dec <= 456 for every length, so a
@@ -27485,7 +27485,7 @@ fn stmt_may_raise_or_call(s: &Stmt, env: &[CgLocal], sigs: &[Sig]) -> bool {
 // that the oracle value is rounded. This guard (after the imul) stops loudly when an operand is outside int32
 // and |product| > 2^53. `prod` holds the product, `ops` the two operand locations (register or memory), `trap`
 // the label of the loud stop. Only %r9 is used as scratch.
-// FD2e-a2: the F64 multiply route cannot tell an integer item from a double with dec 0. When the summed dec is 0 (both operands
+// FD2e-a2/a3: the F64 multiply/add/sub route cannot tell an integer item from a double with dec 0. When the summed dec is 0 (both operands
 // integer-like) and |product| >= 2^53, Harbour's int*int path gives exact digits of the double-rounded INTEGER while this route
 // prints a double (16 digits): a silent difference (fd1 h26). Stop loudly instead (declared false reject: a real double with dec 0).
 // `extra` = bytes of spill slot still on the stack at this point. Needs the result in %xmm1 and the summed dec in %rdi; clobbers %xmm2 %xmm3 %r9.
