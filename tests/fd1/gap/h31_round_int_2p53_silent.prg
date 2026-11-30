@@ -1,0 +1,5 @@
+PROCEDURE Main()
+   LOCAL r := Round( 10000000000000000, 0 ), d
+   d := r - 9999999999999000
+   ? d
+RETURN
