@@ -5735,6 +5735,60 @@ fn class_is_a(d: u32, b: u32) -> bool {
         false
     })
 }
+// Object-valued DATA (package 1): one static class per DATA slot, inferred from
+// every `::name := X():New(...)` style store (a store typed Obj). Key: the
+// declaring class and the flat offset. NIL stays allowed (nullable slot).
+thread_local! {
+    static DATA_OBJ: std::cell::RefCell<std::collections::BTreeMap<(u32, u32), u32>> = std::cell::RefCell::new(std::collections::BTreeMap::new());
+}
+fn data_obj_key(ci: u32, lname: &str) -> Option<(u32, u32)> {
+    CLASSES.with(|c| {
+        let t = c.borrow();
+        let mut cur = Some(ci);
+        while let Some(k) = cur {
+            if let Some((_, off)) = t[k as usize].datas.iter().find(|(n, _)| n == lname) { return Some((k, *off)); }
+            cur = t[k as usize].parent;
+        }
+        None
+    })
+}
+fn data_obj_get(ci: u32, lname: &str) -> Option<u32> {
+    let k = data_obj_key(ci, lname)?;
+    DATA_OBJ.with(|m| m.borrow().get(&k).copied())
+}
+fn nullable_objs() -> bool { module_static::has_objects() || DATA_OBJ.with(|m| !m.borrow().is_empty()) }
+// A store into DATA `name` of class `ci`: an object value fixes (or widens to a
+// common ancestor is NOT done: a subclass of the slot class is accepted, an
+// unrelated class is a named rejection); a scalar into an object slot is
+// rejected; literal NIL is always fine.
+fn data_store_check(n: usize, ci: u32, name: &str, t: Ty, e: &Expr) -> Result<(), String> {
+    let lname = name.to_lowercase();
+    let key = data_obj_key(ci, &lname);
+    if let (Ty::Obj(cj), Some(k)) = (t, key) {
+        if method_results::active() || timestamp::object_lifetimes() { return Err(format!("line {}: object DATA `{}` is not supported in the method-results / object-lifetime runtime profile", n, name)); }
+        return DATA_OBJ.with(|m| {
+            let mut m = m.borrow_mut();
+            match m.get(&k).copied() {
+                None => { m.insert(k, cj); Ok(()) }
+                Some(cur) if class_is_a(cj, cur) => Ok(()),
+                Some(cur) if class_is_a(cur, cj) => { m.insert(k, cj); Ok(()) }
+                Some(cur) => Err(format!("line {}: DATA `{}` is assigned objects of unrelated classes `{}` and `{}`; an object DATA holds one static class (or its subclasses) in this increment", n, name, class_name(cur), class_name(cj))),
+            }
+        });
+    }
+    if let Some(k) = key {
+        if DATA_OBJ.with(|m| m.borrow().contains_key(&k)) {
+            if matches!(e, Expr::Nil) { return Ok(()); }
+            return Err(format!("line {}: DATA `{}` holds objects elsewhere in the program; storing a value that is not provably an object of that class (or NIL) is not in this increment", n, name));
+        }
+    }
+    check_data_value(n, name, t)?;
+    Ok(())
+}
+fn cg_obj_slot_read(out: &mut String, off: u32) {
+    let k = fresh_lbl();
+    out.push_str(&format!("    mov {}(%rax), %rcx\n    mov {}(%rax), %rax\n    cmp $13, %rcx\n    je .Lodr{k}\n    xor %eax, %eax\n    jmp .Lodd{k}\n.Lodr{k}:\n    test %rax, %rax\n    je .Lodd{k}\n    sub $16, %rsp\n    mov %rax, (%rsp)\n    mov %rax, %rdi\n    call hrobj_retain\n    mov (%rsp), %rax\n    add $16, %rsp\n.Lodd{k}:\n", 16 + off * 16, 16 + off * 16 + 8));
+}
 // DATA INIT expressions: scalar shapes only in this increment (literals,
 // arithmetic on them, plain function calls like nextid()). No arrays,
 // hashes, codeblocks, object/message expressions or inline assignment.
@@ -11955,6 +12009,7 @@ fn type_expr(e: &Expr, env: &mut [Local], sigs: &mut Vec<Sig>, n: usize) -> Resu
                 if !args.is_empty() {
                     return Err(format!("line {}: `{}` is a DATA of class `{}`, not a method (codeblock DATA is not in this increment)", n, name, class_name(ci)));
                 }
+                if let Some(cj) = data_obj_get(ci, &lname) { return Ok(Ty::Obj(cj)); }
                 return Ok(Ty::Dyn); // DATA casilla read (tag-13 object)
             }
             Err(format!("line {}: class `{}` has no member `{}`", n, class_name(ci), name))
@@ -11969,6 +12024,7 @@ fn type_expr(e: &Expr, env: &mut [Local], sigs: &mut Vec<Sig>, n: usize) -> Resu
                 return Err(format!("line {}: `Self:{}` names a method - call it with `Self:{}(...)`", n, name, name));
             }
             if data_lookup(ci, &lname).is_some() {
+                if let Some(cj) = data_obj_get(ci, &lname) { return Ok(Ty::Obj(cj)); }
                 return Ok(Ty::Dyn);
             }
             Err(format!("line {}: class `{}` has no member `{}`", n, class_name(ci), name))
@@ -13230,7 +13286,7 @@ fn check_stmts(stmts: &[Stmt], env: &mut Vec<Local>, sigs: &mut Vec<Sig>, ret: &
                 if data_lookup(ci, &lname).is_none() {
                     return Err(format!("line {}: class `{}` has no DATA `{}`", n, class_name(ci), name));
                 }
-                check_data_value(*n, name, type_expr(e, env, sigs, *n)?)?;
+                data_store_check(*n, ci, name, type_expr(e, env, sigs, *n)?, e)?;
                 apply_moves(e, env, sigs, true);
             }
             Stmt::SendSet(n, recv, name, e) => {
@@ -13273,6 +13329,7 @@ fn check_stmts(stmts: &[Stmt], env: &mut Vec<Local>, sigs: &mut Vec<Sig>, ret: &
                 if data_lookup(ci, &lname).is_none() {
                     return Err(format!("line {}: class `{}` has no DATA `{}`", n, class_name(ci), name));
                 }
+                if data_obj_get(ci, &lname).is_some() { return Err(format!("line {}: object DATA `{}` cannot be assigned through a send (`o:{} := v`) in this increment; assign it with `::{} := v` inside a method", n, name, name, name)); }
                 check_data_value(*n, name, type_expr(e, env, sigs, *n)?)?;
                 apply_moves(e, env, sigs, true);
                 }
@@ -18094,6 +18151,11 @@ fn cg_data_value(e: &Expr, env: &[CgLocal], sigs: &[Sig], strs: &mut Vec<String>
         Ty::Bool => { cg_value(e, env, sigs, strs, out, target); out.push_str("    mov %rax, %rdx\n    mov $3, %eax\n"); }
         Ty::Date => { cg_value(e, env, sigs, strs, out, target); out.push_str("    mov %rax, %rdx\n    mov $11, %eax\n"); }
         Ty::Dyn => { cg_expr(e, env, sigs, strs, out, target); if !dyn_expr_owned(e) { cg_dyn_clone_if_str(out); } if method_arrays::active(){method_arrays::screen_data(out);} }
+        Ty::Obj(_) => {
+            cg_value(e, env, sigs, strs, out, target);
+            if !obj_fresh(e, env, sigs) { out.push_str("    sub $16, %rsp\n    mov %rax, (%rsp)\n    mov %rax, %rdi\n    call hrobj_retain\n    mov (%rsp), %rax\n    add $16, %rsp\n"); }
+            out.push_str("    mov %rax, %rdx\n    mov $13, %eax\n");
+        }
         _ => unreachable!("checked: scalar DATA only"),
     }
 }
@@ -18137,10 +18199,23 @@ fn emit_class_runtime(sigs: &[Sig], strs: &mut Vec<String>, out: &mut String, ta
         (false, true) => HROBJ_BLOB_WIN,
         (true, true) => HROBJ_BLOB_MT_WIN,
     };
+    // Object-valued DATA: the release routine also frees tag-13 (object) slots,
+    // by recursive release. Only programs with an object DATA get this text;
+    // every other program keeps the original blob byte for byte.
+    let patched: String;
+    let blob = if !blob.is_empty() && DATA_OBJ.with(|m| !m.borrow().is_empty()) { patched = hrobj_blob_object_slots(blob); patched.as_str() } else { blob };
     out.push_str(blob);
     // The Linux blobs end in `.note` marker sections and the Windows
     // ones may end mid-body; re-enter .text for whatever comes next.
     out.push_str("\n    .text\n");
+}
+
+fn hrobj_blob_object_slots(blob: &str) -> String {
+    let a = "\tje\t.Lhrobj_payload_free\n";
+    let b = "\n.Lhrobj_44:\n";
+    assert!(blob.matches(a).count() == 1 && blob.matches(b).count() == 1, "object runtime blob anchors changed");
+    let blob = blob.replacen(a, &format!("{}\tcmpq\t$13, 16(%rax)\n\tje\t.Lhrobj_objfree\n", a), 1);
+    blob.replacen(b, "\n.Lhrobj_objfree:\n\tmovq\t24(%rax), %rdi\n\taddl\t$1, %ebx\n\tcall\throbj_release\n\tmovq\t0(%rbp), %rdx\n\tcmpl\t%ebx, 20(%rdx)\n\tja\t.Lhrobj_41\n\tjmp\t.Lhrobj_39\n.Lhrobj_44:\n", 1)
 }
 
 fn cg_i64_tagged(out: &mut String) {
@@ -18356,6 +18431,11 @@ fn cg_expr_inner(e: &Expr, env: &[CgLocal], sigs: &[Sig], strs: &mut Vec<String>
             let ci = if ci >= 0 { ci as u32 } else { unreachable!("checked") };
             let off = data_lookup(ci, &name.to_lowercase()).expect("checked");
             let sv = env.iter().rev().find(|x| x.name == "Self").expect("method env has Self");
+            if matches!(expr_ty(e, env, sigs), Ty::Obj(_)) {
+                out.push_str(&format!("    mov -{}(%rbp), %rax\n", sv.off));
+                cg_obj_slot_read(out, off);
+                return;
+            }
             out.push_str(&format!("    mov -{}(%rbp), %rax\n    mov {}(%rax), %rdx\n    mov {}(%rax), %rax\n    call hbc_float_clone\n\n    cmp $4, %rax\n    jne 83f\n    mov %rdx, %rdi\n    mov -8(%rdx), %rsi\n    call hbc_strcpy\n    mov %rax, %rdx\n    mov $4, %eax\n83:\n", sv.off, 16 + off * 16 + 8, 16 + off * 16));
         }
         Expr::Send(recv, name, args) => {
@@ -18629,7 +18709,7 @@ fn cg_expr_inner(e: &Expr, env: &[CgLocal], sigs: &[Sig], strs: &mut Vec<String>
                 // Read the runtime descriptor, not the receiver's inferred
                 // class: an inherited method still names the child instance.
                 cg_value(recv, env, sigs, strs, out, target);
-                if module_static::has_objects() { out.push_str("    test %rax, %rax\n    je hbc_objnil_error\n"); }
+                if nullable_objs() { out.push_str("    test %rax, %rax\n    je hbc_objnil_error\n"); }
                 let fresh_receiver = obj_fresh(recv, env, sigs);
                 if fresh_receiver { out.push_str("    sub $32, %rsp\n    mov %rax, (%rsp)\n"); }
                 out.push_str("    mov (%rax), %rax\n");
@@ -18650,7 +18730,8 @@ fn cg_expr_inner(e: &Expr, env: &[CgLocal], sigs: &[Sig], strs: &mut Vec<String>
             // DATA casilla read: compile-time offset, borrowed Dyn pair.
             let off = data_lookup(ci, &lname).expect("checked");
             cg_value(recv, env, sigs, strs, out, target);
-            if module_static::has_objects(){out.push_str("    test %rax, %rax\n    je hbc_objnil_error\n");}
+            if nullable_objs(){out.push_str("    test %rax, %rax\n    je hbc_objnil_error\n");}
+            if matches!(expr_ty(e, env, sigs), Ty::Obj(_)) { cg_obj_slot_read(out, off); return; }
             out.push_str(&format!("    mov {}(%rax), %rdx\n    mov {}(%rax), %rax\n    call hbc_float_clone\n\n    cmp $4, %rax\n    jne 83f\n    mov %rdx, %rdi\n    mov -8(%rdx), %rsi\n    call hbc_strcpy\n    mov %rax, %rdx\n    mov $4, %eax\n83:\n", 16 + off * 16 + 8, 16 + off * 16));
         }
         Expr::ByRef(_) => unreachable!("`@` arguments are emitted at the call site"),
@@ -22905,7 +22986,7 @@ fn cg_expr_inner(e: &Expr, env: &[CgLocal], sigs: &[Sig], strs: &mut Vec<String>
                 // Virtual send: Self is the FIRST (deepest) casilla, its
                 // pointer at casilla+0. Two loads + indirect call.
                 out.push_str(&format!("    mov {}(%rsp), %rax\n",16*(total-1)));
-                if module_static::has_objects(){
+                if nullable_objs(){
                     let k = fresh_lbl();
                     out.push_str(&format!("    test %rax, %rax\n    jne .Lobjcallok{k}\n"));
                     // The callee never starts on NIL. Release exactly its
@@ -24422,7 +24503,11 @@ fn expr_ty(e: &Expr, env: &[CgLocal], sigs: &[Sig]) -> Ty {
             ci if ci >= 0 => Ty::Obj(ci as u32),
             _ => Ty::Dyn,
         },
-        Expr::SelfGet(_) => Ty::Dyn, // DATA casilla
+        Expr::SelfGet(name) => {
+            let ci = CUR_METHOD_CLASS.with(|c| c.get());
+            if ci >= 0 { if let Some(cj) = data_obj_get(ci as u32, &name.to_lowercase()) { return Ty::Obj(cj); } }
+            Ty::Dyn // DATA casilla
+        }
         Expr::Send(recv, name, _) => {
             if refeval_root(recv).is_some() { return Ty::Dyn; }
             if (name.eq_ignore_ascii_case("__enumisfirst")||name.eq_ignore_ascii_case("__enumislast")) && matches!(recv.as_ref(),Expr::Var(id) if ENUM_END_EMIT.with(|v|v.borrow().iter().any(|(n,_,_,_)|n==id))) && matches!(expr_ty(recv,env,sigs),Ty::Dyn|Ty::Str) {return Ty::Bool;}
@@ -24455,6 +24540,9 @@ fn expr_ty(e: &Expr, env: &[CgLocal], sigs: &[Sig]) -> Ty {
                 if let Ty::Obj(ci) = expr_ty(recv, env, sigs) {
                     if data_lookup(ci, "classname").is_none() { return Ty::StrOwn; }
                 }
+            }
+            if let Ty::Obj(ci) = expr_ty(recv, env, sigs) {
+                if let Some(cj) = data_obj_get(ci, &name.to_lowercase()) { return Ty::Obj(cj); }
             }
             Ty::Dyn // DATA casilla
         }
@@ -24885,7 +24973,7 @@ fn cg_ext_call(id: &str, args: &[Expr], env: &[CgLocal], sigs: &[Sig], strs: &mu
 // site (borrowed returns are retained, fresh returns transfer; hrobj_new
 // starts at 1). Vars and everything else are shared and need a retain.
 fn obj_fresh(e: &Expr, env: &[CgLocal], sigs: &[Sig]) -> bool {
-    matches!(e, Expr::Call(..) | Expr::Send(..)) && matches!(expr_ty(e, env, sigs), Ty::Obj(_))
+    matches!(e, Expr::Call(..) | Expr::Send(..) | Expr::SelfGet(..)) && matches!(expr_ty(e, env, sigs), Ty::Obj(_))
 }
 
 // rax=tag, rdx=payload -> the pair with any string (tag 2 or 4) cloned
@@ -27026,6 +27114,9 @@ fn cg_stmts(stmts: &[Stmt], env: &mut Vec<CgLocal>, frame: &mut usize, sigs: &[S
                 // tag 13 impossible in this increment).
                 out.push_str(&format!("    mov {}(%rax), %rdx\n    mov {}(%rax), %rax\n    call hbc_float_release\n    mov 16(%rsp), %rax\n",16+off*16+8,16+off*16));
                 out.push_str(&format!("    cmpq $4, {}(%rax)\n    jne 84f\n    mov {}(%rax), %rdi\n    test %rdi, %rdi\n    je 84f\n    call hbc_freestr\n84:\n", 16 + off * 16, 16 + off * 16 + 8));
+                if DATA_OBJ.with(|m| !m.borrow().is_empty()) {
+                    out.push_str(&format!("    mov 16(%rsp), %rax\n    cmpq $13, {}(%rax)\n    jne 85f\n    mov {}(%rax), %rdi\n    call hrobj_release\n85:\n", 16 + off * 16, 16 + off * 16 + 8));
+                }
                 out.push_str(&format!("    mov 16(%rsp), %rax\n    mov (%rsp), %rcx\n    mov %rcx, {}(%rax)\n    mov 8(%rsp), %rcx\n    mov %rcx, {}(%rax)\n    add $32, %rsp\n", 16 + off * 16, 16 + off * 16 + 8));
             }
             Stmt::SendSet(_, recv, name, e) => {
@@ -43544,6 +43635,7 @@ fn main() {
         SEND_SITES.with(|ss| ss.borrow_mut().clear());
         let mut cur: Vec<Sig> = Vec::with_capacity(funcs.len());
         let before = view.clone();
+        let dobj_before = DATA_OBJ.with(|m| m.borrow().clone());
         let aview_safe = aview_candidates(&funcs, &view, true);
         let aview_intent = aview_candidates(&funcs, &view, false);
         // Argument evidence (arg_ev) is NOT reset between rounds: the
@@ -43721,6 +43813,7 @@ fn main() {
         // (monotone false -> true), so a late caller in this round is
         // not lost by an early copy.
         let converged = cur.len() == before.len()
+            && DATA_OBJ.with(|m| *m.borrow() == dobj_before)
             && cur.iter().zip(before.iter()).all(|(c, b)| c.name == b.name && c.params == b.params && c.ret == b.ret && c.inferred == b.inferred)
             && view.iter().zip(before.iter()).all(|(v, b)| v.name == b.name && v.borrowed == b.borrowed && v.arr_moved == b.arr_moved && v.aview == b.aview
                 // New float-argument evidence recorded THIS round feeds
@@ -43737,6 +43830,24 @@ fn main() {
                 if v.borrowed != b.borrowed || v.arr_moved != b.arr_moved || v.aview != b.aview {
                     eprintln!("infer round {}: {} flags borrowed {:?} -> {:?} arr_moved {:?} -> {:?} aview {:?} -> {:?}", round, v.name, b.borrowed, v.borrowed, b.arr_moved, v.arr_moved, b.aview, v.aview);
                 }
+            }
+        }
+        if converged && DATA_OBJ.with(|m| !m.borrow().is_empty()) {
+            // Object-valued DATA uses a non-atomic reference count: sharing such a
+            // slot across threads would be a silent miscompile. Any thread or
+            // mutex call in the program is a named rejection (declared limit).
+            let mut thr = false;
+            for f in funcs.iter() {
+                visit_stmts_ref(&f.stmts, &mut |_| {}, &mut |e: &Expr| {
+                    if let Expr::Call(id, _) = e {
+                        let l = id.to_ascii_lowercase();
+                        if l.starts_with("hb_thread") || l.starts_with("hb_mutex") { thr = true; }
+                    }
+                });
+            }
+            if thr {
+                eprintln!("error: object-valued DATA together with threads (hb_threadStart / hb_mutex*) is not in this increment: the object reference count is not atomic, so the program is rejected instead of compiled with a possible data race");
+                process::exit(1);
             }
         }
         if converged {
