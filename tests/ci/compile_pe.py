@@ -6,6 +6,7 @@ No Harbour, Wine, shell, binutils or platform-dependent path text needed.
 import argparse
 import hashlib
 import json
+import re
 from pathlib import Path
 import subprocess
 import sys
@@ -16,6 +17,30 @@ KINDS = {'pos', 'pos2', 'posx', 'posx2', 'streams', 'streams2', 'neg', 'posneg',
 
 def digest(path):
     return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def load_windows_negatives(path):
+    rows = {}
+    for line in path.read_text().splitlines():
+        source, diagnostic = line.split('\t')
+        if source in rows or not source or not diagnostic:
+            raise ValueError('invalid or duplicate Windows negative expectation')
+        rows[source] = diagnostic
+    return rows
+
+
+def stale_windows_negatives(platform_rows, seen):
+    return sorted(set(platform_rows) - {source for kind, source in seen if kind == 'neg'})
+
+
+def negative_matches(source, expected, rc, stderr, platform_rows):
+    if rc != 1 or not stderr.startswith(b'error:'):
+        return False
+    if source not in platform_rows:
+        return expected.encode('utf-8') in stderr
+    match = re.fullmatch(r'error: line [0-9]+: ([^\r\n]+)\r?\n?',
+                         stderr.decode('utf-8', 'replace'))
+    return match is not None and match[1] == platform_rows[source]
 
 
 def main():
@@ -29,6 +54,7 @@ def main():
     out = Path(a.output).resolve()
     out.mkdir(parents=True, exist_ok=False)
     manifest = ROOT / 'tests/manifest.txt'
+    platform_rows = load_windows_negatives(ROOT / 'tests/battery_neg_windows.tsv')
     known_rows = json.loads(a.known_mismatches.read_text())['cases']
     known = {(x['kind'], x['source']): x for x in known_rows}
     if len(known) != len(known_rows):
@@ -78,7 +104,8 @@ def main():
         if kind == 'cli':
             ok = p.returncode == 0 and not p.stderr and p.stdout == src.read_bytes()
         elif kind in ('neg', 'posneg'):
-            ok = p.returncode == 1 and p.stderr.startswith(b'error:') and rest.encode('utf-8') in p.stderr
+            ok = negative_matches(source, rest, p.returncode, p.stderr,
+                                  platform_rows if kind == 'neg' else {})
         else:
             ok = p.returncode == 0 and asm.is_file() and asm.stat().st_size > 0
         debt = known.get(key)
@@ -105,6 +132,8 @@ def main():
             (out / f'case-{number}.stdout').write_bytes(p.stdout)
             (out / f'case-{number}.stderr').write_bytes(p.stderr)
             print(err[:4000], flush=True)
+    for source in stale_windows_negatives(platform_rows, seen):
+        failures.append(f'stale Windows negative expectation: {source}')
     for key in sorted(set(known) - seen):
         failures.append(f'stale known-mismatch entry: {key}')
     counts = {s: sum(x['status'] == s for x in records)
