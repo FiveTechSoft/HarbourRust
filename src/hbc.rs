@@ -4874,8 +4874,8 @@ struct Prog {
 thread_local! {
     // FD1: DATA names whose every visible store and INIT is an integer by syntax (see compute_int_only).
     static INT_ONLY_DATA: std::cell::RefCell<std::collections::HashSet<String>> = std::cell::RefCell::new(std::collections::HashSet::new());
-    static FD1_OFF: std::cell::Cell<bool> = std::cell::Cell::new(false);
     static FD1_PENDING: std::cell::RefCell<Vec<(usize, char, String)>> = std::cell::RefCell::new(Vec::new());
+    static FD1_FLOATY: std::cell::Cell<bool> = std::cell::Cell::new(true);
     static FD1_OPEN: std::cell::RefCell<std::collections::HashSet<String>> = std::cell::RefCell::new(std::collections::HashSet::new());
 }
 fn fd1_int_expr(e: &Expr, ok: &std::collections::HashSet<String>) -> bool {
@@ -4883,6 +4883,8 @@ fn fd1_int_expr(e: &Expr, ok: &std::collections::HashSet<String>) -> bool {
         Expr::Int(_) | Expr::Nil | Expr::Log(_) => true,
         Expr::Bin('+' | '-' | '*', a, b) => fd1_int_expr(a, ok) && fd1_int_expr(b, ok),
         Expr::SelfGet(n) => ok.contains(&n.to_lowercase()),
+        // `o:n` with no arguments reads DATA `n` (member names that are also method names are never in `ok`)
+        Expr::Send(_, n, a) if a.is_empty() && !n.starts_with('@') => ok.contains(&n.to_lowercase()),
         _ => false,
     }
 }
@@ -4910,6 +4912,9 @@ fn compute_int_only(classes: &[ClassDecl], funcs: &[Func], methods: &[MethodDef]
         ok.insert(l.clone());
         if let Some(e) = init { if !matches!(e, Expr::Int(_) | Expr::Nil | Expr::Log(_)) { bad.insert(l); } }
     } }
+    // a name that is also a method name anywhere is never provably DATA-only
+    for c in classes { for (mn, _, _) in &c.methods { let l = mn.to_lowercase(); ok.remove(&l); bad.insert(l); } }
+    for m in methods { let l = m.f.name.to_lowercase(); ok.remove(&l); bad.insert(l); }
     for b in &bad { ok.remove(b); }
     FD1_OPEN.with(|v| *v.borrow_mut() = bad.clone());
     FD1_PENDING.with(|v| v.borrow_mut().clear());
@@ -4924,6 +4929,11 @@ fn compute_int_only(classes: &[ClassDecl], funcs: &[Func], methods: &[MethodDef]
         if !changed { break; }
     }
     INT_ONLY_DATA.with(|v| *v.borrow_mut() = ok);
+}
+// FD1: every typed store to a DATA name (`::n :=` and `o:n :=`) that is not integer/logical/NIL opens the name.
+fn fd1_note_store(lname: &str, t: Ty, e: &Expr) {
+    if INT_ONLY_DATA.with(|v| v.borrow().contains(lname)) { return; }
+    if !matches!(t, Ty::I64 | Ty::Bool) && !matches!(e, Expr::Nil) { FD1_OPEN.with(|v| { v.borrow_mut().insert(lname.to_string()); }); }
 }
 fn fd1_final_check() -> Result<(), String> {
     let open = FD1_OPEN.with(|v| v.borrow().clone());
@@ -4951,7 +4961,18 @@ fn fd1_data_read(e: &Expr, env: &mut [Local], sigs: &mut Vec<Sig>, n: usize) -> 
 }
 
 thread_local! {static VARIADIC_HEADERS: std::cell::RefCell<std::collections::HashMap<String,usize>>=std::cell::RefCell::new(std::collections::HashMap::new());}
+// FD1: a program with no float source cannot hold a float in a Dyn. Float sources, by syntax: `/`, `^`, `**`,
+// a decimal literal (digit '.' digit), `e` exponent literal is covered by the decimal rule only, and the numeric
+// builtins that return a float (listed). Anything else keeps the Dyn call/send rule off.
+fn fd1_floaty(src: &str) -> bool {
+    let l = src.to_lowercase();
+    if l.contains('/') || l.contains('^') || l.contains("**") { return true; }
+    let b = l.as_bytes();
+    for i in 1..b.len().saturating_sub(1) { if b[i] == b'.' && b[i - 1].is_ascii_digit() && b[i + 1].is_ascii_digit() { return true; } }
+    ["val(", "sqrt(", "round(", "exp(", "log(", "sin(", "cos(", "tan(", "atan(", "asin(", "acos(", "secs(", "seconds(", "random(", "hb_random(", "transform(", "int(", "mod(", "abs("].iter().any(|k| l.contains(k))
+}
 fn parse(src: &str) -> Result<Prog, String> {
+    FD1_FLOATY.with(|v| v.set(fd1_floaty(src)));
     AMP_STRINGS.with(|v| v.borrow_mut().clear());
     AMP_MEMVARS.with(|v| v.borrow_mut().clear());
     VARIADIC_HEADERS.with(|v|v.borrow_mut().clear());
@@ -6066,7 +6087,7 @@ fn data_store_check(n: usize, ci: u32, name: &str, t: Ty, e: &Expr) -> Result<()
         }
     }
     check_data_value(n, name, t)?;
-    if !matches!(t, Ty::I64 | Ty::Bool) && !matches!(e, Expr::Nil) { FD1_OPEN.with(|v| { v.borrow_mut().insert(lname.clone()); }); }
+    fd1_note_store(&lname, t, e);
     Ok(())
 }
 fn cg_obj_slot_read(out: &mut String, off: u32) {
@@ -11495,9 +11516,12 @@ fn type_expr(e: &Expr, env: &mut [Local], sigs: &mut Vec<Sig>, n: usize) -> Resu
             // consumer marked this node. A DATA read may hold a float at run time; Harbour
             // computes it by kind, this increment would die with a type error. Rejected by name.
             if matches!(*op, '+' | '-' | '*') && (ta == Ty::Dyn || tb == Ty::Dyn) && matches!(ta, Ty::Dyn | Ty::I64) && matches!(tb, Ty::Dyn | Ty::I64)
-                && !dynplus_marked(e) && !FD1_OFF.with(|v| v.get()) {
+                && !dynplus_marked(e) {
                 for (side, t) in [(a, ta), (b, tb)] {
                     if t != Ty::Dyn { continue; }
+                    if fd1_data_read(side, env, sigs, n).is_none() && FD1_FLOATY.with(|v| v.get()) && (matches!(&**side, Expr::Call(id, _) if sigs.iter().any(|s| s.name == *id)) || matches!(&**side, Expr::Send(..))) {
+                        return Err(format!("line {}: `{}` on a Dyn value outside a Dyn-aware consumer is a covered LIMIT (FD1): the value can hold a float at run time and this increment would fail with a type error", n, op));
+                    }
                     if let Some(nm) = fd1_data_read(side, env, sigs, n) {
                         if !INT_ONLY_DATA.with(|v| v.borrow().contains(&nm)) {
                             // decided after inference: only a member that really receives a
@@ -13709,7 +13733,9 @@ fn check_stmts(stmts: &[Stmt], env: &mut Vec<Local>, sigs: &mut Vec<Sig>, ret: &
                     return Err(format!("line {}: class `{}` has no DATA `{}`", n, class_name(ci), name));
                 }
                 if data_obj_get(ci, &lname).is_some() { return Err(format!("line {}: object DATA `{}` cannot be assigned through a send (`o:{} := v`) in this increment; assign it with `::{} := v` inside a method", n, name, name, name)); }
-                check_data_value(*n, name, type_expr(e, env, sigs, *n)?)?;
+                let tv = type_expr(e, env, sigs, *n)?;
+                check_data_value(*n, name, tv)?;
+                fd1_note_store(&lname, tv, e);
                 apply_moves(e, env, sigs, true);
                 }
             }

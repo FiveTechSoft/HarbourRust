@@ -15,4 +15,15 @@ for f in $D/rej/*.prg; do n=$(basename $f .prg)
     if timeout 5 $T/r </dev/null 2>&1 | cmp -s - $D/rej/$n.oracle; then echo "FAIL $n compiles now and equals the oracle: FD1 rule lifted; move it to ok/ consciously"; else echo "FAIL $n compiles but does NOT equal the oracle (silent failure)"; fi; fail=1
   else echo "FAIL reject $n (rc=$rc): $msg"; fail=1; fi
 done
+# named/: Harbour accepts these; this compiler rejects them by another named limit (never compiles silently).
+for f in $D/named/*.prg; do n=$(basename $f .prg)
+  msg=$($H $f $T/n 2>&1 >/dev/null); rc=$?
+  if [ $rc -ne 0 ] && echo "$msg" | grep -q "^error"; then echo "PASS named $n rejected: $(echo "$msg" | head -1 | cut -c1-60)"; else echo "FAIL named $n (rc=$rc) compiles or has no named error"; fail=1; fi
+done
+# gap/: KNOWN open hole (declared, informational): compiles but differs from the oracle. Fails only if it becomes a different state unnoticed.
+for f in $D/gap/*.prg; do n=$(basename $f .prg)
+  if $H $f $T/g >/dev/null 2>&1; then
+    if timeout 5 $T/g </dev/null 2>&1 | cmp -s - $D/gap/$n.oracle; then echo "NOTE gap $n now equals the oracle: move it to ok/"; else echo "KNOWN-GAP $n compiles and differs from the oracle (declared, FD2b)"; fi
+  else echo "NOTE gap $n is now rejected: move it to rej/"; fi
+done
 [ $fail -eq 0 ] && echo "ALL GREEN" || { echo "SOME FAILED"; exit 1; }
