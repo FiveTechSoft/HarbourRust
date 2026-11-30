@@ -21,7 +21,7 @@ fn class_header(t: &[Tok]) -> Option<usize> {
 fn is_header_line(t: &[Tok]) -> bool {
     matches!(t.first(), Some(Tok::KwFunction) | Some(Tok::KwMethod))
         || (matches!(t.first(), Some(Tok::Ident(w)) if ["static", "init", "exit"].contains(&lower(w).as_str())) && t.get(1) == Some(&Tok::KwFunction))
-        || matches!(t.first(), Some(Tok::Ident(w)) if ["access", "assign", "message"].contains(&lower(w).as_str()))
+        || (matches!(t.first(), Some(Tok::Ident(w)) if ["access", "assign", "message"].contains(&lower(w).as_str())) && matches!(t.get(1), Some(Tok::Ident(_))))
 }
 
 fn literal_init(init: &[Tok]) -> bool {
@@ -200,11 +200,10 @@ fn receiver_ok(span: &[(usize, Vec<Tok>)], v: &str, owner: &str, all: &[(usize, 
                 // the first mention must be the declaration
                 let ok = t.first() == Some(&Tok::KwLocal) && k == 1 && t.get(2) == Some(&Tok::Assign)
                     && matches!((t.get(3), t.get(4), t.get(5), t.get(6), t.get(7)), (Some(Tok::Ident(c)), Some(Tok::LParen), Some(Tok::RParen), Some(Tok::Colon), Some(Tok::Ident(m))) if c.eq_ignore_ascii_case(owner) && m.eq_ignore_ascii_case("new"))
-                    && t.len() > 8;
+                    && t.get(8) == Some(&Tok::LParen) && matching_paren(t, 8) == Some(t.len() - 1);
                 if !ok { return Err(format!("the receiver `{}` must be declared as `LOCAL {} := {}():New(...)` before any other use", v, v, owner)); }
                 // only LOCAL declarations may precede it in the function
-                if !span[..idx].iter().skip(1).all(|(_, p)| p.first() == Some(&Tok::KwLocal)) { return Err(format!("the declaration of `{}` must come before any statement of the function", v)); }
-                if t.iter().skip(8).any(|x| matches!(x, Tok::Comma)) && !has_balanced_commas(&t[8..]) { return Err(format!("`LOCAL {}` lists are not in this increment", v)); }
+                if !span[..idx].iter().skip(1).all(|(_, p)| p.is_empty() || p.first() == Some(&Tok::KwLocal)) { return Err(format!("the declaration of `{}` must come before any statement of the function", v)); }
                 decl_seen = true;
                 continue;
             }
@@ -217,13 +216,13 @@ fn receiver_ok(span: &[(usize, Vec<Tok>)], v: &str, owner: &str, all: &[(usize, 
     new_returns_self(owner, all)
 }
 
-// commas inside parentheses/braces/brackets are fine, a top-level comma is a LOCAL list
-fn has_balanced_commas(t: &[Tok]) -> bool {
+// index of the parenthesis closing the LParen at `open`
+fn matching_paren(t: &[Tok], open: usize) -> Option<usize> {
     let mut d = 0i32;
-    for x in t {
-        match x { Tok::LParen | Tok::LBrace | Tok::LBracket => d += 1, Tok::RParen | Tok::RBrace | Tok::RBracket => d -= 1, Tok::Comma if d == 0 => return false, _ => {} }
+    for (j, x) in t.iter().enumerate().skip(open) {
+        match x { Tok::LParen => d += 1, Tok::RParen => { d -= 1; if d == 0 { return Some(j); } } _ => {} }
     }
-    true
+    None
 }
 
 // A user-defined New of the owner must return Self on every path, or the
@@ -233,7 +232,9 @@ fn new_returns_self(owner: &str, all: &[(usize, Vec<Tok>)]) -> Result<(), String
     let mut in_new = false;
     for (n, t) in all {
         if t.is_empty() { continue; }
-        if let Some(at) = class_header(t) { if in_class.is_none() { if let Tok::Ident(c) = &t[at] { in_class = Some(lower(c)); } continue; } }
+        if let Some(at) = class_header(t) { if in_class.is_none() {
+            if let Tok::Ident(c) = &t[at] { in_class = Some(lower(c)); if lower(c) == owner && t.len() > at + 1 { return Err(format!("line {}: class `{}` inherits; its New may come from a parent, which is not proven to return Self", n, owner)); } }
+            continue; } }
         if in_class.is_some() && t[0] == Tok::KwEndclass { in_class = None; continue; }
         if in_class.as_deref() == Some(owner) && t[0] == Tok::KwMethod && matches!(t.get(1), Some(Tok::Ident(m)) if m.eq_ignore_ascii_case("new")) {
             // METHOD New(...) INLINE expr

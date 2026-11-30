@@ -28,3 +28,10 @@ init_call          CLASS VAR n INIT Val("3")        -> `3` (hbc accepts literals
 paren_call         ::n( 7 ) then ::n                -> `5`
 macro_rewrite      &s next to ::n in one method     -> `6`
 multi_parent       CREATE CLASS C FROM B, A (A has CLASS VAR n); o:n := 9 -> `9 1 2` (o:Get() 9, A():n 1, o:z 2)
+
+Added for pkgCV1c (second C2 review). Harbour results:
+decl_chain     LOCAL o := Foo():New():Child() then o:n -> BASE/1004 No exported method: N
+decl_plus      LOCAL o := Foo():New() + 1 then o:n     -> BASE/1081 Argument error: +
+hidden_cv      HIDDEN: then CLASS VAR n, read from outside -> BASE/41 Scope violation (hidden): FOO:N (HIDDEN/PROTECTED lex as plain identifiers, `scoped` is set; hbc rejects the CLASS VAR)
+inherit_new    Foo INHERIT Base, Base has New returning NIL; o:n -> BASE/1004 No exported method: N
+classvar_msgvar  locals named message/access in a function after a class: `5 5 xy 1`, hbc equal (a line starting with `message :=` is not a method header)
