@@ -34534,7 +34534,7 @@ hbc_at:
 # hbc_padl: rdi/rsi = borrowed source, rdx = width, rcx/r8 = borrowed
 # fill (rcx == 0: no fill argument, pad spaces; an explicit empty fill
 # pads NUL bytes like Harbour 3.2.0) -> OWNED result.
-# width <= 0 -> empty copy; len >= width -> the RIGHTMOST width bytes;
+# width <= 0 -> empty copy; len >= width -> the LEFTMOST width bytes (measured against the oracle binary);
 # len < width -> (width - len) fill bytes then the source bytes.
 hbc_padl:
     test %rdx, %rdx
@@ -34593,8 +34593,6 @@ hbc_padl:
     pop %rbp
     ret
 .Lpl_wide:
-    sub %rdx, %rsi
-    add %rsi, %rdi
     mov %rdx, %rsi
     jmp hbc_strcpy
 .Lpl_empty:

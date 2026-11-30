@@ -39,6 +39,10 @@ Pinning PadC exposed two PadL divergences, fixed here:
 - `PadL(x, n, "")` padded spaces; Harbour pads NUL bytes. A missing fill
   argument still pads spaces.
 
+Later correction (GR1, measured against the oracle binary): a text at least as
+long as the width is cut to its LEADING bytes, not its trailing bytes. See
+`tests/gr1/README.md`.
+
 ## Implementation
 
 The checker gives each accepted arity a fixed positional kind list

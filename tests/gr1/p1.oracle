@@ -1,0 +1,93 @@
+
+A         -3 [] [] [] []
+B         -3 [] [] [] []
+C         -3 [] [] []
+D         -3          0         32         32
+A         -2 [] [] [] []
+B         -2 [] [] [] []
+C         -2 [] [] []
+D         -2          0         32         32
+A         -1 [] [] [] []
+B         -1 [] [] [] []
+C         -1 [] [] []
+D         -1          0         32         32
+A          0 [] [] [] []
+B          0 [] [] [] []
+C          0 [] [] []
+D          0          0         32         32
+A          1 [H] [ ] [a] [x]
+B          1 [H] [a] [a] [a]
+C          1 [H] [H] [a]
+D          1          1         72         72
+A          2 [He] [  ] [ab] [ x]
+B          2 [He] [ab] [ab] [ab]
+C          2 [He] [He] [ab]
+D          2          2         72        101
+A          3 [Hel] [   ] [ ab] [  x]
+B          3 [Hel] [*ab] [xab] [.ab]
+C          3 [Hel] [Hel] [ab ]
+D          3          3         72        108
+A          4 [Hell] [    ] [  ab] [   x]
+B          4 [Hell] [**ab] [xxab] [..ab]
+C          4 [Hell] [Hell] [ ab ]
+D          4          4         72        108
+A          5 [Hello] [     ] [   ab] [    x]
+B          5 [Hello] [***ab] [xxxab] [...ab]
+C          5 [Hello] [Hello] [ ab  ]
+D          5          5         72        111
+A          6 [Hello,] [      ] [    ab] [     x]
+B          6 [Hello,] [****ab] [xxxxab] [....ab]
+C          6 [Hello,] [Hello,] [  ab  ]
+D          6          6         72         44
+A          7 [Hello, ] [       ] [     ab] [      x]
+B          7 [Hello, ] [*****ab] [xxxxxab] [.....ab]
+C          7 [Hello, ] [Hello, ] [  ab   ]
+D          7          7         72         32
+A          8 [Hello, W] [        ] [      ab] [       x]
+B          8 [Hello, W] [******ab] [xxxxxxab] [......ab]
+C          8 [Hello, W] [Hello, W] [   ab   ]
+D          8          8         72         87
+A          9 [Hello, Wo] [         ] [       ab] [        x]
+B          9 [Hello, Wo] [*******ab] [xxxxxxxab] [.......ab]
+C          9 [Hello, Wo] [Hello, Wo] [   ab    ]
+D          9          9         72        111
+A         10 [Hello, Wor] [          ] [        ab] [         x]
+B         10 [Hello, Wor] [********ab] [xxxxxxxxab] [........ab]
+C         10 [Hello, Wor] [Hello, Wor] [    ab    ]
+D         10         10         72        114
+A         11 [Hello, Worl] [           ] [         ab] [          x]
+B         11 [Hello, Worl] [*********ab] [xxxxxxxxxab] [.........ab]
+C         11 [Hello, Worl] [Hello, Worl] [    ab     ]
+D         11         11         72        108
+A         12 [Hello, World] [            ] [          ab] [           x]
+B         12 [Hello, World] [**********ab] [xxxxxxxxxxab] [..........ab]
+C         12 [Hello, World] [Hello, World] [     ab     ]
+D         12         12         72        100
+A         13 [ Hello, World] [             ] [           ab] [            x]
+B         13 [*Hello, World] [***********ab] [xxxxxxxxxxxab] [...........ab]
+C         13 [Hello, World ] [Hello, World ] [     ab      ]
+D         13         13         32        100
+A         14 [  Hello, World] [              ] [            ab] [             x]
+
+B         14 [**Hello, World] [************ab] [xxxxxxxxxxxxab] [............ab]
+
+C         14 [Hello, World  ] [ Hello, World ] [      ab      ]
+D         14         14         32        100
+A         15 [   Hello, World] [               ] [             ab] [
+  x]
+B         15 [***Hello, World] [*************ab] [xxxxxxxxxxxxxab] [............
+.ab]
+C         15 [Hello, World   ] [ Hello, World  ] [      ab       ]
+D         15         15         32        100
+A         16 [    Hello, World] [                ] [              ab] [
+      x]
+B         16 [****Hello, World] [**************ab] [xxxxxxxxxxxxxxab] [.........
+.....ab]
+C         16 [Hello, World    ] [  Hello, World  ] [       ab       ]
+D         16         16         32        100
+E          0 [   ] [    ] [  ]
+E          1 [  H] [   d] [ l]
+E          2 [ He] [  ld] [ll]
+E          3 [Hel] [ rld] [ll]
+E          4 [Hel] [orld] [ll]
+E          5 [Hel] [Worl] [ll]
