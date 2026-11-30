@@ -53,18 +53,19 @@ fresh oracle evidence, one small program per kind:
   longer converts a float payload; a float that arrives as the count stops
   the program with an identifiable Limit message (naming the builtin) and
   rc=1, after the caller's cleanup. Harbour truncates instead; NO parity is
-  claimed. The runtime guard is DEAD code by construction today: every
-  producer tried is stopped earlier. Compile-time: dc_flt1 (w := 3.7),
+  claimed. Compile-time: dc_flt1 (w := 3.7),
   dc_flt2 (-3.7), dc_fval (Val("3.7")), dc_fhuge (2.0 ^ 60), dc_fpow
   (2.0 ^ 2000 = +inf) are all the FD2c rejection, and the non-direct
   producers dc_g_ret (function returning 3.7), dc_g_par (untyped parameter
   called with 3.7) and dc_g_div (Dyn division a / b) are also compile-time
   rejections, because the FD1_FLOATY source predicate fires on any of
   `/`, `^`, `**`, `&`, `->`, a digit.digit or .digit token, or a
-  float-producing builtin name. The guard exists for any producer outside
-  that predicate; none is known. Evidence it is wired: dc_grid compiled to
-  assembly carries the guard (cmp $2 + hbc_panic_exit) at all 54 Dyn-count
-  sites, and the Limit route exits rc=1 (dc_panicrc). Oracle float
+  float-producing builtin name. No known or tested producer reaches the
+  runtime guard; unreachability is NOT proven. The guard was not executed
+  in any real case: its wiring is verified in assembly (dc_grid compiled
+  to assembly carries the guard, cmp $2 + hbc_panic_exit, at all 54
+  Dyn-count sites) and the fatal route is proven separately (the Limit
+  route exits rc=1, dc_panicrc). Oracle float
   behaviour kept as information only: 3.7 truncates ("Hel"/"llo"/" ab"),
   -3.7 empty, 2.0 ^ 60 whole string (Left/Right), +inf empty; exponent
   literals 1e19/1.0e19 are rejected by Harbour's own lexer; a finite huge
@@ -89,6 +90,22 @@ was already freed before the count evaluated; an owned Dyn count is
 released inside the helper before its flag is read; this arm installs no
 sequence landing pad, so nothing else is live. The three-plus-one error
 probes exit rc=1 with the registered message.
+
+PadL guard-route slots, from the current normal code (the `padl` arm,
+src/hbc.rs): cg_value(args[0]) leaves the source in rax/rdx and the arm
+stores the snapshot at (%rsp)/8(%rsp) right after `sub $96, %rsp`. The
+Dyn width is then extracted by cg_dyn_count_or_zero, which releases an
+owned Dyn count inside the helper before its flag is read. The guard
+(cmp $2, %rcx / jne .Ldcfnofloat) fires at that point, BEFORE
+`mov %rax, 16(%rsp)` stores the width and BEFORE `movq $0, 32(%rsp)` /
+`movq $0, 40(%rsp)` install the fill default: at the guard the fill
+slots 32/40 are not yet initialized, and on the guard route they are
+neither read nor freed (the route frees only the source temporary, then
+`add $96, %rsp` + hbc_panic_exit). The source snapshot is freed on the
+guard route only when it is an owned non-Var temporary (`mov (%rsp),
+%rdi` + hbc_freestr); a borrowed source needs no free. The fill
+argument has not been evaluated at the guard point, so no fill
+temporary is live.
 
 ## Exact pin list (suite total: 33 checks)
 
