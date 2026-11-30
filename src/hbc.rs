@@ -24183,7 +24183,7 @@ fn cg_expr_inner(e: &Expr, env: &[CgLocal], sigs: &[Sig], strs: &mut Vec<String>
                 if CHECKED_I64.with(|c| c.get()) {
                     out.push_str(&ovf_jump());
                 }
-                if *op == '*' { let t = ovf_label(); out.push_str(&bigmul_guard("%rax", &["%r8"], &t)); }
+                if *op == '*' { let t = ovf_label(); let immf = format!("${}", imm); out.push_str(&bigmul_guard_f("%rax", &["%r8"], &["%r8", &immf], &t)); }
                 return;
             }
             cg_expr(a, env, sigs, strs, out, target);
@@ -27483,10 +27483,24 @@ fn stmt_may_raise_or_call(s: &Stmt, env: &[CgLocal], sigs: &[Sig]) -> bool {
 // that the oracle value is rounded. This guard (after the imul) stops loudly when an operand is outside int32
 // and |product| > 2^53. `prod` holds the product, `ops` the two operand locations (register or memory), `trap`
 // the label of the loud stop. Only %r9 is used as scratch.
-fn bigmul_guard(prod: &str, ops: &[&str], trap: &str) -> String {
+fn bigmul_guard(prod: &str, ops: &[&str], trap: &str) -> String { bigmul_guard_f(prod, ops, ops, trap) }
+// FD2e-a (oracle /tmp/w3/m.prg, fresh captures): when an operand is outside int32 and |product| > 2^53 Harbour computes the
+// product as a DOUBLE and, if it is below 2^63, stores it back as an integer (cast): 3000000001*3000000000 is
+// 9000000003000000512 and +1 is exact. At or above 2^63 it becomes a double (len 20, dec 2): that stays the loud stop (`trap`).
+// `fac` are the two factors (a register, a memory operand, or `$imm`); the result replaces `prod`. Clobbers %r9, %xmm0, %xmm1.
+fn bigmul_guard_f(prod: &str, ops: &[&str], fac: &[&str], trap: &str) -> String {
+    let native = ORDINARY_NATIVE.with(|v| v.get()); // FD2e-a: x86-64 Linux/Windows native only; Mach-O and LLVM keep the loud stop
     let k = fresh_lbl();
     let mut g = format!("    mov {p}, %r9\n    test %r9, %r9\n    jns .Lbma{k}\n    neg %r9\n.Lbma{k}:\n    test %r9, %r9\n    jz .Lbmok{k}\n    dec %r9\n    shr $53, %r9\n    jz .Lbmok{k}\n", p = prod, k = k);
-    for o in ops { g.push_str(&format!("    mov {o}, %r9\n    sar $31, %r9\n    add $1, %r9\n    cmp $1, %r9\n    ja {t}\n", o = o, t = trap)); }
+    for o in ops { g.push_str(&format!("    mov {o}, %r9\n    sar $31, %r9\n    add $1, %r9\n    cmp $1, %r9\n    ja {d}\n", o = o, d = if native { format!(".Lbmd{}", k) } else { trap.to_string() })); }
+    if !native { g.push_str(&format!(".Lbmok{k}:\n", k = k)); return g; }
+    g.push_str(&format!("    jmp .Lbmok{k}\n.Lbmd{k}:\n", k = k));
+    for (i, f) in fac.iter().enumerate() {
+        if f.starts_with('$') { g.push_str(&format!("    mov {f}, %r9\n    cvtsi2sdq %r9, %xmm{i}\n", f = f, i = i)); }
+        else { g.push_str(&format!("    cvtsi2sdq {f}, %xmm{i}\n", f = f, i = i)); }
+    }
+    g.push_str("    mulsd %xmm1, %xmm0\n");
+    g.push_str(&format!("    movabs $0x43e0000000000000, %r9\n    movq %r9, %xmm1\n    ucomisd %xmm1, %xmm0\n    jae {t}\n    movabs $0xc3e0000000000000, %r9\n    movq %r9, %xmm1\n    ucomisd %xmm0, %xmm1\n    jae {t}\n    cvttsd2si %xmm0, {p}\n", t = trap, p = prod));
     g.push_str(&format!(".Lbmok{k}:\n", k = k));
     g
 }

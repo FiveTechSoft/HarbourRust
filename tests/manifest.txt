@@ -1928,7 +1928,7 @@ pos2 tests/loopreg/programs/edges.prg tests/loopreg/expected/edges.linux.out tes
 pos2 tests/user-overrides/builtin_names.prg tests/user-overrides/expected/builtin_names.linux.out tests/user-overrides/expected/builtin_names.windows.out
 posx tests/i64-overflow/add.prg 1 Limit: integer overflow needs numeric promotion\nCallstack:\n  at main (tests/i64-overflow/add.prg:4)\n
 posx tests/i64-overflow/sub.prg 1 Limit: integer overflow needs numeric promotion\nCallstack:\n  at main (tests/i64-overflow/sub.prg:4)\n
-posx tests/i64-overflow/mul.prg 1 Limit: integer overflow needs numeric promotion\nCallstack:\n  at main (tests/i64-overflow/mul.prg:3)\n
+posx tests/i64-overflow/mul.prg 1 Limit: integer overflow needs numeric promotion\nCallstack:\n  at main (tests/i64-overflow/mul.prg:4)\n
 posx tests/i64-overflow/neg.prg 1 Limit: integer overflow needs numeric promotion\nCallstack:\n  at main (tests/i64-overflow/neg.prg:4)\n
 posx tests/i64-overflow/cell.prg 1 Limit: integer overflow needs numeric promotion\nCallstack:\n  at main (tests/i64-overflow/cell.prg:5)\n
 posx tests/i64-overflow/private.prg 1 Limit: integer overflow needs numeric promotion\nCallstack:\n  at main (tests/i64-overflow/private.prg:4)\n

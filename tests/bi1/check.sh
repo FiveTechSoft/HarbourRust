@@ -1,6 +1,7 @@
 #!/bin/bash
 # usage: bash tests/bi1/check.sh ./hbc   (from the repo root)
 # BI1: Harbour computes int*int exactly in 64 bits only when both operands fit int32; with an operand outside int32
+# FD2e-a: with an operand outside int32 and 2^53 < |product| < 2^63 the oracle rounds through a double and stores an INTEGER back; hbc does the same on x86-64 Linux/Windows native. At or above 2^63 (a double len 20 dec 2) and on Mach-O/LLVM it stays a loud stop.
 # the product is a double (rounded above 2^53). Str(n) with no width gives an arithmetic result width 10 when
 # -999999999 <= n <= 9999999999 else 20, a literal keeps max(10, digits+1). hbc models this as:
 #  ok/   direct Str(a op b) / QOut(a op b): must equal the oracle capture.
