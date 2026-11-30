@@ -207,6 +207,22 @@ start with the same length triple. The windows.out fixture is +8 bytes
 (CRLF line endings - 8 extra lines of 1 byte each; not byte-comparable
 here, recorded as Windows-side debt in 70b42f14).
 
+## Fresh-oracle fixture verification (2026-11-30, native oracle)
+
+Two suites with oracle fixtures were re-verified byte-identically against a
+fresh oracle capture (hbmk2 -gtstd, Linux aarch64, Harbour 3.2.1dev
+r2607071005):
+
+- tests/datever/datever.oracle - byte-identical (`cmp` clean, after the
+  same `tr -d '\\r'` + trailing-space strip the check script applies)
+- tests/round-ulp-gap/round_ulp.oracle - byte-identical (468 calls)
+- tests/round-ulp-gap/round_ulp2.oracle - byte-identical (1863 calls)
+
+The check scripts (tests/datever/check.sh, the round-ulp-gap suite) compare
+the compiler's output against these captures; the compiler side cannot run
+on this host (x86-64 ELF), so the pinned fixture is only re-verified against
+the oracle, not against the compiler.
+
 ## t1634 / t1635 / t1636 / t1637 / t1638 / t1639 / t1640 / t1641 / t1642 - nine CurDir neg rows
 
 All nine COMPILE cleanly under compiled Harbour. `CurDir` is a Harbour
