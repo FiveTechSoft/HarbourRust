@@ -4099,9 +4099,10 @@ Recorded while the Linux-only subset of the battery was being run (aarch64
 host; x86-64 output cannot execute natively here, so the 1308-row
 positive/execution set stays unverified; run the normal runner on an
 x86-64 host to complete it). The fresh binary (commit 6b917da3) passes the
-full Linux `neg` check on all 618 `neg` rows except the stale ones below
-(verified 2026-11-24/26 with the plain substring rule, not the full runner:
-618 checked, 9 failures, all rc=0 silent accepts). Windows still
+full Linux `neg` check on all `neg` rows (verified 2026-11-24/28 with the
+plain substring rule, not the full runner: 625 checked, 0 failures after
+the 2026-11-28 conversion of the nine stale rows below; the 618-row
+state at the audit had 9 failures, all rc=0 silent accepts). Windows still
 rejects those four with the manifest substring, so the shared manifest
 rows only fail on the Linux half. The 9 CurDir rows pass the Linux check
 (rc=1, manifest substring) and fail only the Windows/PE side, already
@@ -4172,16 +4173,18 @@ Harbour oracle agrees (compiles and runs; oracle outputs in
 | tests/t897_inc_elem_neg.prg | 0f39467f (fixed cell increments) | requires a variable lvalue | compiles, runs, exits 0, prints `1` |
 | tests/t1043_original_longstr2_move_neg.prg | 6e640993 (bare-local string copy) | use of moved value `short` | compiles, runs, exits 0, prints the length triple |
 
-The total Linux `neg` failures are now exactly 9 (the four stale rows above,
-plus these three, plus two more from the main-args landing in 14e81327) at 618 checked rows:
+The total Linux `neg` failures was exactly 9 at the 618-row state (the four
+stale rows above, plus these three, plus two more from the main-args landing
+in 14e81327):
 tests/t793_barefor_mention_neg.prg and tests/t795_barefor_nested_neg.prg
 ("reuses a non-integer or read-only slot" - the bare-FOR feature,
 commit d0cd3a4b, now reuses the slot on Linux while PE still rejects with
 the manifest substring; verified 2026-11-24: Linux rc=0, PE rc=1 and
 matching message). Oracle (Harbour 3.2, native aarch64): both programs
 compile and run, output `1 2 3`. The rows are left in the manifest as-is
-for the same sign-off path as the others (option 3). PE-side enforcement
-verified 2026-11-24 for all nine rows (rc=1 with manifest substring).
+for the same sign-off path as the others (option 3 at that time). PE-side
+enforcement verified 2026-11-24 for all nine rows (rc=1 with manifest
+substring). The option-3 debt was closed 2026-11-28 on main:
 
 Update 2026-11-28: the nine rows above are converted to positive tests on
 main (80033505 "Convert nine obsolete negative manifest rows"): eight `pos`
@@ -4197,7 +4200,8 @@ state.
 Nine `neg` rows are the known-mismatch PE CurDir debt (same source state as
 the known-mismatches file). Linux rejects with the manifest substring -
 the audit above confirms all `neg` rows still reject on Linux
-except the seven stale ones, and these nine are among the rejecting ones.
+except the nine converted rows (now positive tests on main), and these
+nine are among the rejecting ones.
 Windows rejects with "CurDir is measured only on the ordinary Linux backend
 in this increment", which is the PE debt recorded for the PE gate
 (`tests/ci/pe-known-mismatches.json`, base f70407f1d3) - recorded as known

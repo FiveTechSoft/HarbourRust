@@ -120,7 +120,7 @@ the tag-16 runtime dispatch lands at the C-emit layer, not the checker.
 
 ## t813 / t897 / t1043 - three more Linux-stale neg rows (2026-11-24)
 
-The full 618-row Linux `neg` check (manifest-synced 618 after 4d6307d0's own re-pin of t414/t732; the 7 -> 9 delta vs the 622-check is exactly the two main-args rows t793/t795) was rerun on 2026-11-24/26 after the
+The full 625-row Linux `neg` check (manifest-synced 625 after 80033505 converted the nine stale rows to positive tests; the 618-row state had 9 stale rows, the 7 -> 9 delta vs the 622-check being the two main-args rows t793/t795) was rerun on 2026-11-28 after the
 recent Linux-only landings (Set date-format selector 4, ordinary fixed
 cell increments, bare-local string-copy rewrite). Three additional rows
 now accept instead of rejecting. All three are manifest-sync gaps from
