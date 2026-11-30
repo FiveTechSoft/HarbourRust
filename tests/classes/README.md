@@ -132,9 +132,12 @@ The historical counts above describe the original baseline, not this update.
 ## Object-valued DATA: declared limits and notes
 
 - Reference cycles are not collected. Objects are reference counted and hbc has no
-  collector, so an object cycle (a:peer -> b, b:peer -> a) is never freed, while Harbour's
-  collector frees it (parent-measured with 2M cycles: 94 MB in Harbour vs 315 MB in hbc).
-  p101 builds a cycle; there is no parity test for its release.
+  collector, so the members of an object cycle (a:peer -> b, b:peer -> a) are never freed
+  by hbc, while Harbour's collector can free them. Measured with 2M cycles (C16/C17
+  depth-bound.txt, reported by the parent): hbc 94 MB, Harbour 315 MB (Harbour is the
+  larger one in that measurement; the cycle members themselves are still not freed by
+  hbc, which is a reading of the design, not a separate measurement). p101 builds a
+  cycle; there is no parity test for its release.
 - Releasing a deep chain recurses once per node. On Linux a 20000-node chain releases
   fine, but the Windows PE reserves a 2 MB stack (SizeOfStackReserve 2097152, about 128-130
   bytes per level). Bridge measurement under wine 6.0.3 on the R2b build: a chain releases
@@ -145,5 +148,7 @@ The historical counts above describe the original baseline, not this update.
 - `hrobj_release(0)` tolerating a null payload is the author's reading of the first two
   instructions of `hrobj_release` in src/hrobj_blob.s (`testq %rdi,%rdi; je`), not a
   measured guarantee; the empty-slot path in p102/p112 never calls it with a null.
-- An error raised while a value is stored (`::p := ::o:q` on an empty slot) is caught with
-  BEGIN SEQUENCE WITH {|e| Break(e)} in p115; ErrorBlock itself is outside the subset.
+- p115: an error raised while the value of a store is computed (`::p := ::o:q` on an empty
+  slot) is caught with BEGIN SEQUENCE WITH {|e| Break(e)}. The error happens before the
+  old slot value is released, so this is not a failure in the middle of the store itself;
+  no such test exists. ErrorBlock is outside the subset.
