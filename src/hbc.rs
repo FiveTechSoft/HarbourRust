@@ -7254,6 +7254,9 @@ fn pin_params(f: &Func, sigs: &[Sig]) -> Result<(Vec<Option<Ty>>, Option<String>
                 }
             }
             (Some(a), Some(b)) if a == b => {}
+            // C16: the body already pins an object class; an object argument is only evidence for a
+            // parameter the body leaves open, so the body's pin stays (the pre-C16 behaviour).
+            (Some(Ty::Obj(_)), Some(Ty::Obj(_))) => {}
             // An integer argument to a float parameter converts at the
             // boundary (63zd; oracles hk302/hk303/hk307).
             (Some(Ty::F64), Some(Ty::I64)) => {}
@@ -10843,6 +10846,7 @@ fn type_expr(e: &Expr, env: &mut [Local], sigs: &mut Vec<Sig>, n: usize) -> Resu
                             match ty {
                                 Ok(Ty::F64) => Some(Ty::F64),
                                 Ok(Ty::Date) => Some(Ty::Date),
+                                Ok(Ty::Obj(c)) if !(i == 0 && METHOD_CLASS.with(|m| m.borrow().contains_key(id))) => Some(Ty::Obj(c)), // C16 (never the Self receiver): an object argument is call-site evidence for its parameter (typed Obj; differing classes merge to Dyn and stay rejected)
                                 Ok(Ty::Str|Ty::StrOwn) if VALTYPE_SCALAR_COPY.with(|v|v.get()>0) => Some(Ty::StrOwn),
                                 _ => None,
                             }

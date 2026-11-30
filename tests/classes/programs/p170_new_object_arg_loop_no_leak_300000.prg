@@ -1,24 +1,21 @@
 #include "hbclass.ch"
 CREATE CLASS D
-   VAR n
-   METHOD Init( a )
+   VAR m
 ENDCLASS
-METHOD Init( a ) CLASS D
-   ::n := a
-RETURN Self
 CREATE CLASS P
-   VAR n
-   METHOD Init( o )
+   VAR o
+   METHOD Init( x )
 ENDCLASS
-METHOD Init( o ) CLASS P
-   ::n := o:n + 1
+METHOD Init( x ) CLASS P
+   ::o := x
 RETURN Self
 PROCEDURE Main()
-   LOCAL d := D():New( 5 )
+   LOCAL d := D():New()
    LOCAL i, s := 0, p
+   d:m := 2
    FOR i := 1 TO 300000
       p := P():New( d )
-      s += p:n
+      s += p:o:m
    NEXT
    QOut( s )
 RETURN

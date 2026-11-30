@@ -25,7 +25,10 @@ cases = [("p123_object_data_owner_discard_chain_ops_200000", "11800000", False),
          ("p155_init_string_arg_loop_no_leak_300000", "300000", False),
          ("p156_init_returns_self_loop_no_leak_300000", "300000", False),
          ("p158_method_object_param_loop_no_leak_300000", "1800000", False),
-         ("p157_init_stores_self_cycle_leak_declared_300000", "300000", True)]
+         ("p168_object_param_put_loop_no_leak_300000", "45000150000", False),
+         ("p170_new_object_arg_loop_no_leak_300000", "600000", False),
+         ("p157_init_stores_self_cycle_leak_declared_300000", "300000", True),
+         ("p171_object_param_self_cycle_leak_declared_300000", "45000150000", True)]
 bad = 0
 for name, want, control in cases:
     if not name.startswith(a.only): continue
