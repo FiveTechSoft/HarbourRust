@@ -26,4 +26,10 @@ for f in $D/gap/*.prg; do n=$(basename $f .prg)
     if timeout 5 $T/g </dev/null 2>&1 | cmp -s - $D/gap/$n.oracle; then echo "NOTE gap $n now equals the oracle: move it to ok/"; else echo "KNOWN-GAP $n compiles and differs from the oracle (declared, FD2b)"; fi
   else echo "NOTE gap $n is now rejected: move it to rej/"; fi
 done
+# measure/: oracle captures only (not pass/fail): records whether this compiler matches the oracle on them.
+for f in $D/measure/*.prg; do n=$(basename $f .prg)
+  if $H $f $T/m >/dev/null 2>&1; then
+    if timeout 5 $T/m </dev/null 2>&1 | cmp -s - $D/measure/$n.oracle; then echo "MEASURE $n equals the oracle"; else echo "MEASURE $n compiles and DIFFERS from the oracle (declared, see LEEME)"; fi
+  else echo "MEASURE $n rejected by name"; fi
+done
 [ $fail -eq 0 ] && echo "ALL GREEN" || { echo "SOME FAILED"; exit 1; }
