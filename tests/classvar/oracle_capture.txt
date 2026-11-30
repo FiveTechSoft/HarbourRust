@@ -1,0 +1,14 @@
+Harbour (pinned oracle, hbmk2 -gtstd) captures behind the named rejections of CLASS VAR.
+Programs are in rej/. Values are the program's stdout (blank lines removed).
+
+hier.prg         class Base has CLASS VAR n INIT 1; Kid INHERIT Base; k:Bump() increments ::n
+                 -> `2 1`   (k:n is 2, Base():n is 1: the subclass has its OWN copy; one shared cell would print 2 2)
+list.prg         CLASS VAR a, b   -> accepted, ValType(x:a) is `U` (list form not implemented here)
+recv_lacks.prg   y:total on an object whose class has no member `total`
+                 -> prints 4 for A():total, then runtime error BASE/1004 Message not found: B:TOTAL
+                 (hbc must not silently read the cell: the receiver is checked)
+hidden.prg       CLASS VAR total INIT 4 HIDDEN, read from outside
+                 -> runtime error BASE/41 Scope violation (hidden): A:TOTAL
+name_clash.prg   class A CLASS VAR total, class B plain VAR total INIT 7 -> `4 7`
+other_class_name.prg  two classes each with CLASS VAR total (4 and 9) -> `4 9`; outside access by name is ambiguous, rejected
+`CLASS DATA total` is a Harbour syntax error (E0030), so it is not accepted.

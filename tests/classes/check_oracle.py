@@ -23,7 +23,7 @@ DECLARED_LIMITS = {
     "p119_object_data_store_through_chain_send": "storing an object into an object DATA through a chained send (`::peer:item := t`) is a named rejection; Harbour prints 200000",
     "p120_call_receiver_member_assign": "`f():n := 5` (a call result as the assignment receiver) is a named parse rejection; Harbour prints 0",
     "p121_index_receiver_member_assign": "`a[1]:n := 7` (an indexed element as the assignment receiver) is a named parse rejection; Harbour prints 7",
-    "p135_class_var_keyword_name": "`CLASS VAR next INIT 5` (a class variable, with a keyword name or any other) is a named rejection; Harbour prints 5",
+    "p135_class_var_keyword_name": "`CLASS VAR next INIT 5` (a class variable with a keyword name) is a named rejection; Harbour prints 5",
     "p136_access_assign_keyword_name": "`ACCESS loop INLINE ...` / `ASSIGN loop(x) INLINE ...` is a named rejection; Harbour prints 10",
     "p139_method_init_inline": "`METHOD Init() INLINE ...` is a named rejection; Harbour prints 10",
     "p140_destructor_declaration": "`DESTRUCTOR Bye()` with `PROCEDURE Bye() CLASS P` is a named rejection; Harbour prints made, bye, end",
