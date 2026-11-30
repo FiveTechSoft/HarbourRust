@@ -9,7 +9,7 @@ panics. No network, installed-runtime changes, or repository fixture mutation.
 from pathlib import Path
 import argparse, subprocess, sys, tempfile
 
-POSITIVE = ["p127_fresh_receiver_data_read_no_leak_300000","p123_object_data_owner_discard_chain_ops_200000","p124_compound_send_operand_reassigns_receiver_data","p125_expanded_send_operand_reassigns_receiver_data","p03_readwrite","p116_self_member_chain_assign_compound","p117_self_led_statements","p112_object_data_empty_copy_then_live_alias","p113_object_data_chain_10000_release","p115_object_data_error_in_store_sequence_with","p114_object_data_tree_two_slots_release","p102_object_data_empty_copy","p103_object_data_alias_reassign","p104_object_data_subclass_in_slot","p105_object_data_deep_release","p106_object_data_break_during_store","p107_object_data_nil_over_aliased","p97_object_data_loop_nil_store","p100_object_data_retained_discard_stmt_send","p101_object_data_chain_cycle","p90_override_return_none_discarded","p91_override_return_self_both","p92_override_return_leaf_receiver","p93_unrelated_classes_same_message","p94_override_none_return_stmt_send","p95_override_param_unused_body","p01_defaults","p02_nil_default","p04_method_ret","p05_method_over_data",
+POSITIVE = ["p133_keyword_member_chains","p134_keyword_members_after_call_receivers","p132_method_function_two_word_and_keyword_named_methods","p128_keyword_words_as_data_names","p129_keyword_words_as_method_names","p130_keyword_method_names_statement_calls","p127_fresh_receiver_data_read_no_leak_300000","p123_object_data_owner_discard_chain_ops_200000","p124_compound_send_operand_reassigns_receiver_data","p125_expanded_send_operand_reassigns_receiver_data","p03_readwrite","p116_self_member_chain_assign_compound","p117_self_led_statements","p112_object_data_empty_copy_then_live_alias","p113_object_data_chain_10000_release","p115_object_data_error_in_store_sequence_with","p114_object_data_tree_two_slots_release","p102_object_data_empty_copy","p103_object_data_alias_reassign","p104_object_data_subclass_in_slot","p105_object_data_deep_release","p106_object_data_break_during_store","p107_object_data_nil_over_aliased","p97_object_data_loop_nil_store","p100_object_data_retained_discard_stmt_send","p101_object_data_chain_cycle","p90_override_return_none_discarded","p91_override_return_self_both","p92_override_return_leaf_receiver","p93_unrelated_classes_same_message","p94_override_none_return_stmt_send","p95_override_param_unused_body","p01_defaults","p02_nil_default","p04_method_ret","p05_method_over_data",
     "p09","p10_init_per_inst","p10b_init_rerun","p11_sharing_assign","p12_sharing_param",
     "p13_virtual","p14_inherit_data","p15_inherit_method","p16","p17_arity","p18_identity",
     "p22_nodata","p23_print_obj","p24_param_virtual","p25_stress","p_sep","neg4",
@@ -23,6 +23,10 @@ DECLARED_LIMITS = {
     "p119_object_data_store_through_chain_send": "storing an object into an object DATA through a chained send (`::peer:item := t`) is a named rejection; Harbour prints 200000",
     "p120_call_receiver_member_assign": "`f():n := 5` (a call result as the assignment receiver) is a named parse rejection; Harbour prints 0",
     "p121_index_receiver_member_assign": "`a[1]:n := 7` (an indexed element as the assignment receiver) is a named parse rejection; Harbour prints 7",
+    "p135_class_var_keyword_name": "`CLASS VAR next INIT 5` (a class variable, with a keyword name or any other) is a named rejection; Harbour prints 5",
+    "p136_access_assign_keyword_name": "`ACCESS loop INLINE ...` / `ASSIGN loop(x) INLINE ...` is a named rejection; Harbour prints 10",
+    "p137_method_init_not_called_by_new": "`METHOD Init()` in a class is a named rejection: Harbour calls Init from :New() (prints 10 15 25 for the probe), this compiler does not, and accepting the name would compile silently without that call",
+    "p131_len_of_string_data_member": "`Len(p:s)` where `s` is a string DATA is a named rejection (`len` expects an array); Harbour prints 3",
     "p126_self_peer_compound_assign": "`Self:peer:n += 5` (a compound assignment through a chained `Self:` receiver) is a named rejection; Harbour prints 30",
     "p122_compound_receiver_rebound_by_operand": "`a:n += f(@a)` where the operand rebinds the receiver is outside the subset (@ on an object); Harbour prints 7",
     "p98_object_data_threads": "object-valued DATA in a program that starts threads or uses mutexes is a named rejection (the object reference count is not atomic); Harbour needs -mt and prints 3",
@@ -35,7 +39,7 @@ DECLARED_LIMITS = {
     "p33_var_as_date":   "VAR ... AS DATE is a named compile-time rejection (only NUMERIC, CHARACTER, STRING, LOGICAL are supported)",
 }
 NEGATIVES = ["neg1","neg2","neg3","neg5","neg6","neg7","neg8","neg9","neg10",
-    "neg11","neg12","neg13","neg14_ambig_member","neg16_qual_datacoll","neg17_qual_nonancestor","neg20_var_init_noexpr","neg21_exported_nocolon","neg22_self_outside_method"]
+    "neg11","neg12","neg13","neg14_ambig_member","neg16_qual_datacoll","neg17_qual_nonancestor","neg20_var_init_noexpr","neg21_exported_nocolon","neg22_self_outside_method","neg23_keyword_class_as_data_name","neg24_keyword_if_as_method_name"]
 
 def run(cmd, cwd, label, timeout=120):
     p = subprocess.run([str(v) for v in cmd], cwd=cwd, capture_output=True, timeout=timeout)

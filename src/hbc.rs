@@ -1164,6 +1164,23 @@ fn tokenize(line: &str, n: usize) -> Result<Vec<Tok>, String> {
                 while let Some(&(_, c2)) = it.peek() {
                     if c2.is_ascii_alphanumeric() || c2 == '_' { id.push(c2); it.next(); } else { break; }
                 }
+                // A keyword word in MEMBER-NAME position is an ordinary name (C15; oracle:
+                // `o:loop`, `::exit`, `VAR next`, `METHOD while()` all compile and run in
+                // Harbour). Member-name positions: right after `:` / `::`, and the name of
+                // a class-body `VAR` / `DATA` / `METHOD` line (first token of the line).
+                // `class` and `nil` stay keywords (Harbour rejects them as names), and so
+                // does `if` as a METHOD name. `METHOD Init()` stays a rejection too: Harbour calls Init from :New(),
+                // which this compiler does not do yet (C11); accepting the name would compile it silently
+                // without that call.
+                let lw = id.to_ascii_lowercase();
+                let member_pos = match toks.last() {
+                    Some(Tok::Colon) | Some(Tok::ColonColon) => !matches!(lw.as_str(), "class" | "nil"),
+                    Some(Tok::KwData) if toks.len() == 1 => !matches!(lw.as_str(), "class" | "nil"),
+                    Some(Tok::KwMethod) if toks.len() == 1 => !matches!(lw.as_str(), "class" | "nil" | "if" | "init"),
+                    Some(Tok::Ident(v)) if toks.len() == 1 && v == "var" => !matches!(lw.as_str(), "class" | "nil"),
+                    _ => false,
+                };
+                if member_pos { toks.push(Tok::Ident(lw)); continue; }
                 toks.push(match id.to_ascii_lowercase().as_str() {
                     "function" => Tok::KwFunction,
                     "func" => Tok::KwFunction, // 4-letter abbreviation (hk249)
@@ -1321,6 +1338,15 @@ fn tokenize(line: &str, n: usize) -> Result<Vec<Tok>, String> {
             for &end in ends[..ends.len()-1].iter().rev(){toks.splice(end..end+2,[Tok::Comma]);}
         }
         at+=1;
+    }
+    // `METHOD FUNCTION name() CLASS C` / `METHOD PROCEDURE name() ...` (two-word
+    // spelling): the word after METHOD is the keyword here, not a member name. A
+    // member named `function` is followed by `(`; the two-word form is followed by
+    // another identifier.
+    if toks.len() >= 3 && toks[0] == Tok::KwMethod {
+        if let Tok::Ident(w) = &toks[1] {
+            if matches!(w.as_str(), "function" | "func" | "procedure" | "proc") && toks[2] != Tok::LParen { toks[1] = Tok::KwFunction; }
+        }
     }
     Ok(toks)
 }

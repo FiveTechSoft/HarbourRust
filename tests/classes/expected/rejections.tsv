@@ -34,3 +34,9 @@ p121_index_receiver_member_assign	error: line 7: expected `name[idx] := expr`
 p122_compound_receiver_rebound_by_operand	error: line 10: `@` on arrays, hashes, codeblocks and Dyn is not in this increment (the sharing analysis is pending the user's RC decision)
 p126_self_peer_compound_assign	error: line 14: `recv:name += e` through a chained or call receiver is not in this increment (the receiver would be evaluated twice)
 neg22_self_outside_method	error: line 6: `Self` outside a method
+p131_len_of_string_data_member	error: line 6: `len` expects an array
+neg23_keyword_class_as_data_name	error: line 2: class member line not in the subset (DATA / METHOD / ENDCLASS)
+neg24_keyword_if_as_method_name	error: line 2: class member line not in the subset (DATA / METHOD / ENDCLASS)
+p135_class_var_keyword_name	error: line 2: class member line not in the subset (DATA / METHOD / ENDCLASS)
+p136_access_assign_keyword_name	error: line 3: class member line not in the subset (DATA / METHOD / ENDCLASS)
+p137_method_init_not_called_by_new	error: line 4: class member line not in the subset (DATA / METHOD / ENDCLASS)

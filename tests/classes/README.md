@@ -10,8 +10,8 @@ Run it (Linux x86-64, needs GNU binutils and a real Harbour `hbmk2`):
         --compiler ./hbc \
         --hbmk2 /path/to/real/harbour/bin/hbmk2
 
-Expected result: `classes gate: 100/100 pass (64 differential, 18 declared
-limits, 18 named negatives)`, exit status 0. Per-probe evidence (both
+Expected result: `classes gate: 112/112 pass (70 differential, 22 declared
+limits, 20 named negatives)`, exit status 0. Per-probe evidence (both
 build logs, both run outputs) is written to the evidence directory the
 gate prints.
 
@@ -167,3 +167,18 @@ The historical counts above describe the original baseline, not this update.
 ## Fresh receivers of a DATA read (leak fix, check_rss.py)
 
 The DATA-read arm of a send (`recv:name`) serves any receiver, not only object DATA reads: a function or method call result (`Mk():n`, `a:Mk2():n`, `Mk():Me():n`) is a fresh owned reference too. Until this arm released it, public main (470def5a) leaked one object per evaluation (p127, 300000 iterations: 47060 KB against 9596 KB for Harbour; output was always correct). `check_rss.py` runs p123 and p127 and fails above 16000 KB peak RSS (compiler child included).
+
+## Keyword words as member names (C15)
+
+In member-name position a keyword word is an ordinary name, as in Harbour (p128 DATA, p129 METHOD, p130 statement calls `::Loop()`, `Self:Next()`, `o:Loop()`): after `:` and `::`, and as the name on a class-body `VAR` / `DATA` / `METHOD` line. Measured against the oracle with one DATA probe and one METHOD probe per word (loop exit end next if else elseif endif do while enddo case otherwise endcase for to step in return local static function procedure method data var self begin sequence recover with break and or not field memvar private public parameters init create inherit from export hidden protected endclass func proc each switch endswitch constructor): all compile and run equal to Harbour. Harbour rejects `class` and `nil` as DATA or METHOD names and `if` as a METHOD name; hbc keeps them as keywords and rejects the line by name (neg23, neg24). The two-word spellings `METHOD FUNCTION name()` and `METHOD PROCEDURE name()` still work next to methods named `function` and `procedure` (p132; a first version of this change broke them, the census program foreach2 changed its error message and the lexer now restores the keyword when the word after METHOD is not followed by `(`). `Len(p:s)` with a string DATA is a declared limit (p131: Harbour prints 3).
+
+## Declared performance limit: string DATA grown by appends
+
+`p:s := p:s + "bc"` 200000 times on a string DATA (`VAR s INIT ""`): Harbour 9604 KB and 4.96 s, hbc 82892 KB and 4.87 s, same output. Final RSS scales with the final string size (25.6, 28.6, 39.4 and 82.9 MB for final strings of 50, 100, 200 and 400 KB); a local `s := s + "bc"` is flat. Cause (a hypothesis that fits the numbers, not proven by a dump): the arena allocator keeps 4 KiB size-class free lists and a freed block is reused only by its own class, so a string that grows through every class leaves about 3 to 4 freed blocks in each class it passed (3 temporaries per iteration: DATA read copy, concat result, store copy). Predicted 61 MB over baseline for the 400 KB case, observed 73 MB. Not fixed: the allocator is part of every program's runtime and changing it waits until this chain is published and green. A future package would carry an RSS gate (about 20 MB).
+
+### Keyword member names: what is covered, and the Init rule
+
+- `tests/classes/keyword_members/gen.py` writes the per-word probes (DATA and METHOD, 56 words) and the implicit-effect probes (a method with that name, never called explicitly, observing a message at New and at release); `oracle.tsv` holds the raw Harbour results (one line per program, captured once with the oracle); `check.py --compiler ./hbc` compares hbc with them and needs no Harbour. Result on this build: all equal except the named rejections (the 6 Harbour compile errors and `Init`, see below).
+- `METHOD Init()` in a class stays a named rejection (p137): Harbour calls `Init` from `:New()` (probe: `10 15 25`), this compiler does not. A first version of the keyword change accepted the name and silently compiled it without that call (hbc printed `1 0 1`); it was caught by a probe without an explicit call and is now pinned. Implicit-effect matrix on the oracle (method with the name, no explicit call): only `Init` has an effect (message at :New()); `New` without CONSTRUCTOR is the called constructor (equal in hbc); `Destroy`, `Exit`, `Error`, `OnError`, `MsgNotFound`, `ClassName`, `ClassH`, `Copy`, `DeepCopy`, `Clone`, `IsDerivedFrom`, `Send`, `Dispatch`, `Super`, `Free`, `Release`, `Hash`, `ToString`, `AsString`, `Construct` have no implicit effect (nothing is called at release, p-matrix in oracle.tsv); `Class` is a Harbour compile error.
+- Same-line visibility labels (`EXPORTED: DATA x`, `HIDDEN: METHOD m()`) are compile errors in Harbour and named rejections here, unchanged from main. Member names that are not keywords come out of the lexer as before (identifiers are lower-cased anywhere); the "no member" message is unchanged from main.
+- Chains and call receivers with keyword members: p133, p134. `CLASS VAR` and `ACCESS`/`ASSIGN` are declared limits (p135, p136), keyword or not.
