@@ -114,8 +114,9 @@ TARGET = '--target=macho-arm64'  # --target=macho runs the same battery on Intel
 # Scalar-call ValType promotes t414_valtype_usercall from neg to pos2 (+1).
 # Nine obsolete negatives promoted to executable positives: eight pos, one
 # streams2 (t436/t793/t795/t813/t897/t988/t1068/t1691/t1043, 2026-11-28) (+9).
-# Full total:1329+6+4+38+9 =1386,14 named REJ on both Mac targets.
-EXPECTED_MANIFEST_ROWS = 1329
+# Scopes: t292 promoted from neg to pos (+1), t292b_class_scope_hbclass added (+1) (SC1/SC1b).
+# Full total:1331+6+4+38+9 =1388,14 named REJ on both Mac targets.
+EXPECTED_MANIFEST_ROWS = 1331
 # Post-run m_clie.dbf SHA-256 per DBF acceptance test (generated on Linux,
 # stdout checked against the committed expectations). t4 appends records:
 # dbAppend rewrites the header last-update date (bytes 1-3, YY MM DD of the
