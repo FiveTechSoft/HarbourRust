@@ -127,6 +127,7 @@ thread_local! {
     static DBF_USED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     static SET_CONSOLE_LINE: std::cell::Cell<Option<usize>> = const { std::cell::Cell::new(None) };
     static DIRMAKE_WIN: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    static DYN_SEND_LINUX: std::cell::Cell<bool> = const { std::cell::Cell::new(true) };
     static INKEY_WIN: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     static LLVM_CONSOLE_SIDECAR: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     static CURDIR_LINUX_NATIVE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
@@ -8704,6 +8705,9 @@ fn dyn_name_pure(e: &Expr) -> bool {
 fn lower_dyn_send(recv: &Expr, name: &str, args: &[Expr], ci: u32, env: &mut [Local], sigs: &mut Vec<Sig>, n: usize) -> Result<Expr, String> {
     let (nm, rest) = match args.split_first() { Some(x) => x, None => return Err(format!("line {}: malformed dynamic send", n)) };
     let _ = name;
+    if !DYN_SEND_LINUX.with(|v| v.get()) {
+        return Err(format!("line {}: `obj:&name(...)` dynamic send is only supported on the Linux target in this increment (its not-found stop is a Linux runtime stop); Windows, Mach-O and LLVM reject it at compile time", n));
+    }
     if !dyn_name_pure(nm) {
         return Err(format!("line {}: the message name of `obj:&(expr)` must be a variable, a string literal or a concatenation of those in this increment (the name is compared once per candidate method)", n));
     }
@@ -44713,6 +44717,7 @@ fn main() {
     CURDIR_LINUX_NATIVE.with(|v| v.set(!macho && !llvm && matches!(target, Target::Linux)));
     EXIT_LLVM_MODE.with(|v|v.set(llvm));
     ORDINARY_NATIVE.with(|v| v.set(!macho && !llvm));
+    DYN_SEND_LINUX.with(|v| v.set(!macho && !macho_arm64 && !llvm && matches!(target, Target::Linux)));
     DIRMAKE_WIN.with(|v| v.set(!macho && !llvm && matches!(target, Target::Windows)));
     INKEY_WIN.with(|v| v.set(!macho && !llvm && matches!(target, Target::Windows)));
     DBF_NATIVE.with(|v| v.set(!llvm));
