@@ -2271,7 +2271,7 @@ const ASM_RESERVED: &[&str] = &[
     // hbc itself emits; a user function with one of these names would
     // collide with a helper symbol.
     "dtos", "stod", "year", "day", "month", "dow", "cdow", "cmonth", "dtoc", "sqrt", "exp", "log", "mod", "padc", "rat", "stuff", "isdigit", "isalpha", "isupper", "islower", "strzero", "ischar", "strzero_fix", "str_f64", "fmt_f64", "date_add", "date_diff", "date_days", "date_from_days", "seconds", "hb_milliseconds",
-    "asciisum", "charnot", "charlist", "charnolist", "charslist", "numtoken", "hb_dirbase", "hb_diskspace", "hb_osdriveseparator", "hb_osfilemask", "hb_fnameext", "hb_fnameextset", "hb_fnameextsetdef", "hb_fnamenameext", "hb_fnamename", "hb_fnamedir", "hb_fnamesplit", "hb_dirsepdel", "hb_dirseptoos", "hb_hextostr", "hb_fileexists", "hb_direxists", "hb_strisutf8", "hb_blen", "hb_bleft", "hb_bright", "hb_bsubstr", "hb_bat", "hb_brat", "hb_strformat", "hb_base64decode", "hb_base64encode", "hb_stod", "hb_hextonum", "hb_numtohex", "hb_asciiupper", "hb_asciilower", "hb_strtohex", "hb_dirsepadd", "getenv", "hb_at", "hb_bchar", "hb_bcode", "__defaultnil", "hb_default", "hb_defaultvalue", "hb_sha1", "hb_hmac_sha1", "tr_dims", "tr_apply", "strtran", "space", "substr", "date", "ctod", "date_pack", "date_render", "date_today", "dispbox", "hrbase_wait", "setcursor", "hb_flink", "hb_flinksym", "hb_flinkread", "hb_memowrit", "hb_dircreate", "ferror", "curdir", "fread", "fcreate", "fopen", "fwrite", "fclose", "freadstr", "hb_memoread", "hb_libname", "hb_ps", "os", "dirmake", "inkey", "file", "hrfile_setdefault", "hrfile_setpath", "qout", "qqout", "outstd", "outerr", "empty", "procname", "min", "max", "str", "padr", "hb_ntos", "replicate", "aeval", "hb_isnumeric", "hb_isarray", "hb_isstring", "dfree", "upper", "lower", "left", "right", "at", "int", "abs", "padl", "val", "ascan", "aclone", "atail", "asort", "hb_bitand", "hb_bitor", "hb_bitxor", "hb_bitnot", "hb_bittest", "hb_bitset", "hb_bitreset", "eprint_str", "eprint_sep", "eprint_i64", "eprint_i64c", "eprint_dyn", "eprint_dynlit", "print_dynlit", "eprint_f64", "hb_eol", "procline", "asc", "trim", "ltrim", "rtrim", "alltrim", "chr", "trace_top", "print_trace", "panic_exit", "print_i64", "print_str", "bound_error", "eval", "len", "round", "round_arg_error", "val_arg_error", "atokens_arg_error", "hb_memcheck", "aadd", "asize", "afill", "alloc", "free", "oom", "asize_neg", "mem_allocs", "mem_frees", "hb_hdel", "hb_hhaskey", "hb_hget", "hb_hgetdef", "hb_hsetdef", "hb_hset", "hb_hpos", "hb_hmerge", "hb_hcopy", "hb_hclone", "hb_hcasematch", "hb_hsetcasematch", "hb_hscan", "hb_hkeyat", "hb_hvalueat", "hb_hdelat", "hb_hclear", "hb_hfill",
+    "asciisum", "charnot", "charlist", "charnolist", "charslist", "numtoken", "atrepl", "hb_dirbase", "hb_diskspace", "hb_osdriveseparator", "hb_osfilemask", "hb_fnameext", "hb_fnameextset", "hb_fnameextsetdef", "hb_fnamenameext", "hb_fnamename", "hb_fnamedir", "hb_fnamesplit", "hb_dirsepdel", "hb_dirseptoos", "hb_hextostr", "hb_fileexists", "hb_direxists", "hb_strisutf8", "hb_blen", "hb_bleft", "hb_bright", "hb_bsubstr", "hb_bat", "hb_brat", "hb_strformat", "hb_base64decode", "hb_base64encode", "hb_stod", "hb_hextonum", "hb_numtohex", "hb_asciiupper", "hb_asciilower", "hb_strtohex", "hb_dirsepadd", "getenv", "hb_at", "hb_bchar", "hb_bcode", "__defaultnil", "hb_default", "hb_defaultvalue", "hb_sha1", "hb_hmac_sha1", "tr_dims", "tr_apply", "strtran", "space", "substr", "date", "ctod", "date_pack", "date_render", "date_today", "dispbox", "hrbase_wait", "setcursor", "hb_flink", "hb_flinksym", "hb_flinkread", "hb_memowrit", "hb_dircreate", "ferror", "curdir", "fread", "fcreate", "fopen", "fwrite", "fclose", "freadstr", "hb_memoread", "hb_libname", "hb_ps", "os", "dirmake", "inkey", "file", "hrfile_setdefault", "hrfile_setpath", "qout", "qqout", "outstd", "outerr", "empty", "procname", "min", "max", "str", "padr", "hb_ntos", "replicate", "aeval", "hb_isnumeric", "hb_isarray", "hb_isstring", "dfree", "upper", "lower", "left", "right", "at", "int", "abs", "padl", "val", "ascan", "aclone", "atail", "asort", "hb_bitand", "hb_bitor", "hb_bitxor", "hb_bitnot", "hb_bittest", "hb_bitset", "hb_bitreset", "eprint_str", "eprint_sep", "eprint_i64", "eprint_i64c", "eprint_dyn", "eprint_dynlit", "print_dynlit", "eprint_f64", "hb_eol", "procline", "asc", "trim", "ltrim", "rtrim", "alltrim", "chr", "trace_top", "print_trace", "panic_exit", "print_i64", "print_str", "bound_error", "eval", "len", "round", "round_arg_error", "val_arg_error", "atokens_arg_error", "hb_memcheck", "aadd", "asize", "afill", "alloc", "free", "oom", "asize_neg", "mem_allocs", "mem_frees", "hb_hdel", "hb_hhaskey", "hb_hget", "hb_hgetdef", "hb_hsetdef", "hb_hset", "hb_hpos", "hb_hmerge", "hb_hcopy", "hb_hclone", "hb_hcasematch", "hb_hsetcasematch", "hb_hscan", "hb_hkeyat", "hb_hvalueat", "hb_hdelat", "hb_hclear", "hb_hfill",
 ];
 
 fn dbf_result(id: &str) -> Option<Ty> {
@@ -6967,6 +6967,13 @@ fn pin_params(f: &Func, sigs: &[Sig]) -> Result<(Vec<Option<Ty>>, Option<String>
                     for a in args {pin_vars(f,a,Ty::Str,pin,n)?;walk(f,a,sigs,lit,pin,printed,n)?;}
                     return Ok(());
                 }
+                if is_builtin(id,"atrepl") {
+                    for (i,a) in args.iter().enumerate() {
+                        if !matches!(a,Expr::Nil) {pin_vars(f,a,if i<3 {Ty::Str} else if i==4 {Ty::Bool} else {Ty::I64},pin,n)?;}
+                        walk(f,a,sigs,lit,pin,printed,n)?;
+                    }
+                    return Ok(());
+                }
                 if is_builtin(id,"numtoken") {
                     for (i,a) in args.iter().enumerate() {
                         if !matches!(a,Expr::Nil) {pin_vars(f,a,if i<2 {Ty::Str} else {Ty::I64},pin,n)?;}
@@ -9880,6 +9887,20 @@ fn type_expr(e: &Expr, env: &mut [Local], sigs: &mut Vec<Sig>, n: usize) -> Resu
                 if tl == Ty::Dyn && FD1_FLOATY.with(|v| v.get()) {
                     // FD2c: Harbour truncates a float length (Left( s, 2.5 ) is "ab"); the Dyn extraction here reads a float cell as 0 and prints "" (measured, pre-existing)
                     return Err(format!("line {}: a dynamic value as the length of `{}` is a covered LIMIT (FD2c): in a program with a float source it can be a float at run time and the integer extraction would give a wrong result; assign it to a typed integer first", n, id));
+                }
+                return Ok(Ty::StrOwn);
+            }
+            if is_builtin(id,"atrepl") {
+                if !DECIMAL_LOCAL_PROFILE.with(|v|v.get()) || MACRO_CONTEXT.with(|v|v.get()) {return Err(format!("line {}: AtRepl requires ordinary Linux without threads or macros in this increment",n));}
+                if !(3..=6).contains(&args.len()) {return Err(format!("line {}: AtRepl takes three to six arguments",n));}
+                for (i,a) in args.iter().enumerate() {
+                    if matches!(a,Expr::Nil) && i>=3 {continue;}
+                    let t=type_expr(a,env,sigs,n)?;
+                    if i<3 {
+                        if !matches!(t,Ty::Str|Ty::StrOwn) {return Err(format!("line {}: AtRepl strings must be typed strings in this increment",n));}
+                    } else if i==4 {
+                        if t!=Ty::Bool {return Err(format!("line {}: AtRepl mode flag requires a typed logical or NIL literal in this increment",n));}
+                    } else if t!=Ty::I64 {return Err(format!("line {}: AtRepl count and ignore arguments require typed integers or NIL literals in this increment",n));}
                 }
                 return Ok(Ty::StrOwn);
             }
@@ -16034,6 +16055,7 @@ fn apply_moves(e: &Expr, env: &mut [Local], sigs: &[Sig], moving: bool) {
                 for a in args { apply_moves(a,env,sigs,false); }
                 return;
             }
+            if is_builtin(id,"atrepl") {for a in args {apply_moves(a,env,sigs,false);}return;}
             if is_builtin(id,"numtoken") {for a in args {apply_moves(a,env,sigs,false);}return;}
             if is_builtin(id,"hb_at") {
                 for a in args {apply_moves(a,env,sigs,false);}
@@ -21356,6 +21378,35 @@ fn cg_expr_inner(e: &Expr, env: &[CgLocal], sigs: &[Sig], strs: &mut Vec<String>
                 out.push_str("    mov %rax, 32(%rsp)\n    mov %rdx, 40(%rsp)\n    mov 8(%rsp), %rdi\n    call hbc_freestr\n    mov 32(%rsp), %rax\n    mov 40(%rsp), %rdx\n    add $48, %rsp\n");
             }
         }
+        Expr::Call(id,args) if is_builtin(id,"atrepl") => {
+            // AtRepl(cSearch, cText, cRepl [, nCount [, lOnlyNth [, nIgnore]]]):
+            // the three strings are snapshotted into owned copies; a NIL
+            // count or ignore is 0 and a NIL mode is false (measured: NIL and
+            // 0 behave alike for count and ignore).
+            out.push_str("    sub $128, %rsp\n");
+            for k in 0..3usize {
+                let a=&args[k];
+                let temp=expr_ty(a,env,sigs)==Ty::StrOwn && !matches!(a,Expr::Var(_));
+                cg_value(a,env,sigs,strs,out,target);
+                out.push_str("    mov %rax, 96(%rsp)\n    mov %rax, %rdi\n    mov %rdx, %rsi\n    call hbc_strcpy\n");
+                out.push_str(&format!("    mov %rax, {}(%rsp)\n    mov %rdx, {}(%rsp)\n",16*k,16*k+8));
+                if temp { out.push_str("    mov 96(%rsp), %rdi\n    call hbc_freestr\n"); }
+            }
+            for k in 3..6usize {
+                let off=48+8*(k-3);
+                match args.get(k) {
+                    None | Some(Expr::Nil) => out.push_str(&format!("    movq $0, {}(%rsp)\n",off)),
+                    Some(a) => {
+                        cg_value(a,env,sigs,strs,out,target);
+                        if k==4 { out.push_str("    test %rax, %rax\n    setne %al\n    movzbl %al, %eax\n"); }
+                        out.push_str(&format!("    mov %rax, {}(%rsp)\n",off));
+                    }
+                }
+            }
+            out.push_str("    mov %rsp, %rdi\n    call hbc_atrepl_linux\n    mov %rax, 104(%rsp)\n    mov %rdx, 112(%rsp)\n");
+            for k in 0..3usize { out.push_str(&format!("    mov {}(%rsp), %rdi\n    call hbc_freestr\n",16*k)); }
+            out.push_str("    mov 104(%rsp), %rax\n    mov 112(%rsp), %rdx\n    add $128, %rsp\n");
+        }
         Expr::Call(id,args) if is_builtin(id,"numtoken") => {
             // NumToken(cStr [, cDelims [, nSkip]]): string arguments are
             // snapshotted into owned copies (evaluation order, like At);
@@ -25470,6 +25521,7 @@ fn expr_ty(e: &Expr, env: &[CgLocal], sigs: &[Sig]) -> Ty {
             // ERP string batch (issue #1): mirror the checker's types.
             if ["upper", "lower"].iter().any(|b| is_builtin(id,b)) { return Ty::StrOwn; }
             if ["left", "right"].iter().any(|b| is_builtin(id,b)) { return Ty::StrOwn; }
+            if is_builtin(id,"atrepl") { return Ty::StrOwn; }
             if is_builtin(id,"numtoken") { return Ty::I64; }
             if is_builtin(id, "at") || is_builtin(id,"hb_at") { return Ty::I64; }
             if id=="&" || id==INTERNAL_MEMVAR_READ { return Ty::Dyn; }
@@ -39866,6 +39918,7 @@ hbc_free_lists: .skip 10240
     if out.contains("call hbc_asciisum_linux") {out.push_str(lf_str!("asciisum_linux.s"));}
     if out.contains("call hbc_charnot_linux") {out.push_str(lf_str!("charnot_linux.s"));}
     if out.contains("call hbc_charlist_linux") {out.push_str(lf_str!("charlist_linux.s"));}
+    if out.contains("call hbc_atrepl_linux") {out.push_str(lf_str!("atrepl_linux.s"));}
     if out.contains("call hbc_numtoken_linux") {out.push_str(lf_str!("numtoken_linux.s"));}
     if out.contains("call hbc_strtohex_linux") {out.push_str(lf_str!("strtohex_linux.s"));}
     if out.contains("call hbc_numtohex_linux") {out.push_str(lf_str!("numtohex_linux.s"));}

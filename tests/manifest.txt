@@ -2007,3 +2007,8 @@ neg tests/tct3_neg_string_type.prg NumToken strings must be typed strings or NIL
 neg tests/tct3_neg_delims_type.prg NumToken strings must be typed strings or NIL literals
 neg tests/tct3_neg_skip_type.prg NumToken skip width requires a typed integer
 neg tests/tct3_neg_arity.prg NumToken takes one to three arguments
+neg tests/tct5_neg_arity.prg AtRepl takes three to six arguments
+neg tests/tct5_neg_string_type.prg AtRepl strings must be typed strings
+neg tests/tct5_neg_count_type.prg AtRepl count and ignore arguments require typed integers
+neg tests/tct5_neg_mode_type.prg AtRepl mode flag requires a typed logical
+neg tests/tct5_neg_ignore_type.prg AtRepl count and ignore arguments require typed integers
