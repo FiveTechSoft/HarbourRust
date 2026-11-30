@@ -18269,6 +18269,10 @@ fn emit_class_runtime(sigs: &[Sig], strs: &mut Vec<String>, out: &mut String, ta
 }
 
 fn hrobj_blob_object_slots(blob: &str) -> String {
+    // The blobs are include_str! files: a Windows checkout with core.autocrlf turns their LF into CRLF
+    // (src/*.s had no eol attribute), and the anchors below end in `\n`. Normalise first so the patch
+    // does not depend on the checkout's line endings (R5; root cause of the red Windows CI of e8078658).
+    let blob: &str = &blob.replace("\r\n", "\n");
     // Author's reading (not a measured guarantee): hrobj_release starts with `testq %rdi,%rdi; je`,
     // so a null payload is tolerated; the codegen also never retains or releases payload 0.
     let a = "\tje\t.Lhrobj_payload_free\n";
@@ -47302,7 +47306,10 @@ mod object_data_blob_tests {
     fn object_slot_release_patch_applies_to_every_blob() {
         for (name, blob) in [("linux", HROBJ_BLOB), ("linux-mt", HROBJ_BLOB_MT), ("windows", HROBJ_BLOB_WIN), ("windows-mt", HROBJ_BLOB_MT_WIN)] {
             let p = hrobj_blob_object_slots(blob);
-            assert!(p.len() > blob.len(), "{}: patch did not grow the blob", name);
+            assert!(p.len() > blob.replace("\r\n", "\n").len(), "{}: patch did not grow the blob", name);
+            // a CRLF checkout (Windows, core.autocrlf=true) must give the identical patched text
+            let crlf = blob.replace("\r\n", "\n").replace('\n', "\r\n");
+            assert_eq!(hrobj_blob_object_slots(&crlf), p, "{}: CRLF input", name);
             assert_eq!(p.matches(".Lhrobj_objfree:").count(), 1, "{}", name);
             assert_eq!(p.matches("\tcmpq\t$13, 16(%rax)\n\tje\t.Lhrobj_objfree\n").count(), 1, "{}", name);
         }

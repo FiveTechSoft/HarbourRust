@@ -216,3 +216,7 @@ tests/t44_for_step_expr.windows.out -text
 # t732 oracle stdout and derived target newline bytes.
 tests/t732_float_frontier.linux.out -text
 tests/t732_float_frontier.windows.out -text
+
+# The hrobj/runtime assembler blobs are include_str! data and are pattern-patched at compile time:
+# keep LF on every platform (a CRLF Windows checkout broke the object-data patch anchors).
+src/*.s text eol=lf
