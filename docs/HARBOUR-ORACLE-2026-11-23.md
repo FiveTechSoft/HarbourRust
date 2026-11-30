@@ -184,6 +184,15 @@ Linux only. Both rows now pass on Linux while PE still rejects:
 Manifest expectation (deleted): `reuses a non-integer or read-only slot`;
 both rows still reject on the PE target (rc=1, substring matches).
 
+## Chr/Asc pos rows (t849) verified against the oracle (2026-11-30)
+
+`tests/t849_chr_forms.prg` (pos2, pinned stdout for both targets) was
+run through the native oracle on this host: output byte-identical to
+`tests/expectations/qout/t849_chr_forms.linux.out`
+(`\nA          1          1 .T.\n.T. .T. .T.\nA A A C\n         3 aAb`).
+This exercises the mixed `Chr`/`Len`/`Empty` bounds on the Linux target
+pinned in the manifest.
+
 ## Converted-row fixture check (2026-11-28, native oracle)
 
 The nine rows converted to positive tests on main (80033505) were
