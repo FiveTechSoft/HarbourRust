@@ -184,6 +184,29 @@ Linux only. Both rows now pass on Linux while PE still rejects:
 Manifest expectation (deleted): `reuses a non-integer or read-only slot`;
 both rows still reject on the PE target (rc=1, substring matches).
 
+## Converted-row fixture check (2026-11-28, native oracle)
+
+The nine rows converted to positive tests on main (80033505) were
+re-verified byte-for-byte against the native oracle (hbmk2 -gtstd, Linux
+aarch64, Harbour 3.2.1dev r2607071005):
+
+| Row | Pinned stdout | Native oracle stdout (byte-exact) |
+| --- | --- | --- |
+| tests/t436_neg_darrs_arg_moved.prg | `\n         0\n         2` | `\n         0\n         2` |
+| tests/t793_barefor_mention_neg.prg | `          1         2         3` | `          1         2         3` |
+| tests/t795_barefor_nested_neg.prg | `          1         2         3` | `          1         2         3` |
+| tests/t897_inc_elem_neg.prg | `\n         1` | `\n         1` |
+| tests/t988_inline_if_dyn_limit_neg.prg | `\nNIL` | `\nNIL` |
+| tests/t1068_minmax_mixed_neg.prg | `\n         1` | `\n         1` |
+| tests/t1691_iif_mixed_neg_dynvar.prg | (empty, pos) | (empty, rc=0) |
+| tests/t813_set_callstmt_neg.prg | (empty, pos) | (empty, rc=0) |
+| tests/t1043_original_longstr2_move_neg.prg | streams2 fixtures | oracle prints the same length triple `10 / 40960 / 1310720` (linux.out header matches) |
+
+Streams2 fixtures (`tests/expectations/qout/t1043_original_longstr2_move.linux.out`)
+start with the same length triple. The windows.out fixture is +8 bytes
+(CRLF line endings - 8 extra lines of 1 byte each; not byte-comparable
+here, recorded as Windows-side debt in 70b42f14).
+
 ## t1634 / t1635 / t1636 / t1637 / t1638 / t1639 / t1640 / t1641 / t1642 - nine CurDir neg rows
 
 All nine COMPILE cleanly under compiled Harbour. `CurDir` is a Harbour
