@@ -5042,8 +5042,11 @@ fn fd2_scan_float_assigns(t: &str, out: &mut std::collections::HashSet<String>) 
         // rhs
         let mut r = i + oplen;
         let rs = r;
+        let mut depth = 0i32;
         while r < b.len() {
-            if b[r] == b';' || b[r] == b',' { break; }
+            if b[r] == b'(' || b[r] == b'{' || b[r] == b'[' { depth += 1; }
+            if (b[r] == b')' || b[r] == b'}' || b[r] == b']') && depth > 0 { depth -= 1; }
+            if b[r] == b';' || (b[r] == b',' && depth == 0) { break; }
             if r + 1 < b.len() && b[r + 1] == b'=' && matches!(b[r], b':' | b'+' | b'-' | b'*' | b'/' | b'%' | b'^') { break; }
             r += 1;
         }
@@ -5095,7 +5098,7 @@ fn fd1_floaty(src: &str) -> bool {
 }
 fn parse(src: &str) -> Result<Prog, String> {
     FD1_FLOATY.with(|v| v.set(fd1_floaty(src)));
-    FD2_FLOAT_VARS.with(|f| { let mut f = f.borrow_mut(); f.clear(); for ln in src.lines() { fd2_scan_float_assigns(&ln.to_lowercase(), &mut f); } });
+    FD2_FLOAT_VARS.with(|f| { let mut f = f.borrow_mut(); f.clear(); let mut acc = String::new(); for ln in src.lines() { let t = ln.to_lowercase(); let tt = t.trim_end(); if let Some(h) = tt.strip_suffix(';') { acc.push_str(h); acc.push(' '); continue; } acc.push_str(&t); fd2_scan_float_assigns(&acc, &mut f); acc.clear(); } if !acc.is_empty() { fd2_scan_float_assigns(&acc, &mut f); } });
     FD2_FOR_VARS.with(|f| { let mut f = f.borrow_mut(); f.clear(); for ln in src.lines() { let t = ln.trim_start().to_lowercase(); if let Some(r) = t.strip_prefix("for ") { let id: String = r.trim_start().chars().take_while(|c| c.is_ascii_alphanumeric() || *c == '_').collect(); if !id.is_empty() && id != "each" { f.insert(id); } } } });
     AMP_STRINGS.with(|v| v.borrow_mut().clear());
     AMP_MEMVARS.with(|v| v.borrow_mut().clear());
