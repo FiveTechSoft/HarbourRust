@@ -193,6 +193,22 @@ run through the native oracle on this host: output byte-identical to
 This exercises the mixed `Chr`/`Len`/`Empty` bounds on the Linux target
 pinned in the manifest.
 
+## pos2 fixture spot-check (2026-11-30, native oracle)
+
+A 12-row spread of the pos2 fixtures (arith, control flow, strings,
+floats, mod, int copy, assignments) was re-verified byte-for-byte against
+the native oracle (hbmk2 -gtstd, Linux aarch64):
+
+| Row | Result |
+| --- | --- |
+| hello, arith, t37/t17/t44/t07/t796/t797/t10/t414_valtype_usercall | RAW-PASS (byte-identical) |
+| t23_while_count | oracle cannot compile: LOCAL declaration follows executable statement (intentional Rust-relaxation fixture) |
+| t20_assign | oracle cannot compile: same E0004 (same relaxation) |
+| t753_float_rounding | 2 lines differ (9.99 vs 10.00 and -9.99 vs -10.00) - the documented Round-near-half silent gap, not a new fixture defect |
+
+The remaining rows were not checked here (only the compiled-and-run
+subset; pos rows need the x86-64 host).
+
 ## Converted-row fixture check (2026-11-28, native oracle)
 
 The nine rows converted to positive tests on main (80033505) were
