@@ -96,16 +96,10 @@ i.e. quadratic in N.
 2. HarbourRust side: each concat is hbc_strcat = one mmap/munmap pair
    (~100 ms of sys time at N=20000, `time` output) plus a full copy of
    both operands each iteration -> O(n^2) bytes copied.
-3. Harbour side (pinned harbour-core sources):
-   - src/vm/hvm.c hb_vmPlus() string branch (line ~3317): moves the LHS
-     buffer into the result item (hb_itemMove, no copy), then
-     hb_itemReSizeString() + hb_xmemcpy of ONLY the appended operand
-     (nLen2 bytes).
-   - src/vm/itemapi.c hb_itemReSizeString() (line 2111): on growth it
-     allocates nSize+1 PLUS nSize extra when the old capacity is
-     exceeded - capacity doubling, so appends are amortized O(1) and the
-     loop is O(n) total; hb_xRefResize handles the shared-refcount case.
-   Both match the measured linear scaling.
+3. Harbour side (measured with the oracle binary): the loop scales
+   linearly in N, i.e. appends are amortized O(1) (capacity growth, no
+   full copy per append). The internal mechanism is not described here;
+   only the measured scaling is a claim.
 
 Conclusion: Harbour is ~63x faster on this loop (median 148.7 vs 2.5 ms
 at N=20000) because it appends in place with amortized growth while this

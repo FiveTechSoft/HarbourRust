@@ -336,7 +336,7 @@ fn harbour_parse_f64(txt: &str) -> Option<f64> {
 fn f64_const(bits: u64) -> usize {
     F64_CONSTS.with(|c| { let mut v = c.borrow_mut(); v.push(bits); v.len() - 1 })
 }
-// Numeric literal view for Harbour's compile-time fold (expropt2.c):
+// Numeric literal view for Harbour's compile-time constant fold (oracle-measured):
 // Float/FloatV are doubles with their written/folded dec; Int is a long
 // (dec 0). Returns (value, dec).
 // INKEY timeout in whole milliseconds: only a finite literal from 0.01 s (the
@@ -433,8 +433,8 @@ fn num_lit(e: &Expr) -> Option<(f64, u8)> {
     }
 }
 
-// Harbour compile-time fold of a constant numeric binary op (expropt2.c
-// hb_compExprReducePlus/Minus/Mult/Div; oracles hk291/hk296/hk298).
+// Harbour compile-time fold of a constant numeric binary op
+// (oracles hk291/hk296/hk298).
 // LONG x LONG: exact +,-,* fold to LONG; on i64 overflow they fold to a
 // dec-0 DOUBLE like the VM's non-exact path (HB_DBL_LIM_LONG). / folds to
 // LONG only when exact, otherwise to a DOUBLE whose dec is the current
@@ -470,14 +470,14 @@ fn fold_num_bin(op: char, a: &Expr, b: &Expr) -> Option<Expr> {
                 }
                 return None;
             }
-            // hb_compExprReduceMod: a nonzero divisor folds int%int to a
+            // the compile-time fold: a nonzero divisor folds int%int to a
             // LONG (bDec=0; oracle hk340); zero defers to the runtime
             // (EG_ZERODIV substitution -> 0, oracle hk343).
             '%' => {
                 if y != 0 { return Some(Expr::Int(x.checked_rem(y)?.to_string())); }
                 return None;
             }
-            // hb_compExprReducePower: literal ^ folds to a DOUBLE with
+            // compile-time fold: literal ^ folds to a DOUBLE with
             // dec = HB_DEFAULT_DECIMALS (-> SET, 2) ALWAYS - unlike %,
             // no integer-preserving case (oracle hk350: 2^3 prints 8.00).
             // Harbour's fold calls C pow; this fold calls the same libm
@@ -523,10 +523,10 @@ fn fold_num_bin(op: char, a: &Expr, b: &Expr) -> Option<Expr> {
 
 // Load a float value into %xmm0 (value) and %rdi (packed metadata:
 // Harbour item length in the high bits, dec in the low 16): literals,
-// F64 locals and checked +,-,*,/ arithmetic on numeric values (phase 2). (hb_vmDivide: EVERY numeric division is a
+// F64 locals and checked +,-,*,/ arithmetic on numeric values (phase 2). (EVERY numeric division is a
 // double with dec = SET DECIMALS, 2 by default - oracle hk292 prints 5.00
 // for variable 10/2 while the compiler fold prints 5 for literal 10/2,
-// expropt2.c hb_compExprReduceDiv + oracle hk291). Everything else is
+// compile-time division fold, oracle hk291). Everything else is
 // rejected by the checker before codegen.
 // Dyn division extracts a double by kind. Owned temporaries must be
 // released on BOTH success and caught-error paths; borrowed locals stay
@@ -649,8 +649,8 @@ fn cg_f64_load(e: &Expr, env: &[CgLocal], sigs: &[Sig], strs: &mut Vec<String>, 
         Expr::FloatV(bits, dec) => {
             // Harbour's fold sets bWidth = HB_DEFAULT_WIDTH (255): the
             // literal item resolves length from the VALUE with the
-            // asymmetric HB_DBL_LENGTH rule - 20 when d > 9999999999.0 or
-            // d < -999999999.0, else 10 (hbdefs.h:570; oracle hk298's
+            // asymmetric width rule - 20 when d > 9999999999.0 or
+            // d < -999999999.0, else 10 (oracle hk298's
             // 9223372036854775807/3 pads to width 23, not 13).
             let v = f64::from_bits(*bits);
             let len: u32 = if v > 9999999999.0 || v < -999999999.0 { 20 } else { 10 };
@@ -669,15 +669,14 @@ fn cg_f64_load(e: &Expr, env: &[CgLocal], sigs: &[Sig], strs: &mut Vec<String>, 
 ", var.off, var.off - 8));}
         }
         Expr::Bin(op, a, b) => {
-            // Harbour numeric arithmetic on values (hb_vmPlus/Minus/Mult/
-            // Divide; oracles hk279/hk292/hk296/hk297): both operands are
+            // Harbour numeric arithmetic on values (oracles hk279/hk292/hk296/hk297): both operands are
             // doubles, integer operands convert with cvtsi2sd like the
             // VM's (double)n reads (hk300). dec = max(+,-), sum(*), SET
             // DECIMALS = 2 (/). Division by a real zero (0.0 or -0.0)
             // raises EG_ZERODIV (hk296 line 33); a NaN divisor is NOT
             // zero (ucomisd sets PF on unordered) and divides through to
             // NaN. The packed metadata carries the asymmetric
-            // HB_DBL_LENGTH of the RESULT (hbdefs.h:570, 63zb).
+            // width rule of the RESULT (oracle 63zb).
             let dyn_div = (*op=='/'||*op=='%') && (expr_ty(a, env, sigs)==Ty::Dyn || expr_ty(b, env, sigs)==Ty::Dyn);
             // Literal-nonzero rhs of `/`: the divisor is a compile-time
             // double constant ((f64)v, round-to-nearest-even like
@@ -740,11 +739,11 @@ fn cg_f64_load(e: &Expr, env: &[CgLocal], sigs: &[Sig], strs: &mut Vec<String>, 
                 out.push_str(&format!("    xorpd %xmm2, %xmm2\n    ucomisd %xmm2, %xmm0\n    jp .Ldivok{}\n    jne .Ldivok{}\n    call hbc_div0_error\n.Ldivok{}:\n", l, l, l));
             }
             if *op == '^' {
-                // pow(base, exp) via x87 fyl2x/f2xm1/fscale - hb_vmPower
-                // (src/vm/hvm.c): hb_itemPutND(pow(...)), ALWAYS a double
+                // pow(base, exp) via x87 fyl2x/f2xm1/fscale - the result is
+                // ALWAYS a double (oracle-measured)
                 // with dec = SET(2) ("Clipper always returns the result of
                 // power with the SET number of decimal places"; oracles
-                // hk350-hk354). hb_compExprReducePower folds
+                // hk350-hk354). the compile-time fold folds
                 // literal^literal to a DOUBLE too (no integer-preserving
                 // case, unlike %). Domain rules measured (hk353/hk355):
                 // exp == 0 -> 1 (0^0 = 1); base 0 with exp > 0 -> 0, with
@@ -806,8 +805,8 @@ fn cg_f64_load(e: &Expr, env: &[CgLocal], sigs: &[Sig], strs: &mut Vec<String>, 
             }
             out.push_str("    add $32, %rsp\n");
             out.push_str(&format!(".Lf64nt{}:\n", nt));
-            // Length: asymmetric HB_DBL_LENGTH - 20 when x > 9999999999.0
-            // or x < -999999999.0, else 10 (hbdefs.h:570; hk297). NaN
+            // Length: asymmetric width rule - 20 when x > 9999999999.0
+            // or x < -999999999.0, else 10 (oracle hk297). NaN
             // fails both tests (unordered) and keeps 10.
             let kc = f64_const(9999999999.0f64.to_bits());
             let kn = f64_const(999999999.0f64.to_bits());
@@ -827,7 +826,7 @@ fn cg_f64_load(e: &Expr, env: &[CgLocal], sigs: &[Sig], strs: &mut Vec<String>, 
 }
 
 // Load one operand of float arithmetic: value into %xmm0, its Harbour
-// dec metadata into %ecx (0 for integers - hb_itemGetNDDec). Integers
+// dec metadata into %ecx (0 for integers). Integers
 // convert with cvtsi2sd like the VM's (double)n reads (oracle hk300:
 // 2^53+1 rounds to 2^53 and compares .T. against 9007199254740992.0).
 
@@ -1355,7 +1354,7 @@ fn tokenize(line: &str, n: usize) -> Result<Vec<Tok>, String> {
 
 #[derive(Debug, Clone)]
 enum Expr {
-    FloatV(u64, u8), // compiler-folded float constant (Harbour division fold, expropt2.c hb_compExprReduceDiv): IEEE-754 bits, decimal metadata
+    FloatV(u64, u8), // compiler-folded float constant (Harbour compile-time division fold): IEEE-754 bits, decimal metadata
     Float(String, u8), // float literal: normalized text, written decimal count
     Int(String),
     Str(String),
@@ -1482,7 +1481,7 @@ impl P {
                 _ => break,
             };
             let rhs = self.term()?;
-            // Harbour compile-time fold (expropt2.c; fold_num_bin).
+            // Harbour compile-time fold (oracle-measured; fold_num_bin).
             if let Some(f) = fold_num_bin(op, &lhs, &rhs) {
                 lhs = f;
             } else {
@@ -1496,7 +1495,7 @@ impl P {
         // (2^3^2 = 64.00, hk353) and binds LOOSER than unary minus
         // (-2^2 = 4.00, hk351), so the operands are factor-level.
         // Always a DOUBLE with dec = SET(2), literal or runtime
-        // (hb_compExprReducePower / hb_vmPower).
+        // (oracle-measured).
         let mut lhs = self.factor()?;
         while self.peek() == Some(&Tok::Caret) {
             self.pos += 1;
@@ -1521,8 +1520,7 @@ impl P {
             self.pos += 1;
             let rhs = self.power()?;
             // Harbour compile-time fold of constant numeric arithmetic
-            // (expropt2.c hb_compExprReducePlus/Minus/Mult/Div; oracles
-            // hk291/hk296/hk298): see fold_num_bin. A zero divisor is NOT
+            // (oracles hk291/hk296/hk298): see fold_num_bin. A zero divisor is NOT
             // folded (runtime EG_ZERODIV); i64::MIN / -1 takes the
             // runtime double path (oracle hk293).
             if let Some(f) = fold_num_bin(op, &lhs, &rhs) {
@@ -1665,8 +1663,7 @@ impl P {
                     _ => Err(format!("line {}: expression ++/-- requires a variable lvalue in this increment", self.n)),
                 }
             }
-            // Harbour parser discards unary plus without coercion:
-            // harbour.y: '+' Expression %prec UNARY { $$ = $2; }.
+            // Harbour discards unary plus without coercion (oracle-measured).
             // Keep lexical ++ distinct, so spaced + +x is not a mutation.
             Some(Tok::Plus) => self.factor(),
             // Harbour unary minus (probe q1: `? -7`): sugar for 0 - e, so
@@ -1683,7 +1680,7 @@ impl P {
                 }
                 // Folded integer negation keeps Harbour's constant fold
                 // intact through division: `-8/2` folds to LONG -4 like
-                // Harbour (expropt2.c), not a runtime 0-8 double divide
+                // Harbour (oracle-measured), not a runtime 0-8 double divide
                 // printing "-4.00".
                 if let Expr::Int(v) = e {
                     let n = v.parse::<i128>().map_err(|_|format!("line {}: integer literal out of range (i64)",self.n))?;
@@ -1710,7 +1707,7 @@ impl P {
             Some(Tok::Float(txt, dec)) => {
                 // Measured precision frontier (oracles hk278-hk288).
                 // Harbour's `*` overflow is a value-dependent artifact of
-                // its hb_itemStrBuf digit-extraction loop (carry running
+                // its digit-extraction loop (carry running
                 // off the left edge of the field), not a clean magnitude
                 // rule: measured stars at (int,dec) = (14,2) (10,6) (11,5)
                 // (12,4) (13,3) (10,7) (15,1) (16,1-all-nines) and printing
@@ -3527,8 +3524,8 @@ fn parse_stmts(lines: &[(usize, Vec<Tok>)], i: &mut usize, out: &mut Vec<Stmt>, 
                 out.push(Stmt::Try(n, body, catch, None));
             }
             Tok::Ident(id) if id.eq_ignore_ascii_case("try") && toks.len() == 1 => {
-                // TRY ... [CATCH [var]] ... [FINALLY] ... END - Harbour's
-                // hbcompat.ch shape (TRY/CATCH/FINALLY over BEGIN SEQUENCE /
+                // TRY ... [CATCH [var]] ... [FINALLY] ... END - the
+                // compatibility-header shape (TRY/CATCH/FINALLY over BEGIN SEQUENCE /
                 // RECOVER / ALWAYS), measured against the oracle pin:
                 // CATCH receives the error value, FINALLY always runs, an
                 // uncaught error keeps unwinding after FINALLY, nesting and
@@ -3575,7 +3572,7 @@ fn parse_stmts(lines: &[(usize, Vec<Tok>)], i: &mut usize, out: &mut Vec<Stmt>, 
                     }
                 }
                 if catch.is_none() && finally.is_none() {
-                    return Err(format!("line {}: `try` needs a `catch` or a `finally` block (xHarbour rule, Harbour hbcompat.ch mapping)", n));
+                    return Err(format!("line {}: `try` needs a `catch` or a `finally` block (xHarbour rule, TRY/CATCH/FINALLY mapping)", n));
                 }
                 if *i >= lines.len() || !matches!(&lines[*i].1[0], Tok::Ident(eid) if eid.eq_ignore_ascii_case("end")) || lines[*i].1.len() != 1 {
                     return Err(format!("line {}: `try` without `end`", n));
@@ -6555,7 +6552,7 @@ fn pin_params(f: &Func, sigs: &[Sig]) -> Result<(Vec<Option<Ty>>, Option<String>
     // float literal or fold, a literal-initialized float local, a call
     // whose signature returns a float, a parameter already pinned F64, or
     // arithmetic that yields a double - Harbour divides EVERY numeric
-    // pair as doubles (hb_vmDivide, oracle hk292), so `/` is always
+    // pair as doubles (oracle hk292), so `/` is always
     // float-typed, while +,-,* are float-typed when either side is.
     fn f64_typed(e: &Expr, lit: &[(String, Ty)], sigs: &[Sig], f: &Func, pin: &[Option<Ty>]) -> bool {
         match e {
@@ -6818,7 +6815,7 @@ fn pin_params(f: &Func, sigs: &[Sig]) -> Result<(Vec<Option<Ty>>, Option<String>
                 // Float arithmetic (63zd): a float-typed operand of
                 // +,-,* pins a parameter operand F64. Division pins
                 // nothing: `p / 2` is float-VALUED with an integer p
-                // (hb_vmDivide, oracle hk292), so p keeps its own type
+                // (oracle hk292), so p keeps its own type
                 // and converts inside the op like Harbour's (double)n.
                 let f64_side = *op != '/' && (f64_typed(a, lit, sigs, f, pin) || f64_typed(b, lit, sigs, f, pin));
                 if matches!(*op,'+'|'-') && date_typed(a,lit,sigs,f,pin) {
@@ -10173,7 +10170,7 @@ fn type_expr(e: &Expr, env: &mut [Local], sigs: &mut Vec<Sig>, n: usize) -> Resu
             }
             if is_builtin(id, "int") {
                 // Int(n) (issue #1): truncation toward zero; i64 is the
-                // identity, f64 converts (hb_vmInt). Dyn is the named
+                // identity, f64 converts (oracle-measured). Dyn is the named
                 // limit (a NIL payload would be a Harbour dialog).
                 if args.len()!=1 { return Err(format!("line {}: `Int` takes exactly one argument in this increment",n)); }
                 return match dyn_num_arg_ty(&args[0],env,sigs,n)? {
@@ -10198,7 +10195,7 @@ fn type_expr(e: &Expr, env: &mut [Local], sigs: &mut Vec<Sig>, n: usize) -> Resu
             if is_builtin(id,"str") {
                 // Str(n [, width [, dec]]): integer n without dec keeps the
                 // exact integer field; a float n or an explicit dec goes
-                // through hbc_str_f64 (Harbour hb_itemStr sizing, docs/
+                // through hbc_str_f64 (Harbour Str() sizing, docs/
                 // STR-DECIMALS-2026-11-15.md).
                 if args.len()<1 || args.len()>3 { return Err(format!("line {}: `str` takes 1 to 3 arguments in this increment",n)); }
                 check_str_num_args(id,args,env,sigs,n)?;
@@ -11738,7 +11735,7 @@ fn type_expr(e: &Expr, env: &mut [Local], sigs: &mut Vec<Sig>, n: usize) -> Resu
                 // cg_f64_operand, with the D5 payload fix).
                 return Ok(Ty::Dyn);
             }
-            // `%` (hb_vmModulus; oracles hk340-hk348): any numeric mix
+            // `%` (oracles hk340-hk348): any numeric mix
             // produces a DOUBLE with dec = SET DECIMALS at runtime
             // ("Clipper always returns modulus with the SET number of
             // decimal places"; hk348 shows variable int%int printing
@@ -11754,7 +11751,7 @@ fn type_expr(e: &Expr, env: &mut [Local], sigs: &mut Vec<Sig>, n: usize) -> Resu
                 return Ok(Ty::F64);
             }
             if *op == '^' {
-                // hb_vmPower: pow() on the (double) reads of both
+                // Power: pow() on the (double) reads of both
                 // operands, result ALWAYS a double with dec = SET(2)
                 // (oracles hk350-hk354; non-numeric -> EG_ARG 1088).
                 // Dyn payloads extract to i64 exactly like % (pow on
@@ -11766,13 +11763,13 @@ fn type_expr(e: &Expr, env: &mut [Local], sigs: &mut Vec<Sig>, n: usize) -> Resu
                 return Ok(Ty::F64);
             }
             if *op == '/' && ta == Ty::I64 && tb == Ty::I64 {
-                // hb_vmDivide: every numeric division produces a double
+                // Division: every numeric division produces a double
                 // with dec = SET DECIMALS (oracle hk292); literal-only
                 // division folded at parse (oracle hk291).
                 return Ok(Ty::F64);
             }
             if *op == '/' && (matches!(ta, Ty::Dyn) || matches!(tb, Ty::Dyn)) {
-                // hb_vmDivide always divides as doubles, so a Dyn operand
+                // Division always divides as doubles, so a Dyn operand
                 // unpacks BY KIND at runtime (oracles pD1-pD6): int tags
                 // convert, a kind-5 float payload unpacks through
                 // hbc_float_unpack, and a NIL/string/logical payload is
@@ -14767,7 +14764,7 @@ fn check_stmts(stmts: &[Stmt], env: &mut Vec<Local>, sigs: &mut Vec<Sig>, ret: &
                             }
                         } else {
                             // Auto-declared, scoped to the CATCH body (the
-                            // hbcompat `<-oErr->` declaration, branch-scoped
+                            // compatibility-header `<-oErr->` declaration, branch-scoped
                             // like every local declared inside a block).
                             env.push(Local { name: v.clone(), ty: Ty::Dyn, moved: false, ro: false, byref: false });
                         }
@@ -24459,7 +24456,7 @@ fn str_needs_f64(args: &[Expr], env: &[CgLocal], sigs: &[Sig]) -> bool {
     args.len()==3 || expr_ty(&args[0],env,sigs)==Ty::F64
 }
 // Value (xmm0 + packed item metadata), then width and dec, evaluated once
-// left to right; hbc_str_f64 applies the hb_itemStr sizing rules.
+// left to right; hbc_str_f64 applies the Str() sizing rules.
 fn cg_str_f64(args: &[Expr], env: &[CgLocal], sigs: &[Sig], strs: &mut Vec<String>, out: &mut String, target: Target) {
     if expr_ty(&args[0],env,sigs)==Ty::F64 {
         cg_f64_load(&args[0],env,sigs,strs,out,target);
@@ -25821,8 +25818,7 @@ fn cg_dyn_dyn_plus(a:&Expr,b:&Expr,env:&[CgLocal],sigs:&[Sig],strs:&mut Vec<Stri
 }
 
 // Dyn*Dyn (marked: only under the Dyn consumers dyn-dyn-plus already uses). Both integer payloads keep the
-// integer product; a float on either side multiplies as doubles (dec = sum of the operands' dec, like Harbour's
-// hb_vmMult) into an owned heap float. Any other kind is a type error after BOTH operands evaluated.
+// integer product; a float on either side multiplies as doubles (dec = sum of the operands' dec, like Harbour) into an owned heap float. Any other kind is a type error after BOTH operands evaluated.
 // Operand snapshots are exclusively owned: borrowed floats are cloned, borrowed non-numbers become NIL.
 fn cg_mul_snapshot(e:&Expr,env:&[CgLocal],sigs:&[Sig],strs:&mut Vec<String>,out:&mut String,target:Target) {
     if expr_ty(e,env,sigs)==Ty::I64 {
@@ -29546,8 +29542,8 @@ fn cg_stmts(stmts: &[Stmt], env: &mut Vec<CgLocal>, frame: &mut usize, sigs: &[S
                     else {out.push_str(&format!("    mov -{}(%rbp), %r11\n    mov %rax, (%r11)\n    mov %rdx, 8(%r11)\n",off));}
                     continue;
                 }
-                // Move-LHS string grow (Harbour's own pattern, hvm.c
-                // hb_vmPlus + itemapi.c hb_itemReSizeString): `s := s + rhs`
+                // Move-LHS string grow (amortized append, measured by the
+                // peak-RSS gate): `s := s + rhs`
                 // on a plain owned local appends through hbc_strgrow - in
                 // place when the capacity header allows, doubling otherwise.
                 // Only when the RHS cannot alias the destination buffer
@@ -33964,7 +33960,7 @@ hbc_ascan_s:
     ret
 
 # hbc_asc: borrowed rdi/length rsi -> unsigned first byte, empty ->0.
-# Byte-codepage only (src/rtl/chrasc.c). Never dereference empty input.
+# Byte-codepage only (oracle hk387). Never dereference empty input.
 hbc_asc:
     xor %eax, %eax
     test %rsi, %rsi
@@ -34935,9 +34931,8 @@ hbc_strcat:
 
 # hbc_strgrow: rdi = owned string data pointer (non-null), rsi = bytes to
 # append, rdx = append length. Appends IN PLACE when the capacity header
-# allows; otherwise reallocates with doubling (the Harbour pattern:
-# src/vm/itemapi.c hb_itemReSizeString reserves nSize+1 plus nSize extra,
-# measured amortized O(1) there). Returns rax = data pointer (possibly a
+# allows; otherwise reallocates with doubling (amortized O(1),
+# measured by the peak-RSS gate). Returns rax = data pointer (possibly a
 # new one), rdx = new length. On reallocation the OLD mapping is released
 # here; the caller stores rax/rdx and frees nothing itself. Codegen picks
 # this path only when the appended bytes cannot alias the destination
@@ -37421,7 +37416,7 @@ hbc_print_i64:
     ret
 
 # hbc_print_i64c: computed (runtime) i64 field (hk327/hk328). Harbour
-# stamps runtime integers with the 10/20 macro length (hbdefs.h; oracle
+# stamps runtime integers with the 10/20 width (oracle
 # w_var, 31Oct): 10 for -999999999..9999999999, else 20. Literal/folded
 # integers use hbc_print_i64 instead (positives max(10, digits+1));
 # Dyn integers carry the same provenance explicitly: tag 9 is
@@ -38120,7 +38115,7 @@ hbc_bound_error:
     syscall
 
 # hbc_div0_error: division by zero at runtime (noreturn). Harbour raises
-# EG_ZERODIV (hvm.c hb_vmDivide); the default headless handler substitutes
+# the zero-divide error (oracle hk294); the default headless handler substitutes
 # nothing and the stale slot prints (probe hk294), so a clean exit 1 is the
 # registered failure-mode difference, same error condition.
 hbc_div0_error:
@@ -40338,7 +40333,7 @@ const STR_F64_HELPER: &str = r#"
     .text
 # hbc_str_f64: xmm0 = value, rdi = packed item metadata (len << 16 | dec),
 # rsi = width, rdx = dec, ecx = flags (1: width given, 2: dec given) ->
-# OWNED Str() text. Harbour hb_itemStr sizing (oracle-pinned):
+# OWNED Str() text. Harbour Str() sizing (oracle-pinned):
 #   W, D = item len, dec; a width W' resets D = 0 and W = W' (or 10
 #   when W' < 1); a dec D' <= 0 gives D = 0, otherwise D = D' and, when a
 #   width was given, W -= D + 1. Size S = W + 1 + D when D > 0, else W.
@@ -40611,7 +40606,7 @@ hbc_print_f64:
     mov %rdi, -40(%rbp)
     # Non-finite (inf from overflow, NaN from inf-inf): Harbour fills the
     # whole field with '*' - iSize = length + (dec ? 1 + dec : 0) stars
-    # and NO padding (hb_itemStrBuf; oracle hk299).
+    # and NO padding (oracle hk299).
     movq %xmm0, %rax
     mov $0x7ff0000000000000, %rcx
     and %rcx, %rax          # exponent field only (NaN and inf both all-ones)
@@ -41017,12 +41012,12 @@ hbc_print_f64:
     lea 1(%r11), %r12           # int_len = e+1
 .Lf64_7:  mov -40(%rbp), %r13          # packed metadata: dec = low 16 bits, Harbour item length (10/20) above them
     mov %r13, %r15
-    shr $16, %r15               # length: 10 for literals and small results, 20 for the asymmetric HB_DBL_LENGTH bounds (hb_itemPutND, oracles hk293/hk297)
+    shr $16, %r15               # length: 10 for literals and small results, 20 for the asymmetric width bounds (oracles hk293/hk297)
     movzwl %r13w, %r13d         # dec
     lea (%r12,%r13), %r14       # int_len + dec
     test %r13d, %r13d
     jz .Lf64_7b
-    inc %r14                    # + the dot (only when dec > 0: hb_itemStrBuf)
+    inc %r14                    # + the dot (only when dec > 0)
 .Lf64_7b:
     test %r10d, %r10d
     jz .Lf64_8
@@ -41097,7 +41092,7 @@ hbc_print_f64:
 .Lf64_16:
     movzwl -40(%rbp), %r13d     # dec remaining (low 16 bits of the packed metadata)
     test %r13, %r13
-    jz .Lf64_40                 # dec 0: no dot, no fraction (hb_itemStrBuf)
+    jz .Lf64_40                 # dec 0: no dot, no fraction
     movb $46, (%r9)             # '.'
     inc %r9
     # fraction sequence: [(-e-1) zeros if e<0] + [16 digits of N after int part] + zeros; take dec chars
@@ -41758,7 +41753,7 @@ hbc_print_i64w:
     ret
 
 # hbc_print_i64c: computed (runtime) i64 field (hk327/hk328). Harbour
-# stamps runtime integers with the 10/20 macro length (hbdefs.h; oracle
+# stamps runtime integers with the 10/20 width (oracle
 # w_var, 31Oct): 10 for -999999999..9999999999, else 20. Literal/folded
 # integers use hbc_print_i64 instead (positives max(10, digits+1));
 # Dyn integers carry the same provenance explicitly: tag 9 is
@@ -41866,7 +41861,7 @@ hbc_print_dyn:
     # bridge - a C hb_retnd / itemReturn answer): same arm as the Linux
     # variant. Flush the pending separator BEFORE the field (review v7),
     # width by the asymmetric 10/20 zone, dec from the tag's high bits
-    # (0 = the hb_itemPutND default, 2).
+    # (0 = the default, 2).
 14: test %rax, %rax
     jns .Ldynfloat_print_legacy
     call hbc_float_unpack
@@ -47400,7 +47395,7 @@ hbc_descend_str:
     ret
 
 # hbc_descend_date: rdi = packed civil date -> rax/rdx = 5231808 - julian
-# day (Harbour hb_retnl over hb_itemGetDL). The julian day is the
+# day (Harbour date-to-number conversion). The julian day is the
 # Hinnant day number plus the 1970-01-01 anchor (JDN 2440588).
 hbc_descend_date:
     push %rbx

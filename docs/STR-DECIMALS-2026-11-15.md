@@ -5,7 +5,7 @@ decimal argument. Val was rewritten after a wrong-value bug: on the base,
 `Val("250")` returned 25 and `Val("1000.5")` returned 100.5. Every rule
 below was measured against real Harbour 3.2.0.
 
-## Str sizing (Harbour hb_itemStr)
+## Str sizing (Harbour)
 
 Start from the value's own width W and decimals D. Then:
 
