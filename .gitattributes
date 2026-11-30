@@ -220,3 +220,6 @@ tests/t732_float_frontier.windows.out -text
 # The hrobj/runtime assembler blobs are include_str! data and are pattern-patched at compile time:
 # keep LF on every platform (a CRLF Windows checkout broke the object-data patch anchors).
 src/*.s text eol=lf
+generated/*.s text eol=lf
+runtime/*.c text eol=lf
+runtime/*.h text eol=lf

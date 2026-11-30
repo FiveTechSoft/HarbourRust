@@ -11,11 +11,11 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-const SHIM: &str = include_str!("../runtime/hrharbour_rdd.c");
-const HRVALUE_C: &str = include_str!("../runtime/hrvalue.c");
-const HRVALUE_H: &str = include_str!("../runtime/hrvalue.h");
-const HRDYN_H: &str = include_str!("../runtime/hrdyn.h");
-const HRDBF_H: &str = include_str!("../runtime/hrdbf.h");
+const SHIM: &str = lf_str!("../runtime/hrharbour_rdd.c");
+const HRVALUE_C: &str = lf_str!("../runtime/hrvalue.c");
+const HRVALUE_H: &str = lf_str!("../runtime/hrvalue.h");
+const HRDYN_H: &str = lf_str!("../runtime/hrdyn.h");
+const HRDBF_H: &str = lf_str!("../runtime/hrdbf.h");
 
 // Minimal static set, measured by removing each library in turn: the VM,
 // RTL, RDD core, the three DBF drivers, HSX/SIX (needed by the drivers),
