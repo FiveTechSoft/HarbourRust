@@ -5822,7 +5822,7 @@ fn scope_check(recv: u32, member: &str, write: bool, n: usize) -> Result<(), Str
         let m = CUR_METHOD_CLASS.with(|c| c.get());
         if m < 0 { return Ok(()); }
         match CLASSES.with(|v| v.borrow()[m as usize].parent) { Some(p) => (p, rest), None => return Ok(()) }
-    } else if let Some(rest) = member.strip_prefix("@cls/") { (recv, rest) } else { (recv, member) };
+    } else if let Some(rest) = member.strip_prefix("@cls/") { (recv, rest.split_once('/').map(|x| x.1).unwrap_or(rest)) } else { (recv, member) };
     let (owner, code) = {
         let mut c = Some(recv);
         let mut found = None;

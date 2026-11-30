@@ -35,3 +35,28 @@ super_hidden    ::Super:Hm() on a HIDDEN parent method from the subclass -> BASE
 super_protected ::Super:Pm() + ::Pm() on a PROTECTED parent method -> `14`, hbc equal
 prot_other_obj  PROTECTED member read in a subclass method on an object of the PARENT class (q:Peek( p )) -> `3` (allowed by Harbour; the scope model allows it too; hbc rejects this program for an existing parameter-typing limit, `class p has no member peek`)
 two_classes     one FUNCTION reading o:h with a class where h is HIDDEN and a class where it is exported: `2` then BASE/41 for the hidden class (hbc rejects: dynamic message, receiver class ambiguous)
+
+# 2nd round (SC1c): oracle captures, hbmk2 -gtstd, rc/err text
+## g2
+
+                Error BASE/41  Scope violation (hidden): C:HM
+
+                                    Quit
+## g3
+
+                Error BASE/41  Scope violation (hidden): C:HM
+
+                                    Quit
+## g4
+
+                Error BASE/41  Scope violation (hidden): C:HM
+
+                                    Quit
+## g6
+
+               Error BASE/1003  Variable does not exist: SUPER
+
+                                Quit    Retry
+## g5
+         6## g8
+         6
