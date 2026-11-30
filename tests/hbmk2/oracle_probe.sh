@@ -32,3 +32,7 @@ timeout 60 $O -q0 -gtstd -ogt2 a.prg </dev/null >/dev/null 2>&1; echo "stdout wi
 printf -- '-gtstd # c\n-oh3\na.prg\n' > h3.hbp; timeout 60 $O -q0 h3.hbp </dev/null >/dev/null 2>&1; echo "hbp mid-line #: rc=$? (the # c words are taken as sources)"
 printf -- '-gtstd\n"a.prg"\n-oh2\n' > h2.hbp; timeout 60 $O -q0 h2.hbp </dev/null >/dev/null 2>&1; echo "hbp quoted source: rc=$? executable=$([ -x h2 ] && echo yes || echo no)"
 run w3-es2-clean-program -w3 -es2 a.prg
+run clear-incpath -i- a.prg
+run info -info a.prg
+run unknown-include-path -ixx a.prg
+run out-name-hash -oab#c a.prg

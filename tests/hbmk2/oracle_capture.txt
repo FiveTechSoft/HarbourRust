@@ -27,3 +27,7 @@ stdout with -gtstd (hex): 0a68656c6c6f2061
 hbp mid-line #: rc=6 (the # c words are taken as sources)
 hbp quoted source: rc=0 executable=yes
 w3-es2-clean-program: rc=0 executable=yes
+clear-incpath: rc=0 executable=yes
+info: rc=0 executable=yes
+unknown-include-path: rc=0 executable=yes
+out-name-hash: rc=0 executable=yes

@@ -30,6 +30,9 @@ $T/hlk/hbmk2 -q0 -gtstd -ohl a.prg >/dev/null 2>&1; [ "$(./hl </dev/null | sed '
 # 7c -o equal to the source is rejected and the source is untouched; a failed build keeps the previous executable
 cp a.prg self.prg; $M -q0 -gtstd -oself.prg self.prg >/dev/null 2>&1; rc=$?; cmp -s a.prg self.prg && [ $rc = 6 ] && ok "-o equal to the source rejected (oracle overwrites the source), source intact" || ko "-o == source"
 cp a prev; $M -q0 -gtstd -oprev bad.prg >/dev/null 2>&1; cmp -s a prev && ok "failed build keeps the previous executable (oracle: same)" || ko "prior exe"
+# 7d output name containing # is a plain name (oracle: file ab#c); a real .hbp with # in the middle of a line is rejected (oracle: rc 6, the words after # become sources)
+$M -q0 -gtstd -oab#c a.prg >/dev/null 2>&1; [ -x "ab#c" ] && ok "-oab#c makes file ab#c (oracle: same)" || ko "-oab#c"
+printf -- '-gtstd # trailing comment\n-ohp9\na.prg\n' > mid.hbp; $M -q0 mid.hbp >/dev/null 2>&1; rc=$?; [ $rc = 6 ] && [ ! -e hp9 ] && ok ".hbp with # in mid-line: rc 6, no output (oracle: rc 6)" || ko ".hbp mid-line # ($rc)"
 # 8 named rejections of what Harbour accepts (oracle captures in tests/hbmk2/oracle_capture.txt)
 while read name args; do $M -q0 -gtstd $args >$T/rj.out 2>&1; rc=$?; if [ $rc = 6 ] && grep -q "not supported by hbc" $T/rj.out; then ok "rejected by name: $name"; else ko "reject $name ($rc)"; fi; done <<'LIST'
 two-sources a.prg b.prg
@@ -43,6 +46,8 @@ request -request=other a.prg
 w3-es2 -w3 -es2 a.prg
 non-prg-source a.c
 instpath -instpath=inst a.prg
+clear-incpath -i- a.prg
+info -info a.prg
 icon -icon=x.ico a.prg
 implib -implib a.prg
 instfile -instfile=a:b a.prg

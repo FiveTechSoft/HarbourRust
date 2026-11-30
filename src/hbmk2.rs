@@ -57,13 +57,14 @@ fn expand(args: &[String], base: &Path, depth: usize, plan: &mut Plan) -> Result
         match a {
             "-n" | "-n1" | "-n2" | "-hbexe" | "-std" | "-st" | "-static" | "-fullstatic"
             | "-optim" | "-optim-" | "-strip" | "-strip-" | "-inc" | "-inc-" | "-trace" | "-trace-" | "-debug-" | "-w0" | "-w1" | "-w2" | "-w3"
-            | "-es0" | "-es1" | "-beep-" | "-ignore-" | "-info" | "-nulrdd-" | "-pic" | "-pic-" | "-map-" | "-cpp-" | "-clean-" | "-rebuild-" => {
+            | "-es0" | "-es1" | "-beep-" | "-ignore-" | "-nulrdd-" | "-pic" | "-pic-" | "-map-" | "-cpp-" | "-clean-" | "-rebuild-" => {
                 if a == "-w2" || a == "-w3" { plan.warn_hi = true; }
             }
             "-q" | "-q0" | "-quiet" => plan.quiet = true,
             "-es2" => plan.es2 = true,
             "-gtstd" => plan.gtstd = true,
             "-run" => plan.run = true,
+            "-i-" | "-I-" => return Err(format!("`{}` (clear the include path) is not modelled", a)),
             _ if a.starts_with("-inc") && !a.starts_with("-incpath=") => return Err(format!("`{}` is an hbmk2 option that hbc does not model", a)),
             _ if ["-icon", "-implib", "-inst", "-info", "-ignore", "-instpath", "-instfile", "-install"].iter().any(|k| a.starts_with(k)) => return Err(format!("`{}` is an hbmk2 install/icon/library option that hbc does not model (Harbour accepts it; -instpath copies the executable)", a)),
             _ if a.starts_with("-o") && a.contains('=') => return Err(format!("`{}` is not a plain output name", a)),
