@@ -2770,6 +2770,49 @@ fn dbf_scan_expand(kw: &str, toks: &[Tok], n: usize, depth: usize) -> Result<Vec
     Ok(lines)
 }
 
+// Member-chain / compound send assignment statements (package 2):
+//   `::peer:n := e`, `Self:peer:n := e`, `r:n op= e` with op in + - *.
+// Returns Ok(true) when a statement was produced. Compound forms evaluate the
+// receiver twice, so the receiver must be a plain local, Self or `::data`
+// (anything else is a named limit); `/=` keeps the existing decimal limit.
+fn parse_send_assign_stmt(toks: &[Tok], n: usize, out: &mut Vec<Stmt>) -> Result<bool, String> {
+    let mut depth = 0i32;
+    let mut hit: Option<(usize, Option<char>)> = None;
+    for (j, t) in toks.iter().enumerate() {
+        match t {
+            Tok::LParen | Tok::LBracket | Tok::LBrace => depth += 1,
+            Tok::RParen | Tok::RBracket | Tok::RBrace => depth -= 1,
+            Tok::Assign if depth == 0 => { hit = Some((j, None)); break; }
+            Tok::Plus | Tok::Minus | Tok::Star if depth == 0 && toks.get(j + 1) == Some(&Tok::Eq) => {
+                let op = match t { Tok::Plus => '+', Tok::Minus => '-', _ => '*' };
+                hit = Some((j, Some(op))); break;
+            }
+            Tok::Slash if depth == 0 && toks.get(j + 1) == Some(&Tok::Eq) && j >= 2 && toks[j - 2] == Tok::Colon => {
+                return Err(format!("line {}: `recv:name /= e` is not in this increment: Harbour division yields decimals (oracle hk246) and the float/decimal design is parked (hk226-hk233)", n));
+            }
+            _ => {}
+        }
+    }
+    let (k, op) = match hit { Some(h) => h, None => return Ok(false) };
+    if k < 3 || toks[k - 2] != Tok::Colon { return Ok(false); }
+    let mname = match &toks[k - 1] { Tok::Ident(m) => m.clone(), _ => return Ok(false) };
+    check_ident(&mname, n)?;
+    let rest_at = if op.is_some() { k + 2 } else { k + 1 };
+    let recv = parse_expr_tokens(toks[..k - 2].to_vec(), n)?;
+    let e = parse_expr_tokens(toks[rest_at..].to_vec(), n)?;
+    match op {
+        None => out.push(Stmt::SendSet(n, recv, mname, e)),
+        Some(op) => {
+            if !matches!(recv, Expr::Var(_) | Expr::SelfObj | Expr::SelfGet(_)) {
+                return Err(format!("line {}: `recv:name {}= e` through a chained or call receiver is not in this increment (the receiver would be evaluated twice)", n, op));
+            }
+            let cur = Expr::Send(Box::new(recv.clone()), mname.clone(), Vec::new());
+            out.push(Stmt::SendSet(n, recv, mname, Expr::Bin(op, Box::new(cur), Box::new(e))));
+        }
+    }
+    Ok(true)
+}
+
 fn parse_stmts(lines: &[(usize, Vec<Tok>)], i: &mut usize, out: &mut Vec<Stmt>, depth: usize) -> Result<(), String> {
     if depth == 0 { LAST_LOCATE.with(|l| *l.borrow_mut() = None); SCAN_ST.with(|c| *c.borrow_mut() = (0, false, false, Vec::new())); }
     if depth > MAX_DEPTH {
@@ -4423,6 +4466,7 @@ fn parse_stmts(lines: &[(usize, Vec<Tok>)], i: &mut usize, out: &mut Vec<Stmt>, 
                 if toks.len() >= 3 && toks[1] == Tok::Colon {
                     // o:name := e (simple receiver) or o:M(...) / o:name as
                     // a statement whose value is discarded (oracle cl2).
+                    if toks.len() >= 4 && toks.iter().any(|t| matches!(t, Tok::Plus | Tok::Minus | Tok::Star | Tok::Slash)) && parse_send_assign_stmt(toks, n, out)? { *i += 1; continue; }
                     if toks.len() >= 4 {
                         if let [_, Tok::Colon, Tok::Ident(mname), Tok::Assign, rest @ ..] = toks.as_slice() {
                             check_ident(mname, n)?;
@@ -4691,6 +4735,7 @@ fn parse_stmts(lines: &[(usize, Vec<Tok>)], i: &mut usize, out: &mut Vec<Stmt>, 
                     [Tok::ColonColon, Tok::Ident(_), Tok::Slash, Tok::Eq, ..] => {
                         return Err(format!("line {}: `::name /= e` is not in this increment: Harbour division yields decimals (oracle hk246) and the float/decimal design is parked (hk226-hk233)", n));
                     }
+                    _ if parse_send_assign_stmt(toks, n, out)? => { *i += 1; }
                     _ => {
                         let e = parse_expr_tokens(toks.to_vec(), n)?;
                         match e {
@@ -4732,6 +4777,16 @@ fn parse_stmts(lines: &[(usize, Vec<Tok>)], i: &mut usize, out: &mut Vec<Stmt>, 
                 let e = parse_expr_tokens(toks.clone(), n)?;
                 out.push(Stmt::CallStmt(n, e));
                 *i += 1;
+            }
+            // `Self:name := e`, `Self:name op= e`, `Self:M(...)`, `Self:peer:n := e` as statements
+            // (Self is the method receiver, the same object as `::`).
+            Tok::KwSelfTok if toks.len() >= 3 && toks[1] == Tok::Colon => {
+                if parse_send_assign_stmt(&toks, n, out)? { *i += 1; continue; }
+                let e = parse_expr_tokens(toks.to_vec(), n)?;
+                match e {
+                    Expr::Send(..) => { out.push(Stmt::SendStmt(n, e)); *i += 1; continue; }
+                    _ => return Err(format!("line {}: message-send statement not in the subset", n)),
+                }
             }
             t => return Err(format!("line {}: statement not in the subset ({:?})", n, t)),
         }

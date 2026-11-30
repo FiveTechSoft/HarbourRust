@@ -10,7 +10,7 @@ Run it (Linux x86-64, needs GNU binutils and a real Harbour `hbmk2`):
         --compiler ./hbc \
         --hbmk2 /path/to/real/harbour/bin/hbmk2
 
-Expected result: `classes gate: 87/87 pass (57 differential, 13 declared
+Expected result: `classes gate: 94/94 pass (60 differential, 17 declared
 limits, 17 named negatives)`, exit status 0. Per-probe evidence (both
 build logs, both run outputs) is written to the evidence directory the
 gate prints.
@@ -28,8 +28,9 @@ gate prints.
   freelist stress.
 - **3 declared-limit probes**: valid Harbour programs that Harbour runs
   and HarbourRust rejects at compile time with a named error:
-  - `p03_readwrite`, `p07_self_chain`: compound assignment `+=` is
-    outside the supported expression subset.
+  - `p07_self_chain`: the T():New():Bump() send chain as a statement is
+    outside the supported subset (`p03_readwrite`, once a declared limit for
+    `+=`, is a differential test since the member-chain package).
   - `p21_multi_inherit`: multiple inheritance is a named compile-time
     rejection; this increment supports single inheritance only.
 - **13 named negatives** (`neg1`..`neg14_ambig_member`, except `neg4`,
@@ -116,7 +117,7 @@ These files are Linux baseline captures from the post-fix compiler at
 `f31d99dccabd020c654d15a6bda22041454153d1`, not a fresh Harbour oracle run.
 They test Linux-equivalent LF and QOut trailing-space semantics. The
 other 16 cases must produce their recorded named compile rejection,
-not an unrelated target error. `p03_readwrite` and `p07_self_chain` currently use a generic syntax rejection. Compilation and execution have timeouts;
+not an unrelated target error. `p07_self_chain` currently uses a generic syntax rejection. Compilation and execution have timeouts;
 logs, return codes, compiler/source hashes and machine details remain
 in the printed evidence directory.
 
@@ -152,3 +153,13 @@ The historical counts above describe the original baseline, not this update.
   slot) is caught with BEGIN SEQUENCE WITH {|e| Break(e)}. The error happens before the
   old slot value is released, so this is not a failure in the middle of the store itself;
   no such test exists. ErrorBlock is outside the subset.
+
+## Member chains, compound sends and Self-led statements (R3)
+
+- `::peer:n := e`, `Self:peer:n := e`, `recv:n op= e` (op `+ - *`; `recv` a local, Self or
+  `::data`) and statements that start with `Self:` (`Self:n := 5`, `Self:Bump()`) are
+  accepted. The compound form reads the receiver twice, which is why chained or call
+  receivers are a named limit (p118). `/=` keeps the decimal-division limit.
+- Declared limits (Harbour capture each): p118 `a:peer:n += e`; p119 an object stored into an
+  object DATA through a chained send (`::peer:item := t`); p120 `f():n := 5`; p121
+  `a[1]:n := 7`; p122 `a:n += f(@a)` where the operand rebinds the receiver.
