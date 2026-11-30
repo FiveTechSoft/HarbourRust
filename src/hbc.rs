@@ -9755,8 +9755,13 @@ fn type_expr(e: &Expr, env: &mut [Local], sigs: &mut Vec<Sig>, n: usize) -> Resu
                 if !matches!(type_expr(&args[0],env,sigs,n)?,Ty::Str|Ty::StrOwn) {
                     return Err(format!("line {}: `{}` expects a string",n,id));
                 }
-                if !matches!(type_expr(&args[1],env,sigs,n)?,Ty::I64|Ty::Dyn) {
+                let tl = type_expr(&args[1],env,sigs,n)?;
+                if !matches!(tl,Ty::I64|Ty::Dyn) {
                     return Err(format!("line {}: `{}` length is an integer",n,id));
+                }
+                if tl == Ty::Dyn && FD1_FLOATY.with(|v| v.get()) {
+                    // FD2c: Harbour truncates a float length (Left( s, 2.5 ) is "ab"); the Dyn extraction here reads a float cell as 0 and prints "" (measured, pre-existing)
+                    return Err(format!("line {}: a dynamic value as the length of `{}` is a covered LIMIT (FD2c): in a program with a float source it can be a float at run time and the integer extraction would give a wrong result; assign it to a typed integer first", n, id));
                 }
                 return Ok(Ty::StrOwn);
             }
@@ -9825,8 +9830,13 @@ fn type_expr(e: &Expr, env: &mut [Local], sigs: &mut Vec<Sig>, n: usize) -> Resu
                 if !matches!(type_expr(&args[0],env,sigs,n)?,Ty::Str|Ty::StrOwn) {
                     return Err(format!("line {}: `PadL` expects a string",n));
                 }
-                if !matches!(type_expr(&args[1],env,sigs,n)?,Ty::I64|Ty::Dyn) {
+                let tw = type_expr(&args[1],env,sigs,n)?;
+                if !matches!(tw,Ty::I64|Ty::Dyn) {
                     return Err(format!("line {}: `PadL` width is an integer",n));
+                }
+                if tw == Ty::Dyn && FD1_FLOATY.with(|v| v.get()) {
+                    // FD2c: Harbour truncates a float width (PadL( "ab", 2.5 ) is "ab"); the Dyn extraction reads a float cell as 0 (measured, pre-existing)
+                    return Err(format!("line {}: a dynamic value as the width of `PadL` is a covered LIMIT (FD2c): in a program with a float source it can be a float at run time and the integer extraction would give a wrong result; assign it to a typed integer first", n));
                 }
                 if args.len()==3 && !matches!(type_expr(&args[2],env,sigs,n)?,Ty::Str|Ty::StrOwn) {
                     return Err(format!("line {}: `PadL` fill is a string",n));
@@ -11444,6 +11454,9 @@ fn type_expr(e: &Expr, env: &mut [Local], sigs: &mut Vec<Sig>, n: usize) -> Resu
                 }
                 if (method_arrays::active()||timestamp::object_lifetimes()) && sig_params[i]==Ty::StrOwn{return Err(format!("line {}: B2 owned-string parameters are outside argument-unwind scope",n));}
                 if method_results::active() && ta==Ty::Dyn && sig_params[i]==Ty::I64{return Err(format!("line {}: B1 does not implicitly extract a Dyn call argument as integer; use a typed local",n));}
+                if ta==Ty::Dyn && sig_params[i]==Ty::I64 && FD1_FLOATY.with(|v| v.get()) {
+                    return Err(format!("line {}: a dynamic value passed to the integer parameter {} of `{}` is a covered LIMIT (FD2c): in a program with a float source the value can be a float at run time, Harbour passes it through and this call would extract an integer and fail with a type error; assign it to a LOCAL declared without a value first", n, i + 1, id));
+                }
                 if ta==Ty::Dyn && sig_params[i]==Ty::I64 && RETYPED_VAL_FUNCTIONS.with(|v|v.borrow().contains(&CUR_FN.with(|c|c.borrow().clone()))) {
                     return Err(format!("line {}: retyped VAL parameter to a static integer parameter is not covered in this increment; use a Dyn receiver",n));
                 }
