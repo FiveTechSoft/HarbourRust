@@ -1999,3 +1999,7 @@ neg tests/tct1_neg_asciisum_type.prg AsciiSum requires a typed string or a NIL l
 neg tests/tct1_neg_asciisum_arity.prg AsciiSum requires exactly one typed string or NIL
 neg tests/tct1_neg_charnot_type.prg CharNot requires a typed string
 neg tests/tct1_neg_charnot_arity.prg CharNot requires exactly one typed string
+neg tests/tct2_neg_charlist_type.prg CharList requires a typed string or a NIL literal
+neg tests/tct2_neg_charlist_arity.prg CharList requires exactly one typed string
+neg tests/tct2_neg_charnolist.prg CharNoList/CharSList are not modelled
+neg tests/tct2_neg_charslist.prg CharNoList/CharSList are not modelled
