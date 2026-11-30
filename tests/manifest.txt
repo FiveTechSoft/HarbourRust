@@ -2012,3 +2012,7 @@ neg tests/tct5_neg_string_type.prg AtRepl strings must be typed strings
 neg tests/tct5_neg_count_type.prg AtRepl count and ignore arguments require typed integers
 neg tests/tct5_neg_mode_type.prg AtRepl mode flag requires a typed logical
 neg tests/tct5_neg_ignore_type.prg AtRepl count and ignore arguments require typed integers
+neg tests/tct6_neg_arity.prg StrDiff takes two to five arguments
+neg tests/tct6_neg_string_type.prg StrDiff texts must be typed strings
+neg tests/tct6_neg_weight_type.prg StrDiff weights require typed integers
+neg tests/tct6_neg_empty_literal.prg StrDiff with an empty text literal is not modelled
