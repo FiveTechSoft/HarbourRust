@@ -1995,3 +1995,7 @@ neg tests/t803_neg_fnsplit_static.prg persistent tagged STATIC cannot escape
 neg tests/t804_neg_fnsplit_arity.prg up to four `@` output variables
 neg tests/t805_neg_numtohex_type.prg hb_NumToHex requires typed integers
 neg tests/t806_neg_numtohex_arity.prg one or two typed integers
+neg tests/tct1_neg_asciisum_type.prg AsciiSum requires a typed string or a NIL literal
+neg tests/tct1_neg_asciisum_arity.prg AsciiSum requires exactly one typed string or NIL
+neg tests/tct1_neg_charnot_type.prg CharNot requires a typed string
+neg tests/tct1_neg_charnot_arity.prg CharNot requires exactly one typed string
