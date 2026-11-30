@@ -2016,3 +2016,5 @@ neg tests/tct6_neg_arity.prg StrDiff takes two to five arguments
 neg tests/tct6_neg_string_type.prg StrDiff texts must be typed strings
 neg tests/tct6_neg_weight_type.prg StrDiff weights require typed integers
 neg tests/tct6_neg_empty_literal.prg StrDiff with an empty text literal is not modelled
+neg tests/tct6_neg_weight_range.prg StrDiff weight literal outside 0..65535
+neg tests/tct6_neg_weight_negative.prg StrDiff weight literal outside 0..65535

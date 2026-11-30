@@ -9907,6 +9907,7 @@ fn type_expr(e: &Expr, env: &mut [Local], sigs: &mut Vec<Sig>, n: usize) -> Resu
                         if !matches!(t,Ty::Str|Ty::StrOwn) {return Err(format!("line {}: StrDiff texts must be typed strings in this increment",n));}
                         if let Expr::Str(lit)=a { if lit.is_empty() {return Err(format!("line {}: StrDiff with an empty text literal is not modelled (the reference program crashes)",n));} }
                     } else if t!=Ty::I64 {return Err(format!("line {}: StrDiff weights require typed integers or NIL literals in this increment",n));}
+                    else if let Expr::Int(v)=a { if !v.parse::<i64>().map_or(false,|x| (0..=65535).contains(&x)) {return Err(format!("line {}: StrDiff weight literal outside 0..65535 is not modelled (the reference wraps in 32-bit arithmetic)",n));} }
                 }
                 return Ok(Ty::I64);
             }
