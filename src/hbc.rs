@@ -4875,6 +4875,8 @@ struct Prog {
 thread_local! {
     // FD1: DATA names whose every visible store and INIT is an integer by syntax (see compute_int_only).
     static INT_ONLY_DATA: std::cell::RefCell<std::collections::HashSet<String>> = std::cell::RefCell::new(std::collections::HashSet::new());
+    static FD2_DEPS: std::cell::RefCell<Vec<(String, Vec<String>)>> = std::cell::RefCell::new(Vec::new());
+    static FD2_CUR_DEPS: std::cell::RefCell<Option<Vec<String>>> = std::cell::RefCell::new(None);
     static FD1_PENDING: std::cell::RefCell<Vec<(usize, char, String)>> = std::cell::RefCell::new(Vec::new());
     static FD1_FLOATY: std::cell::Cell<bool> = std::cell::Cell::new(true);
     static FD1_OPEN: std::cell::RefCell<std::collections::HashSet<String>> = std::cell::RefCell::new(std::collections::HashSet::new());
@@ -4919,6 +4921,7 @@ fn compute_int_only(classes: &[ClassDecl], funcs: &[Func], methods: &[MethodDef]
     for b in &bad { ok.remove(b); }
     FD1_OPEN.with(|v| *v.borrow_mut() = bad.clone());
     FD1_PENDING.with(|v| v.borrow_mut().clear());
+    FD2_DEPS.with(|v| v.borrow_mut().clear());
     let mut stores: Vec<(String, *const Expr)> = Vec::new();
     for f in funcs { fd1_collect_stores(&f.stmts, &mut stores); }
     for m in methods { fd1_collect_stores(&m.f.stmts, &mut stores); }
@@ -4932,11 +4935,38 @@ fn compute_int_only(classes: &[ClassDecl], funcs: &[Func], methods: &[MethodDef]
     INT_ONLY_DATA.with(|v| *v.borrow_mut() = ok);
 }
 // FD1: every typed store to a DATA name (`::n :=` and `o:n :=`) that is not integer/logical/NIL opens the name.
+// FD2a: leaves of a `+ - *` store expression that are integer by syntax or by type, or reads of other
+// DATA members. Some(members read) when every leaf is one of those; None otherwise.
+fn fd2_store_deps(e: &Expr, env: &[Local], out: &mut Vec<String>) -> bool {
+    match e {
+        Expr::Int(_) | Expr::Nil | Expr::Log(_) => true,
+        Expr::Var(id) => env.iter().rev().find(|v| v.name == *id).map_or(false, |v| matches!(v.ty, Ty::I64 | Ty::Bool)),
+        Expr::Bin('+' | '-' | '*', a, b) => fd2_store_deps(a, env, out) && fd2_store_deps(b, env, out),
+        Expr::SelfGet(n) => { out.push(n.to_lowercase()); true }
+        Expr::Send(_, n, a) if a.is_empty() && !n.starts_with('@') => { out.push(n.to_lowercase()); true }
+        _ => false,
+    }
+}
+fn fd2_set_deps(e: &Expr, env: &[Local]) {
+    let mut d = Vec::new();
+    let r = matches!(e, Expr::Bin(..)) && fd2_store_deps(e, env, &mut d);
+    FD2_CUR_DEPS.with(|v| *v.borrow_mut() = if r { Some(d) } else { None });
+}
 fn fd1_note_store(lname: &str, t: Ty, e: &Expr) {
+    let deps = FD2_CUR_DEPS.with(|v| v.borrow_mut().take());
     if INT_ONLY_DATA.with(|v| v.borrow().contains(lname)) { return; }
+    if t == Ty::Dyn {
+        if let Some(d) = deps {
+            // arithmetic over integers and other DATA reads: the member is open only if one of those is (fd1_final_check)
+            FD2_DEPS.with(|v| v.borrow_mut().push((lname.to_string(), d)));
+            return;
+        }
+    }
     if !matches!(t, Ty::I64 | Ty::Bool) && !matches!(e, Expr::Nil) { FD1_OPEN.with(|v| { v.borrow_mut().insert(lname.to_string()); }); }
 }
 fn fd1_final_check() -> Result<(), String> {
+    let deps = FD2_DEPS.with(|v| v.borrow().clone());
+    FD1_OPEN.with(|o| { let mut o = o.borrow_mut(); loop { let mut ch = false; for (nm, d) in &deps { if !o.contains(nm) && d.iter().any(|x| o.contains(x)) { o.insert(nm.clone()); ch = true; } } if !ch { break; } } });
     let open = FD1_OPEN.with(|v| v.borrow().clone());
     let mut pend = FD1_PENDING.with(|v| v.borrow().clone());
     pend.sort();
@@ -13728,7 +13758,10 @@ fn check_stmts(stmts: &[Stmt], env: &mut Vec<Local>, sigs: &mut Vec<Sig>, ret: &
                 if data_lookup(ci, &lname).is_none() {
                     return Err(format!("line {}: class `{}` has no DATA `{}`", n, class_name(ci), name));
                 }
-                data_store_check(*n, ci, name, type_expr(e, env, sigs, *n)?, e)?;
+                // FD2a: a store into a DATA member (a Dyn cell) takes its arithmetic by kind, like a store into a Dyn local.
+                if !INT_ONLY_DATA.with(|v| v.borrow().contains(&lname)) { mark_dynplus(e, env, sigs, *n); }
+                let ty_e = type_expr(e, env, sigs, *n)?; fd2_set_deps(e, env);
+                data_store_check(*n, ci, name, ty_e, e)?;
                 apply_moves(e, env, sigs, true);
             }
             Stmt::SendSet(n, recv, name, e) => {
@@ -13773,7 +13806,9 @@ fn check_stmts(stmts: &[Stmt], env: &mut Vec<Local>, sigs: &mut Vec<Sig>, ret: &
                     return Err(format!("line {}: class `{}` has no DATA `{}`", n, class_name(ci), name));
                 }
                 if data_obj_get(ci, &lname).is_some() { return Err(format!("line {}: object DATA `{}` cannot be assigned through a send (`o:{} := v`) in this increment; assign it with `::{} := v` inside a method", n, name, name, name)); }
+                if !INT_ONLY_DATA.with(|v| v.borrow().contains(&lname)) { mark_dynplus(e, env, sigs, *n); } // FD2a
                 let tv = type_expr(e, env, sigs, *n)?;
+                fd2_set_deps(e, env);
                 check_data_value(*n, name, tv)?;
                 fd1_note_store(&lname, tv, e);
                 apply_moves(e, env, sigs, true);

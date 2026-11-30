@@ -3,7 +3,7 @@
 # FD1: a DATA member read in + - * with an integer, outside a Dyn-aware consumer, dies at run time when the
 # member holds a float. ok/ programs must equal the oracle capture. rej/ programs are pinned named rejections:
 # if one of them starts compiling the check FAILS on purpose (lifting the rule needs the real implementation,
-# FD2, and a conscious move of the program to ok/).
+# FD2a/FD2b, and a conscious move of the program to ok/).
 H=${1:-./hbc}; D=tests/fd1; T=$(mktemp -d); fail=0
 for f in $D/ok/*.prg; do n=$(basename $f .prg)
   if $H $f $T/b >/dev/null 2>&1 && timeout 5 $T/b </dev/null > $T/b.out 2>&1 && cmp -s $T/b.out $D/ok/$n.oracle; then echo "PASS ok $n == oracle capture"; else echo "FAIL ok $n"; fail=1; fi
@@ -23,7 +23,7 @@ done
 # gap/: KNOWN open hole (declared, informational): compiles but differs from the oracle. Fails only if it becomes a different state unnoticed.
 for f in $D/gap/*.prg; do n=$(basename $f .prg)
   if $H $f $T/g >/dev/null 2>&1; then
-    if timeout 5 $T/g </dev/null 2>&1 | cmp -s - $D/gap/$n.oracle; then echo "NOTE gap $n now equals the oracle: move it to ok/"; else echo "KNOWN-GAP $n compiles and differs from the oracle (declared, FD2b)"; fi
+    if timeout 5 $T/g </dev/null 2>&1 | cmp -s - $D/gap/$n.oracle; then echo "NOTE gap $n now equals the oracle: move it to ok/"; else echo "KNOWN-GAP $n compiles and differs from the oracle (declared, see LEEME)"; fi
   else echo "NOTE gap $n is now rejected: move it to rej/"; fi
 done
 # measure/: oracle captures only (not pass/fail): records whether this compiler matches the oracle on them.
