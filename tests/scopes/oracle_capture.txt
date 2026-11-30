@@ -60,3 +60,22 @@ two_classes     one FUNCTION reading o:h with a class where h is HIDDEN and a cl
 ## g5
          6## g8
          6
+# 3rd round (SC1d): oracle captures (hbmk2 -gtstd), first lines, control chars stripped
+## h1 anc_ro_stmt: `::A:ro := 5` statement from a subclass, LEGAL in Harbour (ro becomes 5); hbc rejects by an existing limit (statement `::A:x := v`)
+         5
+## h2 anc_hid_stmt: `::A:hid := 1` from a subclass, BASE/41 on _HID
+               Error BASE/41  Scope violation (hidden): B:_HID
+                                    Quit
+## h3 anc_hid_read: `::A:hid` read from a subclass, BASE/41 on HID
+                Error BASE/41  Scope violation (hidden): B:HID
+                                     Quit
+## h4 unrelated_x: `::X:Hm()` with X unrelated, BASE/1004 message not found B:X
+                   Error BASE/1004  Message not found: B:X
+                                    Quit
+## h5 anc_own_class: `::A:Hm()` and `::A:hid` inside A itself, LEGAL (prints 13); hbc rejects by an existing limit (own-class qualifier)
+        13
+## h6 super_hidden_ooc: `::Super:Hm()` on a HIDDEN parent method in an out-of-class METHOD, BASE/41
+                Error BASE/41  Scope violation (hidden): B:HM
+                                    Quit
+## h7 super_outofclass: `::Super:Go()` in METHOD Other() CLASS B called on a C object: 100 2
+       100          2
