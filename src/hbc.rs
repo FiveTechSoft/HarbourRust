@@ -718,6 +718,7 @@ fn cg_f64_load(e: &Expr, env: &[CgLocal], sigs: &[Sig], strs: &mut Vec<String>, 
                     '*' => {
                         let lok = fresh_lbl();
                         out.push_str(&format!("    mov %r8, %rdi\n    add %rcx, %rdi\n    cmp $435, %rdi\n    jbe .Lf64m{lok}\n    call hbc_f64range_error\n.Lf64m{lok}:\n"));
+                        out.push_str(&f64_intmul_guard("hbc_static_overflow", 0));
                     }
                     _ => unreachable!("checked"),
                 }
@@ -796,6 +797,7 @@ fn cg_f64_load(e: &Expr, env: &[CgLocal], sigs: &[Sig], strs: &mut Vec<String>, 
                     // on the jump form - battery t757/t769 on Wine).
                     let lok = fresh_lbl();
                     out.push_str(&format!("    mov 8(%rsp), %rdi\n    add %rcx, %rdi\n    cmp $435, %rdi\n    jbe .Lf64m{lok}\n    call hbc_f64range_error\n.Lf64m{lok}:\n"));
+                    out.push_str(&f64_intmul_guard("hbc_static_overflow", 32));
                 }
                 '/' => out.push_str("    mov .Lset_decimals(%rip), %edi\n"),
                 '%' => {} // dec emitted with the fprem sequence above
@@ -27483,6 +27485,15 @@ fn stmt_may_raise_or_call(s: &Stmt, env: &[CgLocal], sigs: &[Sig]) -> bool {
 // that the oracle value is rounded. This guard (after the imul) stops loudly when an operand is outside int32
 // and |product| > 2^53. `prod` holds the product, `ops` the two operand locations (register or memory), `trap`
 // the label of the loud stop. Only %r9 is used as scratch.
+// FD2e-a2: the F64 multiply route cannot tell an integer item from a double with dec 0. When the summed dec is 0 (both operands
+// integer-like) and |product| >= 2^53, Harbour's int*int path gives exact digits of the double-rounded INTEGER while this route
+// prints a double (16 digits): a silent difference (fd1 h26). Stop loudly instead (declared false reject: a real double with dec 0).
+// `extra` = bytes of spill slot still on the stack at this point. Needs the result in %xmm1 and the summed dec in %rdi; clobbers %xmm2 %xmm3 %r9.
+fn f64_intmul_guard(trap: &str, extra: u32) -> String {
+    let k = fresh_lbl();
+    let pad = if extra > 0 { format!("    add ${}, %rsp\n", extra) } else { String::new() };
+    format!("    test %rdi, %rdi\n    jnz .Lf64ig{k}\n    movabs $0x4340000000000000, %r9\n    movq %r9, %xmm2\n    ucomisd %xmm2, %xmm1\n    jae .Lf64it{k}\n    movabs $0xc340000000000000, %r9\n    movq %r9, %xmm3\n    ucomisd %xmm1, %xmm3\n    jae .Lf64it{k}\n    jmp .Lf64ig{k}\n.Lf64it{k}:\n{pad}    jmp {t}\n.Lf64ig{k}:\n", k = k, pad = pad, t = trap)
+}
 fn bigmul_guard(prod: &str, ops: &[&str], trap: &str) -> String { bigmul_guard_f(prod, ops, ops, trap) }
 // FD2e-a (oracle /tmp/w3/m.prg, fresh captures): when an operand is outside int32 and |product| > 2^53 Harbour computes the
 // product as a DOUBLE and, if it is below 2^63, stores it back as an integer (cast): 3000000001*3000000000 is

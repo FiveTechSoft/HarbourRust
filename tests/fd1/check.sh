@@ -25,7 +25,7 @@ for f in $D/gap/*.prg; do n=$(basename $f .prg)
   if $H $f $T/g >/dev/null 2>&1; then
     go=$(timeout 5 $T/g </dev/null 2>&1); grc=$?
     if printf '%s\n' "$go" | cmp -s - $D/gap/$n.oracle; then echo "NOTE gap $n now equals the oracle: move it to ok/"
-    elif [ $grc -ne 0 ] && printf '%s' "$go" | grep -qiE 'error|trap|unrecoverable'; then echo "KNOWN-GAP-LOUD $n compiles, stops loud at run time (rc=$grc), oracle differs (declared, see LEEME)"
+    elif [ $grc -ne 0 ] && printf '%s' "$go" | grep -qiE 'error|trap|unrecoverable|^Limit:'; then echo "KNOWN-GAP-LOUD $n compiles, stops loud at run time (rc=$grc), oracle differs (declared, see LEEME)"
     else echo "KNOWN-GAP-SILENT $n compiles and prints DIFFERENT output (declared, see LEEME)"; fi
   else echo "NOTE gap $n is now rejected: move it to rej/"; fi
 done
