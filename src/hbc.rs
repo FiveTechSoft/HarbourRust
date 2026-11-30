@@ -13761,7 +13761,9 @@ fn check_stmts(stmts: &[Stmt], env: &mut Vec<Local>, sigs: &mut Vec<Sig>, ret: &
                 // FD2a: a store into a DATA member (a Dyn cell) takes its arithmetic by kind, like a store into a Dyn local.
                 if !INT_ONLY_DATA.with(|v| v.borrow().contains(&lname)) { mark_dynplus(e, env, sigs, *n); }
                 let ty_e = type_expr(e, env, sigs, *n)?; fd2_set_deps(e, env);
-                data_store_check(*n, ci, name, ty_e, e)?;
+                let dsc = data_store_check(*n, ci, name, ty_e, e);
+                FD2_CUR_DEPS.with(|v| *v.borrow_mut() = None); // never leaves a dependency behind (early returns of data_store_check)
+                dsc?;
                 apply_moves(e, env, sigs, true);
             }
             Stmt::SendSet(n, recv, name, e) => {
@@ -13809,7 +13811,7 @@ fn check_stmts(stmts: &[Stmt], env: &mut Vec<Local>, sigs: &mut Vec<Sig>, ret: &
                 if !INT_ONLY_DATA.with(|v| v.borrow().contains(&lname)) { mark_dynplus(e, env, sigs, *n); } // FD2a
                 let tv = type_expr(e, env, sigs, *n)?;
                 fd2_set_deps(e, env);
-                check_data_value(*n, name, tv)?;
+                if let Err(m) = check_data_value(*n, name, tv) { FD2_CUR_DEPS.with(|v| *v.borrow_mut() = None); return Err(m); }
                 fd1_note_store(&lname, tv, e);
                 apply_moves(e, env, sigs, true);
                 }
