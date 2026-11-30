@@ -9,6 +9,7 @@ macro_rules! lf_str {
         S
     }};
 }
+mod hbmk2;
 mod method_arrays;
 mod method_results;
 mod shared_local;
@@ -43324,6 +43325,11 @@ fn memory_builtin_source(src: &str) -> Option<String> {
 
 fn main() {
     let args: Vec<String> = env::args().collect();
+    {
+        let stem = std::path::Path::new(&args[0]).file_stem().map(|s| s.to_string_lossy().to_ascii_lowercase()).unwrap_or_default();
+        if stem == "hbmk2" { process::exit(hbmk2::run(&args[1..])); }
+        if args.get(1).map(|s| s.as_str()) == Some("--hbmk2") { process::exit(hbmk2::run(&args[2..])); }
+    }
     let mut pos: Vec<&String> = Vec::new();
     let mut target = if cfg!(windows) { Target::Windows } else { Target::Linux };
     let mut macho = cfg!(target_os = "macos");

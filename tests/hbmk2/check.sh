@@ -1,0 +1,40 @@
+#!/bin/bash
+# usage: bash tests/hbmk2/check.sh ./hbc   (from the repo root). Own fixtures only.
+H=$(readlink -f ${1:-./hbc}); D=$(readlink -f tests/hbmk2); T=$(mktemp -d); fail=0
+ln -s $H $T/hbmk2; M=$T/hbmk2
+ok(){ echo "PASS $1"; }; ko(){ echo "FAIL $1"; fail=1; }
+cd $T; cp $D/fix/*.prg $D/fix/*.ch . 2>/dev/null; mkdir -p sub/src inc; cp $D/fix/sub.prg sub/src/m.prg; cp $D/fix/inc.ch inc/
+# 1 default output name is the source stem, plain build
+$M -q0 -gtstd a.prg </dev/null >/dev/null 2>&1; [ -x ./a ] && [ "$(./a </dev/null | sed '/^$/d')" = "hello a" ] && ok "default output name = source stem, run output" || ko "default name"
+# 2 -o<name>, -o into a missing directory (created, like hbmk2)
+$M -q0 -gtstd -onodir/x a.prg >/dev/null 2>&1; [ -x nodir/x ] && ok "-o into a missing directory creates it" || ko "-o dir"
+# 3 -D and -i/-I/-incpath
+$M -q0 -gtstd -DFOO=7 -od1 d.prg >/dev/null 2>&1; $M -q0 -gtstd -od2 d.prg >/dev/null 2>&1
+[ "$(./d1 </dev/null | tr -s ' ' | sed '/^$/d')" = "foo 7" ] && [ "$(./d2 </dev/null | sed '/^$/d')" = "nofoo" ] && ok "-D defines" || ko "-D"
+for o in -iinc -Iinc -incpath=inc; do $M -q0 -gtstd $o -oic ic.prg >/dev/null 2>&1; [ "$(./ic </dev/null | sed '/^$/d')" = "inc-value" ] && ok "include path $o" || ko "include path $o"; rm -f ic; done
+# 4 same-directory include from another cwd
+mkdir -p w; (cd w && $M -q0 -gtstd -o../sd ../s.prg >/dev/null 2>&1); [ "$(./sd </dev/null | sed '/^$/d')" = "same-dir" ] && ok "include next to the source" || ko "same-dir include"
+# 5 project files: sources and -o relative to the .hbp directory, comments, several tokens per line
+printf '# comment\n-gtstd\n-obin/app\nsrc/m.prg\n' > sub/app.hbp; $M -q0 sub/app.hbp >/dev/null 2>&1; [ -x sub/bin/app ] && [ "$(sub/bin/app </dev/null | sed '/^$/d')" = "in sub" ] && ok ".hbp: -o and sources relative to the project dir" || ko ".hbp paths"
+printf -- '-gtstd\n-w1\n' > o.hbm; $M -q0 o.hbm a.prg -ohm >/dev/null 2>&1; [ "$(./hm </dev/null | sed '/^$/d')" = "hello a" ] && ok ".hbm options file" || ko ".hbm"
+printf -- '-gtstd\n-ofromhbp\na.prg\n' > s.hbp; $M -q0 -ofromcli s.hbp >/dev/null 2>&1; [ -x fromhbp ] && [ ! -e fromcli ] && ok "the later -o (project file) wins" || ko "-o order"
+# 6 -run executes the program (exit status 0 from the build tool)
+out=$($M -q0 -gtstd -run a.prg </dev/null 2>&1); rc=$?; [ $rc = 0 ] && echo "$out" | grep -q "hello a" && ok "-run runs the program, rc 0" || ko "-run"
+# 7 failures are rc 6 and write no executable
+$M -q0 -gtstd -obad bad.prg >/dev/null 2>&1; rc=$?; [ $rc = 6 ] && [ ! -e bad ] && ok "compile error: rc 6 (oracle rc 6), no output" || ko "compile error rc ($rc)"
+$M -q0 -gtstd nofile.prg >/dev/null 2>&1; rc=$?; [ $rc = 6 ] && ok "missing source: rc 6 (oracle rc 6)" || ko "missing source ($rc)"
+$M -q0 -gtstd -bogusopt a.prg >/dev/null 2>&1; rc=$?; [ $rc = 6 ] && ok "unknown option: rc 6 (oracle rc 6)" || ko "unknown option ($rc)"
+# 8 named rejections of what Harbour accepts (oracle captures in tests/hbmk2/oracle_capture.txt)
+while read name args; do $M -q0 -gtstd $args >$T/rj.out 2>&1; rc=$?; if [ $rc = 6 ] && grep -q "not supported by hbc" $T/rj.out; then ok "rejected by name: $name"; else ko "reject $name ($rc)"; fi; done <<'LIST'
+two-sources a.prg b.prg
+lib -lhbct a.prg
+other-gt -gtwin a.prg
+mt -mt a.prg
+shared -shared a.prg
+hblib -hblib a.prg
+main -main=other a.prg
+request -request=other a.prg
+w3-es2 -w3 -es2 a.prg
+non-prg-source a.c
+LIST
+rm -rf $T; [ $fail = 0 ] && echo "ALL GREEN" || { echo FAILED; exit 1; }

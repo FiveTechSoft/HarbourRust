@@ -1,0 +1,17 @@
+default-name: rc=0 executable=yes
+default-name-file: rc=0 executable=yes
+two-sources: rc=0 executable=yes
+lib: rc=7 executable=no
+other-gt: rc=0 executable=yes
+mt: rc=0 executable=yes
+shared: rc=7 executable=no
+hblib: rc=0 executable=no
+main: rc=0 executable=yes
+request: rc=7 executable=no
+w3-no-es2: rc=0 executable=yes
+w3-es2-clean: rc=0 executable=yes
+unused-local-w3-es2: rc=6 executable=no
+non-prg-source: rc=6 executable=no
+unknown-option: rc=6 executable=no
+missing-source: rc=6 executable=no
+compile-error: rc=6 executable=no
