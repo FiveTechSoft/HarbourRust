@@ -1,0 +1,1 @@
+Error E0004  STATIC declaration follows executable statement
