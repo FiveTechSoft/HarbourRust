@@ -4724,6 +4724,9 @@ fn parse_stmts(lines: &[(usize, Vec<Tok>)], i: &mut usize, out: &mut Vec<Stmt>, 
                     *i += 1;
                     continue;
                 }
+                if matches!(&toks[0], Tok::Ident(k) if k.eq_ignore_ascii_case("thread")) && matches!(toks.get(1), Some(Tok::Ident(k2)) if k2.eq_ignore_ascii_case("static")) {
+                    return Err(format!("line {}: THREAD STATIC is not supported: Harbour gives every thread its own copy of the variable and this compiler has no per-thread statics (a plain STATIC would silently share one copy)", n));
+                }
                 if toks.len() < 3 || (toks[1] != Tok::Assign && toks[1] != Tok::Eq) {
                     return Err(format!("line {}: statement not in the subset (identifier-led line is not an assignment; expected `name := expr`)", n));
                 }

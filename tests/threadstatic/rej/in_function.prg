@@ -1,0 +1,6 @@
+PROCEDURE Main()
+   ? Foo()
+RETURN
+STATIC FUNCTION Foo()
+   THREAD STATIC t := 5
+RETURN t
