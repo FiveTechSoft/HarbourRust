@@ -4871,6 +4871,85 @@ struct Prog {
     externs: Vec<(usize, String)>,
 }
 
+thread_local! {
+    // FD1: DATA names whose every visible store and INIT is an integer by syntax (see compute_int_only).
+    static INT_ONLY_DATA: std::cell::RefCell<std::collections::HashSet<String>> = std::cell::RefCell::new(std::collections::HashSet::new());
+    static FD1_OFF: std::cell::Cell<bool> = std::cell::Cell::new(false);
+    static FD1_PENDING: std::cell::RefCell<Vec<(usize, char, String)>> = std::cell::RefCell::new(Vec::new());
+    static FD1_OPEN: std::cell::RefCell<std::collections::HashSet<String>> = std::cell::RefCell::new(std::collections::HashSet::new());
+}
+fn fd1_int_expr(e: &Expr, ok: &std::collections::HashSet<String>) -> bool {
+    match e {
+        Expr::Int(_) | Expr::Nil | Expr::Log(_) => true,
+        Expr::Bin('+' | '-' | '*', a, b) => fd1_int_expr(a, ok) && fd1_int_expr(b, ok),
+        Expr::SelfGet(n) => ok.contains(&n.to_lowercase()),
+        _ => false,
+    }
+}
+fn fd1_collect_stores(ss: &[Stmt], out: &mut Vec<(String, *const Expr)>) {
+    for st in ss {
+        match st {
+            Stmt::SelfSet(_, n, e) | Stmt::SendSet(_, _, n, e) => out.push((n.to_lowercase(), e as *const Expr)),
+            Stmt::If(_, _, a, b) => { fd1_collect_stores(a, out); fd1_collect_stores(b, out); }
+            Stmt::While(_, _, b) | Stmt::For(_, _, _, _, _, b) | Stmt::ForEach(_, _, _, b, _) | Stmt::ForEachMulti(_, _, _, b, _) => fd1_collect_stores(b, out),
+            Stmt::Switch(_, _, arms, other) => { for (_, _, b) in arms { fd1_collect_stores(b, out); } if let Some((_, b)) = other { fd1_collect_stores(b, out); } }
+            Stmt::Try(_, a, c, f) => { fd1_collect_stores(a, out); if let Some((_, b)) = c { fd1_collect_stores(b, out); } if let Some(b) = f { fd1_collect_stores(b, out); } }
+            _ => {}
+        }
+    }
+}
+// FD1: a DATA name is "provably integer-only" when every INIT of that name and every
+// store to that name anywhere in the program is an integer by syntax (literal, NIL,
+// logical, + - * of those, or a read of another such member). Anything else (a
+// parameter, a call, a division, a float) leaves the name open: it may hold a float.
+fn compute_int_only(classes: &[ClassDecl], funcs: &[Func], methods: &[MethodDef]) {
+    let mut ok: std::collections::HashSet<String> = std::collections::HashSet::new();
+    let mut bad: std::collections::HashSet<String> = std::collections::HashSet::new();
+    for c in classes { for (n, init) in &c.datas {
+        let l = n.to_lowercase();
+        ok.insert(l.clone());
+        if let Some(e) = init { if !matches!(e, Expr::Int(_) | Expr::Nil | Expr::Log(_)) { bad.insert(l); } }
+    } }
+    for b in &bad { ok.remove(b); }
+    FD1_OPEN.with(|v| *v.borrow_mut() = bad.clone());
+    FD1_PENDING.with(|v| v.borrow_mut().clear());
+    let mut stores: Vec<(String, *const Expr)> = Vec::new();
+    for f in funcs { fd1_collect_stores(&f.stmts, &mut stores); }
+    for m in methods { fd1_collect_stores(&m.f.stmts, &mut stores); }
+    loop {
+        let mut changed = false;
+        for (n, e) in &stores {
+            if ok.contains(n) && !fd1_int_expr(unsafe { &**e }, &ok) { ok.remove(n); changed = true; }
+        }
+        if !changed { break; }
+    }
+    INT_ONLY_DATA.with(|v| *v.borrow_mut() = ok);
+}
+fn fd1_final_check() -> Result<(), String> {
+    let open = FD1_OPEN.with(|v| v.borrow().clone());
+    let mut pend = FD1_PENDING.with(|v| v.borrow().clone());
+    pend.sort();
+    for (n, op, nm) in pend {
+        if open.contains(&nm) {
+            return Err(format!("line {}: `{}` on the DATA member `{}` outside a Dyn-aware consumer is a covered LIMIT (FD1): the member can hold a float at run time (a non-integer value is stored into it), Harbour computes it by kind and this increment would fail with a type error; assign the result to a LOCAL declared without a value first, or print it directly", n, op, nm));
+        }
+    }
+    Ok(())
+}
+fn fd1_data_read(e: &Expr, env: &mut [Local], sigs: &mut Vec<Sig>, n: usize) -> Option<String> {
+    match e {
+        Expr::SelfGet(nm) => Some(nm.to_lowercase()),
+        Expr::Send(r, nm, args) if args.is_empty() && !nm.starts_with('@') => {
+            let lname = nm.to_lowercase();
+            match type_expr(r, env, sigs, n) {
+                Ok(Ty::Obj(ci)) if data_lookup(ci, &lname).is_some() && method_lookup(ci, &lname).is_none() => Some(lname),
+                _ => None,
+            }
+        }
+        _ => None,
+    }
+}
+
 thread_local! {static VARIADIC_HEADERS: std::cell::RefCell<std::collections::HashMap<String,usize>>=std::cell::RefCell::new(std::collections::HashMap::new());}
 fn parse(src: &str) -> Result<Prog, String> {
     AMP_STRINGS.with(|v| v.borrow_mut().clear());
@@ -5987,6 +6066,7 @@ fn data_store_check(n: usize, ci: u32, name: &str, t: Ty, e: &Expr) -> Result<()
         }
     }
     check_data_value(n, name, t)?;
+    if !matches!(t, Ty::I64 | Ty::Bool) && !matches!(e, Expr::Nil) { FD1_OPEN.with(|v| { v.borrow_mut().insert(lname.clone()); }); }
     Ok(())
 }
 fn cg_obj_slot_read(out: &mut String, off: u32) {
@@ -11411,6 +11491,22 @@ fn type_expr(e: &Expr, env: &mut [Local], sigs: &mut Vec<Sig>, n: usize) -> Resu
             if *op == '%' { mark_dynplus(a, env, sigs, n); mark_dynplus(b, env, sigs, n); }
             let ta = type_expr(a, env, sigs, n)?;
             let tb = type_expr(b, env, sigs, n)?;
+            // FD1 (oracle tests/fd1): `Dyn op int` extracts an integer unless a Dyn-aware
+            // consumer marked this node. A DATA read may hold a float at run time; Harbour
+            // computes it by kind, this increment would die with a type error. Rejected by name.
+            if matches!(*op, '+' | '-' | '*') && (ta == Ty::Dyn || tb == Ty::Dyn) && matches!(ta, Ty::Dyn | Ty::I64) && matches!(tb, Ty::Dyn | Ty::I64)
+                && !dynplus_marked(e) && !FD1_OFF.with(|v| v.get()) {
+                for (side, t) in [(a, ta), (b, tb)] {
+                    if t != Ty::Dyn { continue; }
+                    if let Some(nm) = fd1_data_read(side, env, sigs, n) {
+                        if !INT_ONLY_DATA.with(|v| v.borrow().contains(&nm)) {
+                            // decided after inference: only a member that really receives a
+                            // non-integer store (or INIT) is rejected (see fd1_final_check)
+                            FD1_PENDING.with(|v| { let mut v = v.borrow_mut(); if !v.iter().any(|x| x.0 == n && x.1 == *op && x.2 == nm) { v.push((n, *op, nm)); } });
+                        }
+                    }
+                }
+            }
             if ta==Ty::Date || tb==Ty::Date {
                 // Date arithmetic (issue #1 "sumar fechas"): date + days
                 // and date - days keep the date; date - date is the
@@ -43658,6 +43754,7 @@ fn main() {
         // Classes (tag-13 objects, spike-validated flat model): build the
         // compile-time class table, then METHOD functions join `funcs`
         // below with an implicit leading `Self` parameter.
+        compute_int_only(&prog.classes, &prog.funcs, &prog.methods);
         let table = match build_class_table(&prog.classes, &prog.methods) {
             Ok(t) => t,
             Err(m) => { eprintln!("error: {}", m); process::exit(1); }
@@ -44365,6 +44462,7 @@ fn main() {
             v.inferred = c.inferred;
         }
     }
+    if let Err(m) = fd1_final_check() { eprintln!("error: {}", m); process::exit(1); }
     if funcs.iter().any(|f|f.stmts.iter().any(|st|matches!(st,Stmt::Static(_,_,Expr::Float(..)|Expr::FloatV(..))))) && (THREADS.with(|v|v.get()) || MACRO_CONTEXT.with(|v|v.get()) || STR_DYN.with(|v|v.get())) {eprintln!("error: module STATIC float lifecycle guard excludes threads/macros");process::exit(1);}
     if ERRORLEVEL_USED.with(|v|v.get()) && (THREADS.with(|v|v.get()) || MACRO_CONTEXT.with(|v|v.get()) || STR_DYN.with(|v|v.get())) {eprintln!("error: ErrorLevel lifecycle guard excludes threads and macros");process::exit(1);}
     EXIT_QUIT_ROUTE.with(|v|v.set(funcs.iter().any(|f|f.init || f.name.ends_with("$exit")) && QUIT_USED.with(|q|q.get())));
