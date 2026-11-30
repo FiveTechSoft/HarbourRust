@@ -5817,6 +5817,12 @@ thread_local! { static SEND_SITES: std::cell::RefCell<std::collections::BTreeSet
 // A legal access compiles unchanged. An access Harbour would reject at run
 // time (error BASE/41) is a named compile error, never a silent success.
 fn scope_check(recv: u32, member: &str, write: bool, n: usize) -> Result<(), String> {
+    // `::Super:name()` dispatches from the lexical owner's parent (oracle: a HIDDEN parent method is BASE/41 there too)
+    let (recv, member) = if let Some(rest) = member.strip_prefix("@super/") {
+        let m = CUR_METHOD_CLASS.with(|c| c.get());
+        if m < 0 { return Ok(()); }
+        match CLASSES.with(|v| v.borrow()[m as usize].parent) { Some(p) => (p, rest), None => return Ok(()) }
+    } else if let Some(rest) = member.strip_prefix("@cls/") { (recv, rest) } else { (recv, member) };
     let (owner, code) = {
         let mut c = Some(recv);
         let mut found = None;
