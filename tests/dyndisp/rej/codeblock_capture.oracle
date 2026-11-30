@@ -1,3 +1,3 @@
-codeblock_capture.prg(19) Error E0047  Code block contains both macro and declared symbol references 'M'
-codeblock_capture.prg(19) Error E0047  Code block contains both macro and declared symbol references 'O'
-codeblock_capture.prg(19) Error E0042  Macro of declared symbol '{|x| o:&m( x ) }'
+codeblock_capture.prg(19) Error E0047  Code block contains both macro and declared symbol references 'M'
+codeblock_capture.prg(19) Error E0047  Code block contains both macro and declared symbol references 'O'
+codeblock_capture.prg(19) Error E0042  Macro of declared symbol '{|x| o:&m( x ) }'
