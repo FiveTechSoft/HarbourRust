@@ -1,0 +1,57 @@
+#!/usr/bin/env python3
+"""Sensitivity checks for the battery's per-target negative matcher."""
+import pathlib
+import subprocess
+import unittest
+
+ROOT = pathlib.Path(__file__).resolve().parent.parent
+MATCH = 'source tests/battery_neg_expectations.sh; battery_neg_matches "$@"'
+
+
+def matches(file, expected, linux_rc, windows_rc, linux, windows):
+    return subprocess.run(
+        ['bash', '-c', MATCH, 'matcher', file, expected, str(linux_rc),
+         str(windows_rc), linux, windows], cwd=ROOT,
+        stdout=subprocess.PIPE, stderr=subprocess.PIPE).returncode == 0
+
+
+class NegativeExpectations(unittest.TestCase):
+    def test_registered_rows_and_sensitivity(self):
+        manifest = {}
+        for line in (ROOT / 'tests/manifest.txt').read_text().splitlines():
+            parts = line.split(maxsplit=2)
+            if len(parts) == 3 and parts[0] == 'neg':
+                manifest[parts[1]] = parts[2]
+        rows = [line.split('\t') for line in
+                (ROOT / 'tests/battery_neg_windows.tsv').read_text().splitlines()]
+        self.assertEqual(len(rows), 27)
+        self.assertEqual(len({row[0] for row in rows}), 27)
+        for file, guard in rows:
+            with self.subTest(file=file):
+                self.assertIn(file, manifest)
+                expected = manifest[file]
+                linux = 'error: line 3: ' + expected
+                windows = 'error: line 3: ' + guard
+                self.assertTrue(matches(file, expected, 1, 1, linux, windows))
+                self.assertFalse(matches(file, expected, 1, 1, 'wrong diagnostic', windows))
+                self.assertFalse(matches(file, expected, 1, 1, linux, ''))
+                self.assertFalse(matches(file, expected, 1, 1, linux, linux))
+                self.assertFalse(matches(file, expected, 1, 1, linux, windows + ' extra'))
+                self.assertFalse(matches(file, expected, 0, 1, linux, windows))
+                self.assertFalse(matches(file, expected, 1, 0, linux, windows))
+                self.assertFalse(matches(file, expected, 2, 1, linux, windows))
+                self.assertFalse(matches(file, expected, 1, 2, linux, windows))
+                self.assertFalse(matches(file, expected, 1, 1, linux, windows + '\nextra'))
+
+    def test_unregistered_rows_fail_closed(self):
+        typed = 'error: line 3: typed error'
+        platform = 'error: line 3: NewBuiltin requires ordinary Linux'
+        file = 'tests/unregistered_negative.prg'
+        self.assertTrue(matches(file, 'typed error', 1, 1, typed, typed))
+        self.assertFalse(matches(file, 'typed error', 1, 1, typed, platform))
+        self.assertFalse(matches(file, 'typed error', 0, 1, typed, typed))
+        self.assertFalse(matches(file, 'typed error', 1, 0, typed, typed))
+
+
+if __name__ == '__main__':
+    unittest.main(verbosity=2)

@@ -16,6 +16,7 @@
 #                                       rc 0, empty stderr, exact stdout
 cd "$(dirname "$0")/.." || exit 2
 fail=0
+source tests/battery_neg_expectations.sh || exit 2
 # Run identity + tool/source hash capture (31Oct, t528 + binary-anchor
 # lessons): the run log anchors the compiler binary, toolchain and source
 # blobs AT RUN TIME, start and end. Failure snapshots under
@@ -110,7 +111,7 @@ run_neg() { # file expected_error_substr
   ./hbc "$f" gen/neg_w.s --target=windows > gen/"$base".neg-win.out 2>&1; we=$?
   echo "$we" > gen/"$base".neg-win.rc
   l=$(cat gen/"$base".neg-linux.out); w=$(cat gen/"$base".neg-win.out)
-  if [ $le -eq 1 ] && [ $we -eq 1 ] && [[ "$l" == *"$exp"* ]] && [[ "$w" == *"$exp"* ]]; then
+  if battery_neg_matches "$f" "$exp" "$le" "$we" "$l" "$w"; then
     echo "PASS $f"; rm -f gen/"$base".neg-linux.out gen/"$base".neg-linux.rc gen/"$base".neg-win.out gen/"$base".neg-win.rc
   else
     preserve_failure "$base"
