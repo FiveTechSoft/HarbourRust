@@ -5022,6 +5022,39 @@ const FD1_NONFLOAT_CALLS: &[&str] = &["qout", "qqout", "outstd", "outerr", "str"
     "dow", "cmonth", "padl", "padr", "padc", "strtran", "type", "hb_valtostr", "hb_tstostr", "hb_randomint", "hb_milliseconds", "hb_threadstart", "hb_threadjoin",
     "abs", "int", "max", "min", "iif", "eval", "aadd", "hb_hget", "aeval", "adel", "ains", "if", "while", "elseif", "case", "return",
     "switch", "for", "until", "do", "with", "each", "to", "in", "and", "or", "not", "begin", "recover", "catch", "try", "using", "step"];
+// FD2d-5: names assigned from a visible float: `name := <float expr>`, `name += / -= *= %= <float expr>`, and `name /= x`.
+// The lhs is the identifier right before the operator (so `LOCAL d := .5` and `LOCAL a, d := .5` give `d`); the rhs ends
+// at `;`, `,` or the next assignment operator. A float expression has a decimal literal (`0.5`, `.5`) or `/`.
+fn fd2_scan_float_assigns(t: &str, out: &mut std::collections::HashSet<String>) {
+    let b = t.as_bytes();
+    let mut i = 0;
+    while i + 1 < b.len() {
+        let (oplen, divassign) = if b[i] == b':' && b[i + 1] == b'=' { (2, false) }
+            else if matches!(b[i], b'+' | b'-' | b'*' | b'%' | b'^') && b[i + 1] == b'=' { (2, false) }
+            else if b[i] == b'/' && b[i + 1] == b'=' { (2, true) }
+            else { i += 1; continue; };
+        // lhs identifier
+        let mut e = i;
+        while e > 0 && (b[e - 1] == b' ' || b[e - 1] == b'\t') { e -= 1; }
+        let mut st = e;
+        while st > 0 && (b[st - 1].is_ascii_alphanumeric() || b[st - 1] == b'_') { st -= 1; }
+        let lhs = &t[st..e];
+        // rhs
+        let mut r = i + oplen;
+        let rs = r;
+        while r < b.len() {
+            if b[r] == b';' || b[r] == b',' { break; }
+            if r + 1 < b.len() && b[r + 1] == b'=' && matches!(b[r], b':' | b'+' | b'-' | b'*' | b'/' | b'%' | b'^') { break; }
+            r += 1;
+        }
+        let rhs = &t[rs..r];
+        let rb = rhs.as_bytes();
+        let mut fl = divassign || rhs.contains('/');
+        for k in 0..rb.len().saturating_sub(1) { if rb[k] == b'.' && rb[k + 1].is_ascii_digit() && (k == 0 || !(rb[k - 1].is_ascii_alphabetic() || rb[k - 1] == b'_')) { fl = true; } }
+        if fl && !lhs.is_empty() && !lhs.as_bytes()[0].is_ascii_digit() { out.insert(lhs.to_string()); }
+        i = r.max(i + oplen);
+    }
+}
 fn fd1_floaty(src: &str) -> bool {
     let l = src.to_lowercase();
     if l.contains('/') || l.contains('^') || l.contains("**") { return true; }
@@ -5062,12 +5095,7 @@ fn fd1_floaty(src: &str) -> bool {
 }
 fn parse(src: &str) -> Result<Prog, String> {
     FD1_FLOATY.with(|v| v.set(fd1_floaty(src)));
-    FD2_FLOAT_VARS.with(|f| { let mut f = f.borrow_mut(); f.clear(); for ln in src.lines() { let t = ln.to_lowercase(); if let Some(pos) = t.find(":=") {
-        let lhs = t[..pos].trim(); let rhs = &t[pos + 2..];
-        if lhs.is_empty() || !lhs.chars().all(|c| c.is_ascii_alphanumeric() || c == '_') { continue; }
-        let rb = rhs.as_bytes(); let mut fl = rhs.contains('/');
-        for i in 0..rb.len().saturating_sub(1) { if rb[i] == b'.' && rb[i + 1].is_ascii_digit() && (i == 0 || !(rb[i - 1].is_ascii_alphabetic() || rb[i - 1] == b'_')) { fl = true; } }
-        if fl { f.insert(lhs.to_string()); } } } });
+    FD2_FLOAT_VARS.with(|f| { let mut f = f.borrow_mut(); f.clear(); for ln in src.lines() { fd2_scan_float_assigns(&ln.to_lowercase(), &mut f); } });
     FD2_FOR_VARS.with(|f| { let mut f = f.borrow_mut(); f.clear(); for ln in src.lines() { let t = ln.trim_start().to_lowercase(); if let Some(r) = t.strip_prefix("for ") { let id: String = r.trim_start().chars().take_while(|c| c.is_ascii_alphanumeric() || *c == '_').collect(); if !id.is_empty() && id != "each" { f.insert(id); } } } });
     AMP_STRINGS.with(|v| v.borrow_mut().clear());
     AMP_MEMVARS.with(|v| v.borrow_mut().clear());
