@@ -3878,7 +3878,7 @@ fn parse_stmts(lines: &[(usize, Vec<Tok>)], i: &mut usize, out: &mut Vec<Stmt>, 
                 {
                     return Ok(());
                 }
-                if id.eq_ignore_ascii_case("altd") && toks.len()==3 && toks[1]==Tok::LParen && toks[2]==Tok::RParen {
+                if (id.eq_ignore_ascii_case("altd")||id.eq_ignore_ascii_case("ctinit")||id.eq_ignore_ascii_case("ctexit")) && toks.len()==3 && toks[1]==Tok::LParen && toks[2]==Tok::RParen {
                     // Keep the call in the AST: whether it is the (no-op)
                     // builtin or a user function ALTD is decided after the
                     // user function names are registered.
@@ -6626,6 +6626,7 @@ fn pin_params(f: &Func, sigs: &[Sig]) -> Result<(Vec<Option<Ty>>, Option<String>
                     for a in args { pin_vars(f,a,Ty::Str,pin,n)?; walk(f,a,sigs,lit,pin,printed,n)?; }
                     return Ok(());
                 }
+                if is_builtin(id,"charadd")||is_builtin(id,"charand")||is_builtin(id,"charor")||is_builtin(id,"charxor") {for a in args {pin_vars(f,a,Ty::Str,pin,n)?;walk(f,a,sigs,lit,pin,printed,n)?;}return Ok(());}
                 if is_builtin(id,"hb_bat")||is_builtin(id,"hb_brat") {for a in args {pin_vars(f,a,Ty::Str,pin,n)?;walk(f,a,sigs,lit,pin,printed,n)?;}return Ok(());}
                 if is_builtin(id,"hb_bsubstr") {
                     for (k,a) in args.iter().enumerate() {pin_vars(f,a,if k==0 {Ty::Str} else {Ty::I64},pin,n)?;walk(f,a,sigs,lit,pin,printed,n)?;}
@@ -8685,6 +8686,19 @@ fn type_expr(e: &Expr, env: &mut [Local], sigs: &mut Vec<Sig>, n: usize) -> Resu
                 if !matches!(type_expr(&args[0],env,sigs,n)?,Ty::Str|Ty::StrOwn) {return Err(format!("line {}: hb_StrIsUTF8 require a typed string in this increment",n));}
                 apply_moves(&args[0],env,sigs,false);return Ok(Ty::Bool);
             }
+            if is_builtin(id,"charadd")||is_builtin(id,"charand")||is_builtin(id,"charor")||is_builtin(id,"charxor") {
+                if !DECIMAL_LOCAL_PROFILE.with(|v|v.get()) || MACRO_CONTEXT.with(|v|v.get()) {return Err(format!("line {}: hbct CharAdd/CharAnd/CharOr/CharXor require ordinary Linux without threads or macros",n));}
+                if args.len()!=2 {return Err(format!("line {}: hbct CharAdd/CharAnd/CharOr/CharXor require exactly two typed string arguments (NIL/missing/other-type behavior is not in this increment)",n));}
+                for a in args {if !matches!(type_expr(a,env,sigs,n)?,Ty::Str|Ty::StrOwn) {return Err(format!("line {}: hbct CharAdd/CharAnd/CharOr/CharXor require typed strings",n));}}
+                return Ok(Ty::StrOwn);
+            }
+            if is_builtin(id,"ascpos")||is_builtin(id,"valpos") {
+                if !DECIMAL_LOCAL_PROFILE.with(|v|v.get()) || MACRO_CONTEXT.with(|v|v.get()) {return Err(format!("line {}: hbct AscPos/ValPos require ordinary Linux without threads or macros",n));}
+                if args.is_empty()||args.len()>2 {return Err(format!("line {}: hbct AscPos/ValPos require a typed string and an optional typed integer position",n));}
+                if !matches!(type_expr(&args[0],env,sigs,n)?,Ty::Str|Ty::StrOwn) {return Err(format!("line {}: hbct AscPos/ValPos require a typed string first argument",n));}
+                if args.len()==2 && type_expr(&args[1],env,sigs,n)?!=Ty::I64 {return Err(format!("line {}: hbct AscPos/ValPos position must be a typed integer (string/float/NIL positions are not in this increment)",n));}
+                return Ok(Ty::I64);
+            }
             if is_builtin(id,"hb_bat")||is_builtin(id,"hb_brat") {
                 let byte_name=if is_builtin(id,"hb_brat"){"hb_BRAt"}else{"hb_BAt"};
                 if !DECIMAL_LOCAL_PROFILE.with(|v|v.get()) || MACRO_CONTEXT.with(|v|v.get()) {return Err(format!("line {}: {byte_name} requires ordinary Linux without threads or macros",n));}
@@ -10101,7 +10115,7 @@ fn type_expr(e: &Expr, env: &mut [Local], sigs: &mut Vec<Sig>, n: usize) -> Resu
                 if args.len()!=1 || !matches!(&args[0],Expr::Int(_)) {return Err(format!("line {}: internal SET DECIMALS store expects one integer",n));}
                 return Ok(Ty::I64);
             }
-            if is_builtin(id,"altd") {
+            if is_builtin(id,"altd")||is_builtin(id,"ctinit")||is_builtin(id,"ctexit") {
                 // Reached only outside a bare `ALTD()` statement (that form is
                 // accepted in check_stmts): the value form has no defined result.
                 let _ = args;
@@ -13029,7 +13043,7 @@ fn discard_main_return_values(funcs:&mut [Func]) {
         match e {
             Expr::Seq(es) => es.into_iter().all(|x|parts(x,out)),
             // ALTD() stays a statement only (tests/altd-stmt).
-            Expr::Call(id,_) if is_builtin(&id,"altd") => false,
+            Expr::Call(id,_) if is_builtin(&id,"altd")||is_builtin(&id,"ctinit")||is_builtin(&id,"ctexit") => false,
             Expr::Call(..) => {out.push(e);true}
             e => pure(&e),
         }
@@ -13481,7 +13495,7 @@ fn check_stmts(stmts: &[Stmt], env: &mut Vec<Local>, sigs: &mut Vec<Sig>, ret: &
                 }
             }
             Stmt::CallStmt(n, e) => {
-                if matches!(e, Expr::Call(id, args) if is_builtin(id,"altd") && args.is_empty()) {
+                if matches!(e, Expr::Call(id, args) if (is_builtin(id,"altd")||is_builtin(id,"ctinit")||is_builtin(id,"ctexit")) && args.is_empty()) {
                     continue; // ALTD() statement: the only accepted form of the no-op builtin
                 }
                 if matches!(e, Expr::Var(_)) {
@@ -15630,7 +15644,7 @@ fn apply_moves(e: &Expr, env: &mut [Local], sigs: &[Sig], moving: bool) {
             if id=="hrbase_wait" || id=="hbc_set_fixed" {return;}
             if id=="hbc_set_decimals" {return;}
             if id=="hbc_set_datefmt" || id=="hbc_set_century" || id=="hbc_set_epoch" || id=="hbc_quit" || id=="hbc_main_arg" {return;}
-            if is_builtin(id,"altd") {return;}
+            if is_builtin(id,"altd")||is_builtin(id,"ctinit")||is_builtin(id,"ctexit") {return;}
             if is_builtin(id,"inkey") {return;}
             if is_builtin(id,"file") || id=="hrfile_setdefault" || id=="hrfile_setpath" {
                 for a in args {apply_moves(a,env,sigs,false);}return;
@@ -15640,6 +15654,7 @@ fn apply_moves(e: &Expr, env: &mut [Local], sigs: &[Sig], moving: bool) {
                 for a in args { apply_moves(a,env,sigs,false); }
                 return;
             }
+            if is_builtin(id,"charadd")||is_builtin(id,"charand")||is_builtin(id,"charor")||is_builtin(id,"charxor")||is_builtin(id,"ascpos")||is_builtin(id,"valpos") {for a in args {apply_moves(a,env,sigs,false);}return;}
             if is_builtin(id,"hb_bat")||is_builtin(id,"hb_brat")||is_builtin(id,"hb_bsubstr")||is_builtin(id,"hb_bleft")||is_builtin(id,"hb_bright") {for a in args {apply_moves(a,env,sigs,false);}return;}
             if is_builtin(id,"hb_fileexists")||is_builtin(id,"hb_direxists")||is_builtin(id,"hb_strisutf8")||is_builtin(id,"hb_blen") {for a in args {apply_moves(a,env,sigs,false);}return;}
             if is_builtin(id,"getenv") || is_builtin(id,"hb_dirsepadd") || is_builtin(id,"hb_dirsepdel") || is_builtin(id,"hb_dirseptoos") || is_builtin(id,"hb_hextostr") || is_builtin(id,"hb_fnameext") || is_builtin(id,"hb_fnameextset") || is_builtin(id,"hb_fnameextsetdef") || is_builtin(id,"hb_fnamenameext") || is_builtin(id,"hb_fnamename") || is_builtin(id,"hb_fnamedir") || is_builtin(id,"hb_strtohex") || is_builtin(id,"hb_asciiupper") || is_builtin(id,"hb_asciilower") || is_builtin(id,"hb_hextonum") || is_builtin(id,"hb_base64encode") {for a in args {apply_moves(a,env,sigs,false);}return;}
@@ -20269,7 +20284,7 @@ fn cg_expr_inner(e: &Expr, env: &[CgLocal], sigs: &[Sig], strs: &mut Vec<String>
             let v = match &args[0] { Expr::Int(v) => v.parse::<i64>().unwrap_or(0), _ => 0 };
             out.push_str(&format!("    mov ${}, %edi\n    call hbc_date_set_fmt\n    movq ${}, .Ldate_pfmt(%rip)\n", v, v));
         }
-        Expr::Call(id,_) if is_builtin(id,"altd") => {
+        Expr::Call(id,_) if is_builtin(id,"altd")||is_builtin(id,"ctinit")||is_builtin(id,"ctexit") => {
             out.push_str("    xor %eax, %eax\n");
         }
         Expr::Call(id,args) if id=="hbc_main_arg" => {
@@ -20553,6 +20568,26 @@ fn cg_expr_inner(e: &Expr, env: &[CgLocal], sigs: &[Sig], strs: &mut Vec<String>
             out.push_str("    sub $32, %rsp\n    mov %rax, (%rsp)\n    mov %rax, %rdi\n    mov %rdx, %rsi\n    call hbc_strisutf8_linux\n    mov %rax, 8(%rsp)\n");
             if expr_ty(&args[0],env,sigs)==Ty::StrOwn && !matches!(&args[0],Expr::Var(_)) {out.push_str("    mov (%rsp), %rdi\n    call hbc_freestr\n");}
             out.push_str("    mov 8(%rsp), %rax\n    xor %edx, %edx\n    add $32, %rsp\n");
+        }
+        Expr::Call(id,args) if is_builtin(id,"charadd")||is_builtin(id,"charand")||is_builtin(id,"charor")||is_builtin(id,"charxor") => {
+            let op=if is_builtin(id,"charadd"){0}else if is_builtin(id,"charand"){1}else if is_builtin(id,"charor"){2}else{3};
+            cg_value(&args[0],env,sigs,strs,out,target);
+            out.push_str("    sub $64, %rsp\n    mov %rax, (%rsp)\n    mov %rdx, 8(%rsp)\n");
+            cg_value(&args[1],env,sigs,strs,out,target);
+            out.push_str("    mov %rax, 16(%rsp)\n    mov %rdx, 24(%rsp)\n");
+            out.push_str(&format!("    mov (%rsp), %rdi\n    mov 8(%rsp), %rsi\n    mov 16(%rsp), %rdx\n    mov 24(%rsp), %rcx\n    mov ${}, %r8d\n    call hbc_ctbin_linux\n    mov %rax, 32(%rsp)\n    mov %rdx, 40(%rsp)\n",op));
+            for (k,a) in args.iter().enumerate() {
+                if expr_ty(a,env,sigs)==Ty::StrOwn && !matches!(a,Expr::Var(_)) {out.push_str(&format!("    mov {}(%rsp), %rdi\n    call hbc_freestr\n",k*16));}
+            }
+            out.push_str("    mov 32(%rsp), %rax\n    mov 40(%rsp), %rdx\n    add $64, %rsp\n");
+        }
+        Expr::Call(id,args) if is_builtin(id,"ascpos")||is_builtin(id,"valpos") => {
+            cg_value(&args[0],env,sigs,strs,out,target);
+            out.push_str("    sub $48, %rsp\n    mov %rax, (%rsp)\n    mov %rdx, 8(%rsp)\n");
+            if args.len()==2 {cg_value(&args[1],env,sigs,strs,out,target);out.push_str("    mov %rax, 16(%rsp)\n");}else{out.push_str("    movabs $0x8000000000000000, %rax\n    mov %rax, 16(%rsp)\n");}
+            out.push_str(&format!("    mov (%rsp), %rdi\n    mov 8(%rsp), %rsi\n    mov 16(%rsp), %rdx\n    mov ${}, %ecx\n    call hbc_ctpos_linux\n    mov %rax, 24(%rsp)\n",if is_builtin(id,"valpos"){1}else{0}));
+            if expr_ty(&args[0],env,sigs)==Ty::StrOwn && !matches!(&args[0],Expr::Var(_)) {out.push_str("    mov (%rsp), %rdi\n    call hbc_freestr\n");}
+            out.push_str("    mov 24(%rsp), %rax\n    add $48, %rsp\n    xor %edx, %edx\n");
         }
         Expr::Call(id,args) if is_builtin(id,"hb_bat")||is_builtin(id,"hb_brat") => {
             cg_value(&args[0],env,sigs,strs,out,target);
@@ -24819,9 +24854,11 @@ fn expr_ty(e: &Expr, env: &[CgLocal], sigs: &[Sig]) -> Ty {
             if is_builtin(id,"__setcentury") {return Ty::Bool;}
             if id=="hbc_set_fixed" {return Ty::Bool;}
             if is_builtin(id,"set") {return if set_date_mask_call(args){Ty::StrOwn}else if matches!(args.first(),Some(Expr::Int(v))if v=="2"){Ty::Bool}else{Ty::I64};}
-            if is_builtin(id,"altd") {return Ty::I64;}
+            if is_builtin(id,"altd")||is_builtin(id,"ctinit")||is_builtin(id,"ctexit") {return Ty::I64;}
             if is_builtin(id,"setcursor") || is_builtin(id,"dirmake") || is_builtin(id,"inkey") {return Ty::I64;}
             if is_builtin(id,"hb_bsubstr")||is_builtin(id,"hb_bleft")||is_builtin(id,"hb_bright") {return Ty::StrOwn;}
+            if is_builtin(id,"ascpos")||is_builtin(id,"valpos") {return Ty::I64;}
+            if is_builtin(id,"charadd")||is_builtin(id,"charand")||is_builtin(id,"charor")||is_builtin(id,"charxor") {return Ty::StrOwn;}
             if is_builtin(id,"hb_bat")||is_builtin(id,"hb_brat")||is_builtin(id,"hb_blen") {return Ty::I64;}
             if is_builtin(id,"hb_fileexists")||is_builtin(id,"hb_direxists")||is_builtin(id,"hb_strisutf8") {return Ty::Bool;}
             if is_builtin(id,"file") {return Ty::Bool;}
@@ -38996,6 +39033,8 @@ hbc_free_lists: .skip 10240
     if out.contains("call hbc_base64decode_linux") {out.push_str(lf_str!("base64decode_linux.s"));}
     if out.contains("call hbc_base64_linux") {out.push_str(lf_str!("base64_linux.s"));}
     if out.contains("call hbc_asciilower_linux") {out.push_str(lf_str!("asciilower_linux.s"));}
+    if out.contains("call hbc_ctbin_linux") {out.push_str(lf_str!("ct_bin_linux.s"));}
+    if out.contains("call hbc_ctpos_linux") {out.push_str(lf_str!("ct_pos_linux.s"));}
     if out.contains("call hbc_asciiupper_linux") {out.push_str(lf_str!("asciiupper_linux.s"));}
     if out.contains("call hbc_strtohex_linux") {out.push_str(lf_str!("strtohex_linux.s"));}
     if out.contains("call hbc_dirsepadd_linux") {out.push_str(lf_str!("dirsepadd_linux.s"));}

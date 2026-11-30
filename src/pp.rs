@@ -2200,6 +2200,7 @@ pub fn process(path: &str, pp: &mut Pp, out: &mut String, depth: usize) -> Resul
                     return Err(format!("line {}: #pragma `{}` is not in this PoC (only the inert warning-severity switch -es<N> is accepted)", line, a));
                 }
             }
+            "REQUIRE" => {}
             "" => {}
             _ => return Err(format!("line {}: unknown directive #{} in this PoC", line, dir.to_lowercase())),
         }
