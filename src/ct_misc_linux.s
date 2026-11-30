@@ -83,8 +83,9 @@ hbc_ctmisc_linux:
     inc %rcx
     jmp .Lctm_mx
 .Lctm_shift:
-    # r13 = signed count. shifts use count&7; rotates: negative = identity.
-    mov %r13, %rsi
+    # r13 = count truncated to a signed 32-bit int (oracle: 2^32+3 acts as 3,
+    # 2^31+3 acts as negative). Shifts use count&7; rotates: negative = identity.
+    movslq %r13d, %rsi
     cmp $5, %r15d
     jb .Lctm_cnt
     test %rsi, %rsi
