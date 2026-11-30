@@ -32,3 +32,5 @@ p119_object_data_store_through_chain_send	error: line 20: DATA `item` holding an
 p120_call_receiver_member_assign	error: line 9: statement not in the subset (identifier-led line is not an assignment; expected `name := expr`)
 p121_index_receiver_member_assign	error: line 7: expected `name[idx] := expr`
 p122_compound_receiver_rebound_by_operand	error: line 10: `@` on arrays, hashes, codeblocks and Dyn is not in this increment (the sharing analysis is pending the user's RC decision)
+p126_self_peer_compound_assign	error: line 14: `recv:name += e` through a chained or call receiver is not in this increment (the receiver would be evaluated twice)
+neg22_self_outside_method	error: line 6: `Self` outside a method

@@ -18791,8 +18791,15 @@ fn cg_expr_inner(e: &Expr, env: &[CgLocal], sigs: &[Sig], strs: &mut Vec<String>
             let off = data_lookup(ci, &lname).expect("checked");
             cg_value(recv, env, sigs, strs, out, target);
             if nullable_objs(){out.push_str("    test %rax, %rax\n    je hbc_objnil_error\n");}
-            if matches!(expr_ty(e, env, sigs), Ty::Obj(_)) { cg_obj_slot_read(out, off); return; }
+            // A FRESH receiver (an object DATA read or a call result) is an owned
+            // reference: the value is read out of it and the receiver is then
+            // released, so `b:peer:n` does not leak one reference per evaluation.
+            let fresh_recv = obj_fresh(recv, env, sigs);
+            if fresh_recv { out.push_str("    sub $32, %rsp\n    mov %rax, (%rsp)\n"); }
+            let fin = |out: &mut String| { if fresh_recv { out.push_str("    mov %rax, 8(%rsp)\n    mov %rdx, 16(%rsp)\n    mov (%rsp), %rdi\n    call hrobj_release\n    mov 8(%rsp), %rax\n    mov 16(%rsp), %rdx\n    add $32, %rsp\n"); } };
+            if matches!(expr_ty(e, env, sigs), Ty::Obj(_)) { cg_obj_slot_read(out, off); fin(out); return; }
             out.push_str(&format!("    mov {}(%rax), %rdx\n    mov {}(%rax), %rax\n    call hbc_float_clone\n\n    cmp $4, %rax\n    jne 83f\n    mov %rdx, %rdi\n    mov -8(%rdx), %rsi\n    call hbc_strcpy\n    mov %rax, %rdx\n    mov $4, %eax\n83:\n", 16 + off * 16 + 8, 16 + off * 16));
+            fin(out);
         }
         Expr::ByRef(_) => unreachable!("`@` arguments are emitted at the call site"),
         Expr::RefEval(_) => unreachable!("checked: `(@x)` sends raise before receiver emission"),
