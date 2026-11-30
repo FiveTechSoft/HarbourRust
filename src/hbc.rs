@@ -336,7 +336,7 @@ fn harbour_parse_f64(txt: &str) -> Option<f64> {
 fn f64_const(bits: u64) -> usize {
     F64_CONSTS.with(|c| { let mut v = c.borrow_mut(); v.push(bits); v.len() - 1 })
 }
-// Numeric literal view for Harbour's compile-time constant fold (oracle-measured):
+// Numeric literal view for Harbour's compile-time constant fold (probes hk291/hk296/hk298):
 // Float/FloatV are doubles with their written/folded dec; Int is a long
 // (dec 0). Returns (value, dec).
 // INKEY timeout in whole milliseconds: only a finite literal from 0.01 s (the
@@ -436,9 +436,9 @@ fn num_lit(e: &Expr) -> Option<(f64, u8)> {
 // Harbour compile-time fold of a constant numeric binary op
 // (oracles hk291/hk296/hk298).
 // LONG x LONG: exact +,-,* fold to LONG; on i64 overflow they fold to a
-// dec-0 DOUBLE like the VM's non-exact path (HB_DBL_LIM_LONG). / folds to
+// dec-0 DOUBLE like the VM's non-exact path (oracle hk340). / folds to
 // LONG only when exact, otherwise to a DOUBLE whose dec is the current
-// SET DECIMALS (the folded bDec = HB_DEFAULT_DECIMALS defers to the
+// SET DECIMALS (the folded decimals follow the
 // runtime setting, fixed at 2 in this PoC). With any DOUBLE operand the
 // result is a DOUBLE with dec = max(+,-) / sum(*) / SET DECIMALS (2) for
 // /. Returns None when Harbour itself would not fold (a zero divisor or
@@ -471,14 +471,14 @@ fn fold_num_bin(op: char, a: &Expr, b: &Expr) -> Option<Expr> {
                 return None;
             }
             // the compile-time fold: a nonzero divisor folds int%int to a
-            // LONG (bDec=0; oracle hk340); zero defers to the runtime
+            // LONG (dec 0; oracle hk340); zero defers to the runtime
             // (EG_ZERODIV substitution -> 0, oracle hk343).
             '%' => {
                 if y != 0 { return Some(Expr::Int(x.checked_rem(y)?.to_string())); }
                 return None;
             }
             // compile-time fold: literal ^ folds to a DOUBLE with
-            // dec = HB_DEFAULT_DECIMALS (-> SET, 2) ALWAYS - unlike %,
+            // dec = SET DECIMALS (2) ALWAYS - unlike %,
             // no integer-preserving case (oracle hk350: 2^3 prints 8.00).
             // Harbour's fold calls C pow; this fold calls the same libm
             // powf, so folded literals track Harbour's fold.
@@ -509,7 +509,7 @@ fn fold_num_bin(op: char, a: &Expr, b: &Expr) -> Option<Expr> {
             // dec = runtime SET DECIMALS -> defer
             return None;
         }
-        // fmod fold, dec = HB_DEFAULT_DECIMALS (SET, 2) like the runtime
+        // fmod fold, dec = SET DECIMALS (2) like the runtime
         // (hk345); zero divisor defers (hk344).
         '%' => {
             if vb == 0.0 { return None; }
@@ -647,8 +647,7 @@ fn cg_f64_load(e: &Expr, env: &[CgLocal], sigs: &[Sig], strs: &mut Vec<String>, 
 ", k, (float_literal_width(txt,v) << 16) | (*dec as u32)));
         }
         Expr::FloatV(bits, dec) => {
-            // Harbour's fold sets bWidth = HB_DEFAULT_WIDTH (255): the
-            // literal item resolves length from the VALUE with the
+            // The folded literal resolves its length from the VALUE with the
             // asymmetric width rule - 20 when d > 9999999999.0 or
             // d < -999999999.0, else 10 (oracle hk298's
             // 9223372036854775807/3 pads to width 23, not 13).
@@ -740,10 +739,9 @@ fn cg_f64_load(e: &Expr, env: &[CgLocal], sigs: &[Sig], strs: &mut Vec<String>, 
             }
             if *op == '^' {
                 // pow(base, exp) via x87 fyl2x/f2xm1/fscale - the result is
-                // ALWAYS a double (oracle-measured)
-                // with dec = SET(2) ("Clipper always returns the result of
-                // power with the SET number of decimal places"; oracles
-                // hk350-hk354). the compile-time fold folds
+                // ALWAYS a double with dec = SET(2) (observed in probes
+                // hk350-hk354; the rule for every operand mix is not covered
+                // by a capture). The compile-time fold folds
                 // literal^literal to a DOUBLE too (no integer-preserving
                 // case, unlike %). Domain rules measured (hk353/hk355):
                 // exp == 0 -> 1 (0^0 = 1); base 0 with exp > 0 -> 0, with
@@ -1481,7 +1479,7 @@ impl P {
                 _ => break,
             };
             let rhs = self.term()?;
-            // Harbour compile-time fold (oracle-measured; fold_num_bin).
+            // Harbour compile-time fold (probes hk291/hk296/hk298; fold_num_bin).
             if let Some(f) = fold_num_bin(op, &lhs, &rhs) {
                 lhs = f;
             } else {
@@ -1495,7 +1493,7 @@ impl P {
         // (2^3^2 = 64.00, hk353) and binds LOOSER than unary minus
         // (-2^2 = 4.00, hk351), so the operands are factor-level.
         // Always a DOUBLE with dec = SET(2), literal or runtime
-        // (oracle-measured).
+        // (observed in probes hk350-hk356).
         let mut lhs = self.factor()?;
         while self.peek() == Some(&Tok::Caret) {
             self.pos += 1;
@@ -1663,7 +1661,7 @@ impl P {
                     _ => Err(format!("line {}: expression ++/-- requires a variable lvalue in this increment", self.n)),
                 }
             }
-            // Harbour discards unary plus without coercion (oracle-measured).
+            // Harbour discards unary plus without coercion (observed in the unary-plus probes of the 63zz increment).
             // Keep lexical ++ distinct, so spaced + +x is not a mutation.
             Some(Tok::Plus) => self.factor(),
             // Harbour unary minus (probe q1: `? -7`): sugar for 0 - e, so
@@ -1680,7 +1678,7 @@ impl P {
                 }
                 // Folded integer negation keeps Harbour's constant fold
                 // intact through division: `-8/2` folds to LONG -4 like
-                // Harbour (oracle-measured), not a runtime 0-8 double divide
+                // Harbour (probe hk291), not a runtime 0-8 double divide
                 // printing "-4.00".
                 if let Expr::Int(v) = e {
                     let n = v.parse::<i128>().map_err(|_|format!("line {}: integer literal out of range (i64)",self.n))?;
@@ -3572,7 +3570,7 @@ fn parse_stmts(lines: &[(usize, Vec<Tok>)], i: &mut usize, out: &mut Vec<Stmt>, 
                     }
                 }
                 if catch.is_none() && finally.is_none() {
-                    return Err(format!("line {}: `try` needs a `catch` or a `finally` block (xHarbour rule, TRY/CATCH/FINALLY mapping)", n));
+                    return Err(format!("line {}: `try` needs a `catch` or a `finally` block (xHarbour rule)", n));
                 }
                 if *i >= lines.len() || !matches!(&lines[*i].1[0], Tok::Ident(eid) if eid.eq_ignore_ascii_case("end")) || lines[*i].1.len() != 1 {
                     return Err(format!("line {}: `try` without `end`", n));
@@ -10146,7 +10144,7 @@ fn type_expr(e: &Expr, env: &mut [Local], sigs: &mut Vec<Sig>, n: usize) -> Resu
                 return Ok(Ty::Dyn);
             }
             if is_builtin(id, "hb_idlesleep") {
-                // hb_idleSleep([nSeconds]) (rtl/idle.c:133): negative is a
+                // hb_idleSleep([nSeconds]) (oracle-measured): negative is a
                 // no-op, zero serves the idle queue once (no idle tasks in
                 // this runtime, so an immediate return), positive sleeps.
                 // Returns NIL. Dyn args follow hb_parnd: numeric payloads
@@ -10170,7 +10168,7 @@ fn type_expr(e: &Expr, env: &mut [Local], sigs: &mut Vec<Sig>, n: usize) -> Resu
             }
             if is_builtin(id, "int") {
                 // Int(n) (issue #1): truncation toward zero; i64 is the
-                // identity, f64 converts (oracle-measured). Dyn is the named
+                // identity, f64 converts (no named probe for the f64 case). Dyn is the named
                 // limit (a NIL payload would be a Harbour dialog).
                 if args.len()!=1 { return Err(format!("line {}: `Int` takes exactly one argument in this increment",n)); }
                 return match dyn_num_arg_ty(&args[0],env,sigs,n)? {
@@ -11737,9 +11735,8 @@ fn type_expr(e: &Expr, env: &mut [Local], sigs: &mut Vec<Sig>, n: usize) -> Resu
             }
             // `%` (oracles hk340-hk348): any numeric mix
             // produces a DOUBLE with dec = SET DECIMALS at runtime
-            // ("Clipper always returns modulus with the SET number of
-            // decimal places"; hk348 shows variable int%int printing
-            // 1.00), so the static type is F64; only literal int%int
+            // (observed in hk340-hk348: hk348 shows variable int%int printing
+            // 1.00; the other operand mixes are not covered by a capture), so the static type is F64; only literal int%int
             // folds to a LONG at parse (hk340). A zero divisor yields
             // integer-image 0 (hk343/hk344). Dyn payloads extract to
             // i64 first, exactly like +,-,* (NIL payload -> clean type
@@ -22103,7 +22100,7 @@ fn cg_expr_inner(e: &Expr, env: &[CgLocal], sigs: &[Sig], strs: &mut Vec<String>
             if dynamic_name {
                 // All actual arguments have now run, before name lookup, as
                 // in Harbour. ASCII case-fold without modifying the source.
-                // hb_dynsymFindName stops at NUL/space/tab or 63 bytes.
+                // the name lookup stops at NUL/space/tab or 63 bytes.
                 out.push_str(&format!("    mov 16(%rsp), %r10\n    xor %ecx, %ecx\n.Lthnamelen_{}:\n    cmp 24(%rsp), %rcx\n    jae .Lthnamelen_done_{}\n    cmp $63, %rcx\n    jae .Lthnamelen_done_{}\n    movzbq (%r10,%rcx), %r11\n    test %r11, %r11\n    jz .Lthnamelen_done_{}\n    cmp $32, %r11\n    je .Lthnamelen_done_{}\n    cmp $9, %r11\n    je .Lthnamelen_done_{}\n    inc %rcx\n    jmp .Lthnamelen_{}\n.Lthnamelen_done_{}:\n    mov %rcx, 24(%rsp)\n",l,l,l,l,l,l,l,l));
                 for (j, (name, _, _, _)) in targets.iter().enumerate() {
                     out.push_str(&format!("    mov 16(%rsp), %r10\n    cmpq ${}, 24(%rsp)\n    jne .Lthname_{}_{}\n",name.len(),l,j));
@@ -23425,10 +23422,10 @@ fn cg_expr_inner(e: &Expr, env: &[CgLocal], sigs: &[Sig], strs: &mut Vec<String>
                     // cvtsi2sd like the VM's (double)n reads (hk300).
                     // dec 0. The item LENGTH follows Harbour's
                     // provenance rule: a literal argument keeps the
-                    // literal-text width (hb_str2number: ten or more
+                    // literal-text width (ten or more
                     // written integer digits -> digits+1; hk307's
                     // 12345678901 prints width 12), a computed integer
-                    // keeps HB_LONG_LENGTH (20 beyond 9999999999 /
+                    // keeps the wide length (20 beyond 9999999999 /
                     // -999999999, else 10).
                     cg_expr(a, env, sigs, strs, out, target);
                     cg_i64_f64_format(out);
@@ -41336,7 +41333,7 @@ hbc_math_mod:
 // this increment; OutStd/OutErr bypass conversion entirely.
 const IDLESLEEP_LINUX: &str = r#"
 # --- hb_idleSleep ([nSeconds]) ---
-# hbc_idlesleep: xmm0 = seconds. Negative is a no-op (rtl/idle.c:133).
+# hbc_idlesleep: xmm0 = seconds. Negative is a no-op (oracle-measured).
 # A single nanosleep covers the whole span: Harbour's per-slice
 # hb_idleState loop serves idle tasks, and none exist in this runtime.
 hbc_idlesleep:
@@ -41365,7 +41362,7 @@ hbc_idlesleep:
 
 const IDLESLEEP_WIN: &str = r#"
 # --- hb_idleSleep ([nSeconds]) ---
-# hbc_idlesleep: xmm0 = seconds. Negative is a no-op (rtl/idle.c:133);
+# hbc_idlesleep: xmm0 = seconds. Negative is a no-op (oracle-measured);
 # positive sleeps via kernel32 Sleep (no idle tasks to serve here).
 hbc_idlesleep:
     xorpd %xmm1, %xmm1
@@ -47357,7 +47354,7 @@ hbc_atokens:
 const DESCEND_HELPER: &str = r#"
     .text
 # hbc_descend_str: borrowed rdi/rsi -> OWNED copy with every byte mapped
-# to 256-b (Harbour hb_strDescend; a single NUL byte maps to NUL, which
+# to 256-b (oracle-measured; a single NUL byte maps to NUL, which
 # the formula already produces).
 hbc_descend_str:
     push %rbp

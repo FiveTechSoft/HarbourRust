@@ -2276,9 +2276,9 @@ calling); ains.prg still converges to its named `aclone` blocker.
 ## 63y - star-rule mapping and measured (int,dec) frontier (733 rows)
 
 Star overflow mapped with hk285-hk288 (published in the removed probe directory). Harbour's
-`*` overflow is a value-dependent artifact of Harbour's
-digit-extraction loop (oracle-measured) (sequential modf*10 with a +0.01 fudge; a rounding
-carry that runs off the left edge of the field stars it): measured stars
+`*` overflow is a value-dependent artifact of how Harbour builds the digits
+(the cause described here, a sequential digit loop with a rounding carry that runs off
+the left edge, is an inference, not verified by the oracle): measured stars
 at (int,dec) = (14,2) (10,6) (11,5) (12,4) (13,3) (10,7) (15,1)
 (16,1-all-nines), measured printing at (14,1) (12,3) (11,4) (10,5)
 (9,7) (8,8) (5,11) (3,13) (9,6) (16,1) (17,1). The artifact zone is
@@ -2305,7 +2305,7 @@ Root cause of the 63y "rounding-fidelity" family found and fixed, with
 the attribution corrected by oracle + source review, not by hypothesis.
 Harbour's compiler parses a float literal by accumulating its digits in
 an int64 while they fit and dividing the total ONCE by 10^decimals
-(hb_str2number, fPCode branch): `9.999999999999999` accumulates to
+(observed in hk285): `9.999999999999999` accumulates to
 9999999999999999, whose nearest f64 is exactly 1e16, so the literal IS
 10.0 and prints "10.000000000000000" (hk285, re-confirmed in hk289).
 Correct rounding (strtod, Rust parse) gives 9.9999999999999982 instead
@@ -2350,7 +2350,7 @@ Harbour has no integer division. The compiler folds constant int
 division at parse (compile-time fold; oracle hk291):
 exact int/int folds to LONG (10/2 prints "5", 84/2/3 keeps printing
 "14"), non-exact folds to DOUBLE with dec = current SET DECIMALS (the
-folded bDec = HB_DEFAULT_DECIMALS defers to the runtime setting, fixed
+folded decimals follow the runtime setting, fixed
 at 2 in this PoC: 10/4 -> "2.50", 1/3 -> "0.33"). A zero divisor is
 never folded (runtime EG_ZERODIV); i64::MIN / -1 cannot fold without
 overflow and takes the runtime path. Unary minus folds onto integer
@@ -2374,8 +2374,8 @@ difference for the same error condition, not an emulation of that
 headless artifact.
 
 Width metadata now travels with every float value: the 16-byte F64
-slot is (value bits, length<<8 | dec). Literals carry Harbour's
-HB_DEFAULT_WIDTH (10); a runtime division result carries length 20
+slot is (value bits, length<<8 | dec). Literals carry the
+default width 10; a runtime division result carries length 20
 when |d| > 9999999999.0, else 10 (oracle hk293's 23-wide 2^63 line). The print helper's
 integer part past 16 significant digits emitted bytes past the digit
 buffer (real bug, found by the 2^63 case): positions beyond the 16
@@ -2407,7 +2407,7 @@ The width rule is NOT symmetric (oracle hk297/hk298): a runtime double gets
 length 20 when d > 9999999999.0 OR d < -999999999.0 (ten times less
 magnitude on the negative side), else 10. 63za used the symmetric
 |d| > 9999999999.0: `? -2000000000 / 1` padded to 13 where Harbour
-pads to 23 (oracle hk297). Folded constants resolve bWidth 255 to the
+pads to 23 (oracle hk297). Folded constants take the
 same value-driven length, so `? 9223372036854775807 / 3` pads to 23
 (oracle hk298) - 63za printed it unpadded. Both fixed: the runtime
 division path tests the two Harbour thresholds, and FloatV folds
@@ -2432,12 +2432,12 @@ Semantics (Harbour source + oracles): operands are doubles; integer
 operands convert with cvtsi2sd like the VM's (double)n reads (hk300:
 9007199254740993 = 9007199254740992.0 is .T.). dec metadata: max for
 +,-, sum for *, SET DECIMALS = 2 for /. Result length is the asymmetric
-width rule (63zb). The compile-time fold is oracle-measured: LONG x LONG
+width rule (63zb). The compile-time fold was observed in hk291/hk296/hk298: LONG x LONG
 exact folds to LONG (on i64 overflow to a dec-0 DOUBLE); any DOUBLE
 operand folds to DOUBLE with dec max(+,-) / sum(*) / 2 (/); a zero
 divisor is never folded (runtime EG_ZERODIV path, clean exit 1 - the
 registered headless difference, hk294/hk296). Packed metadata moved to
-(length<<16)|dec (dec is Harbour's HB_USHORT); ABI canary now 655361.
+(length<<16)|dec (dec is an unsigned 16-bit field); ABI canary now 655361.
 
 Printing (hk301/hk301b, captured this increment): Harbour ROUNDS the
 16-significant-digit image half-up (half-away from zero; the sign is
@@ -2581,10 +2581,10 @@ calling, nums unchanged. Frozen-csv wording drift policy unchanged.
 Oracles hk325-hk328 captured first on pinned hbmk2 -gtstd.
 
 - Harbour carries three numeric item kinds with distinct `?` fields:
-  HB_IT_INTEGER (value within -999999999..9999999999 -> field 10),
-  HB_IT_LONG (integer outside that ASYMMETRIC range -> field 20), and
-  HB_IT_DOUBLE (a non-negative literal written with ten or more digits,
-  hb_str2number -> the 63zd float rules with literal provenance width).
+  an integer kind (value within -999999999..9999999999 -> field 10),
+  a long kind (integer outside that ASYMMETRIC range -> field 20), and
+  a double kind (a non-negative literal written with ten or more digits
+  -> the 63zd float rules with literal provenance width).
   Harbour's compiler also constant-folds pure integer expressions, and
   the folded value prints with literal provenance (hk326).
 - This PoC printed computed positives as max(10, digits+1): an
@@ -2724,11 +2724,11 @@ Tests: t792 (hk336 mirror), t793-t795 (named rejections), t783 row
 flip. BATTERY 786 -> 790 runner rows + ABI ALL GREEN (Linux native
 and Wine with Linux oracle).
 63zi - `%` modulus and `$` containment operators. Oracles first
-(hk340-hk349): every runtime
-result is a double with dec = SET DECIMALS (hk348
-shows variable int%int printing 1.00 at width 13) - while
-the compile-time fold of literal int%int
-with a nonzero divisor to a LONG with dec 0 (hk340 prints 1 at width
+(hk340-hk349). Observed: variable int%int prints 1.00 at width 13 (hk348), so
+the runtime result is a double with dec = SET DECIMALS; the general rule for every
+operand mix is NOT covered by a capture and is unverified by the oracle. The
+compile-time fold of literal int%int
+with a nonzero divisor gives a LONG with dec 0 (hk340 prints 1 at width
 10). A zero divisor, literal or variable, substitutes integer 0
 (hk343/hk344: image "0" at width 10). Float modulus emits x87 fprem
 with the C2 retry loop; integer operands convert with cvtsi2sd like
@@ -2753,10 +2753,10 @@ unchanged - no file flips, but str/keywords/vmasort/funcarr advance
 past their %/$ error to the next gap (`^` power, `;` mid-line, SET
 commands).
 63zj - power operator `^` and its alias `**`. Oracles first
-(hk350-hk356): the result is ALWAYS a double with dec = SET
-DECIMALS, and the compile-time fold of literal^literal is a DOUBLE
-too (dec = SET), so unlike `%` there is no
-integer-preserving case (hk350: 2^3 prints 8.00). The parser
+(hk350-hk356). Observed: 2^3 prints 8.00 (hk350), literal and runtime. That the
+result is ALWAYS a double with dec = SET DECIMALS for every operand mix is not
+covered by a capture (unverified by the oracle), so unlike `%` there is no
+integer-preserving case is observed. The parser
 precedence is measured, not assumed: unary minus binds TIGHTER than
 `^` (hk351: -2^2 = 4.00, -2^3 = -8.00) and `^` is LEFT-associative
 (hk353: 2^3^2 = 64.00). `**` lexes as the same token (hk356).
@@ -2938,7 +2938,7 @@ Implementation: new runtime helper hbc_round (both targets) returning the
 63zd f64 pair convention, plus hbc_round_range_error for runtime |d| > 15
 (Harbour switches to pow(10,d) there - parked, named). Checker: numeric
 first argument (else named rejection, Harbour's EG_ARG), integer dec
-argument (hb_parni conversion is a named limit), literal |d| > 15 rejected
+argument (non-integer dec conversion is a named limit), literal |d| > 15 rejected
 by name. `round`/`round_range_error` reserved as helper symbols. No Dyn
 widening: the type model is untouched.
 
@@ -3334,7 +3334,7 @@ archived-probe:hk424-linux-benchmark.json. No Windows/general performance claim.
 ## 64aa - parenthesized expression statements
 
 A parenthesized expression can now run as a statement, including the exact
-HB_SYMBOL_UNUSED(symbol) expansion ((symbol)) from Harbour std.ch. A bare
+HB_SYMBOL_UNUSED(symbol) expansion ((symbol)) (no recorded probe or capture backs this expansion; unverified by the oracle). A bare
 variable is type-checked and borrowed, never moved or freed. Calls and
 computed expressions retain effects; a discarded owned string/array uses
 the existing release discipline. Scalar/Dyn/F64 channels stay distinct;
@@ -3355,7 +3355,7 @@ dynamic-array temporaries leave no logical live allocations.
 Invalid temporary hash/block/static-array discard, undefined/moved variables
 and existing FOR EACH borrowed-variable restrictions stay named rejections.
 
-Do not overread the macro result: hk426 with the WHOLE std.ch still fails
+Do not overread the macro result: hk426 with the WHOLE standard command header still fails
 on unsupported <*x*> preprocessor markers; hk427 uses ONLY the verbatim
 macro definition, not an adapted success claimed for the whole header.
 hk429 succeeds in Harbour but keeps the FOR EACH escape/read restriction
@@ -3551,7 +3551,7 @@ already required by the expression-shape harness from64ah.
 Harbour's IF(condition,a,b) alias now parses to the existing lazy IIF
 node in expressions and bare statements. Block IF(condition) retains its
 normal path, including nested parenthesized conditions. Empty SECOND or
-THIRD inline-IF arguments parse as NIL (oracle-measured);
+THIRD inline-IF arguments parse as NIL (no named probe is recorded for this rule);
 the condition is still required. Ordinary calls do not acquire omitted
 argument support. Existing lazy scalar/float/owned-string paths are reused.
 
@@ -3669,10 +3669,10 @@ overall Harbour compatibility or Rust/LLVM parity. Raw pairs/output retained.
 ## 64ap - default HB_SYMBOL_UNUSED standard macro
 
 The default preprocessor environment now supplies ONLY the exact
-HB_SYMBOL_UNUSED(symbol) -> ((symbol)) definition from std.ch:55.
+HB_SYMBOL_UNUSED(symbol) -> ((symbol)) definition (no recorded probe or capture backs it; unverified by the oracle).
 The existing parenthesized statement implementation evaluates expressions
 and borrows bare variables; this adds the default macro availability
-seen in Harbour without loading the entire unsupported std.ch command set.
+seen in Harbour without loading the entire unsupported standard command set.
 #undef and user redefinition still work. No lowercase alias, wildcard
 header support, deleted argument effects or unchecked undefined variables
 are introduced. hk458 matches Harbour for postfix effects and overriding
@@ -3892,7 +3892,7 @@ hk455 assembly is byte-identical; no new speed claim.
 hk473/hk474 match Harbour for pairs of integers, floats or logicals.
 Both arguments evaluate once, left to right (including nested/byref calls).
 Float selection preserves BOTH the value and its decimal/width metadata;
-ties select the FIRST item, as minmax.c specifies. Integer literal-only
+ties select the FIRST item, as the oracle shows (no separate capture is recorded for the tie). Integer literal-only
 selection keeps literal print provenance, including >10-digit values;
 runtime results keep the existing computed-integer field convention.
 The provenance classifier does not skip evaluation of argument effects.
@@ -3940,7 +3940,7 @@ No helper, allocation, representation or ownership change.
 Dynamic, negative and >=64 indices remain named rejections; no C undefined
 shift behavior or machine masking is assumed as Harbour semantics. Float
 values are rejected too. Exactly two arguments are required, rather than
-silently ignoring extras as Harbour's current hbbit.c does. Shift is still
+silently ignoring extras as Harbour does. Shift is still
 unsupported. Five cases t1076-t1080 give1075manifest+5harness=1080PASS
 Linux/Wine. Frozen175 stays20COMPILES (19 accumulated successful originals
 plus the separate errsys failure-mode original). No new complete original
@@ -4031,15 +4031,14 @@ only).
 
 hk483-hk485 match compiled Harbour for the first date slice: a DOUBLE
 Ty::Date scalar whose 8-byte payload is the Harbour julian long (the
-FLIEGEL/Van-Flandern encode and decode formulas, hb_date.c) with the
+Julian-day encode and decode formulas, pinned by hk483-hk485) with the
 EMPTY date pinned to payload 0. DATE() returns today through the
 runtime utc-clock path on Linux (clock_gettime) and GetLocalTime on
-Windows; a local-TZ loader is a registered limit. CToD ports
-hb_dateUnformatRaw over the default MM/DD/YY format: digit runs per
+Windows; a local-TZ loader is a registered limit. CToD implements the default MM/DD/YY format: digit runs per
 field with one-or-more non-digit separators (the third separator stops
 the parse), and a year value below 100 maps +1900 through
-hb_setUpdateEpoch at default SET EPOCH 1900 (leading zeros irrelevant,
-set.c:1130, measured through Year()); anything else - m>12, day>month
+the default SET EPOCH 1900 (leading zeros irrelevant,
+measured through Year()); anything else - m>12, day>month
 limit, bogus leading garbage, a 5-digit year, February 29 on a
 non-leap year - encodes the EMPTY date, which renders `  /  /  ` (8
 bytes, 6 at a QOut line end, probe d7). Real dates render mm/dd/yy.

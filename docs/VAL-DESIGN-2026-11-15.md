@@ -30,7 +30,7 @@ copied Harbour implementation or production compiler code.
 shows literal1 has width10 while Val("1") has width1. A second observation
 program records Str default, explicit-picture Transform, bit-and255, and
 metadata/Str after +0 and *1. The C observation shim uses Harbour's own
-hb_itemGetNLen and numeric item predicates; integer payload is emitted as
+the numeric-length accessors and numeric item predicates; integer payload is emitted as
 an exact decimal string, F64 payload as64-bit hexadecimal. ValType alone
 would report N for both and would not establish integer/double identity.
 

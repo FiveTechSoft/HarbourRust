@@ -26,7 +26,7 @@ assumed.
 | StrZero(12345, 3), StrZero(-5, 1) | `***`, `*` (stars untouched) |
 | StrZero(5), StrZero(7, 0) | ten digits (width below 1 is absent) |
 
-Stuff follows Harbour's unsigned `HB_SIZE` clamps: a start below 1 other
+Stuff follows Harbour's unsigned size clamps (probes in this document): a start below 1 other
 than 0, or past the end, becomes the length; a delete count below 1 other
 than 0, or past the end, becomes the remaining length.
 

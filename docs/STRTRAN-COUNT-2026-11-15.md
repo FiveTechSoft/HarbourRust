@@ -27,7 +27,7 @@ from the typed I64 cases, not guessed from byte indices:
 - empty seek, seek longer than text and empty text retain prior behavior,
   except the start0/count0 override. Source/seek/replacement are not modified.
 
-Harbour converts its numeric start/count to platform HB_SIZE. On this64-bit
+Harbour converts its numeric start/count to the platform size type. On this64-bit
 path negative start becomes an unreachable occurrence index, while negative
 count behaves as a very large unsigned count. We implement the equivalent
 observable signed-I64 rules above, not a general 32-bit Harbour claim.

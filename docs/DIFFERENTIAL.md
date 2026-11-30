@@ -96,7 +96,7 @@ identical after whitespace normalization).
 
 t89 (optional clause [TO <y>], absent and present): MATCH. t90 (list
 capture <x,...> inserted via the plain result marker <x>, as Harbour's own
-std.ch does): MATCH. Values identical after whitespace normalization.
+the standard header does): MATCH. Values identical after whitespace normalization.
 t88 (`#define F(x) X + 1` used as `? F(2)`): Harbour compiles and fails at
 RUNTIME (BASE/1003, "Variable does not exist: X" - parameter substitution
 is case-sensitive, so X is NOT substituted); HarbourRust fails at COMPILE
@@ -161,7 +161,7 @@ that run (all MATCH); they are not part of the 52.
 
 t95 (non-call #translate, statement start) and t96 (non-call #translate
 with literals and two captures): 2/2 MATCH (probes b19-b21; Harbour also
-applies non-call translate after its own `?` command via std.ch
+applies non-call translate after its own `?` command via the standard header
 chaining, which this PoC does not emulate - scoped difference).
 
 ## Run of 2026-10-25 (string equality aligned, probe b23)
