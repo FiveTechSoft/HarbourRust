@@ -47410,12 +47410,27 @@ hbc_descend_date:
     ret
 
 # hbc_descend_num: xmm0 = value -> xmm0 = -value (double), rdi = the
-# default 10.2 metadata like hbc_seconds.
+# default 10.2 metadata like hbc_seconds. When the printed result (two
+# decimals, sign included) needs more than 13 characters the metadata is
+# 20.2 (the oracle prints 23 columns). Measured rule (DESCEND1 grids): wide
+# when the result is below -999999999 or above 9999999999 (strictly; the
+# integers -999999999 and 9999999999 themselves stay narrow).
 hbc_descend_num:
     xorpd %xmm1, %xmm1
     subsd %xmm0, %xmm1
     movaps %xmm1, %xmm0
     mov $655362, %edi
+    movabs $0xc1cdcd64ff800000, %rax
+    movq %rax, %xmm2
+    ucomisd %xmm0, %xmm2
+    ja .Ldesc_wide
+    movabs $0x4202a05f1ff80000, %rax
+    movq %rax, %xmm3
+    ucomisd %xmm3, %xmm0
+    ja .Ldesc_wide
+    ret
+.Ldesc_wide:
+    mov $1310722, %edi
     ret
 "#;
 
