@@ -5,6 +5,7 @@ Run from the repository root. Optional macholib gives an independent parser.
 Compiler acceptance and structure are NOT language/runtime compatibility.
 """
 import argparse
+import importlib.util
 import hashlib
 import json
 from pathlib import Path
@@ -12,6 +13,22 @@ import struct
 import subprocess
 import tempfile
 import time
+
+
+# Shared explicit platform-negative contract; verified for Mach-O separately.
+_spec = importlib.util.spec_from_file_location('pe_diagnostics',
+    Path(__file__).resolve().parents[1] / 'tests/ci/compile_pe.py')
+_diag = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(_diag)
+PLATFORM_NEGATIVES = _diag.load_windows_negatives(
+    Path(__file__).resolve().parents[1] / 'tests/battery_neg_windows.tsv')
+
+
+def expected_rejection(kind, source, spec, rc, stderr):
+    if kind == 'neg' and source in PLATFORM_NEGATIVES:
+        return _diag.negative_matches(source, spec, rc, stderr, PLATFORM_NEGATIVES)
+    # Preserve the previous classification contract outside the 27 rows.
+    return kind in ('neg', 'posneg') and spec.encode() in stderr
 
 
 def validate(data):
@@ -118,7 +135,7 @@ def main():
                 # posneg rejects like neg on non-Linux targets; its substring
                 # is the row's last field (after rc and linux.out).
                 wsub = spec.split(' ', 2)[2] if kind == 'posneg' and len(spec.split(' ', 2)) == 3 else spec
-                row['classification'] = ('expected-language-rejection' if kind in ('neg', 'posneg') and wsub.encode() in p.stderr
+                row['classification'] = ('expected-language-rejection' if expected_rejection(kind, source, wsub, p.returncode, p.stderr)
                                          else 'rejection-not-counted-as-pass')
             rows.append(row)
             with checkpoint.open('a') as sink:
