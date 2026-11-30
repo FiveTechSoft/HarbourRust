@@ -1,5 +1,5 @@
 # Own MIT hbct-style byte combiner (CharAdd/CharAnd/CharOr/CharXor).
-# rdi/rsi=s1 ptr,len; rdx/rcx=s2 ptr,len; r8d=op (0 add,1 and,2 or,3 xor).
+# rdi/rsi=s1 ptr,len; rdx/rcx=s2 ptr,len; r8d=op (0 add,1 and,2 or,3 xor,4 sub).
 # Returns an owned copy of s1 in rax/rdx with s2 applied cyclically.
 .text
 hbc_ctbin_linux:
@@ -39,7 +39,12 @@ hbc_ctbin_linux:
     je .Lctbin_or
     cmp $3, %r14d
     je .Lctbin_xor
+    cmp $4, %r14d
+    je .Lctbin_sub
     add %edi, %r8d
+    jmp .Lctbin_store
+.Lctbin_sub:
+    sub %edi, %r8d
     jmp .Lctbin_store
 .Lctbin_and:
     and %edi, %r8d
