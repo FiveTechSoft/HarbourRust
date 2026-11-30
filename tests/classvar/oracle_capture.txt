@@ -12,3 +12,19 @@ hidden.prg       CLASS VAR total INIT 4 HIDDEN, read from outside
 name_clash.prg   class A CLASS VAR total, class B plain VAR total INIT 7 -> `4 7`
 other_class_name.prg  two classes each with CLASS VAR total (4 and 9) -> `4 9`; outside access by name is ambiguous, rejected
 `CLASS DATA total` is a Harbour syntax error (E0030), so it is not accepted.
+
+Added for pkgCV1b (C2 review of pkgCV1). Harbour results (stdout, blank lines removed):
+classvar_collide   class a CLASS VAR b_c and class a_b CLASS VAR c (the old hidden name a_b_c collided) -> `2 101 2 101`, hbc equal
+classvar_block     ::n := ::n + 1 inside a code block in a method, then Foo():n -> `7 7`, hbc equal
+recv_nil           LOCAL o (NIL) then o:n          -> runtime error BASE/1004 No exported method: N
+recv_if            o := Foo():New() inside IF .F.   -> BASE/1004 No exported method: N
+recv_block         {| o | o:n } called with 7      -> BASE/1004 No exported method: N
+proc_after         PROCEDURE after a METHOD, q:n on an unassigned local -> BASE/1004
+after_method       ::n in a STATIC FUNCTION         -> BASE/1003 Variable does not exist: SELF
+new_nil            user New returns NIL, then o:n   -> BASE/1004 No exported method: N
+data_list          DATA a, n plus CLASS VAR n       -> `5` (hbc rejects the name clash)
+access_clash       CLASS VAR n plus ACCESS n INLINE 9 -> `9`
+init_call          CLASS VAR n INIT Val("3")        -> `3` (hbc accepts literals only)
+paren_call         ::n( 7 ) then ::n                -> `5`
+macro_rewrite      &s next to ::n in one method     -> `6`
+multi_parent       CREATE CLASS C FROM B, A (A has CLASS VAR n); o:n := 9 -> `9 1 2` (o:Get() 9, A():n 1, o:z 2)
