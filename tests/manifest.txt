@@ -1983,3 +1983,6 @@ neg tests/macro-string/programs/ms14_for_each_variable_of_same_name.prg string l
 neg tests/macro-string/programs/ms15_function_parameter_of_same_name.prg string literal with macro text
 neg tests/macro-string/programs/ms16_memvar_declared_never_assigned.prg string literal with macro text
 neg tests/macro-string/programs/ms17_parameters_substituted.prg statement not in the subset
+neg tests/macro-string/programs/ms18_block_parameter_without_private.prg codeblock bodies
+neg tests/macro-string/programs/ms19_file_static_of_same_name.prg string literal with macro text
+neg tests/macro-string/programs/ms20_try_catch_variable_extension.prg string literal with macro text

@@ -7,6 +7,9 @@ ms02, ms03, ms05-ms10, ms16 : Harbour output differs from hbc's literal text or 
               (ms03 and ms16 are false rejects: Harbour leaves the text literal).
 ms04, ms12-ms15 : a LOCAL, FIELD, block parameter, FOR EACH variable or parameter of the same name: Harbour E0042; hbc rejects by name.
 ms17  : PARAMETERS: Harbour substitutes; hbc rejects PARAMETERS in this position for another reason.
+ms18  : block parameter without any PRIVATE: Harbour E0042; hbc rejects the block body shape first (other named cause).
+ms19  : file-level STATIC of the same name: Harbour E0042; hbc rejects by name (was accepted before MAc).
+ms20  : TRY/CATCH e is an hbc extension (Harbour core: syntax error E0020); the catch variable is a bound name here.
 The Harbour captures in expected/ are compared with a fresh oracle run for ms01-ms03.
 """
 import argparse, os, subprocess, sys, tempfile
@@ -14,8 +17,9 @@ import argparse, os, subprocess, sys, tempfile
 HERE = os.path.dirname(os.path.abspath(__file__))
 MSG = "string literal with macro text"
 DIFF = ("ms01", "ms11")
-E0042 = ("ms04", "ms12", "ms13", "ms14", "ms15")
-OTHER = ("ms17",)
+E0042 = ("ms04", "ms12", "ms13", "ms14", "ms15", "ms19")
+OTHER = {"ms17": "statement not in the subset", "ms18": "codeblock bodies"}
+HBONLY = ("ms20",)
 
 def run(cmd, **kw):
     return subprocess.run(cmd, capture_output=True, text=True, timeout=60, **kw)
@@ -55,8 +59,12 @@ def main():
             print(("PASS " if ok else "FAIL ") + n + " (Harbour E0042, hbc named rejection)")
         elif k in OTHER:
             fresh, _ = oracle(a.hbmk2, prg, os.path.join(tmp, n + ".hb"))
-            ok = h.returncode != 0 and "statement not in the subset" in both and fresh == cap
-            print(("PASS " if ok else "FAIL ") + n + " (Harbour compiles; hbc rejects, other cause)")
+            ok = h.returncode != 0 and OTHER[k] in both and (fresh == cap or (fresh is None and "E0042" in cap))
+            print(("PASS " if ok else "FAIL ") + n + " (hbc rejects for another named cause)")
+        elif k in HBONLY:
+            fresh, err = oracle(a.hbmk2, prg, os.path.join(tmp, n + ".hb"))
+            ok = h.returncode != 0 and MSG in both and fresh is None and "E0020" in err and "E0020" in cap
+            print(("PASS " if ok else "FAIL ") + n + " (hbc extension syntax, Harbour syntax error; hbc rejects by name)")
         else:
             fresh, _ = oracle(a.hbmk2, prg, os.path.join(tmp, n + ".hb"))
             ok = h.returncode != 0 and MSG in both and fresh == cap

@@ -24,7 +24,7 @@ Declared limits (named rejection, Harbour capture):
   The same applies to a program that binds a variable `t` and prints `"AT&T"`, when `t` is not a string.
 - ms04: LOCAL of that name; Harbour refuses to compile (E0042), hbc refuses by name too.
 
-Package MAb (C2 review of MA) adds one program per form and two fixes:
+Package MAb (C2 review of MA) adds one program per form and fixes in 3 insertions in hbc.rs (RECOVER USING at two parse sites, FIELD names), MAc a fourth (file-level STATIC):
 
 - Forms, one program each, all rejected by name where Harbour substitutes: single quotes (ms05), brackets (ms06),
   e"..." (ms07), concatenated literals (ms08), `a&&v1` with v1 bound (ms09).
@@ -36,5 +36,15 @@ Package MAb (C2 review of MA) adds one program per form and two fixes:
   function parameter (ms15).
 - False reject (ms16): `MEMVAR v` never assigned; Harbour leaves the text literal.
 - PARAMETERS (ms17): Harbour substitutes (`t q`); hbc rejects PARAMETERS in that position for another reason.
+
+Package MAc (second C2 round):
+
+- ms18: block parameter `{|v1| "t &v1."}` with no PRIVATE. Harbour E0042. hbc rejects the block body shape
+  ("codeblock bodies ...") before the macro rule, so the block parameter is not what pins it; ms13 (with a PRIVATE) is.
+- ms19: file-level STATIC `v` with "&v.": Harbour E0042. hbc ACCEPTED it (false accept, silent miscompile). Fixed
+  (fourth insertion in hbc.rs: module STATIC names count as bound).
+- ms20: TRY/CATCH e is an hbc extension; Harbour core gives E0020/E0030 syntax errors, so a Harbour capture of
+  substitution cannot exist. The catch variable already counts as bound (same insertions as RECOVER USING); pinned as
+  an hbc-only rejection.
 
     python tests/macro-string/check.py --compiler target/release/hbc --hbmk2 /path/to/hbmk2

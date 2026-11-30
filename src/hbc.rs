@@ -5018,6 +5018,7 @@ fn parse(src: &str) -> Result<Prog, String> {
                         if module_slots.iter().any(|(_, id, _)| id == &name) {
                             return Err(format!("line {}: duplicate module STATIC `{}`", line, name));
                         }
+                        AMP_MEMVARS.with(|c| c.borrow_mut().insert(name.to_ascii_uppercase()));
                         module_slots.push((line, name, value));
                     }
                 }

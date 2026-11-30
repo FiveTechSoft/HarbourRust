@@ -1,0 +1,1 @@
+Error E0042  Macro of declared symbol 't &v1.'
