@@ -10,7 +10,7 @@ Run it (Linux x86-64, needs GNU binutils and a real Harbour `hbmk2`):
         --compiler ./hbc \
         --hbmk2 /path/to/real/harbour/bin/hbmk2
 
-Expected result: `classes gate: 99/99 pass (63 differential, 18 declared
+Expected result: `classes gate: 100/100 pass (64 differential, 18 declared
 limits, 18 named negatives)`, exit status 0. Per-probe evidence (both
 build logs, both run outputs) is written to the evidence directory the
 gate prints.
@@ -163,3 +163,7 @@ The historical counts above describe the original baseline, not this update.
 - Declared limits (Harbour capture each): p118 `a:peer:n += e`; p119 an object stored into an
   object DATA through a chained send (`::peer:item := t`); p120 `f():n := 5`; p121
   `a[1]:n := 7`; p122 `a:n += f(@a)` where the operand rebinds the receiver.
+
+## Fresh receivers of a DATA read (leak fix, check_rss.py)
+
+The DATA-read arm of a send (`recv:name`) serves any receiver, not only object DATA reads: a function or method call result (`Mk():n`, `a:Mk2():n`, `Mk():Me():n`) is a fresh owned reference too. Until this arm released it, public main (470def5a) leaked one object per evaluation (p127, 300000 iterations: 47060 KB against 9596 KB for Harbour; output was always correct). `check_rss.py` runs p123 and p127 and fails above 16000 KB peak RSS (compiler child included).
