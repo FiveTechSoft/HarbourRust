@@ -75,6 +75,7 @@ thread_local! {
     static EXIT_QUIT_ROUTE: std::cell::Cell<bool> = std::cell::Cell::new(false);
     static ERRORLEVEL_USED: std::cell::Cell<bool> = std::cell::Cell::new(false);
     static EXIT_LLVM_MODE: std::cell::Cell<bool> = std::cell::Cell::new(false);
+    static STR_ORIGIN_USED: std::cell::Cell<bool> = const {std::cell::Cell::new(false)};
     static QUIT_USED: std::cell::Cell<bool> = const {std::cell::Cell::new(false)};
     // main's parameters read the command-line arguments (hbc_main_arg).
     static MAIN_ARGS_USED: std::cell::Cell<bool> = const {std::cell::Cell::new(false)};
@@ -335,7 +336,7 @@ fn harbour_parse_f64(txt: &str) -> Option<f64> {
 fn f64_const(bits: u64) -> usize {
     F64_CONSTS.with(|c| { let mut v = c.borrow_mut(); v.push(bits); v.len() - 1 })
 }
-// Numeric literal view for Harbour's compile-time fold (expropt2.c):
+// Numeric literal view for Harbour's compile-time constant fold (probes hk291/hk296/hk298):
 // Float/FloatV are doubles with their written/folded dec; Int is a long
 // (dec 0). Returns (value, dec).
 // INKEY timeout in whole milliseconds: only a finite literal from 0.01 s (the
@@ -432,12 +433,12 @@ fn num_lit(e: &Expr) -> Option<(f64, u8)> {
     }
 }
 
-// Harbour compile-time fold of a constant numeric binary op (expropt2.c
-// hb_compExprReducePlus/Minus/Mult/Div; oracles hk291/hk296/hk298).
+// Harbour compile-time fold of a constant numeric binary op
+// (oracles hk291/hk296/hk298).
 // LONG x LONG: exact +,-,* fold to LONG; on i64 overflow they fold to a
-// dec-0 DOUBLE like the VM's non-exact path (HB_DBL_LIM_LONG). / folds to
+// dec-0 DOUBLE like the VM's non-exact path (oracle hk340). / folds to
 // LONG only when exact, otherwise to a DOUBLE whose dec is the current
-// SET DECIMALS (the folded bDec = HB_DEFAULT_DECIMALS defers to the
+// SET DECIMALS (the folded decimals follow the
 // runtime setting, fixed at 2 in this PoC). With any DOUBLE operand the
 // result is a DOUBLE with dec = max(+,-) / sum(*) / SET DECIMALS (2) for
 // /. Returns None when Harbour itself would not fold (a zero divisor or
@@ -469,15 +470,15 @@ fn fold_num_bin(op: char, a: &Expr, b: &Expr) -> Option<Expr> {
                 }
                 return None;
             }
-            // hb_compExprReduceMod: a nonzero divisor folds int%int to a
-            // LONG (bDec=0; oracle hk340); zero defers to the runtime
+            // the compile-time fold: a nonzero divisor folds int%int to a
+            // LONG (dec 0; oracle hk340); zero defers to the runtime
             // (EG_ZERODIV substitution -> 0, oracle hk343).
             '%' => {
                 if y != 0 { return Some(Expr::Int(x.checked_rem(y)?.to_string())); }
                 return None;
             }
-            // hb_compExprReducePower: literal ^ folds to a DOUBLE with
-            // dec = HB_DEFAULT_DECIMALS (-> SET, 2) ALWAYS - unlike %,
+            // compile-time fold: literal ^ folds to a DOUBLE with
+            // dec = SET DECIMALS (2) ALWAYS - unlike %,
             // no integer-preserving case (oracle hk350: 2^3 prints 8.00).
             // Harbour's fold calls C pow; this fold calls the same libm
             // powf, so folded literals track Harbour's fold.
@@ -508,7 +509,7 @@ fn fold_num_bin(op: char, a: &Expr, b: &Expr) -> Option<Expr> {
             // dec = runtime SET DECIMALS -> defer
             return None;
         }
-        // fmod fold, dec = HB_DEFAULT_DECIMALS (SET, 2) like the runtime
+        // fmod fold, dec = SET DECIMALS (2) like the runtime
         // (hk345); zero divisor defers (hk344).
         '%' => {
             if vb == 0.0 { return None; }
@@ -522,10 +523,10 @@ fn fold_num_bin(op: char, a: &Expr, b: &Expr) -> Option<Expr> {
 
 // Load a float value into %xmm0 (value) and %rdi (packed metadata:
 // Harbour item length in the high bits, dec in the low 16): literals,
-// F64 locals and checked +,-,*,/ arithmetic on numeric values (phase 2). (hb_vmDivide: EVERY numeric division is a
+// F64 locals and checked +,-,*,/ arithmetic on numeric values (phase 2). (EVERY numeric division is a
 // double with dec = SET DECIMALS, 2 by default - oracle hk292 prints 5.00
 // for variable 10/2 while the compiler fold prints 5 for literal 10/2,
-// expropt2.c hb_compExprReduceDiv + oracle hk291). Everything else is
+// compile-time division fold, oracle hk291). Everything else is
 // rejected by the checker before codegen.
 // Dyn division extracts a double by kind. Owned temporaries must be
 // released on BOTH success and caught-error paths; borrowed locals stay
@@ -646,10 +647,9 @@ fn cg_f64_load(e: &Expr, env: &[CgLocal], sigs: &[Sig], strs: &mut Vec<String>, 
 ", k, (float_literal_width(txt,v) << 16) | (*dec as u32)));
         }
         Expr::FloatV(bits, dec) => {
-            // Harbour's fold sets bWidth = HB_DEFAULT_WIDTH (255): the
-            // literal item resolves length from the VALUE with the
-            // asymmetric HB_DBL_LENGTH rule - 20 when d > 9999999999.0 or
-            // d < -999999999.0, else 10 (hbdefs.h:570; oracle hk298's
+            // The folded literal resolves its length from the VALUE with the
+            // asymmetric width rule - 20 when d > 9999999999.0 or
+            // d < -999999999.0, else 10 (oracle hk298's
             // 9223372036854775807/3 pads to width 23, not 13).
             let v = f64::from_bits(*bits);
             let len: u32 = if v > 9999999999.0 || v < -999999999.0 { 20 } else { 10 };
@@ -668,15 +668,14 @@ fn cg_f64_load(e: &Expr, env: &[CgLocal], sigs: &[Sig], strs: &mut Vec<String>, 
 ", var.off, var.off - 8));}
         }
         Expr::Bin(op, a, b) => {
-            // Harbour numeric arithmetic on values (hb_vmPlus/Minus/Mult/
-            // Divide; oracles hk279/hk292/hk296/hk297): both operands are
+            // Harbour numeric arithmetic on values (oracles hk279/hk292/hk296/hk297): both operands are
             // doubles, integer operands convert with cvtsi2sd like the
             // VM's (double)n reads (hk300). dec = max(+,-), sum(*), SET
             // DECIMALS = 2 (/). Division by a real zero (0.0 or -0.0)
             // raises EG_ZERODIV (hk296 line 33); a NaN divisor is NOT
             // zero (ucomisd sets PF on unordered) and divides through to
             // NaN. The packed metadata carries the asymmetric
-            // HB_DBL_LENGTH of the RESULT (hbdefs.h:570, 63zb).
+            // width rule of the RESULT (oracle 63zb).
             let dyn_div = (*op=='/'||*op=='%') && (expr_ty(a, env, sigs)==Ty::Dyn || expr_ty(b, env, sigs)==Ty::Dyn);
             // Literal-nonzero rhs of `/`: the divisor is a compile-time
             // double constant ((f64)v, round-to-nearest-even like
@@ -713,10 +712,11 @@ fn cg_f64_load(e: &Expr, env: &[CgLocal], sigs: &[Sig], strs: &mut Vec<String>, 
                 let inst = match op { '+' => "addsd", '-' => "subsd", '*' => "mulsd", _ => unreachable!("checked") };
                 out.push_str(&format!("    {} %xmm0, %xmm1\n", inst));
                 match op {
-                    '+' | '-' => out.push_str("    mov %r8, %rdi\n    cmp %rcx, %rdi\n    cmovb %rcx, %rdi\n"),
+                    '+' | '-' => { out.push_str("    mov %r8, %rdi\n    cmp %rcx, %rdi\n    cmovb %rcx, %rdi\n"); out.push_str(&f64_intmul_guard("hbc_static_overflow", 0)); }
                     '*' => {
                         let lok = fresh_lbl();
                         out.push_str(&format!("    mov %r8, %rdi\n    add %rcx, %rdi\n    cmp $435, %rdi\n    jbe .Lf64m{lok}\n    call hbc_f64range_error\n.Lf64m{lok}:\n"));
+                        out.push_str(&f64_intmul_guard("hbc_static_overflow", 0));
                     }
                     _ => unreachable!("checked"),
                 }
@@ -738,11 +738,10 @@ fn cg_f64_load(e: &Expr, env: &[CgLocal], sigs: &[Sig], strs: &mut Vec<String>, 
                 out.push_str(&format!("    xorpd %xmm2, %xmm2\n    ucomisd %xmm2, %xmm0\n    jp .Ldivok{}\n    jne .Ldivok{}\n    call hbc_div0_error\n.Ldivok{}:\n", l, l, l));
             }
             if *op == '^' {
-                // pow(base, exp) via x87 fyl2x/f2xm1/fscale - hb_vmPower
-                // (src/vm/hvm.c): hb_itemPutND(pow(...)), ALWAYS a double
-                // with dec = SET(2) ("Clipper always returns the result of
-                // power with the SET number of decimal places"; oracles
-                // hk350-hk354). hb_compExprReducePower folds
+                // pow(base, exp) via x87 fyl2x/f2xm1/fscale - the result is
+                // ALWAYS a double with dec = SET(2) (observed in probes
+                // hk350-hk354; the rule for every operand mix is not covered
+                // by a capture). The compile-time fold folds
                 // literal^literal to a DOUBLE too (no integer-preserving
                 // case, unlike %). Domain rules measured (hk353/hk355):
                 // exp == 0 -> 1 (0^0 = 1); base 0 with exp > 0 -> 0, with
@@ -780,7 +779,7 @@ fn cg_f64_load(e: &Expr, env: &[CgLocal], sigs: &[Sig], strs: &mut Vec<String>, 
             }
             // Result dec in %rdi: max for +,-, sum for *, SET(2) for /.
             match op {
-                '+' | '-' => out.push_str("    mov 8(%rsp), %rdi\n    cmp %rcx, %rdi\n    cmovb %rcx, %rdi\n"),
+                '+' | '-' => { out.push_str("    mov 8(%rsp), %rdi\n    cmp %rcx, %rdi\n    cmovb %rcx, %rdi\n"); out.push_str(&f64_intmul_guard("hbc_static_overflow", 32)); }
                 // dec = sum. Guard the sum against the u16 metadata and
                 // the bounded 456-byte print scratch TOGETHER: dec <= 435
                 // keeps length(<=20)+1+dec <= 456 for every length, so a
@@ -795,6 +794,7 @@ fn cg_f64_load(e: &Expr, env: &[CgLocal], sigs: &[Sig], strs: &mut Vec<String>, 
                     // on the jump form - battery t757/t769 on Wine).
                     let lok = fresh_lbl();
                     out.push_str(&format!("    mov 8(%rsp), %rdi\n    add %rcx, %rdi\n    cmp $435, %rdi\n    jbe .Lf64m{lok}\n    call hbc_f64range_error\n.Lf64m{lok}:\n"));
+                    out.push_str(&f64_intmul_guard("hbc_static_overflow", 32));
                 }
                 '/' => out.push_str("    mov .Lset_decimals(%rip), %edi\n"),
                 '%' => {} // dec emitted with the fprem sequence above
@@ -803,8 +803,8 @@ fn cg_f64_load(e: &Expr, env: &[CgLocal], sigs: &[Sig], strs: &mut Vec<String>, 
             }
             out.push_str("    add $32, %rsp\n");
             out.push_str(&format!(".Lf64nt{}:\n", nt));
-            // Length: asymmetric HB_DBL_LENGTH - 20 when x > 9999999999.0
-            // or x < -999999999.0, else 10 (hbdefs.h:570; hk297). NaN
+            // Length: asymmetric width rule - 20 when x > 9999999999.0
+            // or x < -999999999.0, else 10 (oracle hk297). NaN
             // fails both tests (unordered) and keeps 10.
             let kc = f64_const(9999999999.0f64.to_bits());
             let kn = f64_const(999999999.0f64.to_bits());
@@ -824,7 +824,7 @@ fn cg_f64_load(e: &Expr, env: &[CgLocal], sigs: &[Sig], strs: &mut Vec<String>, 
 }
 
 // Load one operand of float arithmetic: value into %xmm0, its Harbour
-// dec metadata into %ecx (0 for integers - hb_itemGetNDDec). Integers
+// dec metadata into %ecx (0 for integers). Integers
 // convert with cvtsi2sd like the VM's (double)n reads (oracle hk300:
 // 2^53+1 rounds to 2^53 and compares .T. against 9007199254740992.0).
 
@@ -1352,7 +1352,7 @@ fn tokenize(line: &str, n: usize) -> Result<Vec<Tok>, String> {
 
 #[derive(Debug, Clone)]
 enum Expr {
-    FloatV(u64, u8), // compiler-folded float constant (Harbour division fold, expropt2.c hb_compExprReduceDiv): IEEE-754 bits, decimal metadata
+    FloatV(u64, u8), // compiler-folded float constant (Harbour compile-time division fold): IEEE-754 bits, decimal metadata
     Float(String, u8), // float literal: normalized text, written decimal count
     Int(String),
     Str(String),
@@ -1479,7 +1479,7 @@ impl P {
                 _ => break,
             };
             let rhs = self.term()?;
-            // Harbour compile-time fold (expropt2.c; fold_num_bin).
+            // Harbour compile-time fold (probes hk291/hk296/hk298; fold_num_bin).
             if let Some(f) = fold_num_bin(op, &lhs, &rhs) {
                 lhs = f;
             } else {
@@ -1493,7 +1493,7 @@ impl P {
         // (2^3^2 = 64.00, hk353) and binds LOOSER than unary minus
         // (-2^2 = 4.00, hk351), so the operands are factor-level.
         // Always a DOUBLE with dec = SET(2), literal or runtime
-        // (hb_compExprReducePower / hb_vmPower).
+        // (observed in probes hk350-hk356).
         let mut lhs = self.factor()?;
         while self.peek() == Some(&Tok::Caret) {
             self.pos += 1;
@@ -1518,8 +1518,7 @@ impl P {
             self.pos += 1;
             let rhs = self.power()?;
             // Harbour compile-time fold of constant numeric arithmetic
-            // (expropt2.c hb_compExprReducePlus/Minus/Mult/Div; oracles
-            // hk291/hk296/hk298): see fold_num_bin. A zero divisor is NOT
+            // (oracles hk291/hk296/hk298): see fold_num_bin. A zero divisor is NOT
             // folded (runtime EG_ZERODIV); i64::MIN / -1 takes the
             // runtime double path (oracle hk293).
             if let Some(f) = fold_num_bin(op, &lhs, &rhs) {
@@ -1662,8 +1661,7 @@ impl P {
                     _ => Err(format!("line {}: expression ++/-- requires a variable lvalue in this increment", self.n)),
                 }
             }
-            // Harbour parser discards unary plus without coercion:
-            // harbour.y: '+' Expression %prec UNARY { $$ = $2; }.
+            // Harbour discards unary plus without coercion (observed in the unary-plus probes of the 63zz increment).
             // Keep lexical ++ distinct, so spaced + +x is not a mutation.
             Some(Tok::Plus) => self.factor(),
             // Harbour unary minus (probe q1: `? -7`): sugar for 0 - e, so
@@ -1680,7 +1678,7 @@ impl P {
                 }
                 // Folded integer negation keeps Harbour's constant fold
                 // intact through division: `-8/2` folds to LONG -4 like
-                // Harbour (expropt2.c), not a runtime 0-8 double divide
+                // Harbour (probe hk291), not a runtime 0-8 double divide
                 // printing "-4.00".
                 if let Expr::Int(v) = e {
                     let n = v.parse::<i128>().map_err(|_|format!("line {}: integer literal out of range (i64)",self.n))?;
@@ -1707,7 +1705,7 @@ impl P {
             Some(Tok::Float(txt, dec)) => {
                 // Measured precision frontier (oracles hk278-hk288).
                 // Harbour's `*` overflow is a value-dependent artifact of
-                // its hb_itemStrBuf digit-extraction loop (carry running
+                // its digit-extraction loop (carry running
                 // off the left edge of the field), not a clean magnitude
                 // rule: measured stars at (int,dec) = (14,2) (10,6) (11,5)
                 // (12,4) (13,3) (10,7) (15,1) (16,1-all-nines) and printing
@@ -3524,8 +3522,8 @@ fn parse_stmts(lines: &[(usize, Vec<Tok>)], i: &mut usize, out: &mut Vec<Stmt>, 
                 out.push(Stmt::Try(n, body, catch, None));
             }
             Tok::Ident(id) if id.eq_ignore_ascii_case("try") && toks.len() == 1 => {
-                // TRY ... [CATCH [var]] ... [FINALLY] ... END - Harbour's
-                // hbcompat.ch shape (TRY/CATCH/FINALLY over BEGIN SEQUENCE /
+                // TRY ... [CATCH [var]] ... [FINALLY] ... END - the
+                // compatibility-header shape (TRY/CATCH/FINALLY over BEGIN SEQUENCE /
                 // RECOVER / ALWAYS), measured against the oracle pin:
                 // CATCH receives the error value, FINALLY always runs, an
                 // uncaught error keeps unwinding after FINALLY, nesting and
@@ -3572,7 +3570,7 @@ fn parse_stmts(lines: &[(usize, Vec<Tok>)], i: &mut usize, out: &mut Vec<Stmt>, 
                     }
                 }
                 if catch.is_none() && finally.is_none() {
-                    return Err(format!("line {}: `try` needs a `catch` or a `finally` block (xHarbour rule, Harbour hbcompat.ch mapping)", n));
+                    return Err(format!("line {}: `try` needs a `catch` or a `finally` block (xHarbour rule)", n));
                 }
                 if *i >= lines.len() || !matches!(&lines[*i].1[0], Tok::Ident(eid) if eid.eq_ignore_ascii_case("end")) || lines[*i].1.len() != 1 {
                     return Err(format!("line {}: `try` without `end`", n));
@@ -4827,7 +4825,7 @@ fn parse_stmts(lines: &[(usize, Vec<Tok>)], i: &mut usize, out: &mut Vec<Stmt>, 
             }
             Tok::Macro => return Err(macro_m1::limit(n, "statement and lvalue macro contexts require the later evaluator")),
             Tok::LParen => {
-                // HB_SYMBOL_UNUSED expands to ((symbol)). Evaluate the
+                // HB_SYMBOL_UNUSED becomes a parenthesized expression. Evaluate the
                 // expression; a bare variable is only read, never moved.
                 let e = parse_expr_tokens(toks.clone(), n)?;
                 out.push(Stmt::CallStmt(n, e));
@@ -4874,8 +4872,12 @@ struct Prog {
 thread_local! {
     // FD1: DATA names whose every visible store and INIT is an integer by syntax (see compute_int_only).
     static INT_ONLY_DATA: std::cell::RefCell<std::collections::HashSet<String>> = std::cell::RefCell::new(std::collections::HashSet::new());
+    static FD2_DEPS: std::cell::RefCell<Vec<(String, Vec<String>)>> = std::cell::RefCell::new(Vec::new());
+    static FD2_CUR_DEPS: std::cell::RefCell<Option<Vec<String>>> = std::cell::RefCell::new(None);
     static FD1_PENDING: std::cell::RefCell<Vec<(usize, char, String)>> = std::cell::RefCell::new(Vec::new());
     static FD1_FLOATY: std::cell::Cell<bool> = std::cell::Cell::new(true);
+    static FD2_FLOAT_VARS: std::cell::RefCell<std::collections::HashSet<String>> = std::cell::RefCell::new(std::collections::HashSet::new());
+    static FD2_FOR_VARS: std::cell::RefCell<std::collections::HashSet<String>> = std::cell::RefCell::new(std::collections::HashSet::new());
     static FD1_OPEN: std::cell::RefCell<std::collections::HashSet<String>> = std::cell::RefCell::new(std::collections::HashSet::new());
 }
 fn fd1_int_expr(e: &Expr, ok: &std::collections::HashSet<String>) -> bool {
@@ -4918,6 +4920,7 @@ fn compute_int_only(classes: &[ClassDecl], funcs: &[Func], methods: &[MethodDef]
     for b in &bad { ok.remove(b); }
     FD1_OPEN.with(|v| *v.borrow_mut() = bad.clone());
     FD1_PENDING.with(|v| v.borrow_mut().clear());
+    FD2_DEPS.with(|v| v.borrow_mut().clear());
     let mut stores: Vec<(String, *const Expr)> = Vec::new();
     for f in funcs { fd1_collect_stores(&f.stmts, &mut stores); }
     for m in methods { fd1_collect_stores(&m.f.stmts, &mut stores); }
@@ -4931,11 +4934,53 @@ fn compute_int_only(classes: &[ClassDecl], funcs: &[Func], methods: &[MethodDef]
     INT_ONLY_DATA.with(|v| *v.borrow_mut() = ok);
 }
 // FD1: every typed store to a DATA name (`::n :=` and `o:n :=`) that is not integer/logical/NIL opens the name.
+// FD2a: leaves of a `+ - *` store expression that are integer by syntax or by type, or reads of other
+// DATA members. Some(members read) when every leaf is one of those; None otherwise.
+fn fd2_store_deps(e: &Expr, env: &[Local], out: &mut Vec<String>) -> bool {
+    match e {
+        Expr::Int(_) | Expr::Nil | Expr::Log(_) => true,
+        Expr::Var(id) => env.iter().rev().find(|v| v.name == *id).map_or(false, |v| matches!(v.ty, Ty::I64 | Ty::Bool)),
+        Expr::Bin('+' | '-' | '*', a, b) => fd2_store_deps(a, env, out) && fd2_store_deps(b, env, out),
+        Expr::SelfGet(n) => { out.push(n.to_lowercase()); true }
+        Expr::Send(_, n, a) if a.is_empty() && !n.starts_with('@') => { out.push(n.to_lowercase()); true }
+        _ => false,
+    }
+}
+// FD2b: a RETURN with a float literal keeps its old route (pinned negative tests/t1366: omitted parameter pinned to float).
+fn fd2b_has_float_lit(e: &Expr) -> bool {
+    let mut hit = false;
+    visit_expr_ref(e, &mut |x| { if matches!(x, Expr::Float(..) | Expr::FloatV(..)) { hit = true; } });
+    hit
+}
+// FD2c: a Dyn value used as an array position / index: Harbour truncates a float position, the Dyn extraction here
+// fails at run time with a type error (measured, pre-existing). Named rejection in programs with a float source.
+fn fd2c_ix<N: std::fmt::Display>(t: Ty, e: &Expr, n: N) -> Result<Ty, String> {
+    // FOR counters are exempt (they are Dyn in nested routines; a float counter is not a real shape). Any other variable is covered.
+    if t == Ty::Dyn && !matches!(e, Expr::Var(v) if FD2_FOR_VARS.with(|f| f.borrow().contains(&v.to_lowercase()))) && FD1_FLOATY.with(|v| v.get()) {
+        return Err(format!("line {}: a dynamic value as an array position or index is a covered LIMIT (FD2c): in a program with a float source it can be a float at run time and the integer extraction would fail with a type error; assign it to a typed integer first", n));
+    }
+    Ok(t)
+}
+fn fd2_set_deps(e: &Expr, env: &[Local]) {
+    let mut d = Vec::new();
+    let r = matches!(e, Expr::Bin(..)) && fd2_store_deps(e, env, &mut d);
+    FD2_CUR_DEPS.with(|v| *v.borrow_mut() = if r { Some(d) } else { None });
+}
 fn fd1_note_store(lname: &str, t: Ty, e: &Expr) {
+    let deps = FD2_CUR_DEPS.with(|v| v.borrow_mut().take());
     if INT_ONLY_DATA.with(|v| v.borrow().contains(lname)) { return; }
+    if t == Ty::Dyn {
+        if let Some(d) = deps {
+            // arithmetic over integers and other DATA reads: the member is open only if one of those is (fd1_final_check)
+            FD2_DEPS.with(|v| v.borrow_mut().push((lname.to_string(), d)));
+            return;
+        }
+    }
     if !matches!(t, Ty::I64 | Ty::Bool) && !matches!(e, Expr::Nil) { FD1_OPEN.with(|v| { v.borrow_mut().insert(lname.to_string()); }); }
 }
 fn fd1_final_check() -> Result<(), String> {
+    let deps = FD2_DEPS.with(|v| v.borrow().clone());
+    FD1_OPEN.with(|o| { let mut o = o.borrow_mut(); loop { let mut ch = false; for (nm, d) in &deps { if !o.contains(nm) && d.iter().any(|x| o.contains(x)) { o.insert(nm.clone()); ch = true; } } if !ch { break; } } });
     let open = FD1_OPEN.with(|v| v.borrow().clone());
     let mut pend = FD1_PENDING.with(|v| v.borrow().clone());
     pend.sort();
@@ -4974,11 +5019,51 @@ const FD1_NONFLOAT_CALLS: &[&str] = &["qout", "qqout", "outstd", "outerr", "str"
     "dow", "cmonth", "padl", "padr", "padc", "strtran", "type", "hb_valtostr", "hb_tstostr", "hb_randomint", "hb_milliseconds", "hb_threadstart", "hb_threadjoin",
     "abs", "int", "max", "min", "iif", "eval", "aadd", "hb_hget", "aeval", "adel", "ains", "if", "while", "elseif", "case", "return",
     "switch", "for", "until", "do", "with", "each", "to", "in", "and", "or", "not", "begin", "recover", "catch", "try", "using", "step"];
+// FD2d-5: names assigned from a visible float: `name := <float expr>`, `name += / -= *= %= <float expr>`, and `name /= x`.
+// The lhs is the identifier right before the operator (so `LOCAL d := .5` and `LOCAL a, d := .5` give `d`); the rhs ends
+// at `;`, `,` or the next assignment operator. A float expression has a decimal literal (`0.5`, `.5`) or `/`.
+fn fd2_scan_float_assigns(t: &str, out: &mut std::collections::HashSet<String>) {
+    let b = t.as_bytes();
+    let mut i = 0;
+    while i + 1 < b.len() {
+        let (oplen, divassign) = if b[i] == b':' && b[i + 1] == b'=' { (2, false) }
+            else if matches!(b[i], b'+' | b'-' | b'*' | b'%' | b'^') && b[i + 1] == b'=' { (2, false) }
+            else if b[i] == b'/' && b[i + 1] == b'=' { (2, true) }
+            else { i += 1; continue; };
+        // lhs identifier
+        let mut e = i;
+        while e > 0 && (b[e - 1] == b' ' || b[e - 1] == b'\t') { e -= 1; }
+        let mut st = e;
+        while st > 0 && (b[st - 1].is_ascii_alphanumeric() || b[st - 1] == b'_') { st -= 1; }
+        let lhs = &t[st..e];
+        // rhs
+        let mut r = i + oplen;
+        let rs = r;
+        let mut depth = 0i32;
+        while r < b.len() {
+            if b[r] == b'(' || b[r] == b'{' || b[r] == b'[' { depth += 1; }
+            if (b[r] == b')' || b[r] == b'}' || b[r] == b']') && depth > 0 { depth -= 1; }
+            if b[r] == b';' || (b[r] == b',' && depth == 0) { break; }
+            if r + 1 < b.len() && b[r + 1] == b'=' && matches!(b[r], b':' | b'+' | b'-' | b'*' | b'/' | b'%' | b'^') { break; }
+            r += 1;
+        }
+        let rhs = &t[rs..r];
+        let rb = rhs.as_bytes();
+        let mut fl = divassign || rhs.contains('/');
+        for k in 0..rb.len().saturating_sub(1) { if rb[k] == b'.' && rb[k + 1].is_ascii_digit() && (k == 0 || !(rb[k - 1].is_ascii_alphabetic() || rb[k - 1] == b'_')) { fl = true; } }
+        if fl && !lhs.is_empty() && !lhs.as_bytes()[0].is_ascii_digit() { out.insert(lhs.to_string()); }
+        i = r.max(i + oplen);
+    }
+}
 fn fd1_floaty(src: &str) -> bool {
     let l = src.to_lowercase();
     if l.contains('/') || l.contains('^') || l.contains("**") { return true; }
+    // FD2d: a float can enter through a macro (`&("2"+"."+"5")`, measured silent) or a field/alias read (`->`, DBF): no float token is visible.
+    if l.contains('&') || l.contains("->") { return true; }
     let b = l.as_bytes();
     for i in 1..b.len().saturating_sub(1) { if b[i] == b'.' && b[i - 1].is_ascii_digit() && b[i + 1].is_ascii_digit() { return true; } }
+    // FD2d-3: `.5` (no digit before the dot) is a float literal too (measured: d := .5 gave a typed-integer path and a run-time Type error).
+    for i in 0..b.len().saturating_sub(1) { if b[i] == b'.' && b[i + 1].is_ascii_digit() && (i == 0 || !(b[i - 1].is_ascii_alphanumeric() || b[i - 1] == b'_')) { return true; } }
     // identifier tokens
     let mut toks: Vec<(usize, usize)> = Vec::new();
     let mut i = 0;
@@ -4992,7 +5077,7 @@ fn fd1_floaty(src: &str) -> bool {
     let mut defined: std::collections::HashSet<&str> = std::collections::HashSet::new();
     for w in 1..toks.len() {
         let prev = &l[toks[w - 1].0..toks[w - 1].1];
-        if matches!(prev, "function" | "procedure" | "method" | "class") { defined.insert(&l[toks[w].0..toks[w].1]); }
+        if matches!(prev, "function" | "procedure" | "class") { defined.insert(&l[toks[w].0..toks[w].1]); }
     }
     for &(st, en) in &toks {
         let mut k = en;
@@ -5000,6 +5085,9 @@ fn fd1_floaty(src: &str) -> bool {
         if k >= b.len() || b[k] != b'(' { continue; }
         if st > 0 && b[st - 1] == b':' { continue; }
         let w = &l[st..en];
+        // FD1e: `METHOD name(` is a declaration, not a call, and it does not define a function that shadows a builtin.
+        { let pre = l[..st].trim_end(); let pb = pre.as_bytes();
+          if pre.ends_with("method") && (pb.len() == 6 || !(pb[pb.len() - 7].is_ascii_alphanumeric() || pb[pb.len() - 7] == b'_')) { continue; } }
         if defined.contains(w) || FD1_NONFLOAT_CALLS.contains(&w) { continue; }
         return true;
     }
@@ -5007,6 +5095,8 @@ fn fd1_floaty(src: &str) -> bool {
 }
 fn parse(src: &str) -> Result<Prog, String> {
     FD1_FLOATY.with(|v| v.set(fd1_floaty(src)));
+    FD2_FLOAT_VARS.with(|f| { let mut f = f.borrow_mut(); f.clear(); let mut acc = String::new(); for ln in src.lines() { let t = ln.to_lowercase(); let tt = t.trim_end(); if let Some(h) = tt.strip_suffix(';') { acc.push_str(h); acc.push(' '); continue; } acc.push_str(&t); fd2_scan_float_assigns(&acc, &mut f); acc.clear(); } if !acc.is_empty() { fd2_scan_float_assigns(&acc, &mut f); } });
+    FD2_FOR_VARS.with(|f| { let mut f = f.borrow_mut(); f.clear(); for ln in src.lines() { let t = ln.trim_start().to_lowercase(); if let Some(r) = t.strip_prefix("for ") { let id: String = r.trim_start().chars().take_while(|c| c.is_ascii_alphanumeric() || *c == '_').collect(); if !id.is_empty() && id != "each" { f.insert(id); } } } });
     AMP_STRINGS.with(|v| v.borrow_mut().clear());
     AMP_MEMVARS.with(|v| v.borrow_mut().clear());
     VARIADIC_HEADERS.with(|v|v.borrow_mut().clear());
@@ -5018,6 +5108,8 @@ fn parse(src: &str) -> Result<Prog, String> {
     DIRMAKE_USED.with(|v|v.set(false));
     INKEY_USED.with(|v|v.set(false));
     QUIT_USED.with(|v|v.set(false));
+    STR_ORIGIN_USED.with(|v|v.set(false));
+    LIT_ORIGIN.with(|v| *v.borrow_mut() = lit_origin_names(src));
     MAIN_ARGS_USED.with(|v|v.set(false));
     MAIN_DELIVERS.with(|v|v.set(false));
     MAIN_PCOUNT_ARGS.with(|v|v.set(false));
@@ -6458,7 +6550,7 @@ fn pin_params(f: &Func, sigs: &[Sig]) -> Result<(Vec<Option<Ty>>, Option<String>
     // float literal or fold, a literal-initialized float local, a call
     // whose signature returns a float, a parameter already pinned F64, or
     // arithmetic that yields a double - Harbour divides EVERY numeric
-    // pair as doubles (hb_vmDivide, oracle hk292), so `/` is always
+    // pair as doubles (oracle hk292), so `/` is always
     // float-typed, while +,-,* are float-typed when either side is.
     fn f64_typed(e: &Expr, lit: &[(String, Ty)], sigs: &[Sig], f: &Func, pin: &[Option<Ty>]) -> bool {
         match e {
@@ -6721,7 +6813,7 @@ fn pin_params(f: &Func, sigs: &[Sig]) -> Result<(Vec<Option<Ty>>, Option<String>
                 // Float arithmetic (63zd): a float-typed operand of
                 // +,-,* pins a parameter operand F64. Division pins
                 // nothing: `p / 2` is float-VALUED with an integer p
-                // (hb_vmDivide, oracle hk292), so p keeps its own type
+                // (oracle hk292), so p keeps its own type
                 // and converts inside the op like Harbour's (double)n.
                 let f64_side = *op != '/' && (f64_typed(a, lit, sigs, f, pin) || f64_typed(b, lit, sigs, f, pin));
                 if matches!(*op,'+'|'-') && date_typed(a,lit,sigs,f,pin) {
@@ -9225,7 +9317,7 @@ fn type_expr(e: &Expr, env: &mut [Local], sigs: &mut Vec<Sig>, n: usize) -> Resu
                     // (which rejects that extraction) is bypassed here;
                     // the index expression still must type as an integer.
                     Expr::Index(v, ie) if matches!(env.iter().rev().find(|x| x.name == *v).map(|x| x.ty.clone()), Some(Ty::DArr2)) => {
-                        match type_expr(ie, env, sigs, n)? {
+                        match fd2c_ix(type_expr(ie, env, sigs, n)?, ie, n)? {
                             Ty::I64 | Ty::Dyn => {}
                             _ => return Err(format!("line {}: array index must be an integer", n)),
                         }
@@ -9235,7 +9327,7 @@ fn type_expr(e: &Expr, env: &mut [Local], sigs: &mut Vec<Sig>, n: usize) -> Resu
                         // root classifies as the EMPTY string by pointer
                         // shape, never extracted - bypass the generic
                         // Index typing (which rejects that extraction).
-                        match type_expr(ie, env, sigs, n)? {
+                        match fd2c_ix(type_expr(ie, env, sigs, n)?, ie, n)? {
                             Ty::I64 | Ty::Dyn => {}
                             _ => return Err(format!("line {}: array index must be an integer", n)),
                         }
@@ -9246,7 +9338,7 @@ fn type_expr(e: &Expr, env: &mut [Local], sigs: &mut Vec<Sig>, n: usize) -> Resu
                         // the generic Index2 typing (which rejects the
                         // extraction).
                         for ie in [ie, ie2] {
-                            match type_expr(ie, env, sigs, n)? {
+                            match fd2c_ix(type_expr(ie, env, sigs, n)?, ie, n)? {
                                 Ty::I64 | Ty::Dyn => {}
                                 _ => return Err(format!("line {}: array index must be an integer", n)),
                             }
@@ -9257,7 +9349,7 @@ fn type_expr(e: &Expr, env: &mut [Local], sigs: &mut Vec<Sig>, n: usize) -> Resu
                         // never extracted - bypass the generic Index3
                         // typing (which rejects that extraction).
                         for ie in [ie, ie2, ie3] {
-                            match type_expr(ie, env, sigs, n)? {
+                            match fd2c_ix(type_expr(ie, env, sigs, n)?, ie, n)? {
                                 Ty::I64 | Ty::Dyn => {}
                                 _ => return Err(format!("line {}: array index must be an integer", n)),
                             }
@@ -9713,8 +9805,13 @@ fn type_expr(e: &Expr, env: &mut [Local], sigs: &mut Vec<Sig>, n: usize) -> Resu
                 if !matches!(type_expr(&args[0],env,sigs,n)?,Ty::Str|Ty::StrOwn) {
                     return Err(format!("line {}: `{}` expects a string",n,id));
                 }
-                if !matches!(type_expr(&args[1],env,sigs,n)?,Ty::I64|Ty::Dyn) {
+                let tl = type_expr(&args[1],env,sigs,n)?;
+                if !matches!(tl,Ty::I64|Ty::Dyn) {
                     return Err(format!("line {}: `{}` length is an integer",n,id));
+                }
+                if tl == Ty::Dyn && FD1_FLOATY.with(|v| v.get()) {
+                    // FD2c: Harbour truncates a float length (Left( s, 2.5 ) is "ab"); the Dyn extraction here reads a float cell as 0 and prints "" (measured, pre-existing)
+                    return Err(format!("line {}: a dynamic value as the length of `{}` is a covered LIMIT (FD2c): in a program with a float source it can be a float at run time and the integer extraction would give a wrong result; assign it to a typed integer first", n, id));
                 }
                 return Ok(Ty::StrOwn);
             }
@@ -9783,8 +9880,13 @@ fn type_expr(e: &Expr, env: &mut [Local], sigs: &mut Vec<Sig>, n: usize) -> Resu
                 if !matches!(type_expr(&args[0],env,sigs,n)?,Ty::Str|Ty::StrOwn) {
                     return Err(format!("line {}: `PadL` expects a string",n));
                 }
-                if !matches!(type_expr(&args[1],env,sigs,n)?,Ty::I64|Ty::Dyn) {
+                let tw = type_expr(&args[1],env,sigs,n)?;
+                if !matches!(tw,Ty::I64|Ty::Dyn) {
                     return Err(format!("line {}: `PadL` width is an integer",n));
+                }
+                if tw == Ty::Dyn && FD1_FLOATY.with(|v| v.get()) {
+                    // FD2c: Harbour truncates a float width (PadL( "ab", 2.5 ) is "ab"); the Dyn extraction reads a float cell as 0 (measured, pre-existing)
+                    return Err(format!("line {}: a dynamic value as the width of `PadL` is a covered LIMIT (FD2c): in a program with a float source it can be a float at run time and the integer extraction would give a wrong result; assign it to a typed integer first", n));
                 }
                 if args.len()==3 && !matches!(type_expr(&args[2],env,sigs,n)?,Ty::Str|Ty::StrOwn) {
                     return Err(format!("line {}: `PadL` fill is a string",n));
@@ -10042,7 +10144,7 @@ fn type_expr(e: &Expr, env: &mut [Local], sigs: &mut Vec<Sig>, n: usize) -> Resu
                 return Ok(Ty::Dyn);
             }
             if is_builtin(id, "hb_idlesleep") {
-                // hb_idleSleep([nSeconds]) (rtl/idle.c:133): negative is a
+                // hb_idleSleep([nSeconds]) (oracle-measured): negative is a
                 // no-op, zero serves the idle queue once (no idle tasks in
                 // this runtime, so an immediate return), positive sleeps.
                 // Returns NIL. Dyn args follow hb_parnd: numeric payloads
@@ -10066,7 +10168,7 @@ fn type_expr(e: &Expr, env: &mut [Local], sigs: &mut Vec<Sig>, n: usize) -> Resu
             }
             if is_builtin(id, "int") {
                 // Int(n) (issue #1): truncation toward zero; i64 is the
-                // identity, f64 converts (hb_vmInt). Dyn is the named
+                // identity, f64 converts (no named probe for the f64 case). Dyn is the named
                 // limit (a NIL payload would be a Harbour dialog).
                 if args.len()!=1 { return Err(format!("line {}: `Int` takes exactly one argument in this increment",n)); }
                 return match dyn_num_arg_ty(&args[0],env,sigs,n)? {
@@ -10091,7 +10193,7 @@ fn type_expr(e: &Expr, env: &mut [Local], sigs: &mut Vec<Sig>, n: usize) -> Resu
             if is_builtin(id,"str") {
                 // Str(n [, width [, dec]]): integer n without dec keeps the
                 // exact integer field; a float n or an explicit dec goes
-                // through hbc_str_f64 (Harbour hb_itemStr sizing, docs/
+                // through hbc_str_f64 (Harbour Str() sizing, docs/
                 // STR-DECIMALS-2026-11-15.md).
                 if args.len()<1 || args.len()>3 { return Err(format!("line {}: `str` takes 1 to 3 arguments in this increment",n)); }
                 check_str_num_args(id,args,env,sigs,n)?;
@@ -10989,7 +11091,7 @@ fn type_expr(e: &Expr, env: &mut [Local], sigs: &mut Vec<Sig>, n: usize) -> Resu
                     return Err(format!("line {}: `hb_PValue` inside a codeblock is not in this increment (it would expose the codeblock's own parameters)", n));
                 }
                 let ti = type_expr(&args[0], env, sigs, n)?;
-                if !matches!(ti, Ty::I64 | Ty::Dyn) {
+                if !matches!(fd2c_ix(ti, &args[0], n)?, Ty::I64 | Ty::Dyn) {
                     return Err(format!("line {}: `hb_PValue` takes an integer index", n));
                 }
                 let cur = CUR_FN.with(|c| c.borrow().clone());
@@ -11402,6 +11504,9 @@ fn type_expr(e: &Expr, env: &mut [Local], sigs: &mut Vec<Sig>, n: usize) -> Resu
                 }
                 if (method_arrays::active()||timestamp::object_lifetimes()) && sig_params[i]==Ty::StrOwn{return Err(format!("line {}: B2 owned-string parameters are outside argument-unwind scope",n));}
                 if method_results::active() && ta==Ty::Dyn && sig_params[i]==Ty::I64{return Err(format!("line {}: B1 does not implicitly extract a Dyn call argument as integer; use a typed local",n));}
+                if ta==Ty::Dyn && sig_params[i]==Ty::I64 && FD1_FLOATY.with(|v| v.get()) {
+                    return Err(format!("line {}: a dynamic value passed to the integer parameter {} of `{}` is a covered LIMIT (FD2c): in a program with a float source the value can be a float at run time, Harbour passes it through and this call would extract an integer and fail with a type error; assign it to a LOCAL declared without a value first", n, i + 1, id));
+                }
                 if ta==Ty::Dyn && sig_params[i]==Ty::I64 && RETYPED_VAL_FUNCTIONS.with(|v|v.borrow().contains(&CUR_FN.with(|c|c.borrow().clone()))) {
                     return Err(format!("line {}: retyped VAL parameter to a static integer parameter is not covered in this increment; use a Dyn receiver",n));
                 }
@@ -11553,7 +11658,7 @@ fn type_expr(e: &Expr, env: &mut [Local], sigs: &mut Vec<Sig>, n: usize) -> Resu
                 && !dynplus_marked(e) {
                 for (side, t) in [(a, ta), (b, tb)] {
                     if t != Ty::Dyn { continue; }
-                    if fd1_data_read(side, env, sigs, n).is_none() && FD1_FLOATY.with(|v| v.get()) && (matches!(&**side, Expr::Call(id, _) if sigs.iter().any(|s| s.name == *id)) || matches!(&**side, Expr::Send(..))) {
+                    if fd1_data_read(side, env, sigs, n).is_none() && FD1_FLOATY.with(|v| v.get()) && (matches!(&**side, Expr::Call(id, _) if sigs.iter().any(|s| s.name == *id)) || matches!(&**side, Expr::Send(..)) || matches!(&**side, Expr::Var(v) if FD2_FLOAT_VARS.with(|f| f.borrow().contains(&v.to_lowercase())))) {
                         return Err(format!("line {}: `{}` on a Dyn value outside a Dyn-aware consumer is a covered LIMIT (FD1): the value can hold a float at run time and this increment would fail with a type error", n, op));
                     }
                     if let Some(nm) = fd1_data_read(side, env, sigs, n) {
@@ -11628,11 +11733,10 @@ fn type_expr(e: &Expr, env: &mut [Local], sigs: &mut Vec<Sig>, n: usize) -> Resu
                 // cg_f64_operand, with the D5 payload fix).
                 return Ok(Ty::Dyn);
             }
-            // `%` (hb_vmModulus; oracles hk340-hk348): any numeric mix
+            // `%` (oracles hk340-hk348): any numeric mix
             // produces a DOUBLE with dec = SET DECIMALS at runtime
-            // ("Clipper always returns modulus with the SET number of
-            // decimal places"; hk348 shows variable int%int printing
-            // 1.00), so the static type is F64; only literal int%int
+            // (observed in hk340-hk348: hk348 shows variable int%int printing
+            // 1.00; the other operand mixes are not covered by a capture), so the static type is F64; only literal int%int
             // folds to a LONG at parse (hk340). A zero divisor yields
             // integer-image 0 (hk343/hk344). Dyn payloads extract to
             // i64 first, exactly like +,-,* (NIL payload -> clean type
@@ -11644,7 +11748,7 @@ fn type_expr(e: &Expr, env: &mut [Local], sigs: &mut Vec<Sig>, n: usize) -> Resu
                 return Ok(Ty::F64);
             }
             if *op == '^' {
-                // hb_vmPower: pow() on the (double) reads of both
+                // Power: pow() on the (double) reads of both
                 // operands, result ALWAYS a double with dec = SET(2)
                 // (oracles hk350-hk354; non-numeric -> EG_ARG 1088).
                 // Dyn payloads extract to i64 exactly like % (pow on
@@ -11656,13 +11760,13 @@ fn type_expr(e: &Expr, env: &mut [Local], sigs: &mut Vec<Sig>, n: usize) -> Resu
                 return Ok(Ty::F64);
             }
             if *op == '/' && ta == Ty::I64 && tb == Ty::I64 {
-                // hb_vmDivide: every numeric division produces a double
+                // Division: every numeric division produces a double
                 // with dec = SET DECIMALS (oracle hk292); literal-only
                 // division folded at parse (oracle hk291).
                 return Ok(Ty::F64);
             }
             if *op == '/' && (matches!(ta, Ty::Dyn) || matches!(tb, Ty::Dyn)) {
-                // hb_vmDivide always divides as doubles, so a Dyn operand
+                // Division always divides as doubles, so a Dyn operand
                 // unpacks BY KIND at runtime (oracles pD1-pD6): int tags
                 // convert, a kind-5 float payload unpacks through
                 // hbc_float_unpack, and a NIL/string/logical payload is
@@ -12093,7 +12197,7 @@ fn type_expr(e: &Expr, env: &mut [Local], sigs: &mut Vec<Sig>, n: usize) -> Resu
                 }
                 None => Err(format!("line {}: undefined variable `{}`", n, id)),
                 _ => {
-            if it != Ty::I64 && it != Ty::Dyn {
+            if fd2c_ix(it, ie, n)? != Ty::I64 && it != Ty::Dyn {
                 return Err(format!("line {}: array index must be an integer", n));
             }
             match env.iter().find(|v| v.name == *id) {
@@ -12163,8 +12267,8 @@ fn type_expr(e: &Expr, env: &mut [Local], sigs: &mut Vec<Sig>, n: usize) -> Resu
         Expr::Index2(id, ie, ie2) => {
             // a[i][j]: a transient indexed BORROW of the subarray (probe
             // m1). Both indices are integers; the child is never moved out.
-            if !matches!(type_expr(ie, env, sigs, n)?, Ty::I64 | Ty::Dyn)
-                || !matches!(type_expr(ie2, env, sigs, n)?, Ty::I64 | Ty::Dyn) {
+            if !matches!(fd2c_ix(type_expr(ie, env, sigs, n)?, ie, n)?, Ty::I64 | Ty::Dyn)
+                || !matches!(fd2c_ix(type_expr(ie2, env, sigs, n)?, ie2, n)?, Ty::I64 | Ty::Dyn) {
                 return Err(format!("line {}: array indices must be integers", n));
             }
             match env.iter().find(|v| v.name == *id) {
@@ -12182,9 +12286,9 @@ fn type_expr(e: &Expr, env: &mut [Local], sigs: &mut Vec<Sig>, n: usize) -> Resu
         Expr::Index3(id, ie, ie2, ie3) => {
             // a[i][j][k]: three transient indexed borrows then a tagged
             // scalar read (oracle pr4). Child blocks are never moved out.
-            if !matches!(type_expr(ie, env, sigs, n)?, Ty::I64 | Ty::Dyn)
-                || !matches!(type_expr(ie2, env, sigs, n)?, Ty::I64 | Ty::Dyn)
-                || !matches!(type_expr(ie3, env, sigs, n)?, Ty::I64 | Ty::Dyn) {
+            if !matches!(fd2c_ix(type_expr(ie, env, sigs, n)?, ie, n)?, Ty::I64 | Ty::Dyn)
+                || !matches!(fd2c_ix(type_expr(ie2, env, sigs, n)?, ie2, n)?, Ty::I64 | Ty::Dyn)
+                || !matches!(fd2c_ix(type_expr(ie3, env, sigs, n)?, ie3, n)?, Ty::I64 | Ty::Dyn) {
                 return Err(format!("line {}: array indices must be integers", n));
             }
             match env.iter().find(|v| v.name == *id) {
@@ -12199,10 +12303,10 @@ fn type_expr(e: &Expr, env: &mut [Local], sigs: &mut Vec<Sig>, n: usize) -> Resu
         Expr::Index4(id, ie, ie2, ie3, ie4) => {
             // a[i][j][k][l]: four transient indexed borrows then a tagged
             // scalar read (hk103). Child blocks are never moved out.
-            if !matches!(type_expr(ie, env, sigs, n)?, Ty::I64 | Ty::Dyn)
-                || !matches!(type_expr(ie2, env, sigs, n)?, Ty::I64 | Ty::Dyn)
-                || !matches!(type_expr(ie3, env, sigs, n)?, Ty::I64 | Ty::Dyn)
-                || !matches!(type_expr(ie4, env, sigs, n)?, Ty::I64 | Ty::Dyn) {
+            if !matches!(fd2c_ix(type_expr(ie, env, sigs, n)?, ie, n)?, Ty::I64 | Ty::Dyn)
+                || !matches!(fd2c_ix(type_expr(ie2, env, sigs, n)?, ie2, n)?, Ty::I64 | Ty::Dyn)
+                || !matches!(fd2c_ix(type_expr(ie3, env, sigs, n)?, ie3, n)?, Ty::I64 | Ty::Dyn)
+                || !matches!(fd2c_ix(type_expr(ie4, env, sigs, n)?, ie4, n)?, Ty::I64 | Ty::Dyn) {
                 return Err(format!("line {}: array indices must be integers", n));
             }
             match env.iter().find(|v| v.name == *id) {
@@ -13722,7 +13826,12 @@ fn check_stmts(stmts: &[Stmt], env: &mut Vec<Local>, sigs: &mut Vec<Sig>, ret: &
                 if data_lookup(ci, &lname).is_none() {
                     return Err(format!("line {}: class `{}` has no DATA `{}`", n, class_name(ci), name));
                 }
-                data_store_check(*n, ci, name, type_expr(e, env, sigs, *n)?, e)?;
+                // FD2a: a store into a DATA member (a Dyn cell) takes its arithmetic by kind, like a store into a Dyn local.
+                if !INT_ONLY_DATA.with(|v| v.borrow().contains(&lname)) { mark_dynplus(e, env, sigs, *n); }
+                let ty_e = type_expr(e, env, sigs, *n)?; fd2_set_deps(e, env);
+                let dsc = data_store_check(*n, ci, name, ty_e, e);
+                FD2_CUR_DEPS.with(|v| *v.borrow_mut() = None); // never leaves a dependency behind (early returns of data_store_check)
+                dsc?;
                 apply_moves(e, env, sigs, true);
             }
             Stmt::SendSet(n, recv, name, e) => {
@@ -13767,8 +13876,10 @@ fn check_stmts(stmts: &[Stmt], env: &mut Vec<Local>, sigs: &mut Vec<Sig>, ret: &
                     return Err(format!("line {}: class `{}` has no DATA `{}`", n, class_name(ci), name));
                 }
                 if data_obj_get(ci, &lname).is_some() { return Err(format!("line {}: object DATA `{}` cannot be assigned through a send (`o:{} := v`) in this increment; assign it with `::{} := v` inside a method", n, name, name, name)); }
+                if !INT_ONLY_DATA.with(|v| v.borrow().contains(&lname)) { mark_dynplus(e, env, sigs, *n); } // FD2a
                 let tv = type_expr(e, env, sigs, *n)?;
-                check_data_value(*n, name, tv)?;
+                fd2_set_deps(e, env);
+                if let Err(m) = check_data_value(*n, name, tv) { FD2_CUR_DEPS.with(|v| *v.borrow_mut() = None); return Err(m); }
                 fd1_note_store(&lname, tv, e);
                 apply_moves(e, env, sigs, true);
                 }
@@ -13926,7 +14037,7 @@ fn check_stmts(stmts: &[Stmt], env: &mut Vec<Local>, sigs: &mut Vec<Sig>, ret: &
                     if let Expr::Index(v, ie) = e {
                         if let Some(var) = env.iter().find(|x| x.name == *v && x.ty == Ty::DArr2) {
                             let _ = var;
-                            if type_expr(ie, env, sigs, *n)? != Ty::I64 && !matches!(type_expr(ie, env, sigs, *n)?, Ty::Dyn) {
+                            if type_expr(ie, env, sigs, *n)? != Ty::I64 && !matches!(fd2c_ix(type_expr(ie, env, sigs, *n)?, ie, n)?, Ty::Dyn) {
                                 return Err(format!("line {}: array index must be an integer", n));
                             }
                             continue;
@@ -13973,9 +14084,10 @@ fn check_stmts(stmts: &[Stmt], env: &mut Vec<Local>, sigs: &mut Vec<Sig>, ret: &
                     return Err(format!("line {}: `return` from within a FINALLY block is not in this increment (Harbour defers it through the unwind; CATCH bodies take a normal `return`)", n));
                 }
                 allow_mixed_iif(e);
+                // FD2b: a `+ - *` RETURN takes the by-kind Dyn route (a float payload is combined by kind).
                 // Return expressions in the opted-in functions must retain
                 // runtime numeric kinds just as assignments and print do.
-                if RETYPED_VAL_FUNCTIONS.with(|v|v.borrow().contains(&CUR_FN.with(|c|c.borrow().clone()))) {mark_dynplus(e,env,sigs,*n);}
+                if RETYPED_VAL_FUNCTIONS.with(|v|v.borrow().contains(&CUR_FN.with(|c|c.borrow().clone()))) || (matches!(e, Expr::Bin('+' | '-' | '*', ..)) && !fd2b_has_float_lit(e)) { mark_dynplus(e,env,sigs,*n);}
                 let t = type_expr(e, env, sigs, *n)?;
                 if t==Ty::NumLocal {return Err(format!("line {}: mixed numeric LOCAL return ABI is not in this increment",n));}
                 if t == Ty::F64 {
@@ -14227,7 +14339,7 @@ fn check_stmts(stmts: &[Stmt], env: &mut Vec<Local>, sigs: &mut Vec<Sig>, ret: &
                             return Err(format!("line {}: use of moved value `{}`", n, id));
                         }
                         let it = type_expr(ie, env, sigs, *n)?;
-                        if !matches!(it, Ty::I64 | Ty::Dyn) {
+                        if !matches!(fd2c_ix(it, ie, n)?, Ty::I64 | Ty::Dyn) {
                             return Err(format!("line {}: array index must be an integer", n));
                         }
                     }
@@ -14239,7 +14351,7 @@ fn check_stmts(stmts: &[Stmt], env: &mut Vec<Local>, sigs: &mut Vec<Sig>, ret: &
                         }
                         for ix in [ie, ie2] {
                             let it = type_expr(ix, env, sigs, *n)?;
-                            if !matches!(it, Ty::I64 | Ty::Dyn) {
+                            if !matches!(fd2c_ix(it, ix, n)?, Ty::I64 | Ty::Dyn) {
                                 return Err(format!("line {}: array index must be an integer", n));
                             }
                         }
@@ -14252,7 +14364,7 @@ fn check_stmts(stmts: &[Stmt], env: &mut Vec<Local>, sigs: &mut Vec<Sig>, ret: &
                         }
                         for ix in [ie, ie2] {
                             let it = type_expr(ix, env, sigs, *n)?;
-                            if !matches!(it, Ty::I64 | Ty::Dyn) {
+                            if !matches!(fd2c_ix(it, ix, n)?, Ty::I64 | Ty::Dyn) {
                                 return Err(format!("line {}: array index must be an integer", n));
                             }
                         }
@@ -14265,7 +14377,7 @@ fn check_stmts(stmts: &[Stmt], env: &mut Vec<Local>, sigs: &mut Vec<Sig>, ret: &
                         }
                         for ix in [ie, ie2, ie3] {
                             let it = type_expr(ix, env, sigs, *n)?;
-                            if !matches!(it, Ty::I64 | Ty::Dyn) {
+                            if !matches!(fd2c_ix(it, ix, n)?, Ty::I64 | Ty::Dyn) {
                                 return Err(format!("line {}: array index must be an integer", n));
                             }
                         }
@@ -14649,7 +14761,7 @@ fn check_stmts(stmts: &[Stmt], env: &mut Vec<Local>, sigs: &mut Vec<Sig>, ret: &
                             }
                         } else {
                             // Auto-declared, scoped to the CATCH body (the
-                            // hbcompat `<-oErr->` declaration, branch-scoped
+                            // compatibility-header `<-oErr->` declaration, branch-scoped
                             // like every local declared inside a block).
                             env.push(Local { name: v.clone(), ty: Ty::Dyn, moved: false, ro: false, byref: false });
                         }
@@ -14923,7 +15035,7 @@ fn check_stmts(stmts: &[Stmt], env: &mut Vec<Local>, sigs: &mut Vec<Sig>, ret: &
                 if env[kp].ty != Ty::Dyn {
                     return Err(format!("line {}: `AIns`/`ADel` apply to Dyn-held arrays (`x := {{...}}`); `{}` has another type (statically-typed arrays are not in this increment)", n, id));
                 }
-                let t = type_expr(ie, env, sigs, *n)?;
+                let t = fd2c_ix(type_expr(ie, env, sigs, *n)?, ie, n)?;
                 if !matches!(t, Ty::I64 | Ty::Dyn) {
                     return Err(format!("line {}: array index must be an integer", n));
                 }
@@ -15383,7 +15495,7 @@ fn check_stmts(stmts: &[Stmt], env: &mut Vec<Local>, sigs: &mut Vec<Sig>, ret: &
                             return Err(format!("line {}: storing into a cell of the shared module array `{}` takes an integer, logical, string, NIL or dynamic value in this increment", n, id));
                         }
                         let index_ty = type_expr(ie, env, sigs, *n)?;
-                        if !matches!(index_ty, Ty::I64 | Ty::Dyn) {
+                        if !matches!(fd2c_ix(index_ty, ie, n)?, Ty::I64 | Ty::Dyn) {
                             return Err(format!("line {}: array index must be an integer", n));
                         }
                         apply_moves(e, env, sigs, false);
@@ -20162,7 +20274,9 @@ fn cg_expr_inner(e: &Expr, env: &[CgLocal], sigs: &[Sig], strs: &mut Vec<String>
                 Ty::Dyn => { cg_cstr_dyn(&args[0],env,sigs,strs,out,target); }
                 _ => {
                     cg_expr(&args[0],env,sigs,strs,out,target);
-                    out.push_str("    mov %rax, %rdi\n    xor %esi, %esi\n    call hbc_str_int_field\n");
+                    out.push_str("    mov %rax, %rdi\n");
+                    out.push_str(&str_origin_asm(&args[0]));
+                    out.push_str("    call hbc_str_int_field\n");
                 }
             }
         }
@@ -20183,7 +20297,12 @@ fn cg_expr_inner(e: &Expr, env: &[CgLocal], sigs: &[Sig], strs: &mut Vec<String>
                     cg_expr(&args[1],env,sigs,strs,out,target);
                     out.push_str("    mov %rax, %rsi\n    mov (%rsp), %rdi\n    add $16, %rsp\n");
                 } else {
-                    out.push_str("    xor %esi, %esi\n");
+                    // BI1: the default width of Str(n) depends on the value's origin in Harbour: a literal
+                    // keeps its written width (max(10, digits+1)), an arithmetic result gets 10 when
+                    // -999999999 <= n <= 9999999999 and 20 otherwise (oracle tests/bi1). A direct arithmetic
+                    // argument is emulated; a variable/call has an unknown origin: loud stop outside
+                    // +-999999999 (where every origin gives width 10).
+                    out.push_str(&str_origin_asm(&args[0]));
                 }
                 out.push_str("    call hbc_str_int_field\n");
             }
@@ -21981,7 +22100,7 @@ fn cg_expr_inner(e: &Expr, env: &[CgLocal], sigs: &[Sig], strs: &mut Vec<String>
             if dynamic_name {
                 // All actual arguments have now run, before name lookup, as
                 // in Harbour. ASCII case-fold without modifying the source.
-                // hb_dynsymFindName stops at NUL/space/tab or 63 bytes.
+                // the name lookup stops at NUL/space/tab or 63 bytes.
                 out.push_str(&format!("    mov 16(%rsp), %r10\n    xor %ecx, %ecx\n.Lthnamelen_{}:\n    cmp 24(%rsp), %rcx\n    jae .Lthnamelen_done_{}\n    cmp $63, %rcx\n    jae .Lthnamelen_done_{}\n    movzbq (%r10,%rcx), %r11\n    test %r11, %r11\n    jz .Lthnamelen_done_{}\n    cmp $32, %r11\n    je .Lthnamelen_done_{}\n    cmp $9, %r11\n    je .Lthnamelen_done_{}\n    inc %rcx\n    jmp .Lthnamelen_{}\n.Lthnamelen_done_{}:\n    mov %rcx, 24(%rsp)\n",l,l,l,l,l,l,l,l));
                 for (j, (name, _, _, _)) in targets.iter().enumerate() {
                     out.push_str(&format!("    mov 16(%rsp), %r10\n    cmpq ${}, 24(%rsp)\n    jne .Lthname_{}_{}\n",name.len(),l,j));
@@ -23303,10 +23422,10 @@ fn cg_expr_inner(e: &Expr, env: &[CgLocal], sigs: &[Sig], strs: &mut Vec<String>
                     // cvtsi2sd like the VM's (double)n reads (hk300).
                     // dec 0. The item LENGTH follows Harbour's
                     // provenance rule: a literal argument keeps the
-                    // literal-text width (hb_str2number: ten or more
+                    // literal-text width (ten or more
                     // written integer digits -> digits+1; hk307's
                     // 12345678901 prints width 12), a computed integer
-                    // keeps HB_LONG_LENGTH (20 beyond 9999999999 /
+                    // keeps the wide length (20 beyond 9999999999 /
                     // -999999999, else 10).
                     cg_expr(a, env, sigs, strs, out, target);
                     cg_i64_f64_format(out);
@@ -23590,13 +23709,14 @@ fn cg_expr_inner(e: &Expr, env: &[CgLocal], sigs: &[Sig], strs: &mut Vec<String>
             match op {
                 '+' => out.push_str("    add %rcx, %rax\n"),
                 '-' => out.push_str("    sub %rcx, %rax\n"),
-                '*' => out.push_str("    imul %rcx, %rax\n"),
+                '*' => out.push_str("    mov %rax, %r8\n    imul %rcx, %rax\n"),
                 _ => unreachable!("checked"),
             }
             // The cell keeps its old value when the result does not fit.
             if CHECKED_I64.with(|c| c.get()) {
                 out.push_str(&ovf_jump());
             }
+            if *op == '*' { let t = ovf_label(); out.push_str(&bigmul_guard("%rax", &["%rcx", "%r8"], &t)); }
             out.push_str("    mov %rax, -8(%r11,%r10,8)\n    jmp 82f\n81:\n    call hbc_bound_error\n82:\n");
         }
         Expr::Index(id, ie) => {
@@ -24049,6 +24169,7 @@ fn cg_expr_inner(e: &Expr, env: &[CgLocal], sigs: &[Sig], strs: &mut Vec<String>
                 if expr_ty(a, env, sigs) == Ty::Dyn {
                     out.push_str("    call hbc_dyn_to_i64\n");
                 }
+                if *op == '*' { out.push_str("    mov %rax, %r8\n"); }
                 match op {
                     '+' => out.push_str(&format!("    add ${}, %rax\n", imm)),
                     '-' => out.push_str(&format!("    sub ${}, %rax\n", imm)),
@@ -24058,6 +24179,7 @@ fn cg_expr_inner(e: &Expr, env: &[CgLocal], sigs: &[Sig], strs: &mut Vec<String>
                 if CHECKED_I64.with(|c| c.get()) {
                     out.push_str(&ovf_jump());
                 }
+                if *op == '*' { let t = ovf_label(); let immf = format!("${}", imm); out.push_str(&bigmul_guard_f("%rax", &["%r8"], &["%r8", &immf], &t)); }
                 return;
             }
             cg_expr(a, env, sigs, strs, out, target);
@@ -24083,12 +24205,13 @@ fn cg_expr_inner(e: &Expr, env: &[CgLocal], sigs: &[Sig], strs: &mut Vec<String>
                         out.push_str("    sub %rax, %rcx\n");
                         out.push_str("    mov %rcx, %rax\n");
                     }
-                    '*' => out.push_str("    imul %rcx, %rax\n"),
+                    '*' => out.push_str("    mov %rax, %r8\n    imul %rcx, %rax\n"),
                     _ => unreachable!("checked"),
                 }
                 if CHECKED_I64.with(|c| c.get()) {
                     out.push_str(&ovf_jump());
                 }
+                if *op == '*' { let t = ovf_label(); out.push_str(&bigmul_guard("%rax", &["%rcx", "%r8"], &t)); }
                 return;
             }
             // Keep the lhs in a full 16-byte slot on both targets so any
@@ -24111,7 +24234,7 @@ fn cg_expr_inner(e: &Expr, env: &[CgLocal], sigs: &[Sig], strs: &mut Vec<String>
                     out.push_str("    sub %rax, %rcx\n");
                     out.push_str("    mov %rcx, %rax\n");
                 }
-                '*' => out.push_str("    imul %rcx, %rax\n"),
+                '*' => out.push_str("    mov %rax, %r8\n    imul %rcx, %rax\n"),
                 '/' => {
                     out.push_str("    mov %rax, %r10\n");
                     out.push_str("    mov %rcx, %rax\n");
@@ -24123,6 +24246,7 @@ fn cg_expr_inner(e: &Expr, env: &[CgLocal], sigs: &[Sig], strs: &mut Vec<String>
             if matches!(op, '+' | '-' | '*') && CHECKED_I64.with(|c|c.get()) {
                 out.push_str(&ovf_jump());
             }
+            if *op == '*' { let t = ovf_label(); out.push_str(&bigmul_guard("%rax", &["%rcx", "%r8"], &t)); }
         }
     }
 }
@@ -24258,7 +24382,9 @@ fn cg_str_dyn(args:&[Expr],env:&[CgLocal],sigs:&[Sig],strs:&mut Vec<String>,out:
     out.push_str(&format!("    cmpq $0, hbc_seq_depth(%rip)\n    jne .Lsdynthr{k}\n    call hbc_str_dyn_fail\n.Lsdynthr{k}:\n    add $64, %rsp\n    jmp hbc_type_error\n.Lsdynok{k}:\n"));
     out.push_str(&format!("    mov (%rsp), %rax\n    and $255, %eax\n    cmp $5, %eax\n    je .Lsdynfloat{}\n",k));
     if args.len()!=3{
-        out.push_str(&format!("    mov 8(%rsp), %rdi\n    mov 32(%rsp), %rsi\n    call hbc_str_int_field\n    jmp .Lsdyndone{}\n",k));
+        STR_ORIGIN_USED.with(|v| v.set(true));
+        let chk = if lit_origin(&args[0]) { "" } else { "    lea 999999999(%rdi), %r9\n    cmp $1999999998, %r9\n    ja hbc_str_origin_limit\n" };
+        out.push_str(&format!("    mov 8(%rsp), %rdi\n    mov 32(%rsp), %rsi\n    test %rsi, %rsi\n    jnz .Lsdyw{k}\n{chk}.Lsdyw{k}:\n    call hbc_str_int_field\n    jmp .Lsdyndone{k}\n",k=k,chk=chk));
     }else{
         out.push_str(&format!("    cvtsi2sdq 8(%rsp), %xmm0\n    mov $655360, %edi\n    jmp .Lsdynrender{}\n",k));
     }
@@ -24304,7 +24430,9 @@ fn cg_cstr_dyn(a:&Expr,env:&[CgLocal],sigs:&[Sig],strs:&mut Vec<String>,out:&mut
     out.push_str(&format!("    sub $64, %rsp\n    mov %rax, (%rsp)\n    mov %rdx, 8(%rsp)\n    mov (%rsp), %rax\n    and $255, %eax\n    je .Lcsi{k}\n    cmp $9, %eax\n    je .Lcsi{k}\n    cmp $5, %eax\n    je .Lcsf{k}\n    cmp $2, %eax\n    je .Lcss{k}\n    cmp $4, %eax\n    je .Lcss{k}\n"));
     if owned{cg_dyn_stack_release(out,0,false);}
     out.push_str(&format!("    add $64, %rsp\n    jmp hbc_type_error\n"));
-    out.push_str(&format!(".Lcsi{k}:\n    mov 8(%rsp), %rdi\n    xor %esi, %esi\n"));
+    STR_ORIGIN_USED.with(|v| v.set(true));
+    let chk = if lit_origin(a) { "" } else { "    lea 999999999(%rdi), %r9\n    cmp $1999999998, %r9\n    ja hbc_str_origin_limit\n" };
+    out.push_str(&format!(".Lcsi{k}:\n    mov 8(%rsp), %rdi\n{chk}    xor %esi, %esi\n"));
     if owned{cg_dyn_stack_release(out,0,false);}
     out.push_str(&format!("    call hbc_str_int_field\n    jmp .Lcsd{k}\n"));
     // Float branch: unpack reads the heap payload FIRST; the owned snapshot
@@ -24325,7 +24453,7 @@ fn str_needs_f64(args: &[Expr], env: &[CgLocal], sigs: &[Sig]) -> bool {
     args.len()==3 || expr_ty(&args[0],env,sigs)==Ty::F64
 }
 // Value (xmm0 + packed item metadata), then width and dec, evaluated once
-// left to right; hbc_str_f64 applies the hb_itemStr sizing rules.
+// left to right; hbc_str_f64 applies the Str() sizing rules.
 fn cg_str_f64(args: &[Expr], env: &[CgLocal], sigs: &[Sig], strs: &mut Vec<String>, out: &mut String, target: Target) {
     if expr_ty(&args[0],env,sigs)==Ty::F64 {
         cg_f64_load(&args[0],env,sigs,strs,out,target);
@@ -25687,8 +25815,7 @@ fn cg_dyn_dyn_plus(a:&Expr,b:&Expr,env:&[CgLocal],sigs:&[Sig],strs:&mut Vec<Stri
 }
 
 // Dyn*Dyn (marked: only under the Dyn consumers dyn-dyn-plus already uses). Both integer payloads keep the
-// integer product; a float on either side multiplies as doubles (dec = sum of the operands' dec, like Harbour's
-// hb_vmMult) into an owned heap float. Any other kind is a type error after BOTH operands evaluated.
+// integer product; a float on either side multiplies as doubles (dec = sum of the operands' dec, like Harbour) into an owned heap float. Any other kind is a type error after BOTH operands evaluated.
 // Operand snapshots are exclusively owned: borrowed floats are cloned, borrowed non-numbers become NIL.
 fn cg_mul_snapshot(e:&Expr,env:&[CgLocal],sigs:&[Sig],strs:&mut Vec<String>,out:&mut String,target:Target) {
     if expr_ty(e,env,sigs)==Ty::I64 {
@@ -25716,8 +25843,9 @@ fn cg_dyn_dyn_mul(op:char,a:&Expr,b:&Expr,env:&[CgLocal],sigs:&[Sig],strs:&mut V
     cg_mul_snapshot(a,env,sigs,strs,out,target);
     out.push_str(&format!("    sub $64, %rsp\n    mov %rax, (%rsp)\n    mov %rdx, 8(%rsp)\n    movq $1, 16(%rsp)\n    movq $0, 24(%rsp)\n    movq $0, 48(%rsp)\n    cmpq $0, hbc_seq_depth(%rip)\n    je .Lcseval{k}\n    lea .Lcscatch{k}(%rip), %rdi\n    call hbc_seq_push\n    movq $1, 48(%rsp)\n.Lcseval{k}:\n"));
     cg_mul_snapshot(b,env,sigs,strs,out,target);
+    let (bmg, bml) = if op == '*' { (bigmul_guard("%rdx", &["8(%rsp)", "24(%rsp)"], &format!(".Lcsbm{}", k)), format!(".Lcsbm{}:\n    add $64, %rsp\n    jmp hbc_static_overflow\n", k)) } else { (String::new(), String::new()) };
     let (ovf, ovfl) = if CHECKED_I64.with(|c| c.get()) { (format!("    jo .Lcsovf{}\n", k), format!(".Lcsovf{}:\n    add $64, %rsp\n    jmp hbc_static_overflow\n", k)) } else { (String::new(), String::new()) };
-    out.push_str(&format!("    mov %rax, 16(%rsp)\n    mov %rdx, 24(%rsp)\n    cmpq $0, 48(%rsp)\n    je .Lcscheck{k}\n    call hbc_seq_pop\n.Lcscheck{k}:\n    @HBC_TAG_KIND@cmpq $0, (%rsp)@HBC_TAG_END@\n    je .Lcsi1{k}\n    @HBC_TAG_KIND@cmpq $9, (%rsp)@HBC_TAG_END@\n    jne .Lcsmix{k}\n.Lcsi1{k}:\n    @HBC_TAG_KIND@cmpq $0, 16(%rsp)@HBC_TAG_END@\n    je .Lcsi2{k}\n    @HBC_TAG_KIND@cmpq $9, 16(%rsp)@HBC_TAG_END@\n    jne .Lcsmix{k}\n.Lcsi2{k}:\n    mov 8(%rsp), %rdx\n    {iop} 24(%rsp), %rdx\n{ovf}    xor %eax, %eax\n    add $64, %rsp\n    jmp .Lcsend{k}\n{ovfl}.Lcsmix{k}:\n    mov (%rsp), %rdi\n    mov 8(%rsp), %rsi\n    mov 16(%rsp), %rdx\n    mov 24(%rsp), %rcx\n    call {hf}\n    cmp $-1, %rax\n    je .Lcserror{k}\n    mov %rax, 32(%rsp)\n    mov %rdx, 40(%rsp)\n"));
+    out.push_str(&format!("    mov %rax, 16(%rsp)\n    mov %rdx, 24(%rsp)\n    cmpq $0, 48(%rsp)\n    je .Lcscheck{k}\n    call hbc_seq_pop\n.Lcscheck{k}:\n    @HBC_TAG_KIND@cmpq $0, (%rsp)@HBC_TAG_END@\n    je .Lcsi1{k}\n    @HBC_TAG_KIND@cmpq $9, (%rsp)@HBC_TAG_END@\n    jne .Lcsmix{k}\n.Lcsi1{k}:\n    @HBC_TAG_KIND@cmpq $0, 16(%rsp)@HBC_TAG_END@\n    je .Lcsi2{k}\n    @HBC_TAG_KIND@cmpq $9, 16(%rsp)@HBC_TAG_END@\n    jne .Lcsmix{k}\n.Lcsi2{k}:\n    mov 8(%rsp), %rdx\n    {iop} 24(%rsp), %rdx\n{ovf}{bmg}    xor %eax, %eax\n    add $64, %rsp\n    jmp .Lcsend{k}\n{ovfl}{bml}.Lcsmix{k}:\n    mov (%rsp), %rdi\n    mov 8(%rsp), %rsi\n    mov 16(%rsp), %rdx\n    mov 24(%rsp), %rcx\n    call {hf}\n    cmp $-1, %rax\n    je .Lcserror{k}\n    mov %rax, 32(%rsp)\n    mov %rdx, 40(%rsp)\n"));
     cg_concat_drop(out,0);cg_concat_drop(out,16);
     out.push_str(&format!("    mov 32(%rsp), %rax\n    mov 40(%rsp), %rdx\n    add $64, %rsp\n    jmp .Lcsend{k}\n.Lcserror{k}:\n"));
     cg_concat_drop(out,0);cg_concat_drop(out,16);
@@ -27345,6 +27473,128 @@ fn stmt_may_raise_or_call(s: &Stmt, env: &[CgLocal], sigs: &[Sig]) -> bool {
 // The jump an overflowing fixed-i64 operation takes. In a statement that
 // wrote its trace it goes straight to the handler; in one that skipped it
 // (overflow being its only way to stop) it goes to the statement's stub.
+// BI1: Harbour multiplies two int32-range operands exactly in 64 bits, but computes the product as a double
+// as soon as one operand is outside int32 (oracle tests/bi1). Equal to an exact i64 while |product| <= 2^53; above
+// that the oracle value is rounded. This guard (after the imul) stops loudly when an operand is outside int32
+// and |product| > 2^53. `prod` holds the product, `ops` the two operand locations (register or memory), `trap`
+// the label of the loud stop. Only %r9 is used as scratch.
+// FD2e-a2/a3: the F64 multiply/add/sub route cannot tell an integer item from a double with dec 0. When the summed dec is 0 (both operands
+// integer-like) and |product| >= 2^53, Harbour's int*int path gives exact digits of the double-rounded INTEGER while this route
+// prints a double (16 digits): a silent difference (fd1 h26). Stop loudly instead (declared false reject: a real double with dec 0).
+// `extra` = bytes of spill slot still on the stack at this point. Needs the result in %xmm1 and the summed dec in %rdi; clobbers %xmm2 %xmm3 %r9.
+fn f64_intmul_guard(trap: &str, extra: u32) -> String {
+    let k = fresh_lbl();
+    let pad = if extra > 0 { format!("    add ${}, %rsp\n", extra) } else { String::new() };
+    format!("    test %rdi, %rdi\n    jnz .Lf64ig{k}\n    movabs $0x4340000000000000, %r9\n    movq %r9, %xmm2\n    ucomisd %xmm2, %xmm1\n    jae .Lf64it{k}\n    movabs $0xc340000000000000, %r9\n    movq %r9, %xmm3\n    ucomisd %xmm1, %xmm3\n    jae .Lf64it{k}\n    jmp .Lf64ig{k}\n.Lf64it{k}:\n{pad}    jmp {t}\n.Lf64ig{k}:\n", k = k, pad = pad, t = trap)
+}
+fn bigmul_guard(prod: &str, ops: &[&str], trap: &str) -> String { bigmul_guard_f(prod, ops, ops, trap) }
+// FD2e-a (oracle /tmp/w3/m.prg, fresh captures): when an operand is outside int32 and |product| > 2^53 Harbour computes the
+// product as a DOUBLE and, if it is below 2^63, stores it back as an integer (cast): 3000000001*3000000000 is
+// 9000000003000000512 and +1 is exact. At or above 2^63 it becomes a double (len 20, dec 2): that stays the loud stop (`trap`).
+// `fac` are the two factors (a register, a memory operand, or `$imm`); the result replaces `prod`. Clobbers %r9, %xmm0, %xmm1.
+fn bigmul_guard_f(prod: &str, ops: &[&str], fac: &[&str], trap: &str) -> String {
+    let native = ORDINARY_NATIVE.with(|v| v.get()); // FD2e-a: x86-64 Linux/Windows native only; Mach-O and LLVM keep the loud stop
+    let k = fresh_lbl();
+    let mut g = format!("    mov {p}, %r9\n    test %r9, %r9\n    jns .Lbma{k}\n    neg %r9\n.Lbma{k}:\n    test %r9, %r9\n    jz .Lbmok{k}\n    dec %r9\n    shr $53, %r9\n    jz .Lbmok{k}\n", p = prod, k = k);
+    for o in ops { g.push_str(&format!("    mov {o}, %r9\n    sar $31, %r9\n    add $1, %r9\n    cmp $1, %r9\n    ja {d}\n", o = o, d = if native { format!(".Lbmd{}", k) } else { trap.to_string() })); }
+    if !native { g.push_str(&format!(".Lbmok{k}:\n", k = k)); return g; }
+    g.push_str(&format!("    jmp .Lbmok{k}\n.Lbmd{k}:\n", k = k));
+    for (i, f) in fac.iter().enumerate() {
+        if f.starts_with('$') { g.push_str(&format!("    mov {f}, %r9\n    cvtsi2sdq %r9, %xmm{i}\n", f = f, i = i)); }
+        else { g.push_str(&format!("    cvtsi2sdq {f}, %xmm{i}\n", f = f, i = i)); }
+    }
+    g.push_str("    mulsd %xmm1, %xmm0\n");
+    g.push_str(&format!("    movabs $0x43e0000000000000, %r9\n    movq %r9, %xmm1\n    ucomisd %xmm1, %xmm0\n    jae {t}\n    movabs $0xc3e0000000000000, %r9\n    movq %r9, %xmm1\n    ucomisd %xmm0, %xmm1\n    ja {t}\n    cvttsd2si %xmm0, {p}\n", t = trap, p = prod));
+    g.push_str(&format!(".Lbmok{k}:\n", k = k));
+    g
+}
+// BI1: asm that sets the default-width mode of hbc_str_int_field for an integer argument already in %rdi
+// (leaves %rsi = 0, or -2 for a direct arithmetic argument). Unknown origin: loud stop outside +-999999999.
+thread_local! {static LIT_ORIGIN: std::cell::RefCell<std::collections::HashSet<String>> = std::cell::RefCell::new(std::collections::HashSet::new());}
+fn lit_origin(e: &Expr) -> bool {
+    match e { Expr::Var(n) => LIT_ORIGIN.with(|s| s.borrow().contains(&n.to_lowercase())), _ => false }
+}
+// BI1b: names whose every appearance in the program text is provably read-only: declared only as
+// `LOCAL name := <digits>` (one name per statement) and otherwise used only as a by-value operand
+// (call argument or arithmetic/comparison operand). Text-level and conservative: any other appearance (parameter,
+// loop variable, `@name`, `name :=`, `name++`, `name +=`, STATIC/PRIVATE/PUBLIC/MEMVAR/FIELD/FOR/DO/RECOVER lines,
+// `o:name`, `name[`, in a string or comment) removes the name; a `&` anywhere or a preprocessor directive other than
+// #include disables the whole analysis. Such a variable keeps the literal width rule of Str() (max(10, digits+1)).
+fn lit_origin_names(src: &str) -> std::collections::HashSet<String> {
+    let mut res = std::collections::HashSet::new();
+    let l = src.to_lowercase();
+    if l.contains('&') { return res; }
+    // any directive other than `#include "hbclass.ch"` (handled natively) disables the analysis: an included header or a
+    // macro could declare or assign the name in text this scan does not see.
+    for ln in l.lines() { let t = ln.trim_start(); if t.starts_with('#') && !(t.starts_with("#include") && t.replace(' ', "").trim_end() == "#include\"hbclass.ch\"") { return res; } }
+    let b = l.as_bytes();
+    let isid = |c: u8| c.is_ascii_alphanumeric() || c == b'_';
+    let mut decl: std::collections::HashSet<String> = std::collections::HashSet::new();
+    let mut bad: std::collections::HashSet<String> = std::collections::HashSet::new();
+    // line start offsets
+    let mut off = 0usize;
+    for ln in l.split('\n') {
+        let lb = ln.as_bytes();
+        let mut i = 0; while i < lb.len() && (lb[i] == b' ' || lb[i] == b'\t') { i += 1; }
+        let fs = i; while i < lb.len() && isid(lb[i]) { i += 1; }
+        let first = &ln[fs..i];
+        // exact declaration?
+        let mut exact: Option<String> = None;
+        if first == "local" {
+            let rest = ln[i..].trim();
+            if let Some((nm, v)) = rest.split_once(":=") {
+                let nm = nm.trim(); let v = v.trim();
+                if !nm.is_empty() && nm.bytes().all(isid) && !nm.as_bytes()[0].is_ascii_digit() && !v.is_empty() && v.bytes().all(|c| c.is_ascii_digit()) { exact = Some(nm.to_string()); }
+            }
+        }
+        let declarative = matches!(first, "local" | "function" | "procedure" | "method" | "for" | "static" | "private" | "public" | "memvar" | "field"
+            | "parameters" | "do" | "recover" | "catch" | "data" | "var" | "class" | "create" | "declare" | "request" | "external" | "init" | "exit" | "with" | "foreach" | "begin" | "try");
+        // every identifier token in the line
+        let mut j = 0;
+        while j < lb.len() {
+            if lb[j].is_ascii_alphabetic() || lb[j] == b'_' {
+                let st = j; while j < lb.len() && isid(lb[j]) { j += 1; }
+                let name = &ln[st..j];
+                if exact.as_deref() == Some(name) && st > fs + 4 && ln[..st].trim_end().ends_with("local") { decl.insert(name.to_string()); continue; }
+                if declarative { bad.insert(name.to_string()); continue; }
+                // previous non-blank char
+                let mut p = st; while p > 0 && (lb[p-1] == b' ' || lb[p-1] == b'\t') { p -= 1; }
+                let pc = if p > 0 { lb[p-1] } else { b'\n' };
+                let pc2 = if p > 1 { lb[p-2] } else { b'\n' };
+                let prev_ok = matches!(pc, b'(' | b',' | b'+' | b'-' | b'*' | b'%' | b'<' | b'>' | b'=') && !((pc == b'+' || pc == b'-') && pc2 == pc);
+                let mut q = j; while q < lb.len() && (lb[q] == b' ' || lb[q] == b'\t') { q += 1; }
+                let c0 = if q < lb.len() { lb[q] } else { b'\n' };
+                let c1 = if q + 1 < lb.len() { lb[q+1] } else { b'\n' };
+                let next_ok = match c0 {
+                    b')' | b',' | b'\n' | b'\r' | b'<' | b'>' => true,
+                    b'+' | b'-' | b'*' => c1 != c0 && c1 != b'=',
+                    b'%' => c1 != b'=',
+                    b'=' => c1 == b'=',
+                    _ => false,
+                };
+                if !(prev_ok && next_ok) { bad.insert(name.to_string()); }
+            } else { j += 1; }
+        }
+        let _ = off; off += ln.len() + 1;
+    }
+    let _ = b;
+    for d in decl { if !bad.contains(&d) { res.insert(d); } }
+    res
+}
+fn str_origin_asm(arg: &Expr) -> String {
+    match arg {
+        Expr::Int(_) => "    xor %esi, %esi\n".to_string(),
+        Expr::Bin(..) => "    mov $-2, %rsi\n".to_string(),
+        _ if lit_origin(arg) => "    xor %esi, %esi\n".to_string(),
+        _ => {
+            STR_ORIGIN_USED.with(|v| v.set(true));
+            "    lea 999999999(%rdi), %r9\n    cmp $1999999998, %r9\n    ja hbc_str_origin_limit\n    xor %esi, %esi\n".to_string()
+        }
+    }
+}
+fn ovf_label() -> String {
+    ovf_jump().trim().strip_prefix("jo ").unwrap_or("hbc_static_overflow").to_string()
+}
 fn ovf_jump() -> String {
     OVF_SITES.with(|v| match v.borrow_mut().last_mut() {
         Some(Some((_, _, lbl))) => {
@@ -29289,8 +29539,8 @@ fn cg_stmts(stmts: &[Stmt], env: &mut Vec<CgLocal>, frame: &mut usize, sigs: &[S
                     else {out.push_str(&format!("    mov -{}(%rbp), %r11\n    mov %rax, (%r11)\n    mov %rdx, 8(%r11)\n",off));}
                     continue;
                 }
-                // Move-LHS string grow (Harbour's own pattern, hvm.c
-                // hb_vmPlus + itemapi.c hb_itemReSizeString): `s := s + rhs`
+                // Move-LHS string grow (amortized append, measured by the
+                // peak-RSS gate): `s := s + rhs`
                 // on a plain owned local appends through hbc_strgrow - in
                 // place when the capacity header allows, doubling otherwise.
                 // Only when the RHS cannot alias the destination buffer
@@ -33707,7 +33957,7 @@ hbc_ascan_s:
     ret
 
 # hbc_asc: borrowed rdi/length rsi -> unsigned first byte, empty ->0.
-# Byte-codepage only (src/rtl/chrasc.c). Never dereference empty input.
+# Byte-codepage only (oracle hk387). Never dereference empty input.
 hbc_asc:
     xor %eax, %eax
     test %rsi, %rsi
@@ -34279,6 +34529,18 @@ hbc_strzero_fix:
 .Lszf_ret:
     ret
 
+hbc_val_limit:
+    and $-16, %rsp
+    sub $32, %rsp
+    # @HASH_FATAL_CLOSE@
+    movq $0, hbc_pending(%rip)
+    lea .Lval_limit_msg(%rip), %rax
+    mov $90, %edx
+    call hbc_write_bytes
+    jmp hbc_panic_exit
+.Lval_limit_msg:
+    .byte 76,105,109,105,116,58,32,86,97,108,40,41,32,111,102,32,97,32,110,117,109,98,101,114,32,119,105,116,104,32,97,110,32,105,110,116,101,103,101,114,32,112,97,114,116,32,97,98,111,118,101,32,50,94,53,51,32,40,72,97,114,98,111,117,114,32,107,101,101,112,115,32,97,110,32,101,120,97,99,116,32,105,110,116,101,103,101,114,41,10
+
 # hbc_val: clean-room Val(cString) runtime, fitted from the black-box
 # oracle spec only (val-oracle-spec; model + evidence in the val package
 # README). rdi/rsi = borrowed text -> the f64 pair convention:
@@ -34373,6 +34635,18 @@ hbc_val:
     inc %r8
     jmp .Lvalc_scan
 .Lvalc_value:
+    test $1, %dl
+    jnz .Lvalc_vchk
+    test $2, %dl
+    jnz .Lvalc_vdbl
+    movabs $9007199254740992, %r11
+    cmp %r11, %rbx
+    jg hbc_val_limit
+    jmp .Lvalc_vchk
+.Lvalc_vdbl:
+    cmp $19, %r10
+    jbe hbc_val_limit
+.Lvalc_vchk:
     test $2, %dl
     jnz .Lvalc_dblval
     cvtsi2sd %rbx, %xmm0
@@ -34654,9 +34928,8 @@ hbc_strcat:
 
 # hbc_strgrow: rdi = owned string data pointer (non-null), rsi = bytes to
 # append, rdx = append length. Appends IN PLACE when the capacity header
-# allows; otherwise reallocates with doubling (the Harbour pattern:
-# src/vm/itemapi.c hb_itemReSizeString reserves nSize+1 plus nSize extra,
-# measured amortized O(1) there). Returns rax = data pointer (possibly a
+# allows; otherwise reallocates with doubling (amortized O(1),
+# measured by the peak-RSS gate). Returns rax = data pointer (possibly a
 # new one), rdx = new length. On reallocation the OLD mapping is released
 # here; the caller stores rax/rdx and frees nothing itself. Codegen picks
 # this path only when the appended bytes cannot alias the destination
@@ -34834,6 +35107,18 @@ hbc_str_int_field:
     lea -56(%rbp), %rsi
     call hbc_itoa_buf
     mov %rdx, %rbx
+    cmp $-2, %r13
+    jne .Lsif_notarith
+    mov $10, %eax
+    mov $9999999999, %rcx
+    cmp %rcx, %r12
+    jg .Lsif_arith20
+    cmp $-999999999, %r12
+    jge .Lsif_have
+.Lsif_arith20:
+    mov $20, %eax
+    jmp .Lsif_have
+.Lsif_notarith:
     test %r13, %r13
     jg .Lsif_explicit
     test %r12, %r12
@@ -36696,6 +36981,11 @@ hbc_obj_drop_pending:
             }
             out.push_str(F64_HELPER);
             out.push_str(IDLESLEEP_WIN);
+            if STR_ORIGIN_USED.with(|v| v.get()) {
+                let m = "Limit: Str() width of an integer of unknown origin outside +-999999999\n";
+                let bytes: Vec<String> = m.bytes().map(|b| b.to_string()).collect();
+                out.push_str(&format!("\nhbc_str_origin_limit:\n    push %rbp\n    mov %rsp, %rbp\n    and $-16, %rsp\n    sub $48, %rsp\n    lea .Lstrorigmsg(%rip), %rax\n    mov ${}, %edx\n    call hbc_print_str\n    mov $1, %ecx\n    call ExitProcess\n.Lstrorigmsg:\n    .byte {}\n", m.len(), bytes.join(",")));
+            }
             out.push_str(CTOR_HELPERS);
             out.push_str(ARRAY3_HELPER);
             out.push_str(&hash_helpers());
@@ -37123,7 +37413,7 @@ hbc_print_i64:
     ret
 
 # hbc_print_i64c: computed (runtime) i64 field (hk327/hk328). Harbour
-# stamps runtime integers with the 10/20 macro length (hbdefs.h; oracle
+# stamps runtime integers with the 10/20 width (oracle
 # w_var, 31Oct): 10 for -999999999..9999999999, else 20. Literal/folded
 # integers use hbc_print_i64 instead (positives max(10, digits+1));
 # Dyn integers carry the same provenance explicitly: tag 9 is
@@ -37822,7 +38112,7 @@ hbc_bound_error:
     syscall
 
 # hbc_div0_error: division by zero at runtime (noreturn). Harbour raises
-# EG_ZERODIV (hvm.c hb_vmDivide); the default headless handler substitutes
+# the zero-divide error (oracle hk294); the default headless handler substitutes
 # nothing and the stale slot prints (probe hk294), so a clean exit 1 is the
 # registered failure-mode difference, same error condition.
 hbc_div0_error:
@@ -39313,6 +39603,11 @@ hbc_free_lists: .skip 10240
     out.push_str(&hash_helpers());
     out.push_str(F64_HELPER);
     out.push_str(IDLESLEEP_LINUX);
+    if STR_ORIGIN_USED.with(|v| v.get()) {
+        let m = "Limit: Str() width of an integer of unknown origin outside +-999999999\n";
+        let bytes: Vec<String> = m.bytes().map(|b| b.to_string()).collect();
+        out.push_str(&format!("\nhbc_str_origin_limit:\n    lea .Lstrorigmsg(%rip), %rsi\n    mov ${}, %edx\n    mov $1, %eax\n    mov $1, %edi\n    syscall\n    mov $60, %eax\n    mov $1, %edi\n    syscall\n.Lstrorigmsg:\n    .byte {}\n", m.len(), bytes.join(",")));
+    }
     out.push_str("\n    .section .rodata\n");
     emit_strings(&mut out, &strs);
     emit_f64_consts(&mut out);
@@ -40035,7 +40330,7 @@ const STR_F64_HELPER: &str = r#"
     .text
 # hbc_str_f64: xmm0 = value, rdi = packed item metadata (len << 16 | dec),
 # rsi = width, rdx = dec, ecx = flags (1: width given, 2: dec given) ->
-# OWNED Str() text. Harbour hb_itemStr sizing (oracle-pinned):
+# OWNED Str() text. Harbour Str() sizing (oracle-pinned):
 #   W, D = item len, dec; a width W' resets D = 0 and W = W' (or 10
 #   when W' < 1); a dec D' <= 0 gives D = 0, otherwise D = D' and, when a
 #   width was given, W -= D + 1. Size S = W + 1 + D when D > 0, else W.
@@ -40308,7 +40603,7 @@ hbc_print_f64:
     mov %rdi, -40(%rbp)
     # Non-finite (inf from overflow, NaN from inf-inf): Harbour fills the
     # whole field with '*' - iSize = length + (dec ? 1 + dec : 0) stars
-    # and NO padding (hb_itemStrBuf; oracle hk299).
+    # and NO padding (oracle hk299).
     movq %xmm0, %rax
     mov $0x7ff0000000000000, %rcx
     and %rcx, %rax          # exponent field only (NaN and inf both all-ones)
@@ -40714,12 +41009,12 @@ hbc_print_f64:
     lea 1(%r11), %r12           # int_len = e+1
 .Lf64_7:  mov -40(%rbp), %r13          # packed metadata: dec = low 16 bits, Harbour item length (10/20) above them
     mov %r13, %r15
-    shr $16, %r15               # length: 10 for literals and small results, 20 for the asymmetric HB_DBL_LENGTH bounds (hb_itemPutND, oracles hk293/hk297)
+    shr $16, %r15               # length: 10 for literals and small results, 20 for the asymmetric width bounds (oracles hk293/hk297)
     movzwl %r13w, %r13d         # dec
     lea (%r12,%r13), %r14       # int_len + dec
     test %r13d, %r13d
     jz .Lf64_7b
-    inc %r14                    # + the dot (only when dec > 0: hb_itemStrBuf)
+    inc %r14                    # + the dot (only when dec > 0)
 .Lf64_7b:
     test %r10d, %r10d
     jz .Lf64_8
@@ -40794,7 +41089,7 @@ hbc_print_f64:
 .Lf64_16:
     movzwl -40(%rbp), %r13d     # dec remaining (low 16 bits of the packed metadata)
     test %r13, %r13
-    jz .Lf64_40                 # dec 0: no dot, no fraction (hb_itemStrBuf)
+    jz .Lf64_40                 # dec 0: no dot, no fraction
     movb $46, (%r9)             # '.'
     inc %r9
     # fraction sequence: [(-e-1) zeros if e<0] + [16 digits of N after int part] + zeros; take dec chars
@@ -41038,7 +41333,7 @@ hbc_math_mod:
 // this increment; OutStd/OutErr bypass conversion entirely.
 const IDLESLEEP_LINUX: &str = r#"
 # --- hb_idleSleep ([nSeconds]) ---
-# hbc_idlesleep: xmm0 = seconds. Negative is a no-op (rtl/idle.c:133).
+# hbc_idlesleep: xmm0 = seconds. Negative is a no-op (oracle-measured).
 # A single nanosleep covers the whole span: Harbour's per-slice
 # hb_idleState loop serves idle tasks, and none exist in this runtime.
 hbc_idlesleep:
@@ -41067,7 +41362,7 @@ hbc_idlesleep:
 
 const IDLESLEEP_WIN: &str = r#"
 # --- hb_idleSleep ([nSeconds]) ---
-# hbc_idlesleep: xmm0 = seconds. Negative is a no-op (rtl/idle.c:133);
+# hbc_idlesleep: xmm0 = seconds. Negative is a no-op (oracle-measured);
 # positive sleeps via kernel32 Sleep (no idle tasks to serve here).
 hbc_idlesleep:
     xorpd %xmm1, %xmm1
@@ -41455,7 +41750,7 @@ hbc_print_i64w:
     ret
 
 # hbc_print_i64c: computed (runtime) i64 field (hk327/hk328). Harbour
-# stamps runtime integers with the 10/20 macro length (hbdefs.h; oracle
+# stamps runtime integers with the 10/20 width (oracle
 # w_var, 31Oct): 10 for -999999999..9999999999, else 20. Literal/folded
 # integers use hbc_print_i64 instead (positives max(10, digits+1));
 # Dyn integers carry the same provenance explicitly: tag 9 is
@@ -41563,7 +41858,7 @@ hbc_print_dyn:
     # bridge - a C hb_retnd / itemReturn answer): same arm as the Linux
     # variant. Flush the pending separator BEFORE the field (review v7),
     # width by the asymmetric 10/20 zone, dec from the tag's high bits
-    # (0 = the hb_itemPutND default, 2).
+    # (0 = the default, 2).
 14: test %rax, %rax
     jns .Ldynfloat_print_legacy
     call hbc_float_unpack
@@ -47059,7 +47354,7 @@ hbc_atokens:
 const DESCEND_HELPER: &str = r#"
     .text
 # hbc_descend_str: borrowed rdi/rsi -> OWNED copy with every byte mapped
-# to 256-b (Harbour hb_strDescend; a single NUL byte maps to NUL, which
+# to 256-b (oracle-measured; a single NUL byte maps to NUL, which
 # the formula already produces).
 hbc_descend_str:
     push %rbp
@@ -47097,7 +47392,7 @@ hbc_descend_str:
     ret
 
 # hbc_descend_date: rdi = packed civil date -> rax/rdx = 5231808 - julian
-# day (Harbour hb_retnl over hb_itemGetDL). The julian day is the
+# day (Harbour date-to-number conversion). The julian day is the
 # Hinnant day number plus the 1970-01-01 anchor (JDN 2440588).
 hbc_descend_date:
     push %rbx

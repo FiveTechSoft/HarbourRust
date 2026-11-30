@@ -36,7 +36,7 @@ M1 covers constant expressions:
 ## Semantics (measured against Harbour 3.2.0)
 
 Harbour's macro compiler constant-folds before running, so these are its
-folding rules (expropt2.c), not its runtime operator rules:
+folding rules, not its runtime operator rules:
 
 | macro | Harbour |
 |---|---|

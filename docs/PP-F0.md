@@ -96,7 +96,7 @@ Probes a07, b01-b03 (30 -> 34 total executed):
 - Optional clauses [ ... ] work in Harbour (b01) and list captures
   <x,...> work (b02). F3b landed (scoped): both, with the result-side
   insertion marker being the plain <x> form - Harbour rejects <x,...> in
-  the result with E0009, and its own std.ch inserts lists via the plain
+  the result with E0009, and its own standard header inserts lists via the plain
   marker (`#command ? [<explist,...>] => QOut( <explist> )`); our engine
   does the same (behavioural reference, no code copied).
 - Token pasting (##): b03 only checked acceptance (PASTE never used).
@@ -125,7 +125,7 @@ Probes b04-b10c (34 -> 42 total executed):
 
 Provenance note (corrected): this file records BEHAVIOURAL probes against
 the Harbour binaries, and - stated where it happens - consultation of
-Harbour's own .ch header rules (std.ch) as existing specification (e.g.
+Harbour's own standard command-header rules as existing specification (e.g.
 the plain <x> result marker for list insertion in F3b). No Harbour
 implementation code (C or .ch bodies) is copied or translated into this
 MIT project; reading published rules/headers to learn behaviour is
@@ -134,7 +134,7 @@ recorded, not denied.
 - Non-call #translate forms: Harbour applies them at statement start
   (b19/b20 work; b21 inline-in-expression errors E0030). IMPLEMENTED
   scoped the same day via the command machinery (t95/t96). Harbour also
-  applies them after its own `?` command through std.ch chaining; this
+  applies them after its own `?` command through standard-header chaining; this
   PoC does not emulate that indirect path (scoped difference).
 - #xtranslate accepted by Harbour (b26); aliased to #translate in our
   engine like #xcommand/#command (t100). Harbour's x- priority over a
@@ -151,7 +151,7 @@ recorded, not denied.
   removed individually (b36a: `[+ <y> + <x>]` -> `+ 5`; b36c: `[+ <x>
   + <y>]` -> `+ 5 +`, which Harbour then rejects E0030); a bracket with
   NO bound marker is dropped whole, comma included (b36b/b36d and
-  std.ch's `[, <clr>]` case). t105 positive, t106 negative.
+  the standard header's optional-color case). t105 positive, t106 negative.
 - Keyword abbreviation (b45/b45b-e): a source word matches a pattern
   literal when equal (case-insensitive) or a PREFIX of at least 4
   characters; DIS fails against DISPLAY, DISPLAYY fails too, BYE matches

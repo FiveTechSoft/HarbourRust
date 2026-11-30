@@ -1,0 +1,5 @@
+PROCEDURE Main()
+   LOCAL a := -4294967296
+   LOCAL b := 4294967296
+   QOut( a * b )
+RETURN

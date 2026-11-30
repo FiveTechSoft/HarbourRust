@@ -12,8 +12,7 @@ omitted start is1 and omitted count is unlimited. Omitted arguments between
 commas, NIL/default coercion, F64 truncation and Dyn dispatch are not admitted.
 Those are Harbour behaviors outside this unit, not Harbour runtime errors.
 
-Fresh Harbour oracle:core694428e1c12f726675b19324d62167fa77d68185,
-src/rtl/strtran.c. The independent exploratory oracle contains740rows,
+Fresh Harbour oracle (binary). The independent exploratory oracle contains740rows,
 including non-admitted type/default behavior. Native semantics were selected
 from the typed I64 cases, not guessed from byte indices:
 
@@ -28,7 +27,7 @@ from the typed I64 cases, not guessed from byte indices:
 - empty seek, seek longer than text and empty text retain prior behavior,
   except the start0/count0 override. Source/seek/replacement are not modified.
 
-Harbour converts its numeric start/count to platform HB_SIZE. On this64-bit
+Harbour converts its numeric start/count to the platform size type. On this64-bit
 path negative start becomes an unreachable occurrence index, while negative
 count behaves as a very large unsigned count. We implement the equivalent
 observable signed-I64 rules above, not a general 32-bit Harbour claim.

@@ -1,0 +1,6 @@
+PROCEDURE Main()
+   LOCAL n := 1234567890
+   FOR n := 1234567890 TO 1234567891
+      QOut( Str( n ) )
+   NEXT
+RETURN

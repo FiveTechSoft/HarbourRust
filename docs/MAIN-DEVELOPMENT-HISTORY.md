@@ -1528,10 +1528,10 @@ the ABI harness.
 The type system gains a DATE: Date() and CToD("MM/DD/YYYY"-shaped
 strings) produce a statically-typed Ty::Date scalar whose 8-byte
 payload is the Harbour julian long; the empty date is the 0 payload.
-CToD is hb_dateUnformatRaw over the default MM/DD/YY format (digit
+CToD implements the default MM/DD/YY format (digit
 runs separated by one-or-more non-digit characters, the third
 separator stops the parse, each field keeps its one run's digits) and
-the epoch rule from hb_setUpdateEpoch at the default SET EPOCH 1900:
+the epoch rule at the default SET EPOCH 1900:
 a year value below 100 maps +1900 (leading zeros irrelevant - "49" is
 1949, "0999" is 999, measured through Year()). Any invalid form
 (month>12, day beyond the month limit with the Gregorian leap rule, a

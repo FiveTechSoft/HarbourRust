@@ -1,5 +1,5 @@
 
-/tmp/strw/rw23/generated/hrdbf_linux.o:     file format elf64-x86-64
+/__w/HarbourRust/HarbourRust/generated/hrdbf_linux.o:     file format elf64-x86-64
 
 RELOCATION RECORDS FOR [.text]:
 OFFSET           TYPE              VALUE 

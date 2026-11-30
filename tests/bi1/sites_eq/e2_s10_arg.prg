@@ -1,0 +1,7 @@
+FUNCTION Id( x )
+RETURN x
+PROCEDURE Main()
+   LOCAL a := 3000000001
+   LOCAL b := 3000000001
+   QOut( Id( a * b ) )
+RETURN

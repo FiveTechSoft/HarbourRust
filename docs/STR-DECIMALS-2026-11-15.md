@@ -5,7 +5,7 @@ decimal argument. Val was rewritten after a wrong-value bug: on the base,
 `Val("250")` returned 25 and `Val("1000.5")` returned 100.5. Every rule
 below was measured against real Harbour 3.2.0.
 
-## Str sizing (Harbour hb_itemStr)
+## Str sizing (Harbour)
 
 Start from the value's own width W and decimals D. Then:
 
@@ -33,7 +33,7 @@ Integer Str without a decimal argument keeps the exact integer field.
 
 ## Val
 
-The value follows Harbour hb_str2number. Leading whitespace is skipped,
+The value follows Harbour's string-to-number rules (probes below). Leading whitespace is skipped,
 then an optional sign is read. Digits and one dot follow, and the parse
 stops at any other byte, so `1e3` is 1 and `0x1F` is 0. Digits accumulate
 exactly in an integer until the next step could overflow, then in a

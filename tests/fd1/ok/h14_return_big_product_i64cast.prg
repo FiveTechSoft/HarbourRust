@@ -1,0 +1,5 @@
+FUNCTION Pr( a, b )
+RETURN a * b
+PROCEDURE Main()
+   ? Pr( 3037000499, 3037000499 )
+RETURN

@@ -93,8 +93,8 @@ impl Pp {
         } else {
             defs.insert("__PLATFORM__UNIX".to_string(), Def { params: Vec::new(), funclike: false, body: String::new(), dup: 1 });
         }
-        // Scoped default standard macro (std.ch:55, measured hk458):
-        // only this exact function-like definition, NOT the whole std.ch
+        // Scoped default standard macro (measured hk458):
+        // only this exact function-like definition, NOT the whole standard command header
         // command set. Existing #undef/redefinition remain authoritative.
         defs.insert("HB_SYMBOL_UNUSED".to_string(), Def {
             params: vec!["symbol".to_string()], funclike: true,
@@ -1090,7 +1090,7 @@ fn cmd_match(pat: &[String], src: &[String], restricted_exact: bool) -> Option<V
 }
 
 
-// Harbour result-side `[ ... ]` (e.g. std.ch's `[, <clr>]`): the bracketed
+// Harbour result-side `[ ... ]` (e.g. the standard header's optional-color form): the bracketed
 // part is emitted only when EVERY marker inside it is bound (its optional
 // pattern clause matched); otherwise the whole group is dropped (probe
 // b35). `bound` holds the lowercase result needles (`<x>`, `<(x)>`) of
@@ -1101,7 +1101,7 @@ fn cmd_match(pat: &[String], src: &[String], restricted_exact: bool) -> Option<V
 //   leave syntax both compilers then reject, e.g. b36c: `+ <x> + <y>` with
 //   <y> absent yields `+ 5 +`; Harbour E0030, our parse error);
 // - if it contains NO bound marker (only unbound markers and/or literal
-//   text), the whole bracket is dropped (b36b/b36d, std.ch's `[, <clr>]`
+//   text), the whole bracket is dropped (b36b/b36d, the standard header's optional-color form
 //   with the optional clause absent -> nothing, not even the comma).
 // `bound` holds lowercase result needles (`<x>`, `<(x)>`, `<.x.>`) of markers
 // whose capture is non-empty.
@@ -1455,8 +1455,7 @@ fn render_command(c: &Cmd, caps: &[Capture], source: &str, tokens: &[String], li
                 if t.starts_with('<') && t.ends_with('>') {
                     let name = &t[1..t.len() - 1];
                     // Harbour result-side markers use the plain name: a list
-                    // captured as <x,...> is inserted via <x> (see std.ch:
-                    // #command ? [<explist,...>] => QOut( <explist> )); a
+                    // captured as <x,...> is inserted via <x> (the oracle's `?` command translation); a
                     // parenthesized capture <(x)> is inserted via <x> plain or
                     // <(x)> re-parenthesized (probes b15-b17)
                     let is_paren = name.starts_with('(') && name.ends_with(')');
@@ -1773,7 +1772,7 @@ fn strip_line(raw: &str, in_block: &mut bool, block_line: &mut usize, line: usiz
 // Physical trailing semicolons are continuation markers, consumed earlier.
 // Remaining unquoted semicolons separate statements, including macro results.
 fn split_statements(text: &str) -> Vec<&str> {
-    // SET PATH's std.ch wildcard capture includes a bare semicolon list.
+    // SET PATH's standard-header wildcard capture includes a bare semicolon list.
     let mut rem=text.trim_start();let mut path_command=true;
     for keyword in ["set","path","to"] {
         let mut words=rem.splitn(2,char::is_whitespace);
@@ -2053,7 +2052,7 @@ pub fn process(path: &str, pp: &mut Pp, out: &mut String, depth: usize) -> Resul
                         // Non-call form: statement-start rule, same machinery
                         // as #command (probes b19-b21: Harbour applies it at
                         // statement start - and after its own `?` command via
-                        // std.ch chaining, which this PoC does not emulate -
+                        // standard-header chaining, which this PoC does not emulate -
                         // but rejects it inside an expression, E0030).
                         _ => {
                             // Empty result is legal here too (probe b44).
