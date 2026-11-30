@@ -4993,7 +4993,7 @@ fn fd1_floaty(src: &str) -> bool {
     let mut defined: std::collections::HashSet<&str> = std::collections::HashSet::new();
     for w in 1..toks.len() {
         let prev = &l[toks[w - 1].0..toks[w - 1].1];
-        if matches!(prev, "function" | "procedure" | "method" | "class") { defined.insert(&l[toks[w].0..toks[w].1]); }
+        if matches!(prev, "function" | "procedure" | "class") { defined.insert(&l[toks[w].0..toks[w].1]); }
     }
     for &(st, en) in &toks {
         let mut k = en;
@@ -5001,6 +5001,9 @@ fn fd1_floaty(src: &str) -> bool {
         if k >= b.len() || b[k] != b'(' { continue; }
         if st > 0 && b[st - 1] == b':' { continue; }
         let w = &l[st..en];
+        // FD1e: `METHOD name(` is a declaration, not a call, and it does not define a function that shadows a builtin.
+        { let pre = l[..st].trim_end(); let pb = pre.as_bytes();
+          if pre.ends_with("method") && (pb.len() == 6 || !(pb[pb.len() - 7].is_ascii_alphanumeric() || pb[pb.len() - 7] == b'_')) { continue; } }
         if defined.contains(w) || FD1_NONFLOAT_CALLS.contains(&w) { continue; }
         return true;
     }
@@ -27393,7 +27396,9 @@ fn lit_origin_names(src: &str) -> std::collections::HashSet<String> {
     let mut res = std::collections::HashSet::new();
     let l = src.to_lowercase();
     if l.contains('&') { return res; }
-    for ln in l.lines() { let t = ln.trim_start(); if t.starts_with('#') && !t.starts_with("#include") { return res; } }
+    // any directive other than `#include "hbclass.ch"` (handled natively) disables the analysis: an included header or a
+    // macro could declare or assign the name in text this scan does not see.
+    for ln in l.lines() { let t = ln.trim_start(); if t.starts_with('#') && !(t.starts_with("#include") && t.replace(' ', "").trim_end() == "#include\"hbclass.ch\"") { return res; } }
     let b = l.as_bytes();
     let isid = |c: u8| c.is_ascii_alphanumeric() || c == b'_';
     let mut decl: std::collections::HashSet<String> = std::collections::HashSet::new();
@@ -34396,6 +34401,18 @@ hbc_strzero_fix:
 .Lszf_ret:
     ret
 
+hbc_val_limit:
+    and $-16, %rsp
+    sub $32, %rsp
+    # @HASH_FATAL_CLOSE@
+    movq $0, hbc_pending(%rip)
+    lea .Lval_limit_msg(%rip), %rax
+    mov $90, %edx
+    call hbc_write_bytes
+    jmp hbc_panic_exit
+.Lval_limit_msg:
+    .byte 76,105,109,105,116,58,32,86,97,108,40,41,32,111,102,32,97,32,110,117,109,98,101,114,32,119,105,116,104,32,97,110,32,105,110,116,101,103,101,114,32,112,97,114,116,32,97,98,111,118,101,32,50,94,53,51,32,40,72,97,114,98,111,117,114,32,107,101,101,112,115,32,97,110,32,101,120,97,99,116,32,105,110,116,101,103,101,114,41,10
+
 # hbc_val: clean-room Val(cString) runtime, fitted from the black-box
 # oracle spec only (val-oracle-spec; model + evidence in the val package
 # README). rdi/rsi = borrowed text -> the f64 pair convention:
@@ -34490,6 +34507,18 @@ hbc_val:
     inc %r8
     jmp .Lvalc_scan
 .Lvalc_value:
+    test $1, %dl
+    jnz .Lvalc_vchk
+    test $2, %dl
+    jnz .Lvalc_vdbl
+    movabs $9007199254740992, %r11
+    cmp %r11, %rbx
+    jg hbc_val_limit
+    jmp .Lvalc_vchk
+.Lvalc_vdbl:
+    cmp $19, %r10
+    jbe hbc_val_limit
+.Lvalc_vchk:
     test $2, %dl
     jnz .Lvalc_dblval
     cvtsi2sd %rbx, %xmm0
