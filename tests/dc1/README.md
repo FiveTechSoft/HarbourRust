@@ -42,3 +42,39 @@ Left, Right and PadL. The previous compiler differs; DC1 equals the fresh
 oracle capture. Integer-tag and integer-result-tag paths are both covered.
 The Left invalid-kind branch frees its source snapshot before raising its
 registered type error.
+
+## DC1b complement: per-kind evidence and the float path
+
+Every Dyn kind that can reach the count path in an admitted program now has
+fresh oracle evidence, one small program per kind:
+
+- Integer (tags 0/9): the 54-call grid, byte-exact.
+- Float (tag 5): every float-source shape probed is the FD2c compile-time
+  rejection in hbc (dc_flt1 3.7, dc_flt2 -3.7, dc_fval Val("3.7"), dc_fhuge
+  2.0 ^ 60, dc_fpow 2.0 ^ 2000 i.e. +inf), so the float branch of the
+  runtime helper is unreachable in admitted programs. It is kept as defence
+  in depth with Harbour's measured truncation semantics: the oracle gives
+  "Hel"/"llo"/" ab" for 3.7, empty for -3.7, the whole string for 2.0 ^ 60
+  and empty for +inf. Exponent literals (1e19, 1.0e19) are rejected by
+  Harbour's own lexer, so they are not representable probes. A finite huge
+  PadL width was deliberately not probed (exabyte-scale allocation risk).
+- NIL, string, logical (dc_nil_*, dc_str_*, dc_log_*) and array (dc_tarr_*):
+  Left is the Harbour argument-error dialog (hbc: registered clean type
+  error); Right and PadL return the empty string, capture-exact.
+- Date, hash, block and object cannot reach the path: a date count is a
+  typed value and gets "`left`/`right` length is an integer" (dc_tdate_l),
+  hash and block literals are "type mismatch in assignment" to an untyped
+  local (dc_thash_l, dc_tblk_l), and object construction as an untyped
+  local is a named rejection (dc_tobj_hbc). Oracle runs of equivalent
+  Harbour shapes (hbclass.ch object, hash literal, block, Date()) show the
+  same asymmetry: Right/PadL empty, Left the argument-error dialog.
+
+The tag is now compared as the full register (cmp $N, %rax), so no
+low-byte-only assumption remains.
+
+Left error-route temporaries, slot by slot: the source snapshot copy at
+8(%rsp) is freed on the error branch; the original owned source temporary
+was already freed before the count evaluated; an owned Dyn count is
+released inside the helper before its flag is read; this arm installs no
+sequence landing pad, so nothing else is live. The three-plus-one error
+probes exit rc=1 with the registered message.

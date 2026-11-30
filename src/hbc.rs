@@ -567,10 +567,17 @@ fn cg_loaded_int_trunc(owned:bool,out:&mut String) {
 }
 
 // Dyn count of Right/PadL: Harbour defaults a non-numeric count to 0 (an
-// empty result; oracle probes dc_str_r/dc_log_r/dc_str_p/dc_log_p), while
-// Left raises an argument error there (the registered difference). RCX is
-// the invalid-kind flag; Left releases its snapshot before throwing. Integer
+// empty result; oracle probes dc_str_r/dc_log_r/dc_str_p/dc_log_p and the
+// DC1b per-kind probes dc_tarr_*/dc_thash_*/dc_tblk_*/dc_tobj_*), while Left
+// raises an argument error there (the registered difference). RCX is the
+// invalid-kind flag; Left releases its snapshot before throwing. Integer
 // tags are exact, a float payload truncates toward zero, anything else is 0.
+// The tag is compared as the full register. The float branch is unreachable
+// in admitted programs (every float-source shape is the FD2c compile-time
+// rejection, DC1b probes dc_flt*/dc_fval/dc_fpow/dc_fhuge); it is kept as
+// defence in depth with Harbour's measured truncation semantics. Date, hash,
+// block and object counts are named rejections elsewhere in typing, so the
+// reachable invalid kinds are NIL, string, logical and array.
 fn cg_dyn_count_or_zero(e: &Expr, env: &[CgLocal], sigs: &[Sig], strs: &mut Vec<String>, out: &mut String, target: Target) {
     cg_expr(e, env, sigs, strs, out, target);
     cg_loaded_count_or_zero(dyn_expr_owned(e),out);
@@ -578,7 +585,7 @@ fn cg_dyn_count_or_zero(e: &Expr, env: &[CgLocal], sigs: &[Sig], strs: &mut Vec<
 fn cg_loaded_count_or_zero(owned:bool,out:&mut String) {
     let k=fresh_lbl();
     out.push_str("    sub $32, %rsp\n    mov %rax, (%rsp)\n    mov %rdx, 8(%rsp)\n    movq $0, 24(%rsp)\n");
-    out.push_str(&format!("    cmp $5, %al\n    je .Ldzfloat{k}\n    test %rax, %rax\n    je .Ldzint{k}\n    cmp $9, %rax\n    je .Ldzint{k}\n    movq $1, 24(%rsp)\n    movq $0, 16(%rsp)\n    jmp .Ldzsave{k}\n.Ldzfloat{k}:\n    call hbc_float_unpack\n    cvttsd2si %xmm0, %rax\n    mov %rax, 16(%rsp)\n    jmp .Ldzsave{k}\n.Ldzint{k}:\n    mov %rdx, 16(%rsp)\n.Ldzsave{k}:\n"));
+    out.push_str(&format!("    cmp $5, %rax\n    je .Ldzfloat{k}\n    test %rax, %rax\n    je .Ldzint{k}\n    cmp $9, %rax\n    je .Ldzint{k}\n    movq $1, 24(%rsp)\n    movq $0, 16(%rsp)\n    jmp .Ldzsave{k}\n.Ldzfloat{k}:\n    call hbc_float_unpack\n    cvttsd2si %xmm0, %rax\n    mov %rax, 16(%rsp)\n    jmp .Ldzsave{k}\n.Ldzint{k}:\n    mov %rdx, 16(%rsp)\n.Ldzsave{k}:\n"));
     cg_dyn_owned_release32(owned, k, out);
     out.push_str("    mov 24(%rsp), %rcx\n    mov 16(%rsp), %rax\n    xor %edx, %edx\n    add $32, %rsp\n");
 }
