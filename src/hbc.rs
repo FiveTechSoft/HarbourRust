@@ -43324,8 +43324,10 @@ fn memory_builtin_source(src: &str) -> Option<String> {
 }
 
 fn main() {
-    let args: Vec<String> = env::args().collect();
-    {
+    let mut args: Vec<String> = env::args().collect();
+    let force_hbc = args.get(1).map(|s| s.as_str()) == Some("--hbc-compile");
+    if force_hbc { args.remove(1); }
+    if !force_hbc {
         let stem = std::path::Path::new(&args[0]).file_stem().map(|s| s.to_string_lossy().to_ascii_lowercase()).unwrap_or_default();
         if stem == "hbmk2" { process::exit(hbmk2::run(&args[1..])); }
         if args.get(1).map(|s| s.as_str()) == Some("--hbmk2") { process::exit(hbmk2::run(&args[2..])); }

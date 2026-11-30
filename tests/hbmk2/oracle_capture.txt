@@ -15,3 +15,15 @@ non-prg-source: rc=6 executable=no
 unknown-option: rc=6 executable=no
 missing-source: rc=6 executable=no
 compile-error: rc=6 executable=no
+instpath: rc=0 executable=yes
+instpath copies:
+icon: rc=0 executable=yes
+implib: rc=0 executable=yes
+instfile: rc=0 executable=yes
+o-equals-source: rc=0 source-is-now-ELF=yes
+failed-build-keeps-previous-exe: rc=6 unchanged
+stdout without -gtstd (hex): 1b5b306d1b5b313b31481b5b3f3235681b5b323b31481b5b3f32356c1b5b313b31481b5b303b3130...
+stdout with -gtstd (hex): 0a68656c6c6f2061
+hbp mid-line #: rc=6 (the # c words are taken as sources)
+hbp quoted source: rc=0 executable=yes
+w3-es2-clean-program: rc=0 executable=yes

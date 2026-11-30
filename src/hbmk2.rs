@@ -33,6 +33,7 @@ fn expand(args: &[String], base: &Path, depth: usize, plan: &mut Plan) -> Result
     if depth > 8 { return Err("project files nested too deep".to_string()); }
     for a in args {
         let a = a.as_str();
+        if a.contains('"') || a.contains('\'') { return Err(format!("quoted token `{}` (quotes in command lines or project files are not modelled)", a)); }
         if !a.starts_with('-') {
             let low = a.to_ascii_lowercase();
             if low.ends_with(".hbp") || low.ends_with(".hbm") {
@@ -63,6 +64,9 @@ fn expand(args: &[String], base: &Path, depth: usize, plan: &mut Plan) -> Result
             "-es2" => plan.es2 = true,
             "-gtstd" => plan.gtstd = true,
             "-run" => plan.run = true,
+            _ if a.starts_with("-inc") && !a.starts_with("-incpath=") => return Err(format!("`{}` is an hbmk2 option that hbc does not model", a)),
+            _ if ["-icon", "-implib", "-inst", "-info", "-ignore", "-instpath", "-instfile", "-install"].iter().any(|k| a.starts_with(k)) => return Err(format!("`{}` is an hbmk2 install/icon/library option that hbc does not model (Harbour accepts it; -instpath copies the executable)", a)),
+            _ if a.starts_with("-o") && a.contains('=') => return Err(format!("`{}` is not a plain output name", a)),
             _ if a.starts_with("-o") && a.len() > 2 => plan.out = Some(resolve(base, &a[2..])),
             _ if a.starts_with("-incpath=") => plan.incs.push(resolve(base, &a[9..]).to_string_lossy().into_owned()),
             _ if (a.starts_with("-i") || a.starts_with("-I")) && a.len() > 2 => plan.incs.push(resolve(base, &a[2..]).to_string_lossy().into_owned()),
@@ -88,9 +92,12 @@ pub fn run(args: &[String]) -> i32 {
     let src = plan.sources[0].clone();
     if !src.exists() { eprintln!("Cannot open {}, assumed external", src.display()); return 6; }
     let out = plan.out.clone().unwrap_or_else(|| PathBuf::from(src.file_stem().unwrap_or_default()));
+    if let (Ok(a), Ok(b)) = (std::fs::canonicalize(&src), std::fs::canonicalize(&out)) { if a == b { return rej("the output file is the source file (Harbour overwrites the source with the executable)"); } }
+    if out.with_extension("") == src.with_extension("") && out.extension().map_or(false, |e| e.eq_ignore_ascii_case("prg")) { return rej("the output name ends in .prg like a source file"); }
     if let Some(dir) = out.parent() { if !dir.as_os_str().is_empty() { let _ = std::fs::create_dir_all(dir); } }
     let exe = match std::env::current_exe() { Ok(e) => e, Err(_) => return rej("cannot locate the compiler") };
     let mut c = Command::new(exe);
+    c.arg("--hbc-compile");
     c.arg(&src).arg(&out);
     if let Some(d) = src.parent() { if !d.as_os_str().is_empty() { c.arg("-I").arg(d); } }
     for i in &plan.incs { c.arg("-I").arg(i); }

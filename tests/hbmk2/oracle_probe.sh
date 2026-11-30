@@ -20,3 +20,15 @@ run non-prg-source a.c
 run unknown-option -bogusopt a.prg
 run missing-source nofile.prg
 run compile-error bad.prg
+# H2b additions
+mkdir -p inst; run instpath -instpath=inst a.prg; echo "instpath copies: $(ls inst | tr '\n' ' ')"
+run icon -icon=x.ico a.prg
+run implib -implib a.prg
+run instfile -instfile=a:foo a.prg
+cp a.prg self.prg; timeout 60 $O -q0 -gtstd -oself.prg self.prg </dev/null >/dev/null 2>&1; echo "o-equals-source: rc=$? source-is-now-ELF=$([ "$(head -c4 self.prg | tail -c3)" = ELF ] && echo yes || echo no)"
+timeout 60 $O -q0 -gtstd -oprev a.prg </dev/null >/dev/null 2>&1; cp prev prev0; timeout 60 $O -q0 -gtstd -oprev bad.prg </dev/null >/dev/null 2>&1; echo "failed-build-keeps-previous-exe: rc=$? $(cmp -s prev prev0 && echo unchanged || echo changed)"
+timeout 60 $O -q0 -ogt1 a.prg </dev/null >/dev/null 2>&1; echo "stdout without -gtstd (hex): $(./gt1 </dev/null | head -c 40 | od -An -tx1 | tr -d ' \n')..."
+timeout 60 $O -q0 -gtstd -ogt2 a.prg </dev/null >/dev/null 2>&1; echo "stdout with -gtstd (hex): $(./gt2 </dev/null | od -An -tx1 | tr -d ' \n')"
+printf -- '-gtstd # c\n-oh3\na.prg\n' > h3.hbp; timeout 60 $O -q0 h3.hbp </dev/null >/dev/null 2>&1; echo "hbp mid-line #: rc=$? (the # c words are taken as sources)"
+printf -- '-gtstd\n"a.prg"\n-oh2\n' > h2.hbp; timeout 60 $O -q0 h2.hbp </dev/null >/dev/null 2>&1; echo "hbp quoted source: rc=$? executable=$([ -x h2 ] && echo yes || echo no)"
+run w3-es2-clean-program -w3 -es2 a.prg
