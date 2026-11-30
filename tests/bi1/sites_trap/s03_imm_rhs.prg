@@ -1,0 +1,4 @@
+PROCEDURE Main()
+   LOCAL a := 4294967296
+   QOut( a * 3000000001 )
+RETURN

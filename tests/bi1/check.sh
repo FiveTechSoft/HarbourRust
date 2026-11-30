@@ -22,5 +22,17 @@ for f in $D/var/*.prg; do n=$(basename $f .prg)
     else echo "FAIL var $n silent difference"; fail=1; fi
   else echo "PASS var $n (rejected at compile time)"; fi
 done
+# sites_eq/: products inside the exact range (and ^ / **): equal to the oracle.
+for f in $D/sites_eq/*.prg; do n=$(basename $f .prg)
+  if $H $f $T/b >/dev/null 2>&1 && timeout 5 $T/b </dev/null > $T/b.out 2>&1 && cmp -s $T/b.out $D/sites_eq/$n.oracle; then echo "PASS sites_eq $n == oracle"; else echo "FAIL sites_eq $n"; fail=1; fi
+done
+# sites_trap/: one program per guarded multiplication site. The oracle makes a double (or beyond i64) of the product; hbc must stop
+# loudly (Limit:) AT that product: whatever it printed before the stop must be a prefix of the oracle output, and it must not print the product.
+for f in $D/sites_trap/*.prg; do n=$(basename $f .prg)
+  if $H $f $T/b >/dev/null 2>&1; then timeout 5 $T/b </dev/null > $T/b.out 2>&1; rc=$?
+    pre=$(sed '/^Limit:/,$d' $T/b.out)
+    if [ $rc -ne 0 ] && grep -q '^Limit: integer overflow needs numeric promotion' $T/b.out && [ -z "$pre" -o "$(head -c ${#pre} $D/sites_trap/$n.oracle)" = "$pre" ]; then echo "PASS sites_trap $n (loud stop at the product)"; else echo "FAIL sites_trap $n rc=$rc"; fail=1; fi
+  else echo "FAIL sites_trap $n does not compile ($($H $f $T/b 2>&1 | head -1 | cut -c1-60))"; fail=1; fi
+done
 rm -rf $T
 [ $fail -eq 0 ] && echo "ALL GREEN" || { echo "SOME FAILED"; exit 1; }
