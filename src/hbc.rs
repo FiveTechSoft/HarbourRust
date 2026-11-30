@@ -4953,6 +4953,15 @@ fn fd2b_has_float_lit(e: &Expr) -> bool {
     visit_expr_ref(e, &mut |x| { if matches!(x, Expr::Float(..) | Expr::FloatV(..)) { hit = true; } });
     hit
 }
+// FD2c: a Dyn value used as an array position / index: Harbour truncates a float position, the Dyn extraction here
+// fails at run time with a type error (measured, pre-existing). Named rejection in programs with a float source.
+fn fd2c_ix<N: std::fmt::Display>(t: Ty, e: &Expr, n: N) -> Result<Ty, String> {
+    // A plain variable index is a declared limit (not covered): loop counters are the common case.
+    if t == Ty::Dyn && !matches!(e, Expr::Var(_)) && FD1_FLOATY.with(|v| v.get()) {
+        return Err(format!("line {}: a dynamic value as an array position or index is a covered LIMIT (FD2c): in a program with a float source it can be a float at run time and the integer extraction would fail with a type error; assign it to a typed integer first", n));
+    }
+    Ok(t)
+}
 fn fd2_set_deps(e: &Expr, env: &[Local]) {
     let mut d = Vec::new();
     let r = matches!(e, Expr::Bin(..)) && fd2_store_deps(e, env, &mut d);
@@ -9267,7 +9276,7 @@ fn type_expr(e: &Expr, env: &mut [Local], sigs: &mut Vec<Sig>, n: usize) -> Resu
                     // (which rejects that extraction) is bypassed here;
                     // the index expression still must type as an integer.
                     Expr::Index(v, ie) if matches!(env.iter().rev().find(|x| x.name == *v).map(|x| x.ty.clone()), Some(Ty::DArr2)) => {
-                        match type_expr(ie, env, sigs, n)? {
+                        match fd2c_ix(type_expr(ie, env, sigs, n)?, ie, n)? {
                             Ty::I64 | Ty::Dyn => {}
                             _ => return Err(format!("line {}: array index must be an integer", n)),
                         }
@@ -9277,7 +9286,7 @@ fn type_expr(e: &Expr, env: &mut [Local], sigs: &mut Vec<Sig>, n: usize) -> Resu
                         // root classifies as the EMPTY string by pointer
                         // shape, never extracted - bypass the generic
                         // Index typing (which rejects that extraction).
-                        match type_expr(ie, env, sigs, n)? {
+                        match fd2c_ix(type_expr(ie, env, sigs, n)?, ie, n)? {
                             Ty::I64 | Ty::Dyn => {}
                             _ => return Err(format!("line {}: array index must be an integer", n)),
                         }
@@ -9288,7 +9297,7 @@ fn type_expr(e: &Expr, env: &mut [Local], sigs: &mut Vec<Sig>, n: usize) -> Resu
                         // the generic Index2 typing (which rejects the
                         // extraction).
                         for ie in [ie, ie2] {
-                            match type_expr(ie, env, sigs, n)? {
+                            match fd2c_ix(type_expr(ie, env, sigs, n)?, ie, n)? {
                                 Ty::I64 | Ty::Dyn => {}
                                 _ => return Err(format!("line {}: array index must be an integer", n)),
                             }
@@ -9299,7 +9308,7 @@ fn type_expr(e: &Expr, env: &mut [Local], sigs: &mut Vec<Sig>, n: usize) -> Resu
                         // never extracted - bypass the generic Index3
                         // typing (which rejects that extraction).
                         for ie in [ie, ie2, ie3] {
-                            match type_expr(ie, env, sigs, n)? {
+                            match fd2c_ix(type_expr(ie, env, sigs, n)?, ie, n)? {
                                 Ty::I64 | Ty::Dyn => {}
                                 _ => return Err(format!("line {}: array index must be an integer", n)),
                             }
@@ -11041,7 +11050,7 @@ fn type_expr(e: &Expr, env: &mut [Local], sigs: &mut Vec<Sig>, n: usize) -> Resu
                     return Err(format!("line {}: `hb_PValue` inside a codeblock is not in this increment (it would expose the codeblock's own parameters)", n));
                 }
                 let ti = type_expr(&args[0], env, sigs, n)?;
-                if !matches!(ti, Ty::I64 | Ty::Dyn) {
+                if !matches!(fd2c_ix(ti, &args[0], n)?, Ty::I64 | Ty::Dyn) {
                     return Err(format!("line {}: `hb_PValue` takes an integer index", n));
                 }
                 let cur = CUR_FN.with(|c| c.borrow().clone());
@@ -12148,7 +12157,7 @@ fn type_expr(e: &Expr, env: &mut [Local], sigs: &mut Vec<Sig>, n: usize) -> Resu
                 }
                 None => Err(format!("line {}: undefined variable `{}`", n, id)),
                 _ => {
-            if it != Ty::I64 && it != Ty::Dyn {
+            if fd2c_ix(it, ie, n)? != Ty::I64 && it != Ty::Dyn {
                 return Err(format!("line {}: array index must be an integer", n));
             }
             match env.iter().find(|v| v.name == *id) {
@@ -12218,8 +12227,8 @@ fn type_expr(e: &Expr, env: &mut [Local], sigs: &mut Vec<Sig>, n: usize) -> Resu
         Expr::Index2(id, ie, ie2) => {
             // a[i][j]: a transient indexed BORROW of the subarray (probe
             // m1). Both indices are integers; the child is never moved out.
-            if !matches!(type_expr(ie, env, sigs, n)?, Ty::I64 | Ty::Dyn)
-                || !matches!(type_expr(ie2, env, sigs, n)?, Ty::I64 | Ty::Dyn) {
+            if !matches!(fd2c_ix(type_expr(ie, env, sigs, n)?, ie, n)?, Ty::I64 | Ty::Dyn)
+                || !matches!(fd2c_ix(type_expr(ie2, env, sigs, n)?, ie2, n)?, Ty::I64 | Ty::Dyn) {
                 return Err(format!("line {}: array indices must be integers", n));
             }
             match env.iter().find(|v| v.name == *id) {
@@ -12237,9 +12246,9 @@ fn type_expr(e: &Expr, env: &mut [Local], sigs: &mut Vec<Sig>, n: usize) -> Resu
         Expr::Index3(id, ie, ie2, ie3) => {
             // a[i][j][k]: three transient indexed borrows then a tagged
             // scalar read (oracle pr4). Child blocks are never moved out.
-            if !matches!(type_expr(ie, env, sigs, n)?, Ty::I64 | Ty::Dyn)
-                || !matches!(type_expr(ie2, env, sigs, n)?, Ty::I64 | Ty::Dyn)
-                || !matches!(type_expr(ie3, env, sigs, n)?, Ty::I64 | Ty::Dyn) {
+            if !matches!(fd2c_ix(type_expr(ie, env, sigs, n)?, ie, n)?, Ty::I64 | Ty::Dyn)
+                || !matches!(fd2c_ix(type_expr(ie2, env, sigs, n)?, ie2, n)?, Ty::I64 | Ty::Dyn)
+                || !matches!(fd2c_ix(type_expr(ie3, env, sigs, n)?, ie3, n)?, Ty::I64 | Ty::Dyn) {
                 return Err(format!("line {}: array indices must be integers", n));
             }
             match env.iter().find(|v| v.name == *id) {
@@ -12254,10 +12263,10 @@ fn type_expr(e: &Expr, env: &mut [Local], sigs: &mut Vec<Sig>, n: usize) -> Resu
         Expr::Index4(id, ie, ie2, ie3, ie4) => {
             // a[i][j][k][l]: four transient indexed borrows then a tagged
             // scalar read (hk103). Child blocks are never moved out.
-            if !matches!(type_expr(ie, env, sigs, n)?, Ty::I64 | Ty::Dyn)
-                || !matches!(type_expr(ie2, env, sigs, n)?, Ty::I64 | Ty::Dyn)
-                || !matches!(type_expr(ie3, env, sigs, n)?, Ty::I64 | Ty::Dyn)
-                || !matches!(type_expr(ie4, env, sigs, n)?, Ty::I64 | Ty::Dyn) {
+            if !matches!(fd2c_ix(type_expr(ie, env, sigs, n)?, ie, n)?, Ty::I64 | Ty::Dyn)
+                || !matches!(fd2c_ix(type_expr(ie2, env, sigs, n)?, ie2, n)?, Ty::I64 | Ty::Dyn)
+                || !matches!(fd2c_ix(type_expr(ie3, env, sigs, n)?, ie3, n)?, Ty::I64 | Ty::Dyn)
+                || !matches!(fd2c_ix(type_expr(ie4, env, sigs, n)?, ie4, n)?, Ty::I64 | Ty::Dyn) {
                 return Err(format!("line {}: array indices must be integers", n));
             }
             match env.iter().find(|v| v.name == *id) {
@@ -13988,7 +13997,7 @@ fn check_stmts(stmts: &[Stmt], env: &mut Vec<Local>, sigs: &mut Vec<Sig>, ret: &
                     if let Expr::Index(v, ie) = e {
                         if let Some(var) = env.iter().find(|x| x.name == *v && x.ty == Ty::DArr2) {
                             let _ = var;
-                            if type_expr(ie, env, sigs, *n)? != Ty::I64 && !matches!(type_expr(ie, env, sigs, *n)?, Ty::Dyn) {
+                            if type_expr(ie, env, sigs, *n)? != Ty::I64 && !matches!(fd2c_ix(type_expr(ie, env, sigs, *n)?, ie, n)?, Ty::Dyn) {
                                 return Err(format!("line {}: array index must be an integer", n));
                             }
                             continue;
@@ -14290,7 +14299,7 @@ fn check_stmts(stmts: &[Stmt], env: &mut Vec<Local>, sigs: &mut Vec<Sig>, ret: &
                             return Err(format!("line {}: use of moved value `{}`", n, id));
                         }
                         let it = type_expr(ie, env, sigs, *n)?;
-                        if !matches!(it, Ty::I64 | Ty::Dyn) {
+                        if !matches!(fd2c_ix(it, ie, n)?, Ty::I64 | Ty::Dyn) {
                             return Err(format!("line {}: array index must be an integer", n));
                         }
                     }
@@ -14302,7 +14311,7 @@ fn check_stmts(stmts: &[Stmt], env: &mut Vec<Local>, sigs: &mut Vec<Sig>, ret: &
                         }
                         for ix in [ie, ie2] {
                             let it = type_expr(ix, env, sigs, *n)?;
-                            if !matches!(it, Ty::I64 | Ty::Dyn) {
+                            if !matches!(fd2c_ix(it, ix, n)?, Ty::I64 | Ty::Dyn) {
                                 return Err(format!("line {}: array index must be an integer", n));
                             }
                         }
@@ -14315,7 +14324,7 @@ fn check_stmts(stmts: &[Stmt], env: &mut Vec<Local>, sigs: &mut Vec<Sig>, ret: &
                         }
                         for ix in [ie, ie2] {
                             let it = type_expr(ix, env, sigs, *n)?;
-                            if !matches!(it, Ty::I64 | Ty::Dyn) {
+                            if !matches!(fd2c_ix(it, ix, n)?, Ty::I64 | Ty::Dyn) {
                                 return Err(format!("line {}: array index must be an integer", n));
                             }
                         }
@@ -14328,7 +14337,7 @@ fn check_stmts(stmts: &[Stmt], env: &mut Vec<Local>, sigs: &mut Vec<Sig>, ret: &
                         }
                         for ix in [ie, ie2, ie3] {
                             let it = type_expr(ix, env, sigs, *n)?;
-                            if !matches!(it, Ty::I64 | Ty::Dyn) {
+                            if !matches!(fd2c_ix(it, ix, n)?, Ty::I64 | Ty::Dyn) {
                                 return Err(format!("line {}: array index must be an integer", n));
                             }
                         }
@@ -14986,7 +14995,7 @@ fn check_stmts(stmts: &[Stmt], env: &mut Vec<Local>, sigs: &mut Vec<Sig>, ret: &
                 if env[kp].ty != Ty::Dyn {
                     return Err(format!("line {}: `AIns`/`ADel` apply to Dyn-held arrays (`x := {{...}}`); `{}` has another type (statically-typed arrays are not in this increment)", n, id));
                 }
-                let t = type_expr(ie, env, sigs, *n)?;
+                let t = fd2c_ix(type_expr(ie, env, sigs, *n)?, ie, n)?;
                 if !matches!(t, Ty::I64 | Ty::Dyn) {
                     return Err(format!("line {}: array index must be an integer", n));
                 }
@@ -15446,7 +15455,7 @@ fn check_stmts(stmts: &[Stmt], env: &mut Vec<Local>, sigs: &mut Vec<Sig>, ret: &
                             return Err(format!("line {}: storing into a cell of the shared module array `{}` takes an integer, logical, string, NIL or dynamic value in this increment", n, id));
                         }
                         let index_ty = type_expr(ie, env, sigs, *n)?;
-                        if !matches!(index_ty, Ty::I64 | Ty::Dyn) {
+                        if !matches!(fd2c_ix(index_ty, ie, n)?, Ty::I64 | Ty::Dyn) {
                             return Err(format!("line {}: array index must be an integer", n));
                         }
                         apply_moves(e, env, sigs, false);

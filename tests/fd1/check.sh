@@ -10,7 +10,7 @@ for f in $D/ok/*.prg; do n=$(basename $f .prg)
 done
 for f in $D/rej/*.prg; do n=$(basename $f .prg)
   msg=$($H $f $T/r 2>&1 >/dev/null); rc=$?
-  if [ $rc -ne 0 ] && echo "$msg" | grep -qE "[(](FD1|FD2c)[)]"; then echo "PASS reject $n (FD1)"
+  if [ $rc -ne 0 ] && echo "$msg" | grep -qF "($(cat $D/rej/$n.tag))"; then echo "PASS reject $n ($(cat $D/rej/$n.tag))"
   elif [ $rc -eq 0 ]; then
     if timeout 5 $T/r </dev/null 2>&1 | cmp -s - $D/rej/$n.oracle; then echo "FAIL $n compiles now and equals the oracle: FD1 rule lifted; move it to ok/ consciously"; else echo "FAIL $n compiles but does NOT equal the oracle (silent failure)"; fi; fail=1
   else echo "FAIL reject $n (rc=$rc): $msg"; fail=1; fi
