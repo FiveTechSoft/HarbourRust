@@ -3500,6 +3500,7 @@ fn parse_stmts(lines: &[(usize, Vec<Tok>)], i: &mut usize, out: &mut Vec<Stmt>, 
                                 _ => None,
                             };
                             if let Some(v) = &var {
+                                AMP_MEMVARS.with(|c| c.borrow_mut().insert(v.to_ascii_uppercase()));
                                 if PARSE_MEMVARS.with(|c| c.borrow().contains(&v.to_ascii_uppercase())) {
                                     return Err(format!("line {}: RECOVER variable `{}` is a PRIVATE/PUBLIC (MEMVAR) binding; the recover variable must be a LOCAL in this increment", cn, v));
                                 }
@@ -3549,6 +3550,7 @@ fn parse_stmts(lines: &[(usize, Vec<Tok>)], i: &mut usize, out: &mut Vec<Stmt>, 
                                 _ => None,
                             };
                             if let Some(v) = &var {
+                                AMP_MEMVARS.with(|c| c.borrow_mut().insert(v.to_ascii_uppercase()));
                                 if PARSE_MEMVARS.with(|c| c.borrow().contains(&v.to_ascii_uppercase())) {
                                     return Err(format!("line {}: CATCH variable `{}` is a PRIVATE/PUBLIC (MEMVAR) binding; the catch variable must be a LOCAL in this increment", cn, v));
                                 }
@@ -3590,7 +3592,7 @@ fn parse_stmts(lines: &[(usize, Vec<Tok>)], i: &mut usize, out: &mut Vec<Stmt>, 
                 let mut k = 1usize;
                 loop {
                     match toks.get(k) {
-                        Some(Tok::Ident(f)) => { names.push(f.clone()); k += 1; }
+                        Some(Tok::Ident(f)) => { names.push(f.clone()); AMP_MEMVARS.with(|c| c.borrow_mut().insert(f.to_ascii_uppercase())); k += 1; }
                         _ => return Err(format!("line {}: FIELD expects a field name list", n)),
                     }
                     match toks.get(k) {

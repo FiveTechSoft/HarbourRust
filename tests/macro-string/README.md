@@ -24,8 +24,17 @@ Declared limits (named rejection, Harbour capture):
   The same applies to a program that binds a variable `t` and prints `"AT&T"`, when `t` is not a string.
 - ms04: LOCAL of that name; Harbour refuses to compile (E0042), hbc refuses by name too.
 
-Probed with the oracle: bracket strings `[&v]` and escape strings `e"a &v"` also trigger E0042 with a LOCAL
-`v`. Only the bracket form is exercised on the hbc side (ms01); `e"..."` is not tested. Names bound only at run time through facilities hbc does not
-compile (`__MvPublic`, macro lvalues) cannot occur in a program hbc accepts.
+Package MAb (C2 review of MA) adds one program per form and two fixes:
+
+- Forms, one program each, all rejected by name where Harbour substitutes: single quotes (ms05), brackets (ms06),
+  e"..." (ms07), concatenated literals (ms08), `a&&v1` with v1 bound (ms09).
+- `&(`, `&{` and `&[` inside a literal are not macro text: Harbour leaves them literal and hbc equals it (ms11).
+- Bug fixed: a RECOVER USING variable (ms10) and a FIELD name (ms12) of the same name were not counted as bound
+  names, so hbc accepted both. Harbour substitutes the RECOVER USING string (`t zz`) and gives E0042 for FIELD.
+  Both are now named rejections.
+- E0042 in Harbour, named rejection in hbc: FIELD (ms12), block parameter (ms13, `{|v1| "t &v1."}`), FOR EACH variable (ms14),
+  function parameter (ms15).
+- False reject (ms16): `MEMVAR v` never assigned; Harbour leaves the text literal.
+- PARAMETERS (ms17): Harbour substitutes (`t q`); hbc rejects PARAMETERS in that position for another reason.
 
     python tests/macro-string/check.py --compiler target/release/hbc --hbmk2 /path/to/hbmk2
