@@ -4879,6 +4879,7 @@ thread_local! {
     static FD2_CUR_DEPS: std::cell::RefCell<Option<Vec<String>>> = std::cell::RefCell::new(None);
     static FD1_PENDING: std::cell::RefCell<Vec<(usize, char, String)>> = std::cell::RefCell::new(Vec::new());
     static FD1_FLOATY: std::cell::Cell<bool> = std::cell::Cell::new(true);
+    static FD2_FOR_VARS: std::cell::RefCell<std::collections::HashSet<String>> = std::cell::RefCell::new(std::collections::HashSet::new());
     static FD1_OPEN: std::cell::RefCell<std::collections::HashSet<String>> = std::cell::RefCell::new(std::collections::HashSet::new());
 }
 fn fd1_int_expr(e: &Expr, ok: &std::collections::HashSet<String>) -> bool {
@@ -4956,8 +4957,8 @@ fn fd2b_has_float_lit(e: &Expr) -> bool {
 // FD2c: a Dyn value used as an array position / index: Harbour truncates a float position, the Dyn extraction here
 // fails at run time with a type error (measured, pre-existing). Named rejection in programs with a float source.
 fn fd2c_ix<N: std::fmt::Display>(t: Ty, e: &Expr, n: N) -> Result<Ty, String> {
-    // A plain variable index is a declared limit (not covered): loop counters are the common case.
-    if t == Ty::Dyn && !matches!(e, Expr::Var(_)) && FD1_FLOATY.with(|v| v.get()) {
+    // FOR counters are exempt (they are Dyn in nested routines; a float counter is not a real shape). Any other variable is covered.
+    if t == Ty::Dyn && !matches!(e, Expr::Var(v) if FD2_FOR_VARS.with(|f| f.borrow().contains(&v.to_lowercase()))) && FD1_FLOATY.with(|v| v.get()) {
         return Err(format!("line {}: a dynamic value as an array position or index is a covered LIMIT (FD2c): in a program with a float source it can be a float at run time and the integer extraction would fail with a type error; assign it to a typed integer first", n));
     }
     Ok(t)
@@ -5023,6 +5024,8 @@ const FD1_NONFLOAT_CALLS: &[&str] = &["qout", "qqout", "outstd", "outerr", "str"
 fn fd1_floaty(src: &str) -> bool {
     let l = src.to_lowercase();
     if l.contains('/') || l.contains('^') || l.contains("**") { return true; }
+    // FD2d: a float can enter through a macro (`&("2"+"."+"5")`, measured silent) or a field/alias read (`->`, DBF): no float token is visible.
+    if l.contains('&') || l.contains("->") { return true; }
     let b = l.as_bytes();
     for i in 1..b.len().saturating_sub(1) { if b[i] == b'.' && b[i - 1].is_ascii_digit() && b[i + 1].is_ascii_digit() { return true; } }
     // identifier tokens
@@ -5056,6 +5059,7 @@ fn fd1_floaty(src: &str) -> bool {
 }
 fn parse(src: &str) -> Result<Prog, String> {
     FD1_FLOATY.with(|v| v.set(fd1_floaty(src)));
+    FD2_FOR_VARS.with(|f| { let mut f = f.borrow_mut(); f.clear(); for ln in src.lines() { let t = ln.trim_start().to_lowercase(); if let Some(r) = t.strip_prefix("for ") { let id: String = r.trim_start().chars().take_while(|c| c.is_ascii_alphanumeric() || *c == '_').collect(); if !id.is_empty() && id != "each" { f.insert(id); } } } });
     AMP_STRINGS.with(|v| v.borrow_mut().clear());
     AMP_MEMVARS.with(|v| v.borrow_mut().clear());
     VARIADIC_HEADERS.with(|v|v.borrow_mut().clear());
