@@ -4877,6 +4877,7 @@ fn parse(src: &str) -> Result<Prog, String> {
     AMP_MEMVARS.with(|v| v.borrow_mut().clear());
     VARIADIC_HEADERS.with(|v|v.borrow_mut().clear());
     module_static::reset();
+    SCOPES.with(|m| m.borrow_mut().clear());
     FOR_INLINE_BLOCKS.with(|v|v.borrow_mut().clear());
     MODULE_SCALAR_GETTERS.with(|v|v.borrow_mut().clear());
     MACRO_CONTEXT.with(|c|c.set(false));
@@ -5051,10 +5052,22 @@ fn parse(src: &str) -> Result<Prog, String> {
             }
             i += 1;
             let mut decl = ClassDecl { name: cname, parent, datas: Vec::new(), methods: Vec::new() };
+            // scope sections: (datas.len(), methods.len(), code) at each `HIDDEN:` style line
+            let mut marks: Vec<(usize, usize, u8)> = vec![(0, 0, 0)];
+            let mut ro_names: std::collections::HashSet<String> = std::collections::HashSet::new();
             loop {
                 if i >= lines.len() { return Err(format!("class `{}` without ENDCLASS", decl.name)); }
                 let (ln, lt) = &lines[i];
                 let ln = *ln;
+                let lt_clean: Vec<Tok>;
+                let lt: &Vec<Tok> = if matches!(lt.last(), Some(Tok::Ident(w)) if w.eq_ignore_ascii_case("readonly") || w.eq_ignore_ascii_case("ro"))
+                    && (matches!(lt.first(), Some(Tok::KwData)) || matches!(lt.first(), Some(Tok::Ident(v)) if v.eq_ignore_ascii_case("var")))
+                    && (lt.len() == 3 || (lt.len() > 4 && lt[2] == Tok::KwInit && matches!(lt[lt.len() - 2], Tok::Int(_) | Tok::Str(_) | Tok::Float(..) | Tok::LogT | Tok::LogF | Tok::KwNil | Tok::RParen | Tok::RBrace | Tok::RBracket))) {
+                    let nm = match lt.get(1) { Some(Tok::Ident(x)) => x.to_lowercase(), _ => return Err(format!("line {}: READONLY needs a single DATA name", ln)) };
+                    ro_names.insert(nm);
+                    lt_clean = lt[..lt.len() - 1].to_vec();
+                    &lt_clean
+                } else { lt };
                 // INLINE is a single return expression with the same implicit
                 // Self and parameter handling as an out-of-line method.
                 if let [Tok::KwMethod, Tok::Ident(name), Tok::LParen, rest @ ..] = lt.as_slice() {
@@ -5148,12 +5161,41 @@ fn parse(src: &str) -> Result<Prog, String> {
                         i += 1;
                     }
                     // EXPORT:/EXPORTED: is the default scope; accepting it changes nothing.
-                    [Tok::Ident(scope), Tok::Colon] if matches!(scope.to_ascii_lowercase().as_str(), "export" | "exported") => { i += 1; }
-                    [Tok::Ident(scope), Tok::Colon] | [Tok::Ident(scope)] if matches!(scope.to_ascii_lowercase().as_str(), "protected" | "hidden" | "exported") => {
+                    [Tok::Ident(scope), Tok::Colon] if matches!(scope.to_ascii_lowercase().as_str(), "export" | "exported") => { marks.push((decl.datas.len(), decl.methods.len(), 0)); i += 1; }
+                    [Tok::Ident(scope), Tok::Colon] if matches!(scope.to_ascii_lowercase().as_str(), "protected" | "hidden") => {
+                        marks.push((decl.datas.len(), decl.methods.len(), if scope.eq_ignore_ascii_case("hidden") { 2 } else { 1 }));
+                        i += 1;
+                    }
+                    [Tok::Ident(scope)] if matches!(scope.to_ascii_lowercase().as_str(), "protected" | "hidden" | "exported") => {
                         return Err(format!("line {}: class scopes ({}:, ...) are not in this increment - Harbour enforces them at runtime (oracle cl8)", ln, scope));
                     }
                     _ => return Err(format!("line {}: class member line not in the subset (DATA / METHOD / ENDCLASS)", ln)),
                 }
+            }
+            {
+                let cl = decl.name.to_lowercase();
+                let mut codes: Vec<(String, u8)> = Vec::new();
+                for (mi, (dn, _)) in decl.datas.iter().enumerate() {
+                    let c = marks.iter().rev().find(|m| m.0 <= mi).map(|m| m.2).unwrap_or(0);
+                    let ro = if ro_names.contains(&dn.to_lowercase()) { 4 } else { 0 };
+                    codes.push((dn.to_lowercase(), c | ro));
+                }
+                for (mi, (mn, _, _)) in decl.methods.iter().enumerate() {
+                    let c = marks.iter().rev().find(|m| m.1 <= mi).map(|m| m.2).unwrap_or(0);
+                    codes.push((mn.to_lowercase(), c));
+                }
+                for (nm, code) in &codes {
+                    // a scoped member redeclared across a parent/child pair would need two cells
+                    let mut par = decl.parent.clone();
+                    while let Some(pn) = par {
+                        let pl = pn.to_lowercase();
+                        if let Some(pc) = SCOPES.with(|m| m.borrow().get(&(pl.clone(), nm.clone())).copied()) {
+                            if pc != 0 || *code != 0 { return Err(format!("class `{}`: member `{}` redeclares a parent member and a scope or READONLY applies; not in this increment", decl.name, nm)); }
+                        }
+                        par = classes.iter().find(|c| c.name.eq_ignore_ascii_case(&pl)).and_then(|c| c.parent.clone());
+                    }
+                }
+                for (nm, code) in codes { SCOPES.with(|m| m.borrow_mut().insert((cl.clone(), nm), code)); }
             }
             classes.push(decl);
             continue;
@@ -5771,6 +5813,32 @@ struct Local {
 // are hierarchy-wide constants (the parent's slot table is cloned and
 // overrides patched in place) so a send is 2 loads + an indirect call.
 thread_local! { static SEND_SITES: std::cell::RefCell<std::collections::BTreeSet<(String, u32, bool)>> = std::cell::RefCell::new(std::collections::BTreeSet::new()); static STMT_SEND: std::cell::Cell<bool> = std::cell::Cell::new(false); }
+// Compile-time model of Harbour's runtime scope checks (oracle: tests/scopes).
+// A legal access compiles unchanged. An access Harbour would reject at run
+// time (error BASE/41) is a named compile error, never a silent success.
+fn scope_check(recv: u32, member: &str, write: bool, n: usize) -> Result<(), String> {
+    let (owner, code) = {
+        let mut c = Some(recv);
+        let mut found = None;
+        while let Some(ci) = c {
+            let (nm, par) = CLASSES.with(|v| { let v = v.borrow(); (v[ci as usize].name.to_lowercase(), v[ci as usize].parent) });
+            if let Some(code) = SCOPES.with(|m| m.borrow().get(&(nm, member.to_string())).copied()) { found = Some((ci, code)); break; }
+            c = par;
+        }
+        match found { Some(x) => x, None => return Ok(()) }
+    };
+    let m = CUR_METHOD_CLASS.with(|c| c.get());
+    let is_desc = |mut c: i64| -> bool { while c >= 0 { if c as u32 == owner { return true; } c = CLASSES.with(|v| v.borrow()[c as usize].parent.map(|p| p as i64).unwrap_or(-1)); } false };
+    let scope = code & 3;
+    let bad = if scope == 2 { m != owner as i64 } else if scope == 1 { !is_desc(m) } else { false };
+    if bad {
+        return Err(format!("line {}: access to {} member `{}` of class `{}` from here raises a Harbour scope violation at run time (BASE/41, oracle tests/scopes); not compiled", n, if scope == 2 { "HIDDEN" } else { "PROTECTED" }, member, class_name(owner)));
+    }
+    if write && code & 4 != 0 && !is_desc(m) {
+        return Err(format!("line {}: assignment to READONLY member `{}` of class `{}` from here raises a Harbour scope violation at run time (BASE/41, oracle tests/scopes); not compiled", n, member, class_name(owner)));
+    }
+    Ok(())
+}
 #[derive(Clone)]
 struct ClassInfo {
     name: String,                    // original case, for diagnostics
@@ -5792,6 +5860,8 @@ thread_local! {
     static THUNK_TEXT: std::cell::RefCell<Vec<(String, String)>> = std::cell::RefCell::new(Vec::new());
     static METHOD_CLASS: std::cell::RefCell<std::collections::HashMap<String, u32>> = std::cell::RefCell::new(std::collections::HashMap::new());
     static CUR_METHOD_CLASS: std::cell::Cell<i64> = std::cell::Cell::new(-1);
+    // (class lowercase, member lowercase) -> 0 exported, 1 protected, 2 hidden, +4 READONLY
+    static SCOPES: std::cell::RefCell<std::collections::HashMap<(String,String),u8>> = std::cell::RefCell::new(std::collections::HashMap::new());
     // Checker -> codegen handoff: (function, local) pairs the checker
     // NARROWED from Dyn to an object slot (`local o; o := TClass()`).
     // Both layout passes consult it so the slot is 8-byte kind-9 from
@@ -12184,6 +12254,7 @@ fn type_expr(e: &Expr, env: &mut [Local], sigs: &mut Vec<Sig>, n: usize) -> Resu
             }
             if method_results::active() && matches!(recv.as_ref(),Expr::Call(..)|Expr::Send(..)) && method_lookup(ci,&name.to_lowercase()).is_none() && name.to_lowercase()!="classname"{return Err(format!("line {}: B1 temporary DATA receivers must first be stored in a local",n));}
             let lname = name.to_lowercase();
+            scope_check(ci, &lname, false, n)?;
             if method_lookup(ci, &lname).is_some() { SEND_SITES.with(|ss| { ss.borrow_mut().insert((lname.clone(), ci, !send_discarded)); }); }
             if let Some((_, fname)) = method_lookup(ci, &lname) {
                 if args.iter().any(|a| matches!(a, Expr::ByRef(_))) {
@@ -12223,6 +12294,7 @@ fn type_expr(e: &Expr, env: &mut [Local], sigs: &mut Vec<Sig>, n: usize) -> Resu
                 _ => return Err(format!("line {}: `Self:{}` outside a method", n, name)),
             };
             let lname = name.to_lowercase();
+            scope_check(ci, &lname, false, n)?;
             if method_lookup(ci, &lname).is_some() {
                 return Err(format!("line {}: `Self:{}` names a method - call it with `Self:{}(...)`", n, name, name));
             }
@@ -13483,6 +13555,7 @@ fn check_stmts(stmts: &[Stmt], env: &mut Vec<Local>, sigs: &mut Vec<Sig>, ret: &
                     _ => return Err(format!("line {}: `Self:{} :=` outside a method", n, name)),
                 };
                 let lname = name.to_lowercase();
+                scope_check(ci, &lname, true, *n)?;
                 if method_lookup(ci, &lname).is_some() {
                     return Err(format!("line {}: cannot assign to METHOD `{}` of class `{}` (methods are not assignable)", n, name, class_name(ci)));
                 }
@@ -13526,6 +13599,7 @@ fn check_stmts(stmts: &[Stmt], env: &mut Vec<Local>, sigs: &mut Vec<Sig>, ret: &
                     }
                 };
                 let lname = name.to_lowercase();
+                scope_check(ci, &lname, true, *n)?;
                 if method_lookup(ci, &lname).is_some() {
                     return Err(format!("line {}: cannot assign to METHOD `{}` of class `{}` (methods are not assignable)", n, name, class_name(ci)));
                 }

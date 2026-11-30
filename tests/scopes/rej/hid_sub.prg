@@ -1,0 +1,13 @@
+#include "hbclass.ch"
+CREATE CLASS P
+   HIDDEN:
+   VAR hid INIT 2
+ENDCLASS
+CREATE CLASS Q INHERIT P
+   METHOD Go()
+ENDCLASS
+METHOD Go() CLASS Q
+RETURN ::hid
+PROCEDURE Main()
+   QOut( Q():New():Go() )
+RETURN

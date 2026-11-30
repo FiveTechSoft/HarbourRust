@@ -1,0 +1,16 @@
+Harbour (pinned oracle, hbmk2 -gtstd) captures behind the scope model. Violations are runtime errors in Harbour;
+hbc proves them at compile time (receiver class is static) and rejects by name. Legal accesses compile unchanged.
+Rules measured: HIDDEN = only methods of the declaring class (not subclasses, also on other objects of that class);
+PROTECTED = declaring class and descendants; READONLY (VAR x ... READONLY) = reads anywhere, writes only from the
+declaring class and descendants. Messages: BASE/41 hidden, BASE/42 protected (also used for READONLY writes, member _A).
+scopes_ok          all legal uses -> `30 1 4 5 11` / `57 20 6 51 11 40`, hbc equal
+hid_out            o:hid from Main            -> BASE/41 Scope violation (hidden): P:HID
+hid_out_set        o:hid := 3 from Main       -> BASE/41 Scope violation (hidden): P:_HID
+pro_out            o:pro from Main            -> BASE/42 Scope violation (protected): P:PRO
+hid_sub            ::hid in a subclass method -> BASE/41 Scope violation (hidden): Q:HID
+hid_meth_sub       ::Hm() (HIDDEN method) in a subclass method -> BASE/41 Scope violation (hidden): Q:HM
+ro_out             r:a := 9 from Main         -> BASE/42 Scope violation (protected): R:_A
+ro_func            o:a := 3 in a plain function -> BASE/42 ... R:_A
+hid_func           o:hid in a plain function  -> BASE/41 ... P:HID
+redecl             subclass Q redeclares `hid` of P (HIDDEN): q:GetHid() 2 (P's slot) but q:A() 99 (Q's slot): two cells; hbc rejects redeclaration of a scoped member
+Not modelled (named rejection): scope word without a colon, scopes on CLASS VAR, `VAR a, b READONLY`, scope clauses on single members.

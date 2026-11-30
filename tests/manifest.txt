@@ -286,7 +286,7 @@ pos2 tests/t288_array3d_order.prg tests/expectations/qout/t288_array3d_order.lin
 posx tests/t289_posx_array3d_negdim.prg 1 ASize: negative size\nCallstack:\n  at main (tests/t289_posx_array3d_negdim.prg:5)
 pos tests/t290_neg_class_gate.prg \n         1
 neg tests/t291_neg_class_multi.prg multiple inheritance is not in this increment
-neg tests/t292_neg_class_scope.prg class scopes
+pos tests/t292_neg_class_scope.prg
 pos2 tests/t293_neg_eqeq.prg tests/expectations/qout/t293_neg_eqeq.linux.out tests/expectations/qout/t293_neg_eqeq.windows.out
 pos2 tests/t294_params3.prg tests/expectations/qout/t294_params3.linux.out tests/expectations/qout/t294_params3.windows.out
 neg tests/t295_neg_params3_moved.prg use of moved value
