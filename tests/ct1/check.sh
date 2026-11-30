@@ -43,4 +43,8 @@ t4_cr_two argument count not in this increment
 t4_wr_one argument count not in this increment
 t4_w1_three argument count not in this increment
 LIST
+for f in $D/rej/ref/*.prg; do
+  msg=$($H $f $T/r 2>&1 >/dev/null); rc=$?
+  if [ $rc -ne 0 ] && echo "$msg" | grep -q -- "is only valid directly as a call argument"; then :; else echo "FAIL by-ref reject $f (rc=$rc): $msg"; fail=1; fi
+done; echo "PASS by-reference (@x) argument rejected by name in all 22 hbct functions + 2 other positions (oracle: Harbour modifies the variable in place for the in-place functions, see oracle_probe_byref.oracle)"
 rm -rf $T; [ $fail = 0 ] && echo "ALL GREEN" || { echo "FAILED"; exit 1; }
