@@ -4879,6 +4879,7 @@ thread_local! {
     static FD2_CUR_DEPS: std::cell::RefCell<Option<Vec<String>>> = std::cell::RefCell::new(None);
     static FD1_PENDING: std::cell::RefCell<Vec<(usize, char, String)>> = std::cell::RefCell::new(Vec::new());
     static FD1_FLOATY: std::cell::Cell<bool> = std::cell::Cell::new(true);
+    static FD2_FLOAT_VARS: std::cell::RefCell<std::collections::HashSet<String>> = std::cell::RefCell::new(std::collections::HashSet::new());
     static FD2_FOR_VARS: std::cell::RefCell<std::collections::HashSet<String>> = std::cell::RefCell::new(std::collections::HashSet::new());
     static FD1_OPEN: std::cell::RefCell<std::collections::HashSet<String>> = std::cell::RefCell::new(std::collections::HashSet::new());
 }
@@ -5061,6 +5062,12 @@ fn fd1_floaty(src: &str) -> bool {
 }
 fn parse(src: &str) -> Result<Prog, String> {
     FD1_FLOATY.with(|v| v.set(fd1_floaty(src)));
+    FD2_FLOAT_VARS.with(|f| { let mut f = f.borrow_mut(); f.clear(); for ln in src.lines() { let t = ln.to_lowercase(); if let Some(pos) = t.find(":=") {
+        let lhs = t[..pos].trim(); let rhs = &t[pos + 2..];
+        if lhs.is_empty() || !lhs.chars().all(|c| c.is_ascii_alphanumeric() || c == '_') { continue; }
+        let rb = rhs.as_bytes(); let mut fl = rhs.contains('/');
+        for i in 0..rb.len().saturating_sub(1) { if rb[i] == b'.' && rb[i + 1].is_ascii_digit() && (i == 0 || !(rb[i - 1].is_ascii_alphabetic() || rb[i - 1] == b'_')) { fl = true; } }
+        if fl { f.insert(lhs.to_string()); } } } });
     FD2_FOR_VARS.with(|f| { let mut f = f.borrow_mut(); f.clear(); for ln in src.lines() { let t = ln.trim_start().to_lowercase(); if let Some(r) = t.strip_prefix("for ") { let id: String = r.trim_start().chars().take_while(|c| c.is_ascii_alphanumeric() || *c == '_').collect(); if !id.is_empty() && id != "each" { f.insert(id); } } } });
     AMP_STRINGS.with(|v| v.borrow_mut().clear());
     AMP_MEMVARS.with(|v| v.borrow_mut().clear());
@@ -11623,7 +11630,7 @@ fn type_expr(e: &Expr, env: &mut [Local], sigs: &mut Vec<Sig>, n: usize) -> Resu
                 && !dynplus_marked(e) {
                 for (side, t) in [(a, ta), (b, tb)] {
                     if t != Ty::Dyn { continue; }
-                    if fd1_data_read(side, env, sigs, n).is_none() && FD1_FLOATY.with(|v| v.get()) && (matches!(&**side, Expr::Call(id, _) if sigs.iter().any(|s| s.name == *id)) || matches!(&**side, Expr::Send(..))) {
+                    if fd1_data_read(side, env, sigs, n).is_none() && FD1_FLOATY.with(|v| v.get()) && (matches!(&**side, Expr::Call(id, _) if sigs.iter().any(|s| s.name == *id)) || matches!(&**side, Expr::Send(..)) || matches!(&**side, Expr::Var(v) if FD2_FLOAT_VARS.with(|f| f.borrow().contains(&v.to_lowercase())))) {
                         return Err(format!("line {}: `{}` on a Dyn value outside a Dyn-aware consumer is a covered LIMIT (FD1): the value can hold a float at run time and this increment would fail with a type error", n, op));
                     }
                     if let Some(nm) = fd1_data_read(side, env, sigs, n) {
