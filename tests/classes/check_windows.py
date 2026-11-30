@@ -69,8 +69,14 @@ def main():
     positive = {p.stem for p in expected.glob('*.out')}
     negative = dict(line.split('\t', 1) for line in (expected / 'rejections.tsv').read_text().splitlines())
     actual = {p.stem for p in inputs.glob('*.prg')}
-    if len(positive) != 27 or len(negative) != 16 or positive & set(negative) or positive | set(negative) != actual:
-        sys.exit('STOP: suite inventory mismatch (expected 27 runnable + 16 rejection cases).')
+    # Inventory is derived from the files, never from hardcoded counts: every
+    # program must be exactly one of a runnable case (expected/NAME.out) or a
+    # rejection row (expected/rejections.tsv). A program in neither, in both,
+    # or a stale row/output for a missing program stops the battery.
+    if not actual or positive & set(negative) or positive | set(negative) != actual:
+        sys.exit('STOP: suite inventory mismatch (every program needs exactly one of expected/NAME.out or a rejections.tsv row): '
+                 + ', '.join(sorted((positive | set(negative)) ^ actual)))
+    total = len(actual)
     paths = [hbc, root/'src/hbc.rs', root/'src/hrobj_blob.s', root/'src/hrobj_blob_win.s'] \
         + sorted(inputs.glob('*.prg')) + sorted(expected.iterdir())
     manifest = {str(p): hashlib.sha256(p.read_bytes()).hexdigest() for p in paths}
@@ -113,7 +119,7 @@ def main():
         if not ok:
             failed.append(name)
     mode = 'emit-only' if a.emit_only else ('wine' if a.wine else 'native')
-    print(f'windows class battery ({mode}): {43-len(failed)} pass, {len(failed)} fail (of 43)')
+    print(f'windows class battery ({mode}): {total-len(failed)} pass, {len(failed)} fail (of {total}: {len(positive)} runnable + {len(negative)} rejection)')
     if failed:
         print('FAILED:', ', '.join(failed))
     sys.exit(bool(failed))

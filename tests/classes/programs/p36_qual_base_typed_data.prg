@@ -1,0 +1,12 @@
+#include "hbclass.ch"
+CREATE CLASS A
+   VAR n AS NUMERIC INIT 2
+ENDCLASS
+CREATE CLASS C FROM A
+   METHOD Go()
+ENDCLASS
+METHOD Go() CLASS C
+   RETURN ::A:n + 1
+FUNCTION Main()
+   ? C():New():Go()
+RETURN NIL

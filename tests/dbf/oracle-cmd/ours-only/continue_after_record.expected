@@ -1,0 +1,1 @@
+COMPILE-FAIL error: line 4: CONTINUE after LOCATE ... RECORD is not in this increment

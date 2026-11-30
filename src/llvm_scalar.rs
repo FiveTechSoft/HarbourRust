@@ -45,7 +45,7 @@ fn effect_uses(e:&Expr,discard:bool,voids:&std::collections::BTreeSet<String>)->
   Expr::Index4(_,a,b,c,d)=>for e in [a,b,c,d]{effect_uses(e,false,voids)?;},
   Expr::HashLit(es)=>for(a,b)in es{effect_uses(a,false,voids)?;effect_uses(b,false,voids)?;},
   Expr::Send(a,_,args)=>{effect_uses(a,false,voids)?;for e in args{effect_uses(e,false,voids)?;}},
-  Expr::FloatV(..)|Expr::Float(..)|Expr::Int(_)|Expr::Str(_)|Expr::Var(_)|Expr::Inc(..)|Expr::ByRef(_)|Expr::FuncRef(_)|Expr::DArrNew|Expr::SelfObj|Expr::SelfGet(_)|Expr::Nil|Expr::Log(_)=>{}
+  Expr::FloatV(..)|Expr::Float(..)|Expr::Int(_)|Expr::Str(_)|Expr::Var(_)|Expr::Inc(..)|Expr::ByRef(_)|Expr::RefEval(_)|Expr::FuncRef(_)|Expr::DArrNew|Expr::SelfObj|Expr::SelfGet(_)|Expr::Nil|Expr::Log(_)=>{}
  }Ok(())
 }
 fn check_effect_uses(ss:&[Stmt],voids:&std::collections::BTreeSet<String>)->Result<(),String>{
@@ -96,6 +96,70 @@ impl Ir {
   let p=self.tmp();self.line(format!("{} = getelementptr [{} x i64], ptr {}, i64 0, i64 {}",p,k,base,m));
   Ok(p)
  }
+ // Resolve only lexical immutable borrowed bindings and pure concat trees.
+ // This is compile-time data,not allocation or a runtime string expression.
+ fn borrowed_constant_tree(&self,e:&Expr)->Option<String>{match e {
+  Expr::Var(v)=>self.strings.get(v).cloned(),
+  Expr::Bin('+',a,b)=>Some(self.borrowed_constant_tree(a)?+&self.borrowed_constant_tree(b)?),
+  e=>borrowed_constant(e)
+ }}
+ // Project constant leaves to logical scalars while retaining lazy IIf
+ // conditions. Unknown leaves are not inspected or evaluated as strings.
+ fn empty_selection(&self,e:&Expr)->Option<Expr>{
+  if let Some(text)=self.borrowed_constant_tree(e){return Some(Expr::Log(text.bytes().all(|b|matches!(b,9|10|13|32))))}
+  if let Expr::Call(n,a)=e {if is_builtin(n,"iif") && a.len()==3 {
+   return Some(Expr::Call(n.clone(),vec![a[0].clone(),self.empty_selection(&a[1])?,self.empty_selection(&a[2])?]))
+  }}None
+ }
+ // At projects a selected haystack to an I64 offset. The needle is pure
+ // constant bytes, so no condition is duplicated or reordered across args.
+ fn at_haystack_selection(&self,needle:&str,e:&Expr)->Option<Expr>{
+  if let Some(text)=self.borrowed_constant_tree(e){
+   let pos=if needle.is_empty(){0}else{text.as_bytes().windows(needle.len()).position(|w|w==needle.as_bytes()).map(|i|i+1).unwrap_or(0)};
+   return Some(Expr::Int(pos.to_string()))
+  }
+  if let Expr::Call(n,a)=e {if is_builtin(n,"iif") && a.len()==3 {
+   return Some(Expr::Call(n.clone(),vec![a[0].clone(),self.at_haystack_selection(needle,&a[1])?,self.at_haystack_selection(needle,&a[2])?]))
+  }}None
+ }
+ // Rat projects a selected haystack to an I64 offset. The needle is pure
+ // constant bytes, so no condition is duplicated or reordered across args.
+ fn rat_haystack_selection(&self,needle:&str,e:&Expr)->Option<Expr>{
+  if let Some(text)=self.borrowed_constant_tree(e){
+   let pos=if needle.is_empty(){0}else{text.as_bytes().windows(needle.len()).rposition(|w|w==needle.as_bytes()).map(|i|i+1).unwrap_or(0)};
+   return Some(Expr::Int(pos.to_string()))
+  }
+  if let Expr::Call(n,a)=e {if is_builtin(n,"iif") && a.len()==3 {
+   return Some(Expr::Call(n.clone(),vec![a[0].clone(),self.rat_haystack_selection(needle,&a[1])?,self.rat_haystack_selection(needle,&a[2])?]))
+  }}None
+ }
+ // Exact equality against a constant can observe selected constant bytes
+ // as logical leaves, without constructing a runtime string value.
+ fn exact_selection(&self,text:&str,e:&Expr)->Option<Expr>{
+  if let Some(other)=self.borrowed_constant_tree(e){return Some(Expr::Log(text.as_bytes()==other.as_bytes()))}
+  if let Expr::Call(n,a)=e {if is_builtin(n,"iif") && a.len()==3 {
+   return Some(Expr::Call(n.clone(),vec![a[0].clone(),self.exact_selection(text,&a[1])?,self.exact_selection(text,&a[2])?]))
+  }}None
+ }
+ // Asc observes a selected constant leaf as an I64 byte, not a string ABI.
+ fn asc_selection(&self,e:&Expr)->Option<Expr>{
+  if let Some(text)=self.borrowed_constant_tree(e){return Some(Expr::Int(text.as_bytes().first().copied().unwrap_or(0).to_string()))}
+  if let Expr::Call(n,a)=e {if is_builtin(n,"iif") && a.len()==3 {
+   return Some(Expr::Call(n.clone(),vec![a[0].clone(),self.asc_selection(&a[1])?,self.asc_selection(&a[2])?]))
+  }}None
+ }
+ // Reject any non-ASCII first-byte leaf before lowering, even dead arms.
+ fn char_selection(&self,n:&str,e:&Expr)->Option<Expr>{
+  if let Some(text)=self.borrowed_constant_tree(e){
+   let first=text.as_bytes().first().copied();
+   if first.map_or(false,|b|!b.is_ascii()){return None}
+   let yes=first.map_or(false,|b|if is_builtin(n,"isdigit"){b.is_ascii_digit()}else if is_builtin(n,"isalpha"){b.is_ascii_alphabetic()}else if is_builtin(n,"isupper"){b.is_ascii_uppercase()}else{b.is_ascii_lowercase()});
+   return Some(Expr::Log(yes))
+  }
+  if let Expr::Call(id,a)=e {if is_builtin(id,"iif") && a.len()==3 {
+   return Some(Expr::Call(id.clone(),vec![a[0].clone(),self.char_selection(n,&a[1])?,self.char_selection(n,&a[2])?]))
+  }}None
+ }
  fn expr(&mut self,e:&Expr)->Result<String,String>{
   Ok(match e {
    Expr::Seq(es)=>{
@@ -124,6 +188,42 @@ impl Ir {
     self.block(&rhs);let c=self.cond(b)?;let v=self.tmp();self.line(format!("{} = zext i1 {} to i64",v,c));self.line(format!("store i64 {}, ptr {}",v,slot));self.line(format!("br label %{}",end));
     self.block(&end);let r=self.tmp();self.line(format!("{} = load i64, ptr {}",r,slot));r
    },
+   Expr::Cmp(CmpOp::Contains,a,b) if matches!(&**b,Expr::Call(id,args) if is_builtin(id,"iif") && args.len()==3)=>{
+    let needle=self.borrowed_constant_tree(a).ok_or("LLVM scalar: contains requires two immutable borrowed constant strings")?;
+    let pos=self.at_haystack_selection(&needle,b).ok_or("LLVM scalar: contains requires two immutable borrowed constant strings")?;
+    self.expr(&Expr::Cmp(CmpOp::Gt,Box::new(pos),Box::new(Expr::Int("0".into()))))?
+   },
+   Expr::Cmp(CmpOp::Contains,a,b)=>{
+    let needle=self.borrowed_constant_tree(a).ok_or("LLVM scalar: contains requires two immutable borrowed constant strings")?;
+    let haystack=self.borrowed_constant_tree(b).ok_or("LLVM scalar: contains requires two immutable borrowed constant strings")?;
+    if !needle.is_empty() && haystack.as_bytes().windows(needle.len()).any(|w|w==needle.as_bytes()){"1".into()}else{"0".into()}
+   },
+   Expr::Cmp(op,a,b) if matches!(op,CmpOp::Eq|CmpOp::Ne|CmpOp::EqEq) && matches!(&**a,Expr::Nil) && matches!(&**b,Expr::Nil)=>{
+    if matches!(op,CmpOp::Ne){"0".into()}else{"1".into()}
+   },
+   Expr::Cmp(op,a,b) if matches!(op,CmpOp::Eq|CmpOp::Ne|CmpOp::EqEq) && (
+    (matches!(&**a,Expr::Nil) && self.borrowed_constant_tree(b).is_some()) ||
+    (matches!(&**b,Expr::Nil) && self.borrowed_constant_tree(a).is_some())
+   )=>{if matches!(op,CmpOp::Ne){"1".into()}else{"0".into()}},
+   Expr::Cmp(CmpOp::EqEq,a,b) if self.borrowed_constant_tree(b).is_some() && matches!(&**a,Expr::Call(n,args) if is_builtin(n,"iif") && args.len()==3)=>{
+    // The right constant is pure. Project the left selection without moving
+    // any effects across arguments or adding a runtime string value.
+    let text=self.borrowed_constant_tree(b).unwrap();
+    let scalar=self.exact_selection(&text,a).ok_or("LLVM scalar: exact string comparison requires immutable borrowed constants on both sides")?;
+    self.expr(&scalar)?
+   },
+   Expr::Cmp(CmpOp::EqEq,a,b) if self.borrowed_constant_tree(a).is_some() && matches!(&**b,Expr::Call(n,args) if is_builtin(n,"iif") && args.len()==3)=>{
+    let text=self.borrowed_constant_tree(a).unwrap();
+    let scalar=self.exact_selection(&text,b).ok_or("LLVM scalar: exact string comparison requires immutable borrowed constants on both sides")?;
+    self.expr(&scalar)?
+   },
+   Expr::Cmp(CmpOp::EqEq,a,b) if {
+    self.borrowed_constant_tree(a).is_some() || self.borrowed_constant_tree(b).is_some()
+   }=>{
+    let a=self.borrowed_constant_tree(a).ok_or("LLVM scalar: exact string comparison requires immutable borrowed constants on both sides")?;
+    let b=self.borrowed_constant_tree(b).ok_or("LLVM scalar: exact string comparison requires immutable borrowed constants on both sides")?;
+    if a.as_bytes()==b.as_bytes(){"1".into()}else{"0".into()}
+   },
    Expr::Cmp(op,a,b) if matches!(op,CmpOp::Eq|CmpOp::Ne|CmpOp::EqEq) && (matches!(&**a,Expr::Nil)^matches!(&**b,Expr::Nil))=>{
     // The checked other operand must lower as an existing I64/logical scalar.
     // Evaluate it even though the different-type equality result is constant.
@@ -132,17 +232,25 @@ impl Ir {
     if matches!(op,CmpOp::Ne){"1".into()}else{"0".into()}
    },
    Expr::Cmp(op,a,b)=>{let a=self.expr(a)?;let b=self.expr(b)?;let v=self.tmp();self.line(format!("{} = icmp {} i64 {}, {}",v,match op{CmpOp::Eq|CmpOp::EqEq=>"eq",CmpOp::Ne=>"ne",CmpOp::Lt=>"slt",CmpOp::Le=>"sle",CmpOp::Gt=>"sgt",CmpOp::Ge=>"sge",_=>return Err("LLVM scalar: comparison unsupported".into())},a,b));let r=self.tmp();self.line(format!("{} = zext i1 {} to i64",r,v));r},
+   Expr::Call(n,args) if is_builtin(n,"rat") && args.len()==2 && matches!(&args[1],Expr::Call(id,a) if is_builtin(id,"iif") && a.len()==3)=>{
+    let needle=self.borrowed_constant_tree(&args[0]).ok_or("LLVM scalar: Rat only on immutable borrowed constant strings")?;
+    let scalar=self.rat_haystack_selection(&needle,&args[1]).ok_or("LLVM scalar: Rat only on immutable borrowed constant strings")?;
+    self.expr(&scalar)?
+   },
    Expr::Call(n,args) if is_builtin(n,"rat") && args.len()==2=>{
-    let text=|e:&Expr|match e {Expr::Var(v)=>self.strings.get(v).cloned(),e=>borrowed_constant(e)};
-    let needle=text(&args[0]).ok_or("LLVM scalar: Rat only on immutable borrowed constant strings")?;
-    let haystack=text(&args[1]).ok_or("LLVM scalar: Rat only on immutable borrowed constant strings")?;
+    let needle=self.borrowed_constant_tree(&args[0]).ok_or("LLVM scalar: Rat only on immutable borrowed constant strings")?;
+    let haystack=self.borrowed_constant_tree(&args[1]).ok_or("LLVM scalar: Rat only on immutable borrowed constant strings")?;
     // Count byte offsets and allow overlapping matches. Empty is absent.
     if needle.is_empty(){"0".into()}else{haystack.as_bytes().windows(needle.len()).rposition(|w|w==needle.as_bytes()).map(|i|i+1).unwrap_or(0).to_string()}
    },
+   Expr::Call(n,args) if is_builtin(n,"at") && args.len()==2 && matches!(&args[1],Expr::Call(id,a) if is_builtin(id,"iif") && a.len()==3)=>{
+    let needle=self.borrowed_constant_tree(&args[0]).ok_or("LLVM scalar: At only on immutable borrowed constant strings")?;
+    let scalar=self.at_haystack_selection(&needle,&args[1]).ok_or("LLVM scalar: At only on immutable borrowed constant strings")?;
+    self.expr(&scalar)?
+   },
    Expr::Call(n,args) if is_builtin(n,"at") && args.len()==2=>{
-    let text=|e:&Expr|match e {Expr::Var(v)=>self.strings.get(v).cloned(),e=>borrowed_constant(e)};
-    let needle=text(&args[0]).ok_or("LLVM scalar: At only on immutable borrowed constant strings")?;
-    let haystack=text(&args[1]).ok_or("LLVM scalar: At only on immutable borrowed constant strings")?;
+    let needle=self.borrowed_constant_tree(&args[0]).ok_or("LLVM scalar: At only on immutable borrowed constant strings")?;
+    let haystack=self.borrowed_constant_tree(&args[1]).ok_or("LLVM scalar: At only on immutable borrowed constant strings")?;
     // Harbour positions count bytes, including embedded NUL. An empty
     // needle is absent, unlike the usual empty-substring convention.
     if needle.is_empty(){"0".into()}else{haystack.as_bytes().windows(needle.len()).position(|w|w==needle.as_bytes()).map(|i|i+1).unwrap_or(0).to_string()}
@@ -152,13 +260,32 @@ impl Ir {
     // calls, sequence effects and checked increments execute exactly once.
     self.expr(&args[0])?
    },
+   Expr::Call(n,args) if ["isdigit","isalpha","isupper","islower"].iter().any(|b|is_builtin(n,b)) && args.len()==1 && matches!(&args[0],Expr::Call(id,a) if is_builtin(id,"iif") && a.len()==3) && self.char_selection(n,&args[0]).is_some()=>{
+    let scalar=self.char_selection(n,&args[0]).unwrap();self.expr(&scalar)?
+   },
+   Expr::Call(n,args) if ["isdigit","isalpha","isupper","islower"].iter().any(|b|is_builtin(n,b)) && args.len()==1=>{
+    let text=self.borrowed_constant_tree(&args[0]);
+    let text=text.ok_or("LLVM scalar: character predicate requires immutable borrowed constant string")?;
+    let first=text.as_bytes().first().copied();
+    if first.map_or(false,|b|!b.is_ascii()){return Err("LLVM scalar: non-ASCII character predicate unsupported".into())}
+    let yes=first.map_or(false,|b|if is_builtin(n,"isdigit"){b.is_ascii_digit()}else if is_builtin(n,"isalpha"){b.is_ascii_alphabetic()}else if is_builtin(n,"isupper"){b.is_ascii_uppercase()}else{b.is_ascii_lowercase()});
+    if yes{"1".into()}else{"0".into()}
+   },
+   Expr::Call(n,args) if is_builtin(n,"asc") && args.len()==1 && matches!(&args[0],Expr::Call(id,a) if is_builtin(id,"iif") && a.len()==3) && self.asc_selection(&args[0]).is_some()=>{
+    let scalar=self.asc_selection(&args[0]).unwrap();self.expr(&scalar)?
+   },
    Expr::Call(n,args) if is_builtin(n,"asc") && args.len()==1=>{
-    let text=match &args[0] {Expr::Var(v)=>self.strings.get(v).cloned(),e=>borrowed_constant(e)};
+    let text=self.borrowed_constant_tree(&args[0]);
     match text {Some(text)=>text.as_bytes().first().copied().unwrap_or(0).to_string(),None=>return Err("LLVM scalar: Asc only on immutable borrowed constant strings".into())}
    },
+   Expr::Call(n,args) if is_builtin(n,"empty") && args.len()==1 && matches!(&args[0],Expr::Call(id,a) if is_builtin(id,"iif") && a.len()==3) && self.empty_selection(&args[0]).is_some()=>{
+    let scalar=self.empty_selection(&args[0]).unwrap();self.expr(&scalar)?
+   },
    Expr::Call(n,args) if is_builtin(n,"empty") && args.len()==1=>{
+    // Observing a literal NIL needs no scalar sentinel or NIL value ABI.
+    if matches!(&args[0],Expr::Nil){return Ok("1".into())}
     if let Expr::Var(v)=&args[0]{if let Some(k)=self.asz.get(v){return Ok(if *k==0{"1".into()}else{"0".into()})}}
-    let text=match &args[0] {Expr::Var(v)=>self.strings.get(v).cloned(),e=>borrowed_constant(e)};
+    let text=self.borrowed_constant_tree(&args[0]);
     if let Some(text)=text {return Ok(if text.bytes().all(|b|matches!(b,9|10|13|32)){"1".into()}else{"0".into()})}
     let v=self.expr(&args[0])?;let c=self.tmp();self.line(format!("{} = icmp eq i64 {}, 0",c,v));let r=self.tmp();self.line(format!("{} = zext i1 {} to i64",r,c));r
    },
@@ -184,10 +311,14 @@ impl Ir {
     let c=self.tmp();self.line(format!("{} = icmp {} i64 {}, {}",c,if is_builtin(n,"min"){"sle"}else{"sge"},a,b));
     let r=self.tmp();self.line(format!("{} = select i1 {}, i64 {}, i64 {}",r,c,a,b));r
    },
+   Expr::Call(n,args) if is_builtin(n,"len") && args.len()==1 && matches!(&args[0],Expr::Call(id,a) if is_builtin(id,"iif") && a.len()==3) && self.printable_constant_tree(&args[0])=>{
+    // Reuse lazy constant-only selection, observing its byte length only.
+    // The pointer is not exposed as a general string value or stored object.
+    self.print_constant_selection(&args[0])?.1
+   },
    Expr::Call(n,args) if is_builtin(n,"len") && args.len()==1=>{match &args[0] {
     Expr::Var(v) if self.asz.contains_key(v)=>self.asz[v].to_string(),
-    Expr::Var(v) if self.strings.contains_key(v)=>self.strings[v].as_bytes().len().to_string(),
-    e if borrowed_constant(e).is_some()=>borrowed_constant(e).unwrap().as_bytes().len().to_string(),
+    e if self.borrowed_constant_tree(e).is_some()=>self.borrowed_constant_tree(e).unwrap().as_bytes().len().to_string(),
     _=>return Err("LLVM scalar: len() only on fixed I64 arrays or borrowed constant strings".into())
    }},
    Expr::Call(n,args) if is_builtin(n,"procline") && (args.is_empty() || matches!(&args[..], [Expr::Int(v)] if v=="0"))=>PROC_LINES.with(|m|m.borrow().get(self.current_line.saturating_sub(1)).copied()).unwrap_or(self.current_line).to_string(),
@@ -195,7 +326,18 @@ impl Ir {
    Expr::Call(n,args) if is_builtin(n,"iif") && args.len()==3=>{let c=self.cond(&args[0])?;let t=self.lab();let f=self.lab();let end=self.lab();let slot=self.tmp();self.allocas.push(format!("  {} = alloca i64\n",slot));self.line(format!("br i1 {}, label %{}, label %{}",c,t,f));self.block(&t);let a=self.expr(&args[1])?;self.line(format!("store i64 {}, ptr {}",a,slot));self.line(format!("br label %{}",end));self.block(&f);let b=self.expr(&args[2])?;self.line(format!("store i64 {}, ptr {}",b,slot));self.line(format!("br label %{}",end));self.block(&end);let r=self.tmp();self.line(format!("{} = load i64, ptr {}",r,slot));r},
    Expr::Call(n,_) if self.voids.contains(n)=>return Err(format!("LLVM scalar: NIL-only effect call `{}` cannot be used as a value",n)),
    Expr::Call(n,args) if self.sig_names.contains(n)=>{let mut aa=Vec::new();for a in args {aa.push(format!("i64 {}",self.expr(a)?));}let r=self.tmp();self.line(format!("{} = call i64 @ll_{}({})",r,n,aa.join(", ")));r},
-   Expr::IdxCompound(..)=>return Err("LLVM scalar: indexed compound assignment `a[i] op= e` is not in this subset (default-backend feature added with the arrayidx piece; the LLVM subset never accepted this form, so nothing previously supported is lost)".into()),
+   Expr::IdxCompound(n,ie,op,rhs)=>{
+    if !matches!(op,'+'|'-'|'*'){return Err("LLVM scalar: indexed compound operator unsupported".into())}
+    if !self.arrays.contains_key(n){return Err("LLVM scalar: indexed compound assignment requires fixed I64 array".into())}
+    // Index once and bounds before RHS. Load the cell AFTER RHS, as
+    // Harbour does: nested writes participate in the outer operation.
+    let idx=self.expr(ie)?;let p=self.slot(n,&idx)?;
+    let rhs=self.expr(rhs)?;
+    let old=self.tmp();self.line(format!("{} = load i64, ptr {}",old,p));
+    let value=self.tmp();
+    self.line(format!("{} = {} i64 {}, {}",value,match op {'+'=>"add",'-'=>"sub",_=>"mul"},old,rhs));
+    self.line(format!("store i64 {}, ptr {}",value,p));value
+   },
    Expr::Set(n,rhs)=>{
     let logical=self.isbool(rhs);let v=self.expr(rhs)?;let p=self.ptr(n)?;
     self.line(format!("store i64 {}, ptr {}",v,p));
@@ -224,33 +366,53 @@ impl Ir {
    _=>{self.expr(e)?;Ok(())}
   }
  }
- fn isbool(&self,e:&Expr)->bool {match e {Expr::Set(_,rhs)=>self.isbool(rhs),Expr::Seq(es)=>es.last().map(|e|self.isbool(e)).unwrap_or(false),Expr::Log(_)|Expr::Cmp(..)|Expr::LNot(_)|Expr::LAnd(..)|Expr::LOr(..)=>true,Expr::Var(n)=>self.bools.contains(n),Expr::Call(n,_) if self.bool_returns.contains(n)=>true,Expr::Call(n,_) if is_builtin(n,"hb_bittest")||is_builtin(n,"empty")=>true,Expr::Call(n,a) if is_builtin(n,"iif") && a.len()==3=>self.isbool(&a[1]),Expr::Call(n,a) if (is_builtin(n,"min")||is_builtin(n,"max")) && a.len()==2=>self.isbool(&a[0]),_=>false}}
+ fn isbool(&self,e:&Expr)->bool {match e {Expr::Set(_,rhs)=>self.isbool(rhs),Expr::Seq(es)=>es.last().map(|e|self.isbool(e)).unwrap_or(false),Expr::Log(_)|Expr::Cmp(..)|Expr::LNot(_)|Expr::LAnd(..)|Expr::LOr(..)=>true,Expr::Var(n)=>self.bools.contains(n),Expr::Call(n,_) if self.bool_returns.contains(n)=>true,Expr::Call(n,_) if is_builtin(n,"hb_bittest")||is_builtin(n,"empty")||["isdigit","isalpha","isupper","islower"].iter().any(|b|is_builtin(n,b))=>true,Expr::Call(n,a) if is_builtin(n,"iif") && a.len()==3=>self.isbool(&a[1]),Expr::Call(n,a) if (is_builtin(n,"min")||is_builtin(n,"max")) && a.len()==2=>self.isbool(&a[0]),_=>false}}
  fn cond(&mut self,e:&Expr)->Result<String,String>{let v=self.expr(e)?;let c=self.tmp();self.line(format!("{} = icmp ne i64 {}, 0",c,v));Ok(c)}
+ fn linux_console(&self)->bool {cfg!(target_os="linux") && !self.windows && !THREADS.with(|v|v.get())}
+ // Print-only tree proof checks both arms before any selection lowering.
+ fn printable_constant_tree(&self,e:&Expr)->bool {
+  self.borrowed_constant_tree(e).is_some() || matches!(e,Expr::Call(n,a) if is_builtin(n,"iif") && a.len()==3 && self.printable_constant_tree(&a[1]) && self.printable_constant_tree(&a[2]))
+ }
+ fn print_constant_selection(&mut self,e:&Expr)->Result<(String,String),String>{
+  if let Some(text)=self.borrowed_constant_tree(e){
+   let k=self.globals.len();let bytes=text.as_bytes();
+   self.globals.push(format!("@str{} = private constant [{} x i8] c\"{}\"",k,bytes.len(),bytes.iter().map(|b|format!("\\{:02X}",b)).collect::<String>()));
+   return Ok((format!("@str{}",k),bytes.len().to_string()))
+  }
+  if let Expr::Call(n,a)=e {if is_builtin(n,"iif") && a.len()==3 {
+   let pslot=self.tmp();let lslot=self.tmp();
+   self.allocas.push(format!("  {} = alloca ptr\n  {} = alloca i64\n",pslot,lslot));
+   let c=self.cond(&a[0])?;let t=self.lab();let f=self.lab();let end=self.lab();
+   self.line(format!("br i1 {}, label %{}, label %{}",c,t,f));self.block(&t);
+   let (tp,tl)=self.print_constant_selection(&a[1])?;
+   self.line(format!("store ptr {}, ptr {}",tp,pslot));self.line(format!("store i64 {}, ptr {}",tl,lslot));
+   self.line(format!("br label %{}",end));self.block(&f);
+   let (fp,fl)=self.print_constant_selection(&a[2])?;
+   self.line(format!("store ptr {}, ptr {}",fp,pslot));self.line(format!("store i64 {}, ptr {}",fl,lslot));
+   self.line(format!("br label %{}",end));self.block(&end);
+   let p=self.tmp();self.line(format!("{} = load ptr, ptr {}",p,pslot));
+   let len=self.tmp();self.line(format!("{} = load i64, ptr {}",len,lslot));
+   return Ok((p,len))
+  }}
+  Err("LLVM scalar: print-only selection requires immutable constant leaves".into())
+ }
  fn print_items(&mut self,es:&[Expr],inline:bool,raw:bool)->Result<(),String>{
   // Evaluate every item before emitting the outer newline or separator.
   let mut vals=Vec::new();
   for (ei,e) in es.iter().enumerate() {
    let borrowed=match e {
-    Expr::Var(n)=>self.strings.get(n).cloned().map(Expr::Str),
+    // A literal NIL is rendered as fixed bytes only in direct print position.
+    // It gains no scalar value, local storage or selection/argument ABI.
+    Expr::Nil=>Some(Expr::Str("NIL".into())),
     Expr::Call(n,args) if is_builtin(n,"hb_eol")&&args.is_empty()=>Some(Expr::Str(if self.windows{"\r\n"}else{"\n"}.into())),
-    _=>None
+    _=>self.borrowed_constant_tree(e).map(Expr::Str)
    };
    let e=borrowed.as_ref().unwrap_or(e);
-   // Print-only selection between static literals: no string value ABI,
-   // local storage, owned result or general expression support is introduced.
-   if let Expr::Call(n,args)=e {if is_builtin(n,"iif") && args.len()==3 {
-    if let (Expr::Str(a),Expr::Str(b))=(&args[1],&args[2]) {
-     let c=self.cond(&args[0])?;let k=self.globals.len();let mut lens=Vec::new();
-     for text in [a,b] {
-      let text=text.as_str();
-      let bytes=text.as_bytes();lens.push(bytes.len());
-      self.globals.push(format!("@str{} = private constant [{} x i8] c\"{}\"",self.globals.len(),bytes.len(),bytes.iter().map(|b|format!("\\{:02X}",b)).collect::<String>()));
-     }
-     let p=self.tmp();self.line(format!("{} = select i1 {}, ptr @str{}, ptr @str{}",p,c,k,k+1));
-     let len=self.tmp();self.line(format!("{} = select i1 {}, i64 {}, i64 {}",len,c,lens[0],lens[1]));
-     vals.push((p,Some(len),false));continue
-    }
-   }}
+   // Nested print-only selection evaluates only the selected conditions.
+   // Every leaf is statically borrowed, so no string value ABI is needed.
+   if matches!(e,Expr::Call(n,a) if is_builtin(n,"iif") && a.len()==3) && self.printable_constant_tree(e){
+    let (p,len)=self.print_constant_selection(e)?;vals.push((p,Some(len),false));continue
+   }
    if self.isbool(e){
     let c=self.cond(e)?;let k=self.globals.len();
     self.globals.push(format!("@str{} = private constant [3 x i8] c\".T.\"",k));
@@ -273,34 +435,29 @@ impl Ir {
     }
    }
   }
-  // GTSTD trailing-space hold (same contract as the default backend):
-  // `?` drops the held spaces of the previous line and writes the leading
-  // newline; `??` emits NOTHING at fragment start (an empty `??` must not
-  // flush); OutStd drops the hold. Separators between formatted items are
-  // deferred into the hold (rt_psep: pending += 1) so a trailing all-space
-  // or empty item takes the separator with it; EVERY formatted string
-  // prints through rt_pstrt (right-trim + hold), which re-emits the held
-  // spaces and separators before its first visible byte. Numbers flush
-  // the hold before printing. At program exit an unresolved hold is
-  // simply never emitted.
+  // Linux-host Linux AOT shares the existing native GTSTD renderer.
+  // Its screen/flush state spans statements; raw OutStd stays outside it.
+  // Other hosts/targets retain their prior trailing-space-hold protocol.
+  if self.linux_console() && !raw {self.line("call void @rt_console_begin()".into());}
   if !inline{
    // Windows (Harbour 3.2 GTCGI) writes the held spaces at the newline;
    // Linux keeps the measured drop. Same split as the default backend.
-   self.line(if self.windows{"call void @rt_pflush()".into()}else{"call void @rt_pdrop()".into()});
+   if self.windows {self.line("call void @rt_pflush()".into());}else if !self.linux_console(){self.line("call void @rt_pdrop()".into());}
    self.line("call void @rt_nl()".into());
   }
-  else if raw{self.line("call void @rt_pdrop()".into());}
+  else if raw && !self.linux_console(){self.line("call void @rt_pdrop()".into());}
   for(i,(v,len,lit))in vals.iter().enumerate(){
-   if i>0{self.line(if raw{"call void @rt_sep()".into()}else{"call void @rt_psep()".into()});}
+   if i>0{self.line(if raw || self.linux_console(){"call void @rt_sep()".into()}else{"call void @rt_psep()".into()});}
    if let Some(n)=len{
     if !raw{self.line(format!("call void @rt_pstrt(ptr {}, i64 {})",v,n));}
     else{self.line(format!("call void @rt_str(ptr {}, i64 {})",v,n));}
    }
    else{
-    if !raw{self.line("call void @rt_pflush()".into());}
+    if !raw && !self.linux_console(){self.line("call void @rt_pflush()".into());}
     self.line(format!("call void @rt_{}(i64 {})",if *lit{"int"}else{"computed"},v));
    }
   }
+  if self.linux_console() && !raw {self.line("call void @rt_console_end()".into());}
   Ok(())
  }
  fn check_dead(&self,ss:&[Stmt])->Result<(),String>{
@@ -319,6 +476,11 @@ impl Ir {
   result
  }
  fn stmts_inner(&mut self,ss:&[Stmt])->Result<bool,String>{for (si,s) in ss.iter().enumerate(){self.trace_at(stmt_line(s));match s {
+  Stmt::Local(_,n,e) if matches!(e,Expr::Bin('+',_,_)) && self.borrowed_constant_tree(e).is_some()=>{
+   // A pure concat reads its leaves without moving them. Direct aliases
+   // remain outside this route: frontend heap move policy is unchanged.
+   let text=self.borrowed_constant_tree(e).unwrap();self.strings.insert(n.clone(),text);
+  },
   Stmt::Local(_,n,e) if borrowed_constant(e).is_some()=>{
    // Pure constant tree only, borrowed from immutable global bytes.
    // No address, alias, reassignment, return or argument use is admitted.
@@ -373,7 +535,29 @@ impl Ir {
   Stmt::Print(_,es,inline)=>{self.print_items(es,*inline,false)?;},
   Stmt::If(_,c,a,b)=>{let c=self.cond(c)?;let t=self.lab();let f=self.lab();let end=self.lab();self.line(format!("br i1 {}, label %{}, label %{}",c,t,f));self.block(&t);let ta=self.stmts(a)?;if !ta{self.line(format!("br label %{}",end));}self.block(&f);let tb=self.stmts(b)?;if !tb{self.line(format!("br label %{}",end));}if ta&&tb{self.check_dead(&ss[si+1..])?;return Ok(true)}self.block(&end);},
   Stmt::While(_,c,b)=>{let h=self.lab();let body=self.lab();let end=self.lab();self.line(format!("br label %{}",h));self.block(&h);self.trace_at(stmt_line(s));let c=self.cond(c)?;self.line(format!("br i1 {}, label %{}, label %{}",c,body,end));self.block(&body);self.loops.push((h.clone(),end.clone()));let done=self.stmts(b)?;self.loops.pop();if !done{self.line(format!("br label %{}",h));}self.block(&end);},
-  Stmt::For(_,n,a,b,step,ss)=>{let step=if let Expr::Int(v)=step{v.parse::<i64>().map_err(|_|"LLVM STEP range")?}else{return Err("LLVM scalar: dynamic FOR STEP not supported".into())};let outer_vars=self.vars.clone();let a=self.expr(a)?;let p=if let Some(p)=self.vars.get(n){p.clone()}else{let p=self.tmp();self.allocas.push(format!("  {} = alloca i64\n",p));self.vars.insert(n.clone(),p.clone());p};self.line(format!("store i64 {}, ptr {}",a,p));let h=self.lab();let body=self.lab();let inc=self.lab();let store=self.lab();let end=self.lab();self.line(format!("br label %{}",h));self.block(&h);let b=self.expr(b)?;let v=self.tmp();self.line(format!("{} = load i64, ptr {}",v,p));let c=self.tmp();self.line(format!("{} = icmp {} i64 {}, {}",c,if step>0{"sle"}else{"sge"},v,b));self.line(format!("br i1 {}, label %{}, label %{}",c,body,end));self.block(&body);self.loops.push((inc.clone(),end.clone()));let done=self.stmts(ss)?;self.loops.pop();if !done{self.line(format!("br label %{}",inc));}self.block(&inc);let v=self.tmp();self.line(format!("{} = load i64, ptr {}",v,p));let pair=self.tmp();self.line(format!("{} = call {{i64,i1}} @llvm.sadd.with.overflow.i64(i64 {}, i64 {})",pair,v,step));let next=self.tmp();let ov=self.tmp();self.line(format!("{} = extractvalue {{i64,i1}} {}, 0",next,pair));self.line(format!("{} = extractvalue {{i64,i1}} {}, 1",ov,pair));self.line(format!("br i1 {}, label %{}, label %{}",ov,end,store));self.block(&store);self.line(format!("store i64 {}, ptr {}",next,p));self.line(format!("br label %{}",h));self.block(&end);self.vars=outer_vars;},
+  Stmt::For(_,n,a,b,step,ss)=>{
+   let outer_vars=self.vars.clone();let a=self.expr(a)?;
+   let p=if let Some(p)=self.vars.get(n){p.clone()}else{let p=self.tmp();self.allocas.push(format!("  {} = alloca i64\n",p));self.vars.insert(n.clone(),p.clone());p};
+   self.line(format!("store i64 {}, ptr {}",a,p));
+   let h=self.lab();let body=self.lab();let inc=self.lab();let store=self.lab();let end=self.lab();
+   self.line(format!("br label %{}",h));self.block(&h);
+   // TO precedes STEP at every condition; STEP may have effects on counter.
+   let bound=self.expr(b)?;let delta=self.expr(step)?;
+   let v=self.tmp();self.line(format!("{} = load i64, ptr {}",v,p));
+   let pos=self.tmp();self.line(format!("{} = icmp sge i64 {}, 0",pos,delta));
+   let up=self.tmp();self.line(format!("{} = icmp sle i64 {}, {}",up,v,bound));
+   let down=self.tmp();self.line(format!("{} = icmp sge i64 {}, {}",down,v,bound));
+   let c=self.tmp();self.line(format!("{} = select i1 {}, i1 {}, i1 {}",c,pos,up,down));
+   self.line(format!("br i1 {}, label %{}, label %{}",c,body,end));self.block(&body);
+   self.loops.push((inc.clone(),end.clone()));let done=self.stmts(ss)?;self.loops.pop();
+   if !done{self.line(format!("br label %{}",inc));}self.block(&inc);
+   // NEXT observes STEP again, including when entered by LOOP. EXIT skips it.
+   let delta=self.expr(step)?;let v=self.tmp();self.line(format!("{} = load i64, ptr {}",v,p));
+   let pair=self.tmp();self.line(format!("{} = call {{i64,i1}} @llvm.sadd.with.overflow.i64(i64 {}, i64 {})",pair,v,delta));
+   let next=self.tmp();let ov=self.tmp();self.line(format!("{} = extractvalue {{i64,i1}} {}, 0",next,pair));self.line(format!("{} = extractvalue {{i64,i1}} {}, 1",ov,pair));
+   self.line(format!("br i1 {}, label %{}, label %{}",ov,end,store));self.block(&store);
+   self.line(format!("store i64 {}, ptr {}",next,p));self.line(format!("br label %{}",h));self.block(&end);self.vars=outer_vars;
+  },
   Stmt::ArrSet(_,n,ie,e)=>{
    if !self.arrays.contains_key(n){return Err(format!("LLVM scalar: array write `{}` outside fixed I64 arrays unsupported",n))}
    let v=self.expr(e)?;
@@ -399,5 +583,5 @@ pub fn emit(funcs:&[Func],sigs:&[Sig],target:Target,traced:bool)->Result<String,
  let mut ir=Ir{trace_texts:Default::default(),strings:Default::default(),windows:matches!(target,Target::Windows),voids,void_return:false,out:String::new(),n:0,label:0,vars:Default::default(),arrays:Default::default(),asz:Default::default(),globals:Vec::new(),allocas:Vec::new(),sig_names:funcs.iter().map(|f|f.name.clone()).collect(),bool_returns:sigs.iter().filter(|s|matches!(s.ret,Some(Ty::Bool))).map(|s|s.name.clone()).collect(),bools:Default::default(),traced,frame:String::new(),fname:String::new(),current_line:0,loops:Vec::new()};
  for f in funcs{ir.strings.clear();ir.vars.clear();ir.arrays.clear();ir.asz.clear();ir.bools.clear();ir.allocas.clear();ir.fname=f.name.clone();ir.void_return=ir.voids.contains(&f.name);let begin=ir.out.len();ir.out.push_str(&format!("define {} @ll_{}({}) {{\nentry:\n",if ir.void_return{"void"}else{"i64"},f.name,f.params.iter().enumerate().map(|(i,_)|format!("i64 %arg{}",i)).collect::<Vec<_>>().join(", ")));if traced {ir.frame=ir.tmp();ir.line(format!("{} = alloca [3 x i64]",ir.frame));let old=ir.tmp();ir.line(format!("{} = load ptr, ptr @hbc_trace_top",old));ir.line(format!("store ptr {}, ptr {}",old,ir.frame));let text=ir.tmp();let len=ir.tmp();ir.line(format!("{} = getelementptr [3 x i64], ptr {}, i64 0, i64 1",text,ir.frame));ir.line(format!("{} = getelementptr [3 x i64], ptr {}, i64 0, i64 2",len,ir.frame));ir.line(format!("store ptr null, ptr {}",text));ir.line(format!("store i64 0, ptr {}",len));ir.line(format!("store volatile ptr {}, ptr @hbc_trace_top",ir.frame));}ir.trace_at(f.stmts.first().map(stmt_line).unwrap_or(0));for n in &f.params{let p=ir.tmp();ir.line(format!("{} = alloca i64",p));ir.vars.insert(n.clone(),p);}for(i,p)in f.params.iter().enumerate(){if matches!(sigs.iter().find(|s|s.name==f.name).unwrap().params[i],Ty::Bool){ir.bools.insert(p.clone());}let ptr=ir.ptr(p)?;ir.line(format!("store i64 %arg{}, ptr {}",i,ptr));}if !ir.stmts(&f.stmts)?{ir.unlink();ir.line(if ir.void_return{"ret void".into()}else{"ret i64 0".into()});}let idx=begin+ir.out[begin..].find("entry:\n").unwrap()+7;ir.out.insert_str(idx,&ir.allocas.concat());ir.out.push_str("}\n");}
  // The experimental AOT linker includes the trace global in this executable; no DSO runtime.
- Ok(format!("{}\n{}\n@hbc_trace_top = external dso_local global ptr\ndeclare void @rt_inc_error() noreturn\ndeclare void @rt_bound_error() noreturn\ndeclare void @rt_nl()\ndeclare void @rt_sep()\ndeclare void @rt_str(ptr, i64)\ndeclare void @rt_pstrt(ptr, i64)\ndeclare void @rt_pflush()\ndeclare void @rt_pdrop()\ndeclare void @rt_psep()\ndeclare void @rt_int(i64)\ndeclare void @rt_computed(i64)\ndeclare {{i64,i1}} @llvm.sadd.with.overflow.i64(i64,i64)\n",ir.globals.join("\n"),ir.out))
+ Ok(format!("{}\n{}\n@hbc_trace_top = external dso_local global ptr\ndeclare void @rt_inc_error() noreturn\ndeclare void @rt_bound_error() noreturn\ndeclare void @rt_console_begin()\ndeclare void @rt_console_end()\ndeclare void @rt_nl()\ndeclare void @rt_sep()\ndeclare void @rt_str(ptr, i64)\ndeclare void @rt_pstrt(ptr, i64)\ndeclare void @rt_pflush()\ndeclare void @rt_pdrop()\ndeclare void @rt_psep()\ndeclare void @rt_int(i64)\ndeclare void @rt_computed(i64)\ndeclare {{i64,i1}} @llvm.sadd.with.overflow.i64(i64,i64)\n",ir.globals.join("\n"),ir.out))
 }

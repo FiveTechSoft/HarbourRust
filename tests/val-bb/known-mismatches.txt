@@ -37,14 +37,10 @@ E_0609	value-eval-1ulp
 E_0634	value-eval-1ulp
 E_0638	value-eval-1ulp
 E_0643	value-eval-1ulp
-E_0644	value-eval-1ulp
-E_0645	value-eval-1ulp
 E_0649	default-image-width
 E_0651	value-eval-1ulp
 E_0653	value-eval-1ulp
 E_0655	value-eval-1ulp
-E_0666	value-eval-1ulp
-E_0667	value-eval-1ulp
 E_0671	default-image-width
 E_0673	default-image-width
 E_0675	value-eval-1ulp

@@ -42,7 +42,7 @@ fn plain_arg(e:&Expr)->bool{matches!(e,Expr::Int(_)|Expr::Log(_)|Expr::Nil|Expr:
 pub fn validate(ff:&[Func])->Result<(),String>{
  if !active() || method_arrays::active(){return Ok(());}
  let mut bad=false;
- for f in ff {visit_stmts_ref(&f.stmts,&mut |st|{if matches!(st,Stmt::ForEach(..)|Stmt::MemvarDecl(..)|Stmt::MemvarSet(..)|Stmt::Switch(..)){bad=true;}},&mut |_|{});
+ for f in ff {visit_stmts_ref(&f.stmts,&mut |st|{if matches!(st,Stmt::ForEach(..)|Stmt::ForEachMulti(..)|Stmt::MemvarDecl(..)|Stmt::MemvarSet(..)|Stmt::Switch(..)){bad=true;}},&mut |_|{});
  visit_stmts_ref(&f.stmts,&mut |_|{},&mut |e|{if matches!(e,Expr::HashLit(_)|Expr::ArrLit(_)|Expr::DArrNew|Expr::BlockLit(..)|Expr::ByRef(_)|Expr::FuncRef(_)|Expr::Seq(_)|Expr::Set(..)){bad=true;}});}
  for f in ff {visit_stmts_ref(&f.stmts,&mut |_|{},&mut |e|{if matches!(e,Expr::Call(id,_) if is_builtin(id,"empty")){bad=true;}});}
  for f in ff {visit_stmts_ref(&f.stmts,&mut |st|{if matches!(st,Stmt::Static(..)){bad=true;}},&mut |_|{});visit_stmts_ref(&f.stmts,&mut |_|{},&mut |e|{if let Expr::Call(id,aa)=e{if ff.iter().any(|f|f.name==*id) && aa.iter().skip(1).any(|a|!plain_arg(a)){bad=true;}}});}

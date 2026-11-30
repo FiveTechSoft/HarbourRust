@@ -30,7 +30,7 @@ and `known-mismatches.txt` to name exactly the pinned row ids; a fresh
 "any text fits" pin must be rejected. Rejection fixtures must fail with
 rc 1, a named diagnostic and no panic. Current state:
 
-    PASS full-spec (879/971 lines match, 92 pinned)
+    PASS full-spec (883/971 lines match, 88 pinned)
     PASS probes-leak (3/3 lines match, 0 pinned)
     PASS probes-errors (7/7 lines match, 0 pinned)
     PASS probes-args (4/4 lines match, 0 pinned)
@@ -78,12 +78,12 @@ compiler's own verified output.
 | Arguments beyond the first are evaluated and ignored | D_0323, D_0324 (literals; evaluation of the extras itself is UNVERIFIED) |
 | Dyn/NumLocal arguments (other than a NIL literal) | named rejection; Harbour's dynamic dispatch is UNVERIFIED |
 
-## Recorded deviations (92 rows)
+## Recorded deviations (88 rows)
 
 Recorded as fixed deviations (model fitting was stopped in favour of
 documentation accuracy). All 92 are pinned in
 `pinned-diffs/full-spec.diff` and classified in
-`known-mismatches.txt`. IMPORTANT: every one of the 92 rows changes
+`known-mismatches.txt`. IMPORTANT: every one of the 88 rows changes
 VISIBLE output bytes - none is metadata-only. The precise breakdown
 (computed from the pinned diff, whitespace-insensitive comparison per
 column):
@@ -95,11 +95,11 @@ column):
    prints the exact value, this runtime prints 9223372036854776000
    (columns 1, 2, 5; the fixed-decimal columns star-overflow on both
    sides). The T column is N on both sides in both rows.
-2. Value evaluation, 1 ulp (45 rows). This runtime evaluates a dotted
+2. Value evaluation, 1 ulp (41 rows). This runtime evaluates a dotted
    input as one correctly-rounded division n / 10^d; the oracle's value
    differs by 1 ulp. A repeated-division model was tested and REJECTED
    (175/182 rows matched vs 179/182 for the single-division model).
-   The 1-ulp difference is VISIBLE in every one of the 45 rows
+   The 1-ulp difference is VISIBLE in every one of the 41 rows
    (disjoint buckets, computed from the pinned diff):
    - 12 rows differ only in the 17-decimal image column (last digit):
      A_0166, E_0374, E_0375, E_0379, E_0397, E_0419, E_0571, E_0574,
@@ -111,11 +111,11 @@ column):
    - 6 rows change an Int(v*10^k) result by a full unit in ALL columns:
      E_0347 (1005 vs 1004), E_0521 (435 vs 434), E_0543 (115 vs 114),
      E_0565 (820 vs 819), E_0587 (57 vs 56), E_0609 (1999 vs 1998).
-   - 4 rows are equality/subtraction probes against literals: E_0644
-     and E_0666 print .T. vs .F. only; E_0645 prints 0.0 vs 0.125 and
-     E_0667 prints 0.00 vs 0.02 in every column (1 ulp at those
-     magnitudes).
-   12 + 23 + 6 + 4 = 45. Harbour's exact evaluation order is
+   - (4 equality/subtraction probe rows, E_0644, E_0645, E_0666 and
+     E_0667, were in this family until the literal parser stopped
+     using a correctly-rounded parse beyond 2^53; they now match the
+     oracle column and are no longer pinned.)
+   12 + 23 + 6 = 41. Harbour's exact evaluation order is
    UNVERIFIED.
 3. Default image width (45 rows, cols 2 and 5 only). The Str/hb_CStr
    default image carries a different amount of leading padding; the
@@ -124,7 +124,7 @@ column):
    whitespace and trailing junk) rather than the field width this
    runtime reports from the item metadata.
 
-So: 45 rows differ only in whitespace padding, 47 rows change printed
+So: 45 rows differ only in whitespace padding, 43 rows change printed
 digits or a logical result, and no claim is made that any deviation is
 invisible.
 

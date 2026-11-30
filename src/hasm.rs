@@ -706,14 +706,11 @@ fn fits_i32(v: i64) -> bool { (i32::MIN as i64..=i32::MAX as i64).contains(&v) }
 
 fn suffix_width(m: &str) -> (&str, Option<u8>) {
     // mnemónicos con significado propio que terminan en letra de sufijo: no tocar
-    const EXACT: &[&str] = &[
-        "ret","leave","cqto","cqo","cltq","cdqe","cvtsi2sdl","cvtsi2sdq","cvttsd2siq","syscall","pause","endbr64","nop","ud2","rep movsb","rep movsq","rep stosb",
-        "fyl2x","fscale","frndint","fld1","f2xm1","fprem","fnstsw",
-        "fldl","fstpl","fld","fstp","fxch","faddp","fsub","fmul",
-        "movsd","addsd","subsd","mulsd","divsd","ucomisd","xorpd","cvtsi2sd","cvttsd2si","roundsd",
-        "movslq","movsbq","movzbl","movzbq","movzwl","movzx","movabs","movq","comisd",
-    ];
-    for x in EXACT { if m == *x { return (m, None); } }
+    if matches!(m, "ret"|"leave"|"cqto"|"cqo"|"cltq"|"cdqe"|"cvtsi2sdl"|"cvtsi2sdq"|"cvttsd2siq"|"syscall"|"pause"|"endbr64"|"nop"|"ud2"|"rep movsb"|"rep movsq"|"rep stosb"|"rep stosl"|"rep stosq"|
+        "fyl2x"|"fscale"|"frndint"|"fld1"|"f2xm1"|"fprem"|"fnstsw"|
+        "fldl"|"fstpl"|"fld"|"fstp"|"fxch"|"faddp"|"fsub"|"fmul"|
+        "movsd"|"addsd"|"subsd"|"mulsd"|"divsd"|"ucomisd"|"xorpd"|"cvtsi2sd"|"cvttsd2si"|"roundsd"|
+        "movslq"|"movsbq"|"movzbl"|"movzbq"|"movzwl"|"movzx"|"movabs"|"movq"|"comisd") { return (m,None); }
     if m.starts_with("set") || m.starts_with("cmov") || m.starts_with('j') { return (m, None); }
     const BASES: &[&str] = &[
         "mov","cmp","add","adc","sbb","sub","and","or","xor","test","inc","dec",
@@ -765,6 +762,8 @@ fn encode_into(e: &Enc, out: &mut Vec<u8>, ripp: &mut RipPatches, mnem0: &str, o
         "endbr64" => { out.extend_from_slice(&[0xF3, 0x0F, 0x1E, 0xFA]); return Ok(()); }
         "rep movsb" => { out.extend_from_slice(&[0xF3, 0xA4]); return Ok(()); }
         "rep stosb" => { out.extend_from_slice(&[0xF3, 0xAA]); return Ok(()); }
+        "rep stosl" => { out.extend_from_slice(&[0xF3, 0xAB]); return Ok(()); }
+        "rep stosq" => { out.extend_from_slice(&[0xF3, 0x48, 0xAB]); return Ok(()); }
         "bswap" => {
             if let Op::Reg(c,w,false) = ops[0] {
                 if w!=32 && w!=64 { return Err("bswap width".into()); }
@@ -958,6 +957,14 @@ fn encode_into(e: &Enc, out: &mut Vec<u8>, ripp: &mut RipPatches, mnem0: &str, o
         if let Op::Reg(c, _, _) = ops[0] {
             if let Some(r) = rex_byte(false, 0, 0, c, false) { out.push(r); }
             out.push(if m == "push" { 0x50 } else { 0x58 } + (c & 7));
+            return Ok(());
+        }
+        if let Op::Mem { seg: 0, .. } = &ops[0] {
+            // push m64 (FF /6) and pop m64 (8F /0): no REX.W needed, 64-bit default operand size.
+            let (opc, ext) = if m == "push" { (0xFF, 6u8) } else { (0x8F, 0u8) };
+            if let Some(r) = rex_for(false, ext, &ops[0], false) { out.push(r); }
+            out.push(opc);
+            emit_modrm(out, ripp, e, ext, &ops[0])?;
             return Ok(());
         }
         if m == "push" {
@@ -1489,8 +1496,11 @@ fn encode_jump(e: &Enc, out: &mut Vec<u8>, m: &str, ops: &[Op], cur_va: u64, nea
 }
 
 fn is_jump(mnem: &str) -> bool {
-    let (m, _) = suffix_width(mnem);
-    m == "jmp" || (m.starts_with('j') && m.len() > 1 && cc_code(&m[1..]).is_some())
+    // suffix_width never changes the initial character. Non-j mnemonics
+    // cannot become branches; avoid its suffix table in hot layout passes.
+    if !mnem.starts_with('j') { return false; }
+    // suffix_width returns every j-prefixed mnemonic unchanged.
+    mnem == "jmp" || (mnem.len() > 1 && cc_code(&mnem[1..]).is_some())
 }
 
 fn jump_short_len(mnem: &str) -> u64 { let _ = mnem; 2 }
@@ -1656,6 +1666,25 @@ impl Asm {
     }
 
     fn encode_all(&self, near: &[bool], l: &Layout, inv: &[Option<Vec<u8>>]) -> Result<(Vec<u8>, Vec<u64>), String> {
+        let metadata=self.branch_padding_metadata();
+        self.encode_all_cached(near,l,inv,&metadata)
+    }
+    // Only classification is invariant. Jump widths, fused instruction widths,
+    // offsets and padding remain layout-dependent and are recomputed each pass.
+    fn branch_padding_metadata(&self) -> Vec<Option<(usize, bool)>> {
+        self.text.iter().enumerate().map(|(i, it)| {
+            if !self.branch_align || matches!(i.checked_sub(1).map(|k| &self.text[k]), Some(TItem::Raw(_))) {
+                return None;
+            }
+            if padded_jump(it).is_some() {
+                Some((i, false))
+            } else if self.text.get(i + 1).and_then(padded_jump).filter(|m| fuses_with(it, m)).is_some() {
+                Some((i + 1, true))
+            } else { None }
+        }).collect()
+    }
+
+    fn encode_all_cached(&self, near: &[bool], l: &Layout, inv: &[Option<Vec<u8>>], metadata: &[Option<(usize, bool)>]) -> Result<(Vec<u8>, Vec<u64>), String> {
         let resolve = self.make_resolver(l);
         let enc = Enc { resolve: &resolve };
         let mut bytes = Vec::with_capacity(l.text_size as usize + 16);
@@ -1676,21 +1705,17 @@ impl Asm {
                     // tras un TItem::Raw (prefijos o datos pegados a la
                     // instrucción). El offset del item se anota tras el pad,
                     // así relax y encode_jump ven la misma dirección.
-                    if self.branch_align && !matches!(i.checked_sub(1).map(|k| &self.text[k]), Some(TItem::Raw(_))) {
-                        let unit = if let Some(m) = padded_jump(it) {
-                            Some(jlen(i, m))
-                        } else if let Some(m) = self.text.get(i + 1).and_then(padded_jump).filter(|m| fuses_with(it, m)) {
-                            let b = match &inv[i] {
-                                Some(b) => b.clone(),
+                    if let Some((j, fused)) = metadata[i] {
+                        let m = match &self.text[j] { TItem::Ins { mnem, .. } => mnem, _ => unreachable!() };
+                        let n = if fused {
+                            match &inv[i] {
+                                Some(b) => b.len(),
                                 None => encode_ins(&enc, mnem, ops, *lock, l.text_va + bytes.len() as u64, near[i])
-                                    .map_err(|e| format!("item {} ({} {:?}): {}", i, mnem, ops, e))?,
-                            };
-                            Some(b.len() as u64 + jlen(i + 1, m))
-                        } else { None };
-                        if let Some(n) = unit {
-                            let pad = branch_pad(bytes.len() as u64, n);
-                            bytes.extend_from_slice(&nop_fill(pad as usize));
-                        }
+                                    .map_err(|e| format!("item {} ({} {:?}): {}", i, mnem, ops, e))?.len(),
+                            }
+                        } else { 0 };
+                        let pad = branch_pad(bytes.len() as u64, n as u64 + jlen(j, m));
+                        bytes.extend_from_slice(&nop_fill(pad as usize));
                     }
                     offs.push(bytes.len() as u64);
                     if let Some(b) = &inv[i] {
@@ -1719,10 +1744,63 @@ impl Asm {
         Ok((bytes, offs))
     }
 
+    // Exact lengths only for numeric operands or fixed-width RIP disp32.
+    // Unknown non-RIP expressions retain the full encoder every pass.
+    fn fixed_layout_lengths(&self)->Result<Vec<Option<u64>>,String>{
+        fn stable(o:&Op)->bool{match o{
+            Op::Imm(e)=>e.0.iter().all(|(_,t)|matches!(t,Term::Num(_))),
+            Op::Mem{disp,riplab,..}=>riplab.is_some()||disp.as_ref().map_or(true,|e|e.0.iter().all(|(_,t)|matches!(t,Term::Num(_)))),
+            Op::Star(o)=>stable(o),_=>true,
+        }}
+        let sizing_value=|e:&Expr|{let mut v=0i64;for(neg,t)in &e.0{if let Term::Num(n)=t{v=if *neg{v.wrapping_sub(*n)}else{v.wrapping_add(*n)};}}Ok(v)};let enc=Enc{resolve:&sizing_value};
+        self.text.iter().map(|it|match it{
+            TItem::Ins{mnem,ops,lock}if !is_jump(mnem)&&mnem!="call"&&ops.iter().all(stable)=>Ok(Some(encode_ins(&enc,mnem,ops,*lock,0,false)?.len()as u64)),
+            _=>Ok(None),
+        }).collect()
+    }
+    // The invariant byte cache already proves a length. Keep one compact
+    // length lookup in the hot path, without changing validation or encoding.
+    fn merged_layout_lengths(&self,inv:&[Option<Vec<u8>>])->Result<Vec<Option<u64>>,String>{
+        let mut fixed=self.fixed_layout_lengths()?;
+        for (n,bytes) in fixed.iter_mut().zip(inv) {
+            if let Some(bytes)=bytes{*n=Some(bytes.len()as u64);}
+        }
+        Ok(fixed)
+    }
+    fn layout_offsets_only(&self,near:&[bool],l:&Layout,inv:&[Option<Vec<u8>>],metadata:&[Option<(usize,bool)>],fixed:&[Option<u64>],targets:&[Option<usize>],direct_lengths:&[Option<u64>])->Result<(u64,Vec<u64>),String>{
+        let resolve=self.make_resolver(l);let enc=Enc{resolve:&resolve};let mut size=0u64;let mut offs=Vec::with_capacity(self.text.len());
+        let inslen=|i:usize,mnem:&str,ops:&[Op],lock:bool,off:u64|->Result<u64,String>{
+            if let Some(n)=fixed[i]{return Ok(n);}
+            if let Some(b)=&inv[i]{return Ok(b.len()as u64);}
+            if let Some(long)=direct_lengths[i] {
+                if let [Op::Imm(x)]=ops {
+                    let t=match targets[i] {
+                        Some(idx)=>(l.text_va+l.text_offs.get(idx).copied().unwrap_or(l.text_size))as i64,
+                        None=>enc.eval(x)?,
+                    };
+                    let n=if mnem=="call"||near[i]{long}else{2};
+                    // Preserve the encoder's relative-address arithmetic too.
+                    let _rel=t-(l.text_va+off+n)as i64;
+                    return Ok(n+u64::from(lock));
+                }
+            }
+            Ok(encode_ins(&enc,mnem,ops,lock,l.text_va+off,near[i]).map_err(|e|format!("item {} ({} {:?}): {}",i,mnem,ops,e))?.len()as u64)
+        };
+        for(i,it)in self.text.iter().enumerate(){match it{
+            TItem::P2{bits,maxskip}=>{offs.push(size);let al=1u64<<bits;let pad=((size+al-1)&!(al-1))-size;if maxskip.map_or(true,|ms|pad<=ms as u64){size+=pad;}}
+            TItem::Ins{mnem,ops,lock}=>{
+                if let Some((j,fused))=metadata[i]{let m=match &self.text[j]{TItem::Ins{mnem,..}=>mnem,_=>unreachable!()};let n=if fused{inslen(i,mnem,ops,*lock,size)?}else{0};let jn=if near[j]{jump_near_len(m)}else{jump_short_len(m)};size+=branch_pad(size,n+jn);}
+                offs.push(size);size+=inslen(i,mnem,ops,*lock,size)?;
+            }
+            TItem::Raw(d)=>{offs.push(size);match d{DItem::Bytes(b)=>size+=b.len()as u64,DItem::Align(n)=>size=(size+n-1)&!(n-1),DItem::Patch4(e)=>{enc.eval(e)?;size+=4;},DItem::Patch8(e)=>{enc.eval(e)?;size+=8;}}}
+        }}Ok((size,offs))
+    }
+
     // Lower bounds independent of every label address and alignment choice.
-    // A numeric-only non-jump instruction has the same encoding length in
-    // every layout; other instructions conservatively contribute one byte.
-    // Alignment contributes zero. Unknown/jump instructions contribute one byte.
+    // Numeric operands and RIP-relative displacements have fixed encoding
+    // lengths. Symbolic RIP displacements are replaced only for sizing; their
+    // bytes are never reused. Other unknown instructions contribute one byte.
+    // Direct short jumps contribute two bytes, calls five, alignment zero.
     fn minimum_text_prefix(&self) -> Result<Option<Vec<u64>>, String> {
         // If a non-branch length can depend on text addresses, retain the
         // original algorithm globally. This also makes the skip proof cover
@@ -1746,20 +1824,23 @@ impl Asm {
         fn numeric(e: &Expr) -> bool { e.0.iter().all(|(_,t)| matches!(t,Term::Num(_))) }
         fn stable(o: &Op) -> bool { match o {
             Op::Imm(e) => numeric(e),
-            Op::Mem {disp,riplab,..} => riplab.is_none() && disp.as_ref().map_or(true,numeric),
+            Op::Mem {disp,riplab,..} => riplab.is_some() || disp.as_ref().map_or(true,numeric),
             Op::Star(o) => stable(o),
             _ => true,
         }}
-        let no_symbols = |e: &Expr| -> Result<i64,String> {
+        // The stable() guard permits unknown symbols only in RIP disp32 fields,
+        // whose value cannot change instruction length. Never use for bytes.
+        let sizing_value = |e: &Expr| -> Result<i64,String> {
             let mut v=0i64;
-            for (neg,t) in &e.0 { if let Term::Num(n)=t { v=if *neg {v.wrapping_sub(*n)}else{v.wrapping_add(*n)}; }else{return Err("nonconstant lower-bound expression".into());} }
+            for (neg,t) in &e.0 { if let Term::Num(n)=t { v=if *neg {v.wrapping_sub(*n)}else{v.wrapping_add(*n)}; }else{continue;} }
             Ok(v)
         };
-        let enc=Enc{resolve:&no_symbols};
+        let enc=Enc{resolve:&sizing_value};
         let mut prefix=Vec::with_capacity(self.text.len()+1);prefix.push(0u64);
         for item in &self.text {
             let n=match item {
-                TItem::Ins {mnem,..} if is_jump(mnem) => 1,
+                TItem::Ins {mnem,ops,..} if is_jump(mnem) && matches!(ops.as_slice(),[Op::Imm(_)]) => jump_short_len(mnem),
+                TItem::Ins {mnem,ops,..} if mnem=="call" && matches!(ops.as_slice(),[Op::Imm(_)]) => 5,
                 TItem::Ins {mnem,ops,lock} if ops.iter().all(stable) => encode_ins(&enc,mnem,ops,*lock,0,false)?.len() as u64,
                 TItem::Ins {..} => 1,
                 TItem::Raw(DItem::Bytes(b)) => b.len() as u64,
@@ -1770,6 +1851,34 @@ impl Asm {
             prefix.push(prefix.last().unwrap().checked_add(n).ok_or("text lower-bound overflow")?);
         }
         Ok(Some(prefix))
+    }
+
+    fn direct_branch_lengths(&self)->Vec<Option<u64>> {
+        self.text.iter().map(|it|match it{
+            TItem::Ins{mnem,ops,..}if matches!(ops.as_slice(),[Op::Imm(_)])=>{
+                if mnem=="call"{Some(5)}else if is_jump(mnem){Some(jump_near_len(mnem))}else{None}
+            },_=>None,
+        }).collect()
+    }
+    // Cache only the identity of exact direct branch/call text targets.
+    // The current provisional layout still supplies every address and rel32
+    // arithmetic runs on each pass. Other expressions keep the resolver.
+    fn layout_text_targets(&self)->Vec<Option<usize>> {
+        self.text.iter().map(|it|match it {
+            TItem::Ins{mnem,ops,..} if mnem=="call" || is_jump(mnem)=>match ops.as_slice() {
+                [Op::Imm(x)]=>self.exact_text_target(x),_=>None,
+            },_=>None,
+        }).collect()
+    }
+    // Cache identity only, never an address. Other expressions keep the resolver.
+    fn exact_text_target(&self,e:&Expr)->Option<usize>{
+        let loc=match e.0.as_slice(){
+            [(false,Term::Sym(n))]if !self.p.consts.contains_key(n)=>self.p.labels.get(n).copied(),
+            [(false,Term::Fwd(n,seq))]=>self.resolve_num(*n,true,*seq).ok(),
+            [(false,Term::Back(n,seq))]=>self.resolve_num(*n,false,*seq).ok(),
+            _=>None,
+        };
+        match loc{Some(Loc{sec:Sec::Text,idx})=>Some(idx),_=>None}
     }
 
     // Only exact, single-term same-text labels are proved. Every expression,
@@ -1812,31 +1921,66 @@ impl Asm {
         // near, probamos a encogerlo y re-relajar; si el .text total queda más
         // corto, aceptamos y repetimos. Converge al punto fijo mínimo que halla as.
         let mut final_offs: Vec<u64> = Vec::new();
+        // These item indices and expressions do not change during relaxation.
+        // Preserve source order while avoiding a whole-text classification pass.
+        let metadata=self.branch_padding_metadata();
+        // Preserve the first full pass, including its validation/error order.
+        let _ = self.encode_all_cached(&vec![false;self.text.len()], &prov, &inv, &metadata)?;
+        let fixed=self.merged_layout_lengths(&inv)?;
+        let targets=self.layout_text_targets();
+        let direct_lengths=self.direct_branch_lengths();
+        let mut direct_jumps=Vec::new();
+        for (i,it) in self.text.iter().enumerate() {
+            if let TItem::Ins{mnem,ops,..}=it {
+                if is_jump(mnem) {
+                    if let Some(Op::Imm(x))=ops.first(){direct_jumps.push((i,x,targets[i]));}
+                }
+            }
+        }
         let mut relax = |near: &mut Vec<bool>, final_offs: &mut Vec<u64>| -> Result<u64, String> {
             loop {
-                let (bytes, offs) = self.encode_all(near, &prov, &inv)?;
-                *final_offs = offs.clone();
-                let lprov = Layout { text_offs: offs.clone(), text_size: bytes.len() as u64, ..prov_clone(&prov) };
+                let (byte_size, offs) = self.layout_offsets_only(near, &prov, &inv,&metadata,&fixed,&targets,&direct_lengths)?;
+                let lprov = prov_with_text(&prov, offs, byte_size);
                 let resolve = self.make_resolver(&lprov);
                 let enc = Enc { resolve: &resolve };
                 let mut changed = false;
-                for (i, it) in self.text.iter().enumerate() {
-                    if near[i] { continue; }
-                    if let TItem::Ins { mnem, ops, .. } = it {
-                        if is_jump(mnem) {
-                            if let Op::Imm(x) = &ops[0] {
-                                let t = enc.eval(x)?;
-                                let rel = t - (0x401000 + offs[i]) as i64 - 2;
-                                if !fits_i8(rel) { near[i] = true; changed = true; }
-                            }
-                        }
-                    }
+                for &(i,x,target) in &direct_jumps {
+                    if near[i] {continue;}
+                    let t=match target{
+                        Some(idx)=>(lprov.text_va+lprov.text_offs.get(idx).copied().unwrap_or(lprov.text_size))as i64,
+                        None=>enc.eval(x)?,
+                    };
+                    let rel=t-(0x401000+lprov.text_offs[i])as i64-2;
+                    if !fits_i8(rel){near[i]=true;changed=true;}
                 }
-                if !changed { return Ok(bytes.len() as u64); }
+                if !changed {
+                    drop(resolve);
+                    *final_offs = lprov.text_offs;
+                    return Ok(byte_size);
+                }
             }
         };
         let mut best_size = relax(&mut near, &mut final_offs)?;
-        let minimum=self.minimum_text_prefix()?;
+        let mut minimum=self.minimum_text_prefix()?;
+        // Strengthen only from branches already proved too far even when
+        // all padding is zero. Newly proved near lengths remain lower bounds.
+        if let Some(m)=&mut minimum {
+            let mut proven=vec![false;self.text.len()];
+            loop {
+                let mut add=vec![0u64;self.text.len()];let mut changed=false;
+                for i in 0..self.text.len() {
+                    if !proven[i] && self.cannot_shorten(i,m) {
+                        if let TItem::Ins{mnem,..}=&self.text[i] {
+                            let n=jump_near_len(mnem);let old=m[i+1]-m[i];
+                            if old<n {add[i]=n-old;proven[i]=true;changed=true;}
+                        }
+                    }
+                }
+                if !changed {break;}
+                let mut acc=0u64;
+                for i in 0..self.text.len(){acc+=add[i];m[i+1]+=acc;}
+            }
+        }
         let mut guard = 0;
         'busqueda: loop {
             guard += 1;
@@ -2228,8 +2372,13 @@ impl Asm {
 }
 
 fn prov_clone(l: &Layout) -> Layout {
+    prov_with_text(l, l.text_offs.clone(), l.text_size)
+}
+// A fresh layout already owns its text offsets. Avoid cloning the provisional
+// offsets only to discard that clone through a struct-update override.
+fn prov_with_text(l: &Layout, text_offs: Vec<u64>, text_size: u64) -> Layout {
     Layout {
-        text_offs: l.text_offs.clone(), text_size: l.text_size,
+        text_offs, text_size,
         rod_size: l.rod_size, dat_size: l.dat_size, bss_size: l.bss_size, note_size: l.note_size,
         note_off: l.note_off, text_off: l.text_off, rod_off: l.rod_off, dat_off: l.dat_off, bss_off: l.bss_off,
         text_va: l.text_va, rod_va: l.rod_va, dat_va: l.dat_va, bss_va: l.bss_va, note_va: l.note_va,
@@ -2424,6 +2573,14 @@ mod gcc_sse_forms_tests {
             ("movups %xmm9, -16(%rax)",&[0x44,0x0f,0x11,0x48,0xf0]),
             ("movapd %xmm2, %xmm1",&[0x66,0x0f,0x28,0xca]),
             ("movaps 32(%rsp), %xmm3",&[0x0f,0x28,0x5c,0x24,0x20]),
+            ("pushq 8(%rbp)",&[0xff,0x75,0x08]),
+            ("pushq 8(%rax,%rdx)",&[0xff,0x74,0x10,0x08]),
+            ("pushq (%r12)",&[0x41,0xff,0x34,0x24]),
+            ("pushq 16(%r13,%r9,4)",&[0x43,0xff,0x74,0x8d,0x10]),
+            ("popq 8(%rbp)",&[0x8f,0x45,0x08]),
+            ("popq (%r12)",&[0x41,0x8f,0x04,0x24]),
+            ("rep stosl",&[0xf3,0xab]),
+            ("rep stosq",&[0xf3,0x48,0xab]),
         ];
         for (line,want) in cases {
             let out=assemble(&format!(".text\n.globl _start\n_start:\n    {}\n",line)).unwrap();
@@ -2446,12 +2603,74 @@ mod safe_shorten_tests {
             assert_eq!(encode_ins(&e,mnemonic,&[],false,0,false).unwrap(),vec![0x48,0x99]);
         }
     }
+    #[test]fn exact_target_identity_keeps_expression_fallback(){
+        for(src,expected)in[("jmp target\nret\ntarget:",Some(2)),("jmp 1f\n1:\njmp 1b",Some(1)),("jmp $target+0\ntarget:\nret",None),(".set target,7\njmp target",None),("jmp target\n.data\ntarget:\n.quad 0",None)]{
+            let a=asm(src);let x=a.text.iter().find_map(|it|match it{TItem::Ins{ops,..}=>match ops.first(){Some(Op::Imm(x))=>Some(x),_=>None},_=>None}).unwrap();assert_eq!(a.exact_text_target(x),expected,"{}",src);
+        }
+    }
+    #[test]fn layout_target_cache_uses_current_offsets_and_fallbacks(){
+        let a=asm("jmp end\ncall 1f\n1:\ncall $end+0\ncall external\ncall end\nret\nend:");
+        let targets=a.layout_text_targets();
+        assert_eq!(targets,vec![Some(6),Some(2),None,None,Some(6),None]);
+        let mut l=Layout{text_offs:vec![0;a.text.len()],text_size:0,rod_size:0,dat_size:0,bss_size:0,note_size:0,note_off:0,text_off:0x1000,rod_off:0,dat_off:0,bss_off:0,text_va:0x401000,rod_va:0,dat_va:0,bss_va:0,note_va:0,has_rod:false,has_dat:false,has_bss:false,has_note:false,phnum:4,headers_end:0,pe_imports:Some([(String::from("external"),0)].into_iter().collect())};
+        let inv=a.precompute_layout_free(&l).unwrap();let metadata=a.branch_padding_metadata();let fixed=a.fixed_layout_lengths().unwrap();
+        for bias in [0,1,127,128,4096] {
+            l.text_size=100+bias;l.text_offs=(0..a.text.len()).map(|i|i as u64*7+bias).collect();
+            for on in [false,true] {let near=vec![on;a.text.len()];let(bytes,offs)=a.encode_all_cached(&near,&l,&inv,&metadata).unwrap();let(size,light)=a.layout_offsets_only(&near,&l,&inv,&metadata,&fixed,&targets,&a.direct_branch_lengths()).unwrap();assert_eq!(size,bytes.len()as u64);assert_eq!(light,offs);}
+        }
+    }
+    #[test]fn direct_length_metadata_matches_encoder_classification(){
+        for src in ["call here\nhere:\nret","jmp 1f\n1:\nje 1b","jmp *%rax\ncall *%rax","call external\nmovq $127,%rax\nret","lock jmp there\nthere:\nret"] {
+            let a=asm(src);let cache=a.direct_branch_lengths();
+            for(i,it)in a.text.iter().enumerate(){let original=match it{
+                TItem::Ins{mnem,ops,..} if matches!(ops.as_slice(),[Op::Imm(_)]) && (mnem=="call"||is_jump(mnem))=>Some(if mnem=="call"{5}else{jump_near_len(mnem)}),_=>None,
+            };assert_eq!(cache[i],original);}
+        }
+    }
+    #[test]fn merged_lengths_prefer_invariant_bytes_without_changing_unknowns(){
+        let a=asm("nop\nmovq $127,%rax\nlea data(%rip),%rax\ncall target\njmp target\nmovq $target,%rax\ntarget:\nret\n.data\ndata:\n.quad 0");
+        let mut inv=vec![None;a.text.len()];
+        for(i,it)in a.text.iter().enumerate(){if let TItem::Ins{mnem,ops,lock}=it{if Asm::ins_layout_free(mnem,ops){let eval=|_:&Expr|Ok(127);let enc=Enc{resolve:&eval};inv[i]=Some(encode_ins(&enc,mnem,ops,*lock,0,false).unwrap());}}}
+        let old=a.fixed_layout_lengths().unwrap();let merged=a.merged_layout_lengths(&inv).unwrap();
+        for i in 0..a.text.len(){assert_eq!(merged[i],inv[i].as_ref().map(|b|b.len()as u64).or(old[i]));}
+        assert_eq!(merged[0],Some(1));assert_eq!(merged[2],Some(7));assert_eq!(merged[3],None);assert_eq!(merged[4],None);assert_eq!(merged[5],None);
+    }
+    #[test]fn provisional_text_move_preserves_every_other_field(){
+        let l=Layout{text_offs:vec![9,8,7],text_size:6,rod_size:1,dat_size:2,bss_size:3,note_size:4,note_off:5,text_off:6,rod_off:7,dat_off:8,bss_off:9,text_va:10,rod_va:11,dat_va:12,bss_va:13,note_va:14,has_rod:true,has_dat:false,has_bss:true,has_note:false,phnum:15,headers_end:16,pe_imports:Some([(String::from("ExitProcess"),17)].into_iter().collect())};
+        let original=l.text_offs.clone();let incoming=vec![20,30,40,50];let ptr=incoming.as_ptr();let moved=prov_with_text(&l,incoming,60);
+        assert_eq!(moved.text_offs.as_ptr(),ptr);assert_eq!(moved.text_offs,vec![20,30,40,50]);assert_eq!(moved.text_size,60);assert_eq!(l.text_offs,original);
+        macro_rules! same{($($f:ident),*)=>{$(assert_eq!(moved.$f,l.$f);)*};}
+        same!(rod_size,dat_size,bss_size,note_size,note_off,text_off,rod_off,dat_off,bss_off,text_va,rod_va,dat_va,bss_va,note_va,has_rod,has_dat,has_bss,has_note,phnum,headers_end,pe_imports);
+        let copied=prov_clone(&l);assert_eq!(copied.text_offs,l.text_offs);assert_eq!(copied.text_size,l.text_size);assert_ne!(copied.text_offs.as_ptr(),l.text_offs.as_ptr());
+    }
+    #[test]fn jump_fast_guard_matches_normalization(){
+        for mnemonic in ["jmp","je","jnbe","jrcxz","jmpq","jmpw","jmpl","loop","call","movq","cmpq","addl","","JMP","cmovg","setne"] {
+            let (m,_) = suffix_width(mnemonic);
+            let original=m=="jmp"||(m.starts_with('j')&&m.len()>1&&cc_code(&m[1..]).is_some());
+            assert_eq!(is_jump(mnemonic),original,"{}",mnemonic);
+        }
+    }
     #[test]fn forward_rel8_boundary(){for n in [0,1,126,127,128,129,4096]{let a=asm(&format!("jmp target\n.rept {}\nnop\n.endr\ntarget:\nret",n));assert_eq!(a.cannot_shorten(0,&a.minimum_text_prefix().unwrap().unwrap()),n>127);}}
     #[test]fn backward_rel8_boundary(){for n in [0,1,125,126,127,128,4096]{let a=asm(&format!("target:\n.rept {}\nnop\n.endr\njmp target",n));assert_eq!(a.cannot_shorten(n,&a.minimum_text_prefix().unwrap().unwrap()),n+2>128);}}
     #[test]fn alignment_is_zero_lower_bound(){let a=asm("jmp target\n.p2align 12\ntarget:\nret");assert!(!a.cannot_shorten(0,&a.minimum_text_prefix().unwrap().unwrap()));}
     #[test]fn fallback_expressions_aliases_and_sections(){for s in ["jmp $target+0\n.rept 200\nnop\n.endr\ntarget:\nret",".set target, 0x401000\njmp target\n.rept 200\nnop\n.endr","jmp target\n.data\ntarget:\n.quad 0"]{let a=asm(s);assert!(!a.cannot_shorten(0,&a.minimum_text_prefix().unwrap().unwrap()));}}
     #[test]fn numeric_labels_are_exact_targets(){let a=asm("jmp 1f\n.rept 128\nnop\n.endr\n1:\njmp 1b");let m=a.minimum_text_prefix().unwrap().unwrap();assert!(a.cannot_shorten(0,&m));assert!(!a.cannot_shorten(129,&m));}
     #[test]fn layout_dependent_nonbranch_uses_original_search(){let a=asm("jmp target\nmov $target, %rax\n.rept 200\nnop\n.endr\ntarget:\nret");assert!(a.minimum_text_prefix().unwrap().is_none());}
+    #[test]fn rip_relative_lengths_are_fixed_minima(){
+        let a=asm("jmp target\n.rept 20\nlea data(%rip), %rax\n.endr\ntarget:\nret\n.data\ndata:\n.quad 0");
+        let m=a.minimum_text_prefix().unwrap().unwrap();
+        assert_eq!(m[1]-m[0],2);assert_eq!(m[2]-m[1],7);
+        assert!(a.cannot_shorten(0,&m));
+    }
+    #[test]fn numeric_direct_call_has_five_byte_minimum(){
+        let a=asm("jmp target\n.rept 26\ncall helper\n.endr\ntarget:\nret\nhelper:\nret");
+        let m=a.minimum_text_prefix().unwrap().unwrap();
+        assert_eq!(m[2]-m[1],5);assert!(a.cannot_shorten(0,&m));
+    }
+    #[test]fn symbolic_immediate_keeps_global_fallback(){
+        let a=asm("jmp target\nmov $target,%rax\nlea data(%rip),%rax\ntarget:\nret\n.data\ndata:\n.quad 0");
+        assert!(a.minimum_text_prefix().unwrap().is_none());
+    }
     #[test]fn numeric_instruction_lengths_strengthen_bound(){let a=asm("jmp target\n.rept 20\nmovabs $0x123456789abcdef0, %rax\n.endr\ntarget:\nret");assert!(a.cannot_shorten(0,&a.minimum_text_prefix().unwrap().unwrap()));}
 }
 
@@ -2495,6 +2714,36 @@ mod branch_align_tests {
         assert_eq!(t[32], 0xEB);
         assert_eq!(t[33] as i8, -34);
     }
+    #[test] fn numeric_operands_fixed_lengths_match_at_different_vas() {
+        for src in ["movq $128,%rax","addq $127,%rax","addq $128,%rax","movq 127(%rax),%r10","movq 128(%rax),%r10","movq 0x401000(%rip),%rax","movq $128,0x401000(%rip)"] {
+            let mut a=Asm{p:Parser{consts:HashMap::new(),labels:HashMap::new(),numlabels:HashMap::new(),seq:Cell::new(0)},text:vec![],rodata:vec![],data:vec![],bss:vec![],note:vec![],has_gnu_stack:false,cur:Sec::Text,secstack:vec![],text_align:1,rod_align:1,dat_align:1,bss_align:1,branch_align:true};a.parse_line(src).unwrap();let lengths=a.fixed_layout_lengths().unwrap();let n=lengths[0].expect("fixed numeric form");let eval=|e:&Expr|{let mut v=0i64;for(neg,t)in &e.0{if let Term::Num(x)=t{v+=if *neg{-x}else{*x};}else{panic!("unexpected symbolic operand");}}Ok(v)};let enc=Enc{resolve:&eval};
+            if let TItem::Ins{mnem,ops,lock}=&a.text[0]{for va in [0u64,127,128,0x401000,0x402000,0x7fff_ffff]{assert_eq!(encode_ins(&enc,mnem,ops,*lock,va,false).unwrap().len()as u64,n,"{} at {}",src,va);}}
+        }
+    }
+    #[test] fn size_only_offsets_match_full_encoder_for_near_vectors() {
+        let mut a=Asm{p:Parser{consts:HashMap::new(),labels:HashMap::new(),numlabels:HashMap::new(),seq:Cell::new(0)},text:vec![],rodata:vec![],data:vec![],bss:vec![],note:vec![],has_gnu_stack:false,cur:Sec::Text,secstack:vec![],text_align:1,rod_align:1,dat_align:1,bss_align:1,branch_align:true};
+        for l in expand_rept(".text\nstart:\nmovq $128,%rax\ncmpq $7,%rax\nje target\nmovq $128,data+8(%rip)\naddq $128,%rax\n.p2align 5\n.p2align 6,,15\njmp start\n.rept 126\nnop\n.endr\ntarget:\n.long 123\ncall target\nret\n.data\ndata:\n.quad 0,1").unwrap().lines(){a.parse_line(l).unwrap();}
+        let l=Layout{text_offs:vec![0;a.text.len()],text_size:0,rod_size:0,dat_size:16,bss_size:0,note_size:0,note_off:0,text_off:0x1000,rod_off:0,dat_off:0,bss_off:0,text_va:0x401000,rod_va:0,dat_va:0,bss_va:0,note_va:0,has_rod:false,has_dat:true,has_bss:false,has_note:false,phnum:4,headers_end:0,pe_imports:None};
+        let inv=a.precompute_layout_free(&l).unwrap();let metadata=a.branch_padding_metadata();let fixed=a.fixed_layout_lengths().unwrap();
+        for mask in 0..8{let mut near=vec![false;a.text.len()];let mut j=0;for(i,it)in a.text.iter().enumerate(){if padded_jump(it).is_some(){near[i]=(mask>>j)&1!=0;j+=1;}}
+            let(bytes,offsets)=a.encode_all_cached(&near,&l,&inv,&metadata).unwrap();let(size,light)=a.layout_offsets_only(&near,&l,&inv,&metadata,&fixed,&a.layout_text_targets(),&a.direct_branch_lengths()).unwrap();assert_eq!(size,bytes.len()as u64);assert_eq!(light,offsets);
+        }
+    }
+    #[test] fn cached_classification_matches_dynamic_rules() {
+        for on in [false, true] {
+            let mut a=Asm{p:Parser{consts:HashMap::new(),labels:HashMap::new(),numlabels:HashMap::new(),seq:Cell::new(0)},text:vec![],rodata:vec![],data:vec![],bss:vec![],note:vec![],has_gnu_stack:false,cur:Sec::Text,secstack:vec![],text_align:1,rod_align:1,dat_align:1,bss_align:1,branch_align:on};
+            let src="cmpq $1,%rax\nje target\n.byte 0x66\njmp target\naddq $7,(%rax)\nje target\nincq %rax\njc target\nlock addq $1,(%rax)\nje target\ntarget:\nret";
+            for l in src.lines(){a.parse_line(l).unwrap();}
+            let cache=a.branch_padding_metadata();
+            for(i,it)in a.text.iter().enumerate(){
+                let expected=if !on||matches!(i.checked_sub(1).map(|k|&a.text[k]),Some(TItem::Raw(_))){None}
+                    else if padded_jump(it).is_some(){Some((i,false))}
+                    else if a.text.get(i+1).and_then(padded_jump).filter(|m|fuses_with(it,m)).is_some(){Some((i+1,true))}
+                    else{None};
+                assert_eq!(cache[i],expected);
+            }
+        }
+    }
     #[test] fn jump_inside_a_chunk_is_untouched() {
         let s = ".rept 20\nnop\n.endr\njmp _start\nret";
         assert_eq!(text(s, true), text(s, false));
@@ -2525,3 +2774,39 @@ mod branch_align_tests {
         assert_eq!(text(s, true), text(s, false));
     }
 }
+
+#[cfg(test)]mod suffix_equivalence_tests {
+ use super::*;
+fn original_suffix_width(m: &str) -> (&str, Option<u8>) {
+    // mnemónicos con significado propio que terminan en letra de sufijo: no tocar
+    const EXACT: &[&str] = &[
+        "ret","leave","cqto","cqo","cltq","cdqe","cvtsi2sdl","cvtsi2sdq","cvttsd2siq","syscall","pause","endbr64","nop","ud2","rep movsb","rep movsq","rep stosb","rep stosl","rep stosq",
+        "fyl2x","fscale","frndint","fld1","f2xm1","fprem","fnstsw",
+        "fldl","fstpl","fld","fstp","fxch","faddp","fsub","fmul",
+        "movsd","addsd","subsd","mulsd","divsd","ucomisd","xorpd","cvtsi2sd","cvttsd2si","roundsd",
+        "movslq","movsbq","movzbl","movzbq","movzwl","movzx","movabs","movq","comisd",
+    ];
+    for x in EXACT { if m == *x { return (m, None); } }
+    if m.starts_with("set") || m.starts_with("cmov") || m.starts_with('j') { return (m, None); }
+    const BASES: &[&str] = &[
+        "mov","cmp","add","adc","sbb","sub","and","or","xor","test","inc","dec",
+        "rol","ror","shl","sal","shr","sar","neg","not","lea","push","pop","bt","bts","btr",
+        "imul","mul","div","idiv","xchg","cmpxchg",
+    ];
+    for (suf, w) in [('q', 64u8), ('l', 32), ('b', 8), ('w', 16)] {
+        if let Some(p) = m.strip_suffix(suf) {
+            if BASES.contains(&p) { return (p, Some(w)); }
+        }
+    }
+    (m, None)
+}
+
+ #[test]fn exact_table_and_suffix_patterns_match_reference(){
+ let text=include_str!("hasm.rs");
+ for word in text.split(|c:char|!c.is_ascii_alphanumeric()){
+  for ending in ["","q","l","b","w","qq"]{let s=format!("{}{}",word,ending);assert_eq!(suffix_width(&s),original_suffix_width(&s),"{}",s);}
+ }
+ }
+}
+
+#[cfg(test)]mod extended_jump_classification_test{use super::*;#[test]fn every_source_token_matches_original_classifier(){let source=include_str!("hasm.rs");for token in source.split(|c:char|!c.is_alphanumeric()){for ending in ["","q","l","w","b","z"]{let mnem=format!("{}{}",token,ending);let(m,_)=suffix_width(&mnem);let old=m=="jmp"||(m.starts_with('j')&&m.len()>1&&cc_code(&m[1..]).is_some());assert_eq!(is_jump(&mnem),old,"{}",mnem);}}}}

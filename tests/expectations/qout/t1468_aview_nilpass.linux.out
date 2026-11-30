@@ -1,0 +1,5 @@
+U
+Argument error: PARAM
+Callstack:
+  at show (tests/t1468_aview_nilpass.prg:9)
+  at main (tests/t1468_aview_nilpass.prg:5)

@@ -14,7 +14,7 @@ fn persistent(ss: &[Stmt]) -> bool {
     ss.iter().any(|s| match s {
         Stmt::Static(..) => true,
         Stmt::If(_,_,a,b) => persistent(a)||persistent(b),
-        Stmt::While(_,_,b)|Stmt::For(_,_,_,_,_,b)|Stmt::ForEach(_,_,_,b) => persistent(b),
+        Stmt::While(_,_,b)|Stmt::For(_,_,_,_,_,b)|Stmt::ForEach(_,_,_,b, _)|Stmt::ForEachMulti(_,_,_,b,_) => persistent(b),
         Stmt::Switch(_,_,arms,other) => arms.iter().any(|(_,_,b)|persistent(b)) || other.as_ref().map_or(false,|(_,b)|persistent(b)),
         _ => false,
     })
@@ -71,14 +71,14 @@ pub(super) fn finish(mut code: String, target: Target, instrument: bool) -> Stri
         Target::Linux => {
             // Stash original initial stack before I2 may use rdi/rsp.
             code=code.replacen("_start:\n", "_start:\n    mov %rsp, %rdi\n    call hbc_vinit\n",1);
-            code.push_str(include_str!("vas-linux.s"));
+            code.push_str(lf_str!("vas-linux.s"));
         }
         Target::Windows => {
             code=code.replacen("    and $-16, %rsp\n    sub $48, %rsp\n", "    and $-16, %rsp\n    sub $48, %rsp\n    call hbc_vinit\n",1);
-            code.push_str(include_str!("vas-windows.s"));
+            code.push_str(lf_str!("vas-windows.s"));
         }
     }
-    code.push_str(include_str!("vas-common.s"));
+    code.push_str(lf_str!("vas-common.s"));
     if instrument {
         code=code.replace("@VREG_DATA@", VREG_DATA).replace("@VREG_ADD@", VREG_ADD)
             .replace("@VREG_CHECK@",VREG_CHECK).replace("@VREG_REMOVE@",VREG_REMOVE)

@@ -246,7 +246,7 @@ hbc_float_release:
 #[cfg(test)] mod tests {
     use super::*;
     #[test] fn c_contract_matches_reserved_bits() {
-        let h=include_str!("../runtime/hrdyn.h");
+        let h=lf_str!("../runtime/hrdyn.h");
         assert!(h.contains(&format!("#define HR_DYN_FLOAT_HEAP 0x{:016x}ULL",HEAP_MARKER)));
         assert!(h.contains(&format!("#define HR_DYN_BRIDGE_HEAP_CAP 0x{:016x}ULL",BRIDGE_HEAP_CAP)));
         assert!(h.contains(&format!("#define HR_DYN_ARGC_MAX 0x{:016x}ULL",MAX_ARGC)));

@@ -72,3 +72,31 @@ locally. Windows-host compiler cross-build/smokes under Wine are distinct
 from a native Windows Actions run. The first actual hosted Windows run
 remains pending at preparation time; a workflow definition or lint pass
 is not evidence that GitHub has executed it successfully.
+
+## Separate INIT STATIC contracts
+
+The root t1613 logical-STATIC source stays byte-identical. Its expected
+diagnostic is updated to the general local STATIC initializer guard that
+fires before INIT return checking on Linux and PE.
+
+The root manifest also executes tests/ci/fixtures/init-value-return-linux.prg,
+an integer STATIC with RETURN 42, to preserve the bare/NIL return guard.
+Both root rows are compiled by the PE battery too. There is no remap or skip.
+The separately named init-static-windows.prg is byte-identical to the Linux
+integer fixture, intentionally retained for the focused PE check; it is not
+a distinct behavioral case or an additional full-battery row.
+
+Focused check (new output directory):
+
+    python tests/ci/check_init_static_contracts.py --compiler ./hbc --output work/init-contracts
+
+This tests Linux logical initializer rejection and integer value-return
+rejection on Linux and PE. No PE execution claim.
+
+Float/local rebase follow-up: logical local STATIC is now admitted on Linux.
+The t1613 fixture adds x:=1 to preserve a negative retag/type guard; its
+Linux expected diagnostic is type mismatch. PE compiles that SAME source,
+not a remap, with its earlier INIT STATIC platform guard expectation.
+Integer RETURN42 remains a separate manifest row and Linux/PE focal check.
+The prior intact logical source is retained as local-static-bool/intact-t1613
+and measured positively. Four focal cases now cover the two profiles.

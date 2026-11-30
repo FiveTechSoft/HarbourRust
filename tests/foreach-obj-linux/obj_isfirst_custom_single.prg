@@ -1,0 +1,25 @@
+#include "hbclass.ch"
+CREATE CLASS FE
+   DATA n
+   METHOD New()
+   METHOD __enumStart(x, lDes)
+   METHOD __enumSkip(x, lDes)
+ENDCLASS
+METHOD New() CLASS FE
+   ::n := 0
+RETURN Self
+METHOD __enumStart(x, lDes) CLASS FE
+   ::n := 1
+   x := ::n * 10
+RETURN .T.
+METHOD __enumSkip(x, lDes) CLASS FE
+   ::n := ::n + 1
+   x := ::n * 10
+RETURN .F.
+FUNCTION Main()
+   LOCAL o := FE():New()
+   LOCAL x
+   FOR EACH x IN o
+      ? x:__enumvalue(), x:__enumindex(), x:__enumisfirst(), x:__enumislast()
+   NEXT
+RETURN NIL

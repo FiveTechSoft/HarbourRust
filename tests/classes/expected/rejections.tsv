@@ -11,6 +11,54 @@ neg11	error: line 6: `:x` on a non-object value (an integer)
 neg12	error: line 10: `!=`/`#` on objects is not in this increment (Harbour raises BASE/1072)
 neg13	error: line 6: comparing an object with a dynamic value is not in this increment
 neg14_ambig_member	error: line 14: `:x` is ambiguous in this increment: the hierarchies rooted at `a` and `b` both own it (Harbour resolves the member at runtime; pin the receiver to one hierarchy first)
-p03_readwrite	error: line 15: unexpected token Eq in expression
-p07_self_chain	error: line 10: unexpected token Eq in expression
+p07_self_chain	error: line 16: statement not in the subset (identifier-led line is not an assignment; expected `name := expr`)
 p21_multi_inherit	error: line 13: multiple inheritance is not in this increment (oracle cl21: Harbour accepts it)
+neg16_qual_datacoll	error: line 17: `:get` on a Dyn value (its class is not known at compile time) is not in this increment (in function `c__go`; callers only see a never-returns-a-value symptom)
+neg17_qual_nonancestor	error: line 15: class `c` has no member `d` (in function `c__go`; callers only see a never-returns-a-value symptom)
+p33_var_as_date	error: line 2: `AS date` is not in this increment (only NUMERIC, CHARACTER, STRING, LOGICAL)
+neg20_var_init_noexpr	error: line 2: missing expression
+neg21_exported_nocolon	error: line 2: class scopes (exported:, ...) are not in this increment - Harbour enforces them at runtime (oracle cl8)
+p79_override_param_types_differ	error: overrides of message `put` declare incompatible representations for parameter 1 (a string vs
+p88_return_types_differ	error: overrides of message `get` return incompatible representations (a string vs an integer) and a
+p96_override_param_int_vs_string_exact_receivers	error: overrides of message `put` declare incompatible representations for parameter 1 (a string vs
+p98_object_data_threads	error: object-valued DATA together with threads (hb_threadStart / hb_mutex*) is not in this increment: the object reference count is not atomic, so the program is rejected instead of compiled with a possible data race
+p99_self_forwarder_override_param	error: line 10: an object argument (argument 1) in a call to `a__setup`, which has a parameter without type evidence, is outside the dynamic increment in this increment (the boundary screen for object values could not release its reference) (in function `a__pass`; callers only see a never-returns-a-value symptom)
+p108_object_data_two_classes_one_slot	error: line 19: DATA `item` is assigned objects of unrelated classes `p` and `q`; an object DATA holds one static class (or its subclasses) in this increment (in function `box__putq`; callers only see a never-returns-a-value symptom)
+p109_object_data_scalar_in_object_slot	error: line 15: DATA `item` holds objects elsewhere in the program; storing a value that is not provably an object of that class (or NIL) is not in this increment (in function `box__putn`; callers only see a never-returns-a-value symptom)
+p110_object_data_threads_codeblock	error: object-valued DATA together with threads (hb_threadStart / hb_mutex*) is not in this increment: the object reference count is not atomic, so the program is rejected instead of compiled with a possible data race
+p111_object_data_threads_mutex_only	error: object-valued DATA together with threads (hb_threadStart / hb_mutex*) is not in this increment: the object reference count is not atomic, so the program is rejected instead of compiled with a possible data race
+p118_compound_through_chained_receiver	error: line 15: `recv:name += e` through a chained or call receiver is not in this increment (the receiver would be evaluated twice)
+p119_object_data_store_through_chain_send	error: line 20: DATA `item` holding an object is not in this increment (reference-cycle management pending) (in function `a__put`; callers only see a never-returns-a-value symptom)
+p120_call_receiver_member_assign	error: line 9: statement not in the subset (identifier-led line is not an assignment; expected `name := expr`)
+p121_index_receiver_member_assign	error: line 7: expected `name[idx] := expr`
+p122_compound_receiver_rebound_by_operand	error: line 10: `@` on arrays, hashes, codeblocks and Dyn is not in this increment (the sharing analysis is pending the user's RC decision)
+p126_self_peer_compound_assign	error: line 14: `recv:name += e` through a chained or call receiver is not in this increment (the receiver would be evaluated twice)
+neg22_self_outside_method	error: line 6: `Self` outside a method
+p131_len_of_string_data_member	error: line 6: `len` expects an array
+neg23_keyword_class_as_data_name	error: line 2: class member line not in the subset (DATA / METHOD / ENDCLASS)
+neg24_keyword_if_as_method_name	error: line 2: class member line not in the subset (DATA / METHOD / ENDCLASS)
+p135_class_var_keyword_name	error: line 2: class member line not in the subset (DATA / METHOD / ENDCLASS)
+p136_access_assign_keyword_name	error: line 3: class member line not in the subset (DATA / METHOD / ENDCLASS)
+p139_method_init_inline	error: line 3: missing )
+p140_destructor_declaration	error: line 3: class member line not in the subset (DATA / METHOD / ENDCLASS)
+p142_error_handler	error: line 4: class member line not in the subset (DATA / METHOD / ENDCLASS)
+p143_on_error	error: line 3: class member line not in the subset (DATA / METHOD / ENDCLASS)
+p144_init_exit_procedure	error: line 1: expected `function name(...)`
+neg25_visibility_same_line_exported_data	error: line 2: class member line not in the subset (DATA / METHOD / ENDCLASS)
+neg26_visibility_same_line_hidden_protected	error: line 2: class member line not in the subset (DATA / METHOD / ENDCLASS)
+neg27_visibility_same_line_export_var	error: line 2: class member line not in the subset (DATA / METHOD / ENDCLASS)
+neg28_method_destructor_spelling	error: line 3: class member line not in the subset (DATA / METHOD / ENDCLASS)
+neg29_onerror_name_without_handler	error: line 10: class `p` has no member `nothing`
+p149_super_init_forward_limit	error: line 13: an object argument (argument 1) in a call to `p__init`, which has a parameter without type evidence, is outside the dynamic increment in this increment (the boundary screen for object values could not release its reference) (in function `q__init`; callers only see a never-returns-a-value symptom)
+p150_new_extra_args_limit	error: line 9: `p__new` takes 2 argument(s), got 4 [`p__new` is the default New of a class that has an Init and takes Init's parameters: Harbour ignores extra arguments, this increment rejects them; declared limit, see tests/classes/README.md (C11)]
+p151_pcount_in_init_limit	error: PCount in a method is not in this increment
+p152_new_with_forwarded_param_limit	error: line 9: an object argument (argument 1) in a call to `p__new`, which has a parameter without type evidence, is outside the dynamic increment in this increment (the boundary screen for object values could not release its reference) [`p__new` is the default New of a class that has an Init: it forwards its own arguments to Init, which this increment cannot always type; declared limit, see tests/classes/README.md (C11). Workaround: pass a literal for each parameter at some call, or write your own METHOD New CONSTRUCTOR]
+p153_init_creates_object_limit	error: line 14: an object argument (argument 1) in a call to `l__new`, which has a parameter without type evidence, is outside the dynamic increment in this increment (the boundary screen for object values could not release its reference) (in function `p__init`; callers only see a never-returns-a-value symptom) [`l__new` is the default New of a class that has an Init: it forwards its own arguments to Init, which this increment cannot always type; declared limit, see tests/classes/README.md (C11). Workaround: pass a literal for each parameter at some call, or write your own METHOD New CONSTRUCTOR]
+p160_new_loop_variable_arg_limit	error: line 11: an object argument (argument 1) in a call to `p__new`, which has a parameter without type evidence, is outside the dynamic increment in this increment (the boundary screen for object values could not release its reference) [`p__new` is the default New of a class that has an Init: it forwards its own arguments to Init, which this increment cannot always type; declared limit, see tests/classes/README.md (C11). Workaround: pass a literal for each parameter at some call, or write your own METHOD New CONSTRUCTOR]
+p161_super_new_in_user_new_limit	error: line 14: an object argument (argument 1) in a call to `p__new`, which has a parameter without type evidence, is outside the dynamic increment in this increment (the boundary screen for object values could not release its reference) (in function `q__new`; callers only see a never-returns-a-value symptom) [`p__new` is the default New of a class that has an Init: it forwards its own arguments to Init, which this increment cannot always type; declared limit, see tests/classes/README.md (C11). Workaround: pass a literal for each parameter at some call, or write your own METHOD New CONSTRUCTOR]
+p172_object_param_two_classes_limit	error: line 12: DATA `o` holds objects elsewhere in the program; storing a value that is not provably an object of that class (or NIL) is not in this increment (in function `p__put`; callers only see a never-returns-a-value symptom)
+p173_object_param_subclass_and_base_limit	error: line 12: DATA `o` holds objects elsewhere in the program; storing a value that is not provably an object of that class (or NIL) is not in this increment (in function `p__put`; callers only see a never-returns-a-value symptom)
+p174_object_param_fresh_object_then_nil_limit	error: line 16: argument 2 of `p__put` must be an object, got a dynamic value
+p175_body_pins_class_other_class_arg_limit	error: line 27: argument 1 of `f` must be an object, got an object
+p176_body_pins_class_setter_other_class_arg_limit	error: line 24: argument 1 of `f` must be an object, got an object
+p159_new_object_arg_init_reads_member	error: line 13: `+` on the DATA member `m` outside a Dyn-aware consumer is a covered LIMIT (FD1): the member can hold a float at run time (a non-integer value is stored into it), Harbour computes it by kind and this increment would fail with a type error; assign the result to a LOCAL declared without a value first, or print it directly

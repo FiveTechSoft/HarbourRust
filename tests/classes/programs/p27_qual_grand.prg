@@ -1,0 +1,19 @@
+#include "hbclass.ch"
+CREATE CLASS A
+   METHOD Tag()
+ENDCLASS
+METHOD Tag() CLASS A
+   RETURN "tagA"
+CREATE CLASS B FROM A
+   METHOD Other()
+ENDCLASS
+METHOD Other() CLASS B
+   RETURN "o"
+CREATE CLASS C FROM B
+   METHOD Go()
+ENDCLASS
+METHOD Go() CLASS C
+   RETURN ::B:Tag() + "," + ::A:Tag()
+FUNCTION Main()
+   ? C():New():Go()
+RETURN NIL

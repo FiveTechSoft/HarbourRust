@@ -1,0 +1,1 @@
+COMPILE-FAIL error: line 3: LOCATE: RECORD with WHILE is not in this increment

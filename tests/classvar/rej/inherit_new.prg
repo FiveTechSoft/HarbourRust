@@ -1,0 +1,13 @@
+#include "hbclass.ch"
+CREATE CLASS Base
+   METHOD New()
+ENDCLASS
+METHOD New() CLASS Base
+RETURN NIL
+CREATE CLASS Foo INHERIT Base
+   CLASS VAR n INIT 5
+ENDCLASS
+PROCEDURE Main()
+   LOCAL o := Foo():New()
+   QOut( o:n )
+RETURN

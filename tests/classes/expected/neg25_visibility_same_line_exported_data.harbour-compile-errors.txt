@@ -1,0 +1,1 @@
+v1.prg(3) Error E0030  Syntax error "syntax error at 'X'"

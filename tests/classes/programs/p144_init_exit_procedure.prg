@@ -1,0 +1,9 @@
+INIT PROCEDURE Boot
+   ? "boot"
+RETURN
+EXIT PROCEDURE Fin
+   ? "fin"
+RETURN
+FUNCTION Main()
+   ? "main"
+RETURN NIL

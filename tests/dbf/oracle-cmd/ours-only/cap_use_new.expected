@@ -1,0 +1,4 @@
+
+         8 .T.--stderr--
+hbc: DBF only 8 workareas are supported (USE NEW with all of them open)
+--rc 1

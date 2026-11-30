@@ -28,7 +28,7 @@ pub fn validate(ff:&[Func])->Result<(),String>{
  if !active(){return Ok(());}
  let mut bad=false;
  for f in ff{
- visit_stmts_ref(&f.stmts,&mut |st|{if matches!(st,Stmt::Static(..)|Stmt::Switch(..)|Stmt::ForEach(..)|Stmt::MemvarDecl(..)|Stmt::MemvarSet(..)){bad=true;}},&mut |_|{});
+ visit_stmts_ref(&f.stmts,&mut |st|{if matches!(st,Stmt::Static(..)|Stmt::Switch(..)|Stmt::ForEach(..)|Stmt::ForEachMulti(..)|Stmt::MemvarDecl(..)|Stmt::MemvarSet(..)){bad=true;}},&mut |_|{});
  visit_stmts_ref(&f.stmts,&mut |_|{},&mut |e|{if matches!(e,Expr::Seq(_)|Expr::Set(..)|Expr::HashLit(_)|Expr::BlockLit(..)|Expr::ByRef(_)|Expr::FuncRef(_)){bad=true;}});
  }
  if bad{Err("B2 excludes STATIC, SWITCH, FOR EACH, MEMVAR, inline sequences/assignments, hashes, blocks, indirect calls and @".into())}else{Ok(())}

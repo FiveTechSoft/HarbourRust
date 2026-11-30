@@ -22,3 +22,29 @@ Compiler SHA256: 9e071556cc1fa7ea3eca7f9d2ee5c9fcb8f4d4c662e40500093ca9e58f6f503
 Julio Ponce MIT examples remain specifications only. No supplied implementation
 or cambio.diff copied. ASort, numeric division, RC/object policy unchanged.
 No workflow, push, publication or rebase. New commits only.
+
+## Immutable local concat trees
+
+Follow-up: the recursive immutable borrowed resolver now applies to both
+position arguments. No owned/mutable/runtime strings or extra arguments.
+Own gate: 9 fresh Harbour/native/LLVM exact rows and 6 named LLVM rejections.
+New cases cover overlapping repeated text, empty needle/haystack, NUL,
+UTF8 byte positions, false/true matches and numeric/control contexts.
+Broad current results are listed in the package summary.
+
+## Selected constant haystack
+
+At of an immutable constant needle and nested IIf constant haystack projects
+leaves to scalar positions. Every leaf must be immutable,even dead arms.
+Conditions execute lazily,once;empty needle still evaluates selected
+conditions. No string value ABI,owned/mutable or selected needle admission.
+Two own MIT sources cover effects,nested laziness,bounds/overflow skipped
+arms,NUL,UTF8,empty/absent/longer needles and logical contexts. Two new
+named negatives reject owned dead leaves and selected needles.
+
+## Selected haystack ASCII matrix
+
+Own MIT test-only coverage sweeps all128ASCII bytes,including NUL,in selected
+haystacks with repeated needle occurrences. Alternating true/false conditions
+use a checked increment and print its current count to detect dropped or
+duplicated evaluation. Original sources remain unchanged. No compiler change.

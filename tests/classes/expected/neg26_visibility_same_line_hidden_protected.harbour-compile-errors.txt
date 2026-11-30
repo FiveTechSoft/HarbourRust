@@ -1,0 +1,2 @@
+v2.prg(3) Error E0030  Syntax error "syntax error at 'M'"
+v2.prg(4) Error E0030  Syntax error "syntax error at 'Y'"

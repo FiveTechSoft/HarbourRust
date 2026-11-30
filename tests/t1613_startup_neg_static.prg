@@ -1,5 +1,6 @@
 INIT PROCEDURE Boot()
-STATIC x := 0
+STATIC x := .T.
+x:=1
 ? x
 RETURN
 PROCEDURE Main()

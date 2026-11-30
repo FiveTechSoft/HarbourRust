@@ -1,0 +1,3 @@
+--stderr--
+hbc: DBF SELECT: alias is not open
+--rc 1

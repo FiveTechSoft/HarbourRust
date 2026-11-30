@@ -1,0 +1,16 @@
+#include "hbclass.ch"
+CREATE CLASS A
+   VAR n INIT 1
+   METHOD Get()
+ENDCLASS
+METHOD Get() CLASS A
+   RETURN 7
+CREATE CLASS C FROM A
+   METHOD Get()
+ENDCLASS
+METHOD Get() CLASS C
+   RETURN "text"
+FUNCTION Main()
+   LOCAL c := C():New()
+   ? c:Get()
+RETURN NIL

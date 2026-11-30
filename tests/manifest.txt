@@ -44,7 +44,7 @@ neg tests/t40_for_assign_var.prg cannot assign to the `for` loop variable
 neg tests/t41_for_move.prg not reassigned before `next`
 pos2 tests/t42_for_exit_loop.prg tests/expectations/qout/t42_for_exit_loop.linux.out tests/expectations/qout/t42_for_exit_loop.windows.out
 neg tests/t43_for_step_zero.prg non-zero integer literal
-pos2 tests/t44_for_step_expr.prg tests/t44_for_step_expr.out
+pos2 tests/t44_for_step_expr.prg tests/t44_for_step_expr.out tests/t44_for_step_expr.windows.out
 pos2 tests/t45_for_overflow_up.prg tests/expectations/qout/t45_for_overflow_up.linux.out tests/expectations/qout/t45_for_overflow_up.windows.out
 pos2 tests/t46_for_overflow_down.prg tests/expectations/qout/t46_for_overflow_down.linux.out tests/expectations/qout/t46_for_overflow_down.windows.out
 pos2 tests/t47_for_zero_down.prg tests/expectations/qout/t47_for_zero_down.linux.out tests/expectations/qout/t47_for_zero_down.windows.out
@@ -286,7 +286,8 @@ pos2 tests/t288_array3d_order.prg tests/expectations/qout/t288_array3d_order.lin
 posx tests/t289_posx_array3d_negdim.prg 1 ASize: negative size\nCallstack:\n  at main (tests/t289_posx_array3d_negdim.prg:5)
 pos tests/t290_neg_class_gate.prg \n         1
 neg tests/t291_neg_class_multi.prg multiple inheritance is not in this increment
-neg tests/t292_neg_class_scope.prg class scopes
+pos tests/t292_neg_class_scope.prg
+pos tests/t292b_class_scope_hbclass.prg \n         5
 pos2 tests/t293_neg_eqeq.prg tests/expectations/qout/t293_neg_eqeq.linux.out tests/expectations/qout/t293_neg_eqeq.windows.out
 pos2 tests/t294_params3.prg tests/expectations/qout/t294_params3.linux.out tests/expectations/qout/t294_params3.windows.out
 neg tests/t295_neg_params3_moved.prg use of moved value
@@ -334,7 +335,7 @@ pos2 tests/t336_foreach_keys.prg tests/expectations/qout/t336_foreach_keys.linux
 pos2 tests/t337_foreach_grown_nil.prg tests/expectations/qout/t337_foreach_grown_nil.linux.out tests/expectations/qout/t337_foreach_grown_nil.windows.out
 neg tests/t338_neg_for_in.prg Harbour requires EACH here
 neg tests/t339_neg_foreach_undeclared.prg must be declared first
-neg tests/t340_neg_foreach_assign.prg cannot assign to the `for` loop variable
+posneg tests/t340_neg_foreach_assign.prg 0 tests/t340_neg_foreach_assign.linux.out cannot assign to the `for` loop variable
 neg tests/t341_neg_foreach_grow.prg cannot be modified, moved or grown inside its own loop
 pos2 tests/t342_foreach_early_return.prg tests/expectations/qout/t342_foreach_early_return.linux.out tests/expectations/qout/t342_foreach_early_return.windows.out
 pos2 tests/t343_foreach_dyn_arith.prg tests/expectations/qout/t343_foreach_dyn_arith.linux.out tests/expectations/qout/t343_foreach_dyn_arith.windows.out
@@ -407,7 +408,7 @@ pos2 tests/t410_valtype_effects.prg tests/expectations/qout/t410_valtype_effects
 pos2 tests/t411_valtype_cells.prg tests/expectations/qout/t411_valtype_cells.linux.out tests/expectations/qout/t411_valtype_cells.windows.out
 pos2 tests/t412_valtype_borrow.prg tests/expectations/qout/t412_valtype_borrow.linux.out tests/expectations/qout/t412_valtype_borrow.windows.out
 neg tests/t413_valtype_deep3.prg not measured in this PoC
-neg tests/t414_valtype_usercall.prg not measured in this PoC
+pos2 tests/t414_valtype_usercall.prg tests/t414_valtype_usercall.out tests/t414_valtype_usercall.windows.out
 pos2 tests/t415_valtype_hash.prg tests/expectations/qout/t415_valtype_hash.linux.out tests/expectations/qout/t415_valtype_hash.windows.out
 pos2 tests/t416_borrow3_read.prg tests/expectations/qout/t416_borrow3_read.linux.out tests/expectations/qout/t416_borrow3_read.windows.out
 pos2 tests/t417_borrow3_grow.prg tests/expectations/qout/t417_borrow3_grow.linux.out tests/expectations/qout/t417_borrow3_grow.windows.out
@@ -430,7 +431,7 @@ neg tests/t433_neg_static_return_literal.prg a static array return is a variable
 neg tests/t434_neg_len_temp.prg `len` of an array temporary is not in this increment
 pos2 tests/t435_darrs_arg_move.prg tests/expectations/qout/t435_darrs_arg_move.linux.out tests/expectations/qout/t435_darrs_arg_move.windows.out
 pos2 tests/t437_darrs_return.prg tests/expectations/qout/t437_darrs_return.linux.out tests/expectations/qout/t437_darrs_return.windows.out
-neg tests/t436_neg_darrs_arg_moved.prg use of moved value `a`
+pos tests/t436_neg_darrs_arg_moved.prg \n         0\n         2
 neg tests/t438_neg_darrs_arg_readonly.prg must be a dynamic array, got an array of strings
 pos2 tests/t439_hash_arg_move.prg tests/expectations/qout/t439_hash_arg_move.linux.out tests/expectations/qout/t439_hash_arg_move.windows.out
 pos2 tests/t440_hash_return.prg tests/expectations/qout/t440_hash_return.linux.out tests/expectations/qout/t440_hash_return.windows.out
@@ -725,11 +726,11 @@ pos2 tests/t728_float_copy_reassign.prg tests/expectations/qout/t728_float_copy_
 neg tests/t729_float_arith_neg.prg arithmetic needs numeric operands
 neg tests/t730_float_cond_neg.prg not a condition
 pos2 tests/t731_float_callarg_neg.prg tests/expectations/qout/t731_float_callarg_neg.linux.out tests/expectations/qout/t731_float_callarg_neg.windows.out
-pos tests/t732_float_frontier_neg.prg \n10000000000000000.0
+pos2 tests/t732_float_frontier_neg.prg tests/t732_float_frontier.linux.out tests/t732_float_frontier.windows.out
 pos2 tests/t733_float_ret_neg.prg tests/expectations/qout/t733_float_ret_neg.linux.out tests/expectations/qout/t733_float_ret_neg.windows.out
 pos tests/t734_float_frontier2_neg.prg \n1234567890123457.0
-pos tests/t736_float_starzone_neg.prg \n99999999999999.98
-pos tests/t737_float_starzone2_neg.prg \n9999999999.999998
+pos tests/t736_float_starzone_neg.prg \n*****************
+pos tests/t737_float_starzone2_neg.prg \n*****************
 pos2 tests/t738_float_midband.prg tests/expectations/qout/t738_float_midband.linux.out tests/expectations/qout/t738_float_midband.windows.out
 pos2 tests/t735_float_carry10.prg tests/expectations/qout/t735_float_carry10.linux.out tests/expectations/qout/t735_float_carry10.windows.out
 pos2 tests/t739_float_carry16.prg tests/expectations/qout/t739_float_carry16.linux.out tests/expectations/qout/t739_float_carry16.windows.out
@@ -787,9 +788,9 @@ pos2 tests/t789_iif_owned_str.prg tests/expectations/qout/t789_iif_owned_str.lin
 pos2 tests/t790_iif_owned_memcheck.prg tests/expectations/qout/t790_iif_owned_memcheck.linux.out tests/expectations/qout/t790_iif_owned_memcheck.windows.out
 pos2 tests/t791_elseif.prg tests/expectations/qout/t791_elseif.linux.out tests/expectations/qout/t791_elseif.windows.out
 pos2 tests/t792_barelocal_for.prg tests/expectations/qout/t792_barelocal_for.linux.out tests/expectations/qout/t792_barelocal_for.windows.out
-neg tests/t793_barefor_mention_neg.prg reuses a non-integer or read-only slot
+pos tests/t793_barefor_mention_neg.prg          1         2         3
 neg tests/t794_barefor_range_neg.prg reuses a non-integer or read-only slot
-neg tests/t795_barefor_nested_neg.prg reuses a non-integer or read-only slot
+pos tests/t795_barefor_nested_neg.prg          1         2         3
 pos2 tests/t796_mod_literals.prg tests/expectations/qout/t796_mod_literals.linux.out tests/expectations/qout/t796_mod_literals.windows.out
 pos2 tests/t797_mod_runtime.prg tests/expectations/qout/t797_mod_runtime.linux.out tests/expectations/qout/t797_mod_runtime.windows.out
 pos2 tests/t798_mod_floatmix.prg tests/expectations/qout/t798_mod_floatmix.linux.out tests/expectations/qout/t798_mod_floatmix.windows.out
@@ -807,7 +808,7 @@ pos2 tests/t809_pow_nan_inf.prg tests/expectations/qout/t809_pow_nan_inf.linux.o
 pos2 tests/t810_pow_starstar.prg tests/expectations/qout/t810_pow_starstar.linux.out tests/expectations/qout/t810_pow_starstar.windows.out
 neg tests/t811_pow_str_neg.prg `^` needs numeric operands
 neg tests/t812_pow_arr_neg.prg `^` needs numeric operands
-neg tests/t813_set_callstmt_neg.prg unknown function `set`
+pos tests/t813_set_callstmt_neg.prg
 pos2 tests/t814_set_century_neg.prg tests/setdate-bb/expected/t814_set_century_neg.linux.out tests/setdate-bb/expected/t814_set_century_neg.windows.out
 neg tests/t815_set_printer_neg.prg SET commands are not in this increment
 pos2 tests/t816_cont_basic.prg tests/expectations/qout/t816_cont_basic.linux.out tests/expectations/qout/t816_cont_basic.windows.out
@@ -892,7 +893,7 @@ pos2 tests/t892_inc_effects.prg tests/expectations/qout/t892_inc_effects.linux.o
 neg tests/t894_inc_capture_neg.prg codeblock captures are not in
 neg tests/t895_inc_float_neg.prg integer variable lvalues only
 posx tests/t896_inc_dyn_neg.prg 1 Type error: NIL used as a number\nCallstack:\n  at main (tests/t896_inc_dyn_neg.prg:3)
-neg tests/t897_inc_elem_neg.prg requires a variable lvalue
+pos tests/t897_inc_elem_neg.prg \n         1
 neg tests/t898_inc_literal_neg.prg requires a variable lvalue
 neg tests/t899_inc_readonly_neg.prg read-only variable
 neg tests/t900_inc_chain_neg.prg requires a variable lvalue
@@ -982,7 +983,7 @@ pos2 tests/t985_inline_if_owned.prg tests/expectations/qout/t985_inline_if_owned
 pos2 tests/t992_inline_if_block_condition.prg tests/expectations/qout/t992_inline_if_block_condition.linux.out tests/expectations/qout/t992_inline_if_block_condition.windows.out
 neg tests/t986_inline_if_move_neg.prg use of moved value
 neg tests/t987_inline_if_qout_move_neg.prg use of moved value
-neg tests/t988_inline_if_dyn_limit_neg.prg branches must share a scalar type
+pos tests/t988_inline_if_dyn_limit_neg.prg \nNIL
 posx2 tests/t989_inline_if_numeric_nil_neg.prg 0 tests/expectations/qout/t989_inline_if_numeric_nil_neg.linux.out tests/expectations/qout/t989_inline_if_numeric_nil_neg.windows.out
 neg tests/t990_inline_if_condition_neg.prg condition must be logical
 neg tests/t991_inline_if_arity_neg.prg without `endif`
@@ -1035,7 +1036,7 @@ neg tests/t1038_eol_arity_neg.prg `hb_eol` takes no arguments
 neg tests/t1039_outstd_move_neg.prg use of moved value
 pos2 tests/t1041_original_longstr.prg tests/t1041_longstr_linux.out tests/t1041_longstr_windows.out
 streams2 tests/t1042_outerr_streams.prg tests/expectations/qout/t1042_outerr_streams.linux.out tests/expectations/qout/t1042_outerr_streams.windows.out tests/t1042.stderr
-neg tests/t1043_original_longstr2_move_neg.prg use of moved value `short`
+streams2 tests/t1043_original_longstr2_move_neg.prg tests/expectations/qout/t1043_original_longstr2_move.linux.out tests/expectations/qout/t1043_original_longstr2_move.windows.out tests/t1043_original_longstr2_move.stderr
 neg tests/t1044_outerr_move_neg.prg use of moved value
 pos2 tests/t1045_empty_values.prg tests/expectations/qout/t1045_empty_values.linux.out tests/expectations/qout/t1045_empty_values.windows.out
 pos2 tests/t1046_empty_effects.prg tests/expectations/qout/t1046_empty_effects.linux.out tests/expectations/qout/t1046_empty_effects.windows.out
@@ -1060,7 +1061,7 @@ neg tests/t1064_end_payload_neg.prg `endif` takes no expression
 neg tests/t1065_mismatched_end_neg.prg `if` without `endif`
 pos2 tests/t1066_minmax_values.prg tests/expectations/qout/t1066_minmax_values.linux.out tests/expectations/qout/t1066_minmax_values.windows.out
 pos2 tests/t1067_minmax_metadata_effects.prg tests/expectations/qout/t1067_minmax_metadata_effects.linux.out tests/expectations/qout/t1067_minmax_metadata_effects.windows.out
-neg tests/t1068_minmax_mixed_neg.prg needs matching integer, float or logical arguments
+pos tests/t1068_minmax_mixed_neg.prg \n         1
 neg tests/t1069_minmax_string_neg.prg needs matching integer, float or logical arguments
 neg tests/t1070_minmax_arity_neg.prg takes two arguments
 pos2 tests/t1071_bitops_values.prg tests/expectations/qout/t1071_bitops_values.linux.out tests/expectations/qout/t1071_bitops_values.windows.out
@@ -1464,8 +1465,8 @@ neg tests/t1464_aview_moved.prg use of moved value
 neg tests/t1465_aview_children.prg no other argument of the same call may mention it
 posx tests/t1466_aview_low.prg 1 Bound error: array access\nCallstack:\n  at show (tests/t1466_aview_low.prg:7)\n  at main (tests/t1466_aview_low.prg:4)\n
 posx tests/t1467_aview_high.prg 1 Bound error: array access\nCallstack:\n  at show (tests/t1467_aview_high.prg:7)\n  at main (tests/t1467_aview_high.prg:4)\n
-posx tests/t1468_aview_nilpass.prg 1 UArgument error: PARAM\nCallstack:\n  at show (tests/t1468_aview_nilpass.prg:9)\n  at main (tests/t1468_aview_nilpass.prg:5)\n
-posx tests/t1469_aview_nontag6.prg 1 NArgument error: PARAM\nCallstack:\n  at show (tests/t1469_aview_nontag6.prg:8)\n  at main (tests/t1469_aview_nontag6.prg:4)\n
+posx2 tests/t1468_aview_nilpass.prg 1 tests/expectations/qout/t1468_aview_nilpass.linux.out tests/expectations/qout/t1468_aview_nilpass.windows.out
+posx2 tests/t1469_aview_nontag6.prg 1 tests/expectations/qout/t1469_aview_nontag6.linux.out tests/expectations/qout/t1469_aview_nontag6.windows.out
 
 neg tests/t1470_aview_outputcell.prg array-view
 neg tests/t1471_aview_outstdcell.prg array-view
@@ -1604,11 +1605,12 @@ pos2 tests/t1605_startup_init_loop.prg tests/expectations/qout/t1605_startup_ini
 pos2 tests/t1606_startup_init_func_nil.prg tests/expectations/qout/t1606_startup_init_func_nil.linux.out tests/expectations/qout/t1606_startup_init_func_nil.windows.out
 pos2 tests/t1607_startup_include.prg tests/expectations/qout/t1607_startup_include.linux.out tests/expectations/qout/t1607_startup_include.windows.out
 neg tests/t1608_startup_neg_parameters.prg INIT procedures with parameters
-neg tests/t1609_startup_neg_exit.prg EXIT PROCEDURE is not in this increment
+neg tests/t1609_startup_neg_exit.prg EXIT procedures require bare/NIL returns
 neg tests/t1610_startup_neg_value_return.prg INIT procedures require bare/NIL returns
 neg tests/t1611_startup_neg_dead_return.prg INIT procedures require bare/NIL returns
 neg tests/t1612_startup_neg_switch_return.prg INIT procedures require bare/NIL returns
-neg tests/t1613_startup_neg_static.prg INIT procedures require bare/NIL returns
+neg tests/t1613_startup_neg_static.prg type mismatch in assignment
+neg tests/ci/fixtures/init-value-return-linux.prg INIT procedures require bare/NIL returns
 neg tests/t1614_startup_neg_call_hook.prg unknown function `boot`
 neg tests/t1615_startup_neg_duplicate.prg duplicate function `boot$`
 neg tests/t1616_startup_neg_no_main.prg no main function
@@ -1789,11 +1791,11 @@ pos2 tests/module-static/programs/recursion.prg tests/module-static/expected/rec
 pos2 tests/module-static/programs/shared.prg tests/module-static/expected/shared.linux.out tests/module-static/expected/shared.windows.out
 pos2 tests/module-static/programs/unreferenced.prg tests/module-static/expected/unreferenced.linux.out tests/module-static/expected/unreferenced.windows.out
 neg tests/module-static/negative/branch_shadow.prg module STATIC shadow inside control flow
-neg tests/module-static/negative/date.prg module STATIC requires a folded i64, logical or string scalar or a constant array initializer (i64/logical/string/NIL cells, nested and empty arrays admitted); NIL, Date, float and hash initializers are not in this increment
+neg tests/module-static/negative/date.prg module STATIC
 neg tests/module-static/negative/duplicate.prg duplicate module STATIC
-neg tests/module-static/negative/effectful.prg module STATIC requires a folded i64, logical or string scalar or a constant array initializer (i64/logical/string/NIL cells, nested and empty arrays admitted); NIL, Date, float and hash initializers are not in this increment
-neg tests/module-static/negative/float.prg module STATIC requires a folded i64, logical or string scalar or a constant array initializer (i64/logical/string/NIL cells, nested and empty arrays admitted); NIL, Date, float and hash initializers are not in this increment
-neg tests/module-static/negative/hash.prg module STATIC requires a folded i64, logical or string scalar or a constant array initializer (i64/logical/string/NIL cells, nested and empty arrays admitted); NIL, Date, float and hash initializers are not in this increment
+neg tests/module-static/negative/effectful.prg module STATIC
+neg tests/module-static/negative/float.prg module STATIC
+neg tests/module-static/negative/hash.prg module STATIC
 neg tests/module-static/negative/late.prg module STATIC declarations must precede
 neg tests/module-static/negative/loop.prg STATIC loop counters require
 neg tests/module-static/negative/memvar.prg module STATIC and explicit MEMVAR
@@ -1901,7 +1903,7 @@ neg tests/t1687_iif_mixed_neg_object.prg branches must share a scalar type
 neg tests/t1688_iif_mixed_neg_array.prg branches must share a scalar type
 neg tests/t1689_iif_mixed_neg_block.prg branches must share a scalar type
 neg tests/t1690_iif_mixed_neg_date.prg branches must share a scalar type
-neg tests/t1691_iif_mixed_neg_dynvar.prg branches must share a scalar type
+pos tests/t1691_iif_mixed_neg_dynvar.prg
 neg tests/t1692_iif_mixed_neg_nested.prg an owned tagged value
 neg tests/t1693_iif_mixed_neg_call.prg branches must share a scalar type
 neg tests/t1702_iif_mixed_neg_consumer_left_count.prg an owned tagged value
@@ -1967,3 +1969,21 @@ pos2 tests/main-return/programs/main_return_call.prg tests/main-return/expected/
 pos2 tests/main-return/programs/main_return_value.prg tests/main-return/expected/main_return_value.linux.out tests/main-return/expected/main_return_value.windows.out
 pos2 tests/main-params/programs/main_params_nil.prg tests/main-params/expected/main_params_nil.linux.out tests/main-params/expected/main_params_nil.windows.out
 pos2 tests/main-params/programs/main_params_assign.prg tests/main-params/expected/main_params_assign.linux.out tests/main-params/expected/main_params_assign.windows.out
+neg tests/macro-string/programs/ms02_private_string_substituted.prg string literal with macro text
+neg tests/macro-string/programs/ms03_nonstring_memvar_stays_literal.prg string literal with macro text
+neg tests/macro-string/programs/ms04_local_of_same_name.prg string literal with macro text
+neg tests/macro-string/programs/ms05_single_quoted_string_substituted.prg string literal with macro text
+neg tests/macro-string/programs/ms06_bracket_string_substituted.prg string literal with macro text
+neg tests/macro-string/programs/ms07_escape_string_substituted.prg string literal with macro text
+neg tests/macro-string/programs/ms08_concatenated_literals_substituted.prg string literal with macro text
+neg tests/macro-string/programs/ms09_double_amp_substituted.prg string literal with macro text
+neg tests/macro-string/programs/ms10_recover_using_substituted.prg string literal with macro text
+neg tests/macro-string/programs/ms12_field_of_same_name.prg string literal with macro text
+neg tests/macro-string/programs/ms13_block_parameter_of_same_name.prg string literal with macro text
+neg tests/macro-string/programs/ms14_for_each_variable_of_same_name.prg string literal with macro text
+neg tests/macro-string/programs/ms15_function_parameter_of_same_name.prg string literal with macro text
+neg tests/macro-string/programs/ms16_memvar_declared_never_assigned.prg string literal with macro text
+neg tests/macro-string/programs/ms17_parameters_substituted.prg statement not in the subset
+neg tests/macro-string/programs/ms18_block_parameter_without_private.prg codeblock bodies
+neg tests/macro-string/programs/ms19_file_static_of_same_name.prg string literal with macro text
+neg tests/macro-string/programs/ms20_try_catch_variable_extension.prg string literal with macro text

@@ -1,0 +1,14 @@
+
+CharSub NIL U
+CharSub num key C 616263
+WordRem NIL s C
+WordRem NIL set C
+WordOnly num C
+WordOne NIL C
+WordOne NIL,s C
+CharRepl NIL r C 61
+CharRepl flag num C 61616161
+CharRepl flag NIL C 61616161
+CharRepl 2 args C 61
+WordRem 1 arg C
+WordOne 3 args C 62

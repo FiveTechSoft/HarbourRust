@@ -1,0 +1,1 @@
+COMPILE-FAIL error: line 7: CONTINUE: a variable of the LOCATE condition is redeclared as LOCAL after the LOCATE; the condition would bind to the new variable

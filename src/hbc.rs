@@ -1,3 +1,16 @@
+// Text blobs (.s, .c, .h) are pattern-patched and split on "\n" at compile time; a CRLF copy (a Windows
+// checkout with core.autocrlf and no eol attribute) silently changed the output (R5: the object-data patch
+// panicked; R5b: the GTSTD WAIT helper kept its raw `syscall`). Refuse to build with a CR in any of them.
+macro_rules! lf_str {
+    ($p:literal) => {{
+        const S: &str = include_str!($p);
+        const fn no_cr(b: &[u8]) -> bool { let mut i = 0; while i < b.len() { if b[i] == 13 { return false; } i += 1; } true }
+        const _: () = assert!(no_cr(S.as_bytes()), "text blob contains CR (CRLF checkout): set eol=lf for it (see .gitattributes)");
+        S
+    }};
+}
+mod hbmk2;
+mod class_var;
 mod method_arrays;
 mod method_results;
 mod shared_local;
@@ -59,6 +72,9 @@ thread_local! {
     static INKEY_USED: std::cell::Cell<bool> = const {std::cell::Cell::new(false)};
     // QUIT anywhere in the program: _start records the stack pointer at
     // the call into Main so QUIT can return there (normal exit path).
+    static EXIT_QUIT_ROUTE: std::cell::Cell<bool> = std::cell::Cell::new(false);
+    static ERRORLEVEL_USED: std::cell::Cell<bool> = std::cell::Cell::new(false);
+    static EXIT_LLVM_MODE: std::cell::Cell<bool> = std::cell::Cell::new(false);
     static QUIT_USED: std::cell::Cell<bool> = const {std::cell::Cell::new(false)};
     // main's parameters read the command-line arguments (hbc_main_arg).
     static MAIN_ARGS_USED: std::cell::Cell<bool> = const {std::cell::Cell::new(false)};
@@ -84,6 +100,9 @@ fn hb_rdd() -> bool { HB_RDD.with(|v| v.get()) }
 thread_local! {
     static CG_MEMVAR_NAMES: std::cell::RefCell<std::collections::HashSet<String>> = std::cell::RefCell::new(std::collections::HashSet::new());
     // names a PRIVATE/PUBLIC statement bound in the function being parsed
+    // M-A: string literals with `&name` seen by the parser, and every name the program can bind as a memvar/local.
+    static AMP_STRINGS: std::cell::RefCell<Vec<(String, usize)>> = std::cell::RefCell::new(Vec::new());
+    static AMP_MEMVARS: std::cell::RefCell<std::collections::HashSet<String>> = std::cell::RefCell::new(std::collections::HashSet::new());
     static PARSE_MEMVARS: std::cell::RefCell<std::collections::HashSet<String>> = std::cell::RefCell::new(std::collections::HashSet::new());
     static MACRO_CONTEXT: std::cell::Cell<bool> = const {std::cell::Cell::new(false)};
     // Str(Dyn) seen by the checker. Single-thread programs validate it
@@ -108,6 +127,7 @@ thread_local! {
     static SET_CONSOLE_LINE: std::cell::Cell<Option<usize>> = const { std::cell::Cell::new(None) };
     static DIRMAKE_WIN: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     static INKEY_WIN: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    static LLVM_CONSOLE_SIDECAR: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     static CURDIR_LINUX_NATIVE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 // Ordinary native backend (Linux or Windows, not Mach-O, not LLVM).
 static ORDINARY_NATIVE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
@@ -201,6 +221,7 @@ enum Tok {
     KwFunction, KwLocal, KwReturn, KwNil, KwIf, KwElseif, KwElse, KwEndif, KwWhile, KwEnddo, KwExit, KwLoop,
     KwPrivate, KwPublic,
     KwFor, KwTo, KwStep, KwNext, KwEach, KwIn, KwSwitch, KwEndswitch,
+    Ellipsis, // own black-box variadic-header increment
     EqEq,       // == (measured: integers hk124, DArr identity hk126; object identity cl7/cl19 class-gated)
     Colon,      // : (message send, o:name)
     ColonColon, // :: (self member, inside a method)
@@ -298,12 +319,6 @@ fn harbour_parse_f64(txt: &str) -> Option<f64> {
         return None;
     }
     let mut v = if fdbl { dval } else { lval as f64 };
-    if v >= 9007199254740992.0 {
-        // Clean-room Round increment (oracle F_0442 family): once the
-        // accumulated digits exceed 2^53 the f64 accumulation has already
-        // lost bits; use the correctly rounded standard parse instead.
-        return txt.parse::<f64>().ok();
-    }
     if dec > 0 {
         if dec >= P10.len() {
             // Clean-room Round increment: literals with more written
@@ -577,6 +592,42 @@ fn cg_seq_discard(e: &Expr, env: &[CgLocal], sigs: &[Sig], strs: &mut Vec<String
     }
 }
 
+// Literal metadata differs from arithmetic result metadata: positive wide
+// tokens keep their written integer width; a folded negative uses value width.
+fn float_literal_width(text: &str, value: f64) -> u32 {
+    if text.starts_with('-') {
+        if value > 9999999999.0 || value < -999999999.0 {20} else {10}
+    } else {
+        let digits=text.split('.').next().unwrap_or("").len() as u32;
+        digits.max(10)
+    }
+}
+
+// Scoped copies for named string arguments of scalar calls evaluated by
+// ValType. Uses the established owned-copy boundary, never shared storage.
+thread_local! { static VALTYPE_SCALAR_COPY: std::cell::Cell<usize> = const { std::cell::Cell::new(0) }; }
+struct ValtypeScalarCopy;
+impl ValtypeScalarCopy {
+    fn enter() -> Self { VALTYPE_SCALAR_COPY.with(|v|v.set(v.get()+1)); Self }
+}
+impl Drop for ValtypeScalarCopy {
+    fn drop(&mut self) { VALTYPE_SCALAR_COPY.with(|v|v.set(v.get()-1)); }
+}
+fn valtype_scalar_copy(id:&str,a:&Expr,sigs:&[Sig]) -> bool {
+    VALTYPE_SCALAR_COPY.with(|v|v.get()>0) && matches!(a,Expr::Var(_))
+        && sigs.iter().any(|s|s.name==id && matches!(s.ret,Some(Ty::I64|Ty::Bool|Ty::F64|Ty::Str|Ty::StrOwn)))
+}
+
+// Narrow ValType arithmetic frontier: no direct division, sequence, inline
+// assignment, indexing or new storage behavior. Calls keep their own checks.
+fn valtype_float_arithmetic(e: &Expr) -> bool {
+    match e {
+        Expr::Bin('+' | '-' | '*', a, b) => valtype_float_arithmetic(a) && valtype_float_arithmetic(b),
+        Expr::Int(_) | Expr::Float(..) | Expr::FloatV(..) | Expr::Var(_) | Expr::Call(..) => true,
+        _ => false,
+    }
+}
+
 fn cg_f64_load(e: &Expr, env: &[CgLocal], sigs: &[Sig], strs: &mut Vec<String>, out: &mut String, target: Target) {
     match e {
         Expr::Set(..) => unreachable!("inline `:=` is restricted to integer/logical values in this increment (checked)"),
@@ -588,11 +639,11 @@ fn cg_f64_load(e: &Expr, env: &[CgLocal], sigs: &[Sig], strs: &mut Vec<String>, 
         Expr::Float(txt, dec) => {
             let v: f64 = harbour_parse_f64(txt).expect("frontier-checked at parse");
             let k = f64_const(v.to_bits());
-            // Packed metadata: Harbour literal length HB_DEFAULT_WIDTH (10)
-            // in the high bits, dec in the low 16 bits.
+            // Packed metadata: literal integer width in the high bits,
+            // decimal count in the low 16 bits.
             out.push_str(&format!("    movsd .Lf64c{}(%rip), %xmm0
     mov ${}, %rdi
-", k, (10u32 << 16) | (*dec as u32)));
+", k, (float_literal_width(txt,v) << 16) | (*dec as u32)));
         }
         Expr::FloatV(bits, dec) => {
             // Harbour's fold sets bWidth = HB_DEFAULT_WIDTH (255): the
@@ -609,9 +660,12 @@ fn cg_f64_load(e: &Expr, env: &[CgLocal], sigs: &[Sig], strs: &mut Vec<String>, 
         }
         Expr::Var(v) => {
             let var = env.iter().rev().find(|x| x.name == *v).expect("checked");
-            out.push_str(&format!("    movsd -{}(%rbp), %xmm0
+            if module_static::current(v)==Some(Ty::F64) {
+                let label=module_static::storage(&CUR_FN.with(|c|c.borrow().clone()),v);
+                out.push_str(&format!("    movsd {}(%rip), %xmm0\n    mov {}+8(%rip), %rdi\n",label,label));
+            } else {out.push_str(&format!("    movsd -{}(%rbp), %xmm0
     mov -{}(%rbp), %rdi
-", var.off, var.off - 8));
+", var.off, var.off - 8));}
         }
         Expr::Bin(op, a, b) => {
             // Harbour numeric arithmetic on values (hb_vmPlus/Minus/Mult/
@@ -843,6 +897,8 @@ thread_local! {
     // per block id; codegen reads both when emitting the block function
     // and its call sites. CAPTURE_MODE is None outside AScan's block
     // argument (captures stay a named rejection everywhere else).
+    static PERSISTENT_BLOCK_RETURNS: std::cell::RefCell<std::collections::HashSet<String>> = std::cell::RefCell::new(std::collections::HashSet::new());
+    static PERSISTENT_INTEGER_BLOCKS: std::cell::RefCell<std::collections::HashSet<usize>> = std::cell::RefCell::new(std::collections::HashSet::new());
     static BLOCK_CAPTURES: std::cell::RefCell<std::collections::HashMap<usize, Vec<(String, Ty)>>> = std::cell::RefCell::new(std::collections::HashMap::new());
     static BLOCK_PARAM_TYS: std::cell::RefCell<std::collections::HashMap<usize, Vec<Ty>>> = std::cell::RefCell::new(std::collections::HashMap::new());
     static CAPTURE_MODE: std::cell::Cell<Option<u8>> = std::cell::Cell::new(None); // 0: integer elements, 1: string elements
@@ -926,7 +982,7 @@ fn trace_unlink(off: usize, out: &mut String) {
 fn stmt_line(s: &Stmt) -> usize {
     match s {
         Stmt::Local(n,..) | Stmt::Static(n,..) | Stmt::Print(n,..) | Stmt::Ret(n,..) | Stmt::If(n,..) |
-        Stmt::While(n,..) | Stmt::Assign(n,..) | Stmt::MemvarSet(n,..) | Stmt::MemvarDecl(n,..) | Stmt::HDel(n,..) | Stmt::HDelAt(n,..) |
+        Stmt::While(n,..) | Stmt::Assign(n,..) | Stmt::MemvarSet(n,..) | Stmt::MemvarDecl(n,..) | Stmt::MemvarUse(n,..) | Stmt::HDel(n,..) | Stmt::HDelAt(n,..) |
         Stmt::HClear(n,..) | Stmt::HFill(n,..) | Stmt::HMerge(n,..) | Stmt::HCopy(n,..) |
         Stmt::HSet(n,..) | Stmt::HSetCaseMatch(n,..) | Stmt::ArrSet(n,..) |
         Stmt::ArrSet2(n,..) | Stmt::ArrSet3(n,..) | Stmt::ArrSet4(n,..) |
@@ -935,7 +991,7 @@ fn stmt_line(s: &Stmt) -> usize {
         Stmt::ASizeSub(n,..) | Stmt::AAddSub2(n,..) | Stmt::ASizeSub2(n,..) |
         Stmt::AAddSub3(n,..) | Stmt::ASizeSub3(n,..) | Stmt::ASize(n,..) |
         Stmt::AIns(n,..) | Stmt::ADel(n,..) | Stmt::AFill(n,..) |
-        Stmt::Exit(n) | Stmt::Loop(n) | Stmt::For(n,..) | Stmt::ForEach(n,..) | Stmt::Switch(n,..) => *n,
+        Stmt::Exit(n) | Stmt::Loop(n) | Stmt::For(n,..) | Stmt::ForEach(n,..) | Stmt::ForEachMulti(n,..) | Stmt::Switch(n,..) => *n,
         Stmt::Try(n,..) | Stmt::CatchBind(n,..) | Stmt::Break(n,..) => *n,
     }
 }
@@ -1107,6 +1163,23 @@ fn tokenize(line: &str, n: usize) -> Result<Vec<Tok>, String> {
                 while let Some(&(_, c2)) = it.peek() {
                     if c2.is_ascii_alphanumeric() || c2 == '_' { id.push(c2); it.next(); } else { break; }
                 }
+                // A keyword word in MEMBER-NAME position is an ordinary name (C15; oracle:
+                // `o:loop`, `::exit`, `VAR next`, `METHOD while()` all compile and run in
+                // Harbour). Member-name positions: right after `:` / `::`, and the name of
+                // a class-body `VAR` / `DATA` / `METHOD` line (first token of the line).
+                // `class` and `nil` stay keywords (Harbour rejects them as names), and so
+                // does `if` as a METHOD name. `METHOD Init()` stays a rejection too: Harbour calls Init from :New(),
+                // which this compiler does not do yet (C11); accepting the name would compile it silently
+                // without that call.
+                let lw = id.to_ascii_lowercase();
+                let member_pos = match toks.last() {
+                    Some(Tok::Colon) | Some(Tok::ColonColon) => !matches!(lw.as_str(), "class" | "nil"),
+                    Some(Tok::KwData) if toks.len() == 1 => !matches!(lw.as_str(), "class" | "nil"),
+                    Some(Tok::KwMethod) if toks.len() == 1 => !matches!(lw.as_str(), "class" | "nil" | "if"),
+                    Some(Tok::Ident(v)) if toks.len() == 1 && v == "var" => !matches!(lw.as_str(), "class" | "nil"),
+                    _ => false,
+                };
+                if member_pos { toks.push(Tok::Ident(lw)); continue; }
                 toks.push(match id.to_ascii_lowercase().as_str() {
                     "function" => Tok::KwFunction,
                     "func" => Tok::KwFunction, // 4-letter abbreviation (hk249)
@@ -1186,6 +1259,8 @@ fn tokenize(line: &str, n: usize) -> Result<Vec<Tok>, String> {
                     _ => toks.push(Tok::Gt),
                 }
             }
+            // Harbour alternate not-equal spelling, measured against !=/<>.
+            '#' => { toks.push(Tok::Ne); it.next(); }
             '@' => { toks.push(Tok::At); it.next(); }
             '{' => { toks.push(Tok::LBrace); it.next(); }
             '}' => { toks.push(Tok::RBrace); it.next(); }
@@ -1202,6 +1277,10 @@ fn tokenize(line: &str, n: usize) -> Result<Vec<Tok>, String> {
             '|' => { toks.push(Tok::Pipe); it.next(); }
             ']' => { toks.push(Tok::RBracket); it.next(); }
             '.' => {
+                if it.clone().take(3).map(|(_,c)|c).eq(['.','.','.']) {
+                    for _ in 0..3 {it.next();}
+                    toks.push(Tok::Ellipsis);continue;
+                }
                 // Leading-dot float literal `.12` (oracle hk278: prints
                 // exactly like `0.12`).
                 if it.clone().nth(1).map(|(_, c2)| c2.is_ascii_digit()) == Some(true) {
@@ -1259,6 +1338,15 @@ fn tokenize(line: &str, n: usize) -> Result<Vec<Tok>, String> {
         }
         at+=1;
     }
+    // `METHOD FUNCTION name() CLASS C` / `METHOD PROCEDURE name() ...` (two-word
+    // spelling): the word after METHOD is the keyword here, not a member name. A
+    // member named `function` is followed by `(`; the two-word form is followed by
+    // another identifier.
+    if toks.len() >= 3 && toks[0] == Tok::KwMethod {
+        if let Tok::Ident(w) = &toks[1] {
+            if matches!(w.as_str(), "function" | "func" | "procedure" | "proc") && toks[2] != Tok::LParen { toks[1] = Tok::KwFunction; }
+        }
+    }
     Ok(toks)
 }
 
@@ -1273,6 +1361,7 @@ enum Expr {
     Inc(String, i8, bool), // variable lvalue, delta +1/-1, prefix flag
     Call(String, Vec<Expr>),
     ByRef(String),             // `@x` call argument: exclusive borrow of the caller's slot (hk216 family; alias rejection diverges from hk219, registered)
+    RefEval(String),           // `(@x)`: parenthesized by-reference expression - a borrow read of the slot that never moves it (S7; oracle re1-re5)
     FuncRef(String),           // `@f()` call argument: function reference for hb_threadStart (threads increment)
     Bin(char, Box<Expr>, Box<Expr>),
     Cmp(CmpOp, Box<Expr>, Box<Expr>), // i64 operands only (checked in analysis)
@@ -1312,6 +1401,7 @@ enum Stmt {
     Assign(usize, String, Expr),   // x := expr on an already-declared local
     MemvarSet(usize, bool, String, Expr), // real scoped declaration followed by put
     MemvarDecl(usize, bool, String), // declaration only, preserve prior/default value
+    MemvarUse(usize, String), // bare MEMVAR: register the runtime memvar slot (Dyn, off==0) but CREATE nothing (oracle mm6: a never-created name is BASE/1003 at runtime)
     HDel(usize, String, Expr), // hb_HDel(h, key) statement: remove the key's entry (hk155/hk156)
     HDelAt(usize, String, Expr), // hb_HDelAt(h, n) statement: remove the entry at the 1-based position (hk187/hk190)
     HClear(usize, String), // hb_HClear(h) statement: empty the hash, resetting the CaseMatch flag (hk191/hk193)
@@ -1342,7 +1432,8 @@ enum Stmt {
     Exit(usize),                 // exit: leave the innermost loop
     Loop(usize),                 // loop: jump to the next iteration of the innermost loop
     For(usize, String, Expr, Expr, Expr, Vec<Stmt>), // line, var, start, end, step expression, body
-    ForEach(usize, String, Expr, Vec<Stmt>), // line, var, collection (borrowed), body
+    ForEach(usize, String, Expr, Vec<Stmt>, bool), // line, var, collection (borrowed), body
+    ForEachMulti(usize, Vec<String>, Vec<Expr>, Vec<Stmt>, bool), // line, vars, collections (borrowed), body: Harbour lockstep multi-enumeration (own probes m_*)
     Switch(usize, Expr, Vec<(usize, CaseLit, Vec<Stmt>)>, Option<(usize, Vec<Stmt>)>), // line, selector, case arms, otherwise
     Try(usize, Vec<Stmt>, Option<(Option<String>, Vec<Stmt>)>, Option<Vec<Stmt>>), // TRY body, CATCH (var, body), FINALLY body (Harbour BEGIN SEQUENCE semantics)
     CatchBind(usize, String), // first statement of a CATCH body: bind the pending exception value into the catch variable (a Dyn slot)
@@ -1632,7 +1723,24 @@ impl P {
                 Ok(Expr::Float(txt, dec))
             }
             Some(Tok::Date(s)) => Ok(Expr::Call(INTERNAL_STOD.to_string(),vec![Expr::Str(s)])),
-            Some(Tok::Str(s)) => Ok(Expr::Str(s)),
+            Some(Tok::Str(s)) => {
+                // Harbour treats `&name` inside a string literal as macro text: a PRIVATE/PUBLIC string
+                // variable of that name is substituted at run time (`"t &v. m"` -> `t A m`), a LOCAL of
+                // that name is compile error E0042, and a missing or non-string variable leaves the text
+                // alone (oracle ms1/ms2). Substitution is not in this increment: the parser records the
+                // name here and parse() rejects the program when the name is also a memvar or declared
+                // variable anywhere in it. A name nothing in the program can bind stays literal, as in Harbour.
+                let b = s.as_bytes();
+                for w in 0..b.len().saturating_sub(1) {
+                    if b[w] == b'&' && (b[w + 1].is_ascii_alphabetic() || b[w + 1] == b'_') {
+                        let mut e = w + 1;
+                        while e < b.len() && (b[e].is_ascii_alphanumeric() || b[e] == b'_') { e += 1; }
+                        let name = s[w + 1..e].to_ascii_uppercase();
+                        AMP_STRINGS.with(|v| v.borrow_mut().push((name, self.n)));
+                    }
+                }
+                Ok(Expr::Str(s))
+            }
             Some(Tok::KwNil) => Ok(Expr::Nil),
             Some(Tok::KwSelfTok) => Ok(Expr::SelfObj),
             Some(Tok::ColonColon) => {
@@ -1649,6 +1757,13 @@ impl P {
                     self.pos+=3;
                     MACRO_CONTEXT.with(|v|v.set(true));
                     return Ok(Expr::Call(INTERNAL_MEMVAR_READ.into(),vec![Expr::Str(name)]));
+                }
+                // alias->(expr) (D6b): evaluate expr with that alias's area selected, then restore the selection.
+                if self.peek() == Some(&Tok::Minus) && self.toks.get(self.pos + 1) == Some(&Tok::Gt) && self.toks.get(self.pos + 2) == Some(&Tok::LParen)
+                    && !id.eq_ignore_ascii_case("m") && !id.eq_ignore_ascii_case("memvar") && !id.eq_ignore_ascii_case("field") && !id.eq_ignore_ascii_case("_field") {
+                    self.pos += 2;
+                    let e = self.factor_primary()?;
+                    return Ok(Expr::Call("dbaliasexpr".to_string(), vec![Expr::Str(id.to_ascii_uppercase()), e]));
                 }
                 // alias->field / FIELD->field: `->` lexes as `-` `>`. A
                 // run-time field read by name (dbffieldref, optional alias).
@@ -1742,7 +1857,27 @@ impl P {
                             return Ok(Expr::Cmp(CmpOp::EqEq, Box::new(Expr::Call(INTERNAL_VALTYPE.to_string(), args)), Box::new(Expr::Str(letter.to_string()))));
                         }
                     }
-                    Ok(Expr::Call(id, args))
+                    // `f(args)[i]` (S17): the call result is indexed. Lowered to a
+                    // call of the appended helper `__hbc_aidx(call, i)` (a plain
+                    // user function `RETURN a[i]`, so the existing array-parameter
+                    // and ownership rules apply to the temporary).
+                    let mut call = Expr::Call(id, args);
+                    while self.peek() == Some(&Tok::LBracket) {
+                        self.pos += 1;
+                        let mut idx = self.expr()?;
+                        // `f()[i, j]` is the same nested access as `f()[i][j]` (oracle probe ci_nested).
+                        loop {
+                            AIDX_USED.with(|c| c.set(true));
+                            let hn = AIDX_NAME.with(|c| c.borrow().clone());
+                            call = Expr::Call(hn, vec![call, idx]);
+                            match self.bump() {
+                                Some(Tok::RBracket) => break,
+                                Some(Tok::Comma) => { idx = self.expr()?; }
+                                _ => return Err(format!("line {}: expected `]` after the index of a call result", self.n)),
+                            }
+                        }
+                    }
+                    Ok(call)
                 } else if self.peek() == Some(&Tok::LBracket) {
                     // a[i], a[i][j] and a[i,j] (probe m2: the comma form
                     // is the same nested access in Harbour)
@@ -1806,6 +1941,23 @@ impl P {
                 }
             }
             Some(Tok::LParen) => {
+                // `(@x)`: Harbour admits the parenthesized by-reference
+                // form ONLY as a message receiver (oracle a1/a2/a5/a12
+                // reject it everywhere else). Every other use of `@` in
+                // an expression keeps the original rejection verbatim.
+                if self.peek() == Some(&Tok::At)
+                    && matches!(self.toks.get(self.pos + 1), Some(Tok::Ident(_)))
+                    && self.toks.get(self.pos + 2) == Some(&Tok::RParen)
+                    && self.toks.get(self.pos + 3) == Some(&Tok::Colon)
+                {
+                    self.pos += 1;
+                    let vn = match self.bump() {
+                        Some(Tok::Ident(v)) => { check_ident(&v, self.n)?; v }
+                        _ => unreachable!("shape checked"),
+                    };
+                    self.pos += 1; // RParen
+                    return Ok(Expr::RefEval(vn));
+                }
                 // Parenthesized content is a full ASSIGNMENT expression
                 // (parexpr.prg's inline `:=`: `( y := 10, y )`); comma
                 // elements too.
@@ -2120,8 +2272,8 @@ const ASM_RESERVED: &[&str] = &[
     // Not backend keywords (there is no textual backend anymore), but labels
     // hbc itself emits; a user function with one of these names would
     // collide with a helper symbol.
-    "dtos", "stod", "year", "day", "month", "dow", "cdow", "cmonth", "dtoc", "sqrt", "exp", "log", "mod", "padc", "rat", "stuff", "isdigit", "isalpha", "isupper", "islower", "strzero", "ischar", "strzero_fix", "str_f64", "fmt_f64", "date_add", "date_diff", "date_days", "date_from_days", "seconds",
-    "hb_osdriveseparator", "hb_osfilemask", "hb_fnameext", "hb_fnameextset", "hb_fnameextsetdef", "hb_fnamenameext", "hb_fnamename", "hb_fnamedir", "hb_dirsepdel", "hb_dirseptoos", "hb_hextostr", "hb_fileexists", "hb_direxists", "hb_strisutf8", "hb_blen", "hb_bleft", "hb_bright", "hb_bsubstr", "hb_bat", "hb_brat", "hb_strformat", "hb_base64decode", "hb_base64encode", "hb_stod", "hb_hextonum", "hb_asciiupper", "hb_asciilower", "hb_strtohex", "hb_dirsepadd", "getenv", "hb_at", "hb_bchar", "hb_bcode", "__defaultnil", "hb_default", "hb_defaultvalue", "hb_sha1", "hb_hmac_sha1", "tr_dims", "tr_apply", "strtran", "space", "substr", "date", "ctod", "date_pack", "date_render", "date_today", "dispbox", "hrbase_wait", "setcursor", "hb_flink", "hb_flinksym", "hb_flinkread", "hb_memowrit", "hb_dircreate", "ferror", "curdir", "fread", "fcreate", "fopen", "fwrite", "fclose", "freadstr", "hb_memoread", "hb_libname", "hb_ps", "os", "dirmake", "inkey", "file", "hrfile_setdefault", "hrfile_setpath", "qout", "qqout", "outstd", "outerr", "empty", "procname", "min", "max", "str", "padr", "hb_ntos", "replicate", "aeval", "hb_isnumeric", "hb_isarray", "hb_isstring", "dfree", "upper", "lower", "left", "right", "at", "int", "abs", "padl", "val", "ascan", "aclone", "atail", "asort", "hb_bitand", "hb_bitor", "hb_bitxor", "hb_bitnot", "hb_bittest", "hb_bitset", "hb_bitreset", "eprint_str", "eprint_sep", "eprint_i64", "eprint_i64c", "eprint_dyn", "eprint_dynlit", "print_dynlit", "eprint_f64", "hb_eol", "procline", "asc", "trim", "ltrim", "rtrim", "alltrim", "chr", "trace_top", "print_trace", "panic_exit", "print_i64", "print_str", "bound_error", "eval", "len", "round", "round_arg_error", "val_arg_error", "atokens_arg_error", "hb_memcheck", "aadd", "asize", "afill", "alloc", "free", "oom", "asize_neg", "mem_allocs", "mem_frees", "hb_hdel", "hb_hhaskey", "hb_hget", "hb_hgetdef", "hb_hsetdef", "hb_hset", "hb_hpos", "hb_hmerge", "hb_hcopy", "hb_hclone", "hb_hcasematch", "hb_hsetcasematch", "hb_hscan", "hb_hkeyat", "hb_hvalueat", "hb_hdelat", "hb_hclear", "hb_hfill",
+    "dtos", "stod", "year", "day", "month", "dow", "cdow", "cmonth", "dtoc", "sqrt", "exp", "log", "mod", "padc", "rat", "stuff", "isdigit", "isalpha", "isupper", "islower", "strzero", "ischar", "strzero_fix", "str_f64", "fmt_f64", "date_add", "date_diff", "date_days", "date_from_days", "seconds", "hb_milliseconds",
+    "hb_dirbase", "hb_diskspace", "hb_osdriveseparator", "hb_osfilemask", "hb_fnameext", "hb_fnameextset", "hb_fnameextsetdef", "hb_fnamenameext", "hb_fnamename", "hb_fnamedir", "hb_dirsepdel", "hb_dirseptoos", "hb_hextostr", "hb_fileexists", "hb_direxists", "hb_strisutf8", "hb_blen", "hb_bleft", "hb_bright", "hb_bsubstr", "hb_bat", "hb_brat", "hb_strformat", "hb_base64decode", "hb_base64encode", "hb_stod", "hb_hextonum", "hb_asciiupper", "hb_asciilower", "hb_strtohex", "hb_dirsepadd", "getenv", "hb_at", "hb_bchar", "hb_bcode", "__defaultnil", "hb_default", "hb_defaultvalue", "hb_sha1", "hb_hmac_sha1", "tr_dims", "tr_apply", "strtran", "space", "substr", "date", "ctod", "date_pack", "date_render", "date_today", "dispbox", "hrbase_wait", "setcursor", "hb_flink", "hb_flinksym", "hb_flinkread", "hb_memowrit", "hb_dircreate", "ferror", "curdir", "fread", "fcreate", "fopen", "fwrite", "fclose", "freadstr", "hb_memoread", "hb_libname", "hb_ps", "os", "dirmake", "inkey", "file", "hrfile_setdefault", "hrfile_setpath", "qout", "qqout", "outstd", "outerr", "empty", "procname", "min", "max", "str", "padr", "hb_ntos", "replicate", "aeval", "hb_isnumeric", "hb_isarray", "hb_isstring", "dfree", "upper", "lower", "left", "right", "at", "int", "abs", "padl", "val", "ascan", "aclone", "atail", "asort", "hb_bitand", "hb_bitor", "hb_bitxor", "hb_bitnot", "hb_bittest", "hb_bitset", "hb_bitreset", "eprint_str", "eprint_sep", "eprint_i64", "eprint_i64c", "eprint_dyn", "eprint_dynlit", "print_dynlit", "eprint_f64", "hb_eol", "procline", "asc", "trim", "ltrim", "rtrim", "alltrim", "chr", "trace_top", "print_trace", "panic_exit", "print_i64", "print_str", "bound_error", "eval", "len", "round", "round_arg_error", "val_arg_error", "atokens_arg_error", "hb_memcheck", "aadd", "asize", "afill", "alloc", "free", "oom", "asize_neg", "mem_allocs", "mem_frees", "hb_hdel", "hb_hhaskey", "hb_hget", "hb_hgetdef", "hb_hsetdef", "hb_hset", "hb_hpos", "hb_hmerge", "hb_hcopy", "hb_hclone", "hb_hcasematch", "hb_hsetcasematch", "hb_hscan", "hb_hkeyat", "hb_hvalueat", "hb_hdelat", "hb_hclear", "hb_hfill",
 ];
 
 fn dbf_result(id: &str) -> Option<Ty> {
@@ -2131,7 +2283,8 @@ fn dbf_result(id: &str) -> Option<Ty> {
             _ => {}
         }
     }
-    match id { "fieldget" | "dbclosearea" | "dbgotop" | "dbgobottom" | "ordlistclear" | "dbskip" | "dbffieldref" | "dbappend" | "fieldput" | "dbffieldput" | "dbcommit" | "dbdelete" | "dbrecall" | "dbgoto" | "ordcreate" | "ordsetfocus" | "dbsetorder" => Some(Ty::Dyn),
+    match id { "dbselect" | "dbselectalias" | "dbaliasfn" | "dbcloseall" | "dbaliasexpr" | "dbsetfound" => Some(Ty::Dyn), "dbselectfn" => Some(Ty::I64), "dbusedfn" => Some(Ty::Bool),
+        "fieldget" | "dbclosearea" | "dbgotop" | "dbgobottom" | "ordlistclear" | "dbskip" | "dbffieldref" | "dbappend" | "fieldput" | "dbffieldput" | "dbcommit" | "dbdelete" | "dbrecall" | "dbgoto" | "ordcreate" | "ordsetfocus" | "dbsetorder" => Some(Ty::Dyn),
         "recno" | "lastrec" | "fcount" => Some(Ty::I64), "bof" | "eof" | "deleted" | "dbusearea" | "ordlistadd" | "dbseek" | "found" => Some(Ty::Bool), _ => None }
 }
 
@@ -2152,6 +2305,25 @@ fn visit_expr_mut(e: &mut Expr, ln: usize, f: &mut dyn FnMut(&mut Expr, usize)) 
     }
     f(e, ln);
 }
+// Harbour: assigning a `for each` variable writes through to the enumerated
+// element (own oracle probes a_assign/a_assign_str). Lowered to the
+// `:__enumvalue(v)` write-back, which keeps the checker's container rules.
+fn foreach_assign_to_writeback(body: &mut Vec<Stmt>, vars: &[String]) {
+    for st in body.iter_mut() {
+        match st {
+            Stmt::Assign(n, id, e) if vars.iter().any(|v| v == id) => {
+                let n = *n;
+                let recv = Expr::Var(id.clone());
+                let val = std::mem::replace(e, Expr::Nil);
+                *st = Stmt::SendStmt(n, Expr::Send(Box::new(recv), "@fe_assign".to_string(), vec![val]));
+            }
+            Stmt::If(_, _, a, b) => { foreach_assign_to_writeback(a, vars); foreach_assign_to_writeback(b, vars); }
+            Stmt::While(_, _, b) => foreach_assign_to_writeback(b, vars),
+            _ => {}
+        }
+    }
+}
+
 fn visit_stmts_mut(ss: &mut [Stmt], f: &mut dyn FnMut(&mut Expr, usize)) {
     for s in ss.iter_mut() {
         let ln = stmt_line(s);
@@ -2172,7 +2344,8 @@ fn visit_stmts_mut(ss: &mut [Stmt], f: &mut dyn FnMut(&mut Expr, usize)) {
             Stmt::ArrSet4(_, _, a, b, c, d, g) => { visit_expr_mut(a, ln, f); visit_expr_mut(b, ln, f); visit_expr_mut(c, ln, f); visit_expr_mut(d, ln, f); visit_expr_mut(g, ln, f); }
             Stmt::AFill(_, _, v, a, b) => { visit_expr_mut(v, ln, f); if let Some(a) = a { visit_expr_mut(a, ln, f); } if let Some(b) = b { visit_expr_mut(b, ln, f); } }
             Stmt::For(_, _, a, b, step, body) => { visit_expr_mut(a, ln, f); visit_expr_mut(b, ln, f); visit_expr_mut(step, ln, f); visit_stmts_mut(body, f); }
-            Stmt::ForEach(_, _, c, body) => { visit_expr_mut(c, ln, f); visit_stmts_mut(body, f); }
+            Stmt::ForEach(_, _, c, body, _) => { visit_expr_mut(c, ln, f); visit_stmts_mut(body, f); }
+            Stmt::ForEachMulti(_, _, cs, body, _) => { for c in cs { visit_expr_mut(c, ln, f); } visit_stmts_mut(body, f); }
             Stmt::Switch(_, sel, arms, other) => { visit_expr_mut(sel, ln, f); for (_, _, b) in arms.iter_mut() { visit_stmts_mut(b, f); } if let Some((_, b)) = other { visit_stmts_mut(b, f); } }
             Stmt::Try(_, b, c, fin) => { visit_stmts_mut(b, f); if let Some((_, cb)) = c { visit_stmts_mut(cb, f); } if let Some(fb) = fin { visit_stmts_mut(fb, f); } }
             _ => {}
@@ -2216,7 +2389,8 @@ fn visit_stmts_ref(ss: &[Stmt], fs: &mut dyn FnMut(&Stmt), f: &mut dyn FnMut(&Ex
             Stmt::ArrSet4(_, _, a, b, c, d, g) => { visit_expr_ref(a, f); visit_expr_ref(b, f); visit_expr_ref(c, f); visit_expr_ref(d, f); visit_expr_ref(g, f); }
             Stmt::AFill(_, _, v, a, b) => { visit_expr_ref(v, f); if let Some(a) = a { visit_expr_ref(a, f); } if let Some(b) = b { visit_expr_ref(b, f); } }
             Stmt::For(_, _, a, b, step, body) => { visit_expr_ref(a, f); visit_expr_ref(b, f); visit_expr_ref(step, f); visit_stmts_ref(body, fs, f); }
-            Stmt::ForEach(_, _, c, body) => { visit_expr_ref(c, f); visit_stmts_ref(body, fs, f); }
+            Stmt::ForEach(_, _, c, body, _) => { visit_expr_ref(c, f); visit_stmts_ref(body, fs, f); }
+            Stmt::ForEachMulti(_, _, cs, body, _) => { for c in cs { visit_expr_ref(c, f); } visit_stmts_ref(body, fs, f); }
             Stmt::Switch(_, sel, arms, other) => { visit_expr_ref(sel, f); for (_, _, b) in arms.iter() { visit_stmts_ref(b, fs, f); } if let Some((_, b)) = other { visit_stmts_ref(b, fs, f); } }
             Stmt::Try(_, b, c, fin) => { visit_stmts_ref(b, fs, f); if let Some((_, cb)) = c { visit_stmts_ref(cb, fs, f); } if let Some(fb) = fin { visit_stmts_ref(fb, fs, f); } }
             _ => {}
@@ -2469,6 +2643,7 @@ fn parse_ret_expr(toks: Vec<Tok>, n: usize) -> Result<Stmt, String> {
 }
 
 fn parse_expr_tokens(toks: Vec<Tok>, n: usize) -> Result<Expr, String> {
+    if toks.contains(&Tok::Ellipsis) {return Err(format!("line {}: ellipsis forwarding and array/codeblock splicing are outside this increment",n));}
     if toks.is_empty() {
         return Err(format!("line {}: missing expression", n));
     }
@@ -2489,7 +2664,210 @@ const MAX_DEPTH: usize = 64;
 // Parses statements until a line starting with else / endif / return /
 // function (left unconsumed) or the end of input. Branch bodies recurse;
 // locals declared inside a branch are scoped to that branch.
+fn bare_memvar_decl_shape(toks: &[Tok]) -> bool {
+    // `MEMVAR a, b, c`: at least one name, comma-separated single
+    // identifiers only. Anything else (`memvar := 1`, `memvar[1] := x`,
+    // `memvar()`, `memvar++`, trailing comma) is NOT the declaration -
+    // `memvar` is an ordinary identifier in Harbour (oracle mm1-mm4).
+    if toks.len() < 2 { return false; }
+    let mut expect_ident = true;
+    for t in &toks[1..] {
+        match (expect_ident, t) {
+            (true, Tok::Ident(_)) => expect_ident = false,
+            (false, Tok::Comma) => expect_ident = true,
+            _ => return false,
+        }
+    }
+    !expect_ident
+}
+
+
+thread_local! {
+    static SCAN_SEQ: std::cell::Cell<usize> = std::cell::Cell::new(0);
+    // (FOR tokens, WHILE tokens, whether NEXT was used) of the last LOCATE in the current function (CONTINUE, D7).
+    static LAST_LOCATE: std::cell::RefCell<Option<(Vec<Tok>, Vec<Tok>, u8)>> = std::cell::RefCell::new(None);
+    // (LOCATEs seen in this function, one of them nested in a block, a CONTINUE nested in a block was seen, names LOCAL-declared after the last LOCATE) (D7b).
+    static SCAN_ST: std::cell::RefCell<(usize, bool, bool, Vec<String>)> = std::cell::RefCell::new((0, false, false, Vec::new()));
+}
+
+enum ScanPiece<'a> { S(&'a str), X(&'a [Tok]) }
+
+fn scan_line(lines: &mut Vec<(usize, Vec<Tok>)>, n: usize, parts: &[ScanPiece]) -> Result<(), String> {
+    let mut t: Vec<Tok> = Vec::new();
+    for p in parts { match p { ScanPiece::S(s) => t.extend(tokenize(s, n)?), ScanPiece::X(x) => t.extend(x.iter().cloned()) } }
+    lines.push((n, t));
+    Ok(())
+}
+
+fn scan_split_commas(t: &[Tok]) -> Vec<Vec<Tok>> {
+    let mut out: Vec<Vec<Tok>> = vec![Vec::new()]; let mut d = 0i32;
+    for k in t {
+        match k { Tok::LParen | Tok::LBrace | Tok::LBracket => d += 1, Tok::RParen | Tok::RBrace | Tok::RBracket => d -= 1, _ => {} }
+        if d == 0 && *k == Tok::Comma { out.push(Vec::new()); } else { out.last_mut().unwrap().push(k.clone()); }
+    }
+    if out.len() == 1 && out[0].is_empty() { out.clear(); }
+    out
+}
+
+/// COUNT / SUM / LOCATE / CONTINUE (D7), expanded into the existing statements (oracle probes d7_*).
+fn dbf_scan_expand(kw: &str, toks: &[Tok], n: usize, depth: usize) -> Result<Vec<(usize, Vec<Tok>)>, String> {
+    use ScanPiece::*;
+    let kw = kw.to_ascii_lowercase();
+    let k = SCAN_SEQ.with(|c| { let k = c.get(); c.set(k + 1); k });
+    let (iv, fv) = (format!("hbdi{}", k), format!("hbdf{}", k));
+    let mut lines: Vec<(usize, Vec<Tok>)> = Vec::new();
+    let (mut first, mut to, mut cond, mut wh, mut nx, mut rec): (Vec<Tok>, Vec<Tok>, Vec<Tok>, Vec<Tok>, Vec<Tok>, Vec<Tok>) = Default::default();
+    let (mut has_for, mut has_while, mut has_next, mut has_rest, mut has_all, mut has_rec, mut has_to) = (false, false, false, false, false, false, false);
+    // 0 first, 1 to, 2 for, 3 while, 4 next, 5 record, 6 none (REST / ALL)
+    let mut cur = 0usize; let mut d = 0i32;
+    for t in &toks[1..] {
+        match t { Tok::LParen | Tok::LBrace | Tok::LBracket => d += 1, Tok::RParen | Tok::RBrace | Tok::RBracket => d -= 1, _ => {} }
+        if d == 0 {
+            match t {
+                Tok::KwTo => { cur = 1; has_to = true; continue; }
+                Tok::KwFor => { cur = 2; has_for = true; continue; }
+                Tok::KwWhile => { cur = 3; has_while = true; continue; }
+                Tok::KwNext => { cur = 4; has_next = true; continue; }
+                Tok::Ident(w) if w.eq_ignore_ascii_case("record") => { cur = 5; has_rec = true; continue; }
+                Tok::Ident(w) if w.eq_ignore_ascii_case("rest") => { cur = 6; has_rest = true; continue; }
+                Tok::Ident(w) if w.eq_ignore_ascii_case("all") => { cur = 6; has_all = true; continue; }
+                _ => {}
+            }
+        }
+        match cur { 0 => first.push(t.clone()), 1 => to.push(t.clone()), 2 => cond.push(t.clone()), 3 => wh.push(t.clone()), 4 => nx.push(t.clone()), 5 => rec.push(t.clone()), _ => return Err(format!("line {}: unexpected tokens after REST/ALL in {}", n, kw.to_ascii_uppercase())) }
+    }
+    if (has_for && cond.is_empty()) || (has_while && wh.is_empty()) || (has_next && nx.is_empty()) || (has_rec && rec.is_empty()) { return Err(format!("line {}: {} clause without an expression", n, kw.to_ascii_uppercase())); }
+    if (has_rec as u8) + (has_next as u8) + (has_rest as u8) + (has_all as u8) > 1 { return Err(format!("line {}: {}: only one of RECORD, NEXT, REST, ALL is accepted", n, kw.to_ascii_uppercase())); }
+    if has_rec && has_while { return Err(format!("line {}: {}: RECORD with WHILE is not in this increment", n, kw.to_ascii_uppercase())); }
+    let continue_kw = kw == "continue";
+    if kw == "continue" {
+        if toks.len() != 1 { return Err(format!("line {}: CONTINUE takes no arguments", n)); }
+        let saved = LAST_LOCATE.with(|l| l.borrow().clone());
+        match saved {
+            None => return Err(format!("line {}: CONTINUE needs a LOCATE earlier in the same function (a locate condition kept across functions is not supported yet)", n)),
+            Some((c, w, nxt)) => {
+                if nxt == 1 { return Err(format!("line {}: CONTINUE after LOCATE ... NEXT is not in this increment", n)); }
+                if nxt == 2 { return Err(format!("line {}: CONTINUE after LOCATE ... RECORD is not in this increment", n)); }
+                let (cnt, deep_loc, _, shadow) = SCAN_ST.with(|c| c.borrow().clone());
+                if cnt >= 2 && deep_loc { return Err(format!("line {}: CONTINUE with several LOCATE in one function is supported only when no LOCATE is inside an IF/DO WHILE/FOR block (Harbour continues the LOCATE executed last, this compiler the last one written)", n)); }
+                if c.iter().chain(w.iter()).any(|t| matches!(t, Tok::Ident(id) if shadow.iter().any(|s| s.eq_ignore_ascii_case(id)))) { return Err(format!("line {}: CONTINUE: a variable of the LOCATE condition is redeclared as LOCAL after the LOCATE; the condition would bind to the new variable", n)); }
+                if depth > 0 { SCAN_ST.with(|c| c.borrow_mut().2 = true); }
+                cond = c; wh = w; has_for = true; has_while = !wh.is_empty();
+            }
+        }
+    } else if kw == "locate" {
+        if !has_for || has_to || !first.is_empty() { return Err(format!("line {}: LOCATE expects FOR <condition> and optional scope", n)); }
+        let (cnt, _, cont_deep, _) = SCAN_ST.with(|c| c.borrow().clone());
+        if cnt >= 1 && cont_deep && depth > 0 { return Err(format!("line {}: LOCATE inside a block after a CONTINUE inside a block, with an earlier LOCATE in the same function, is not supported (CONTINUE would have to follow the LOCATE executed last)", n)); }
+    } else if kw == "count" {
+        if !has_to || !first.is_empty() || scan_split_commas(&to).len() != 1 { return Err(format!("line {}: COUNT expects TO <variable>", n)); }
+    } else if kw == "sum" {
+        if !has_to || first.is_empty() { return Err(format!("line {}: SUM expects <expressions> TO <variables>", n)); }
+    }
+    let sums = if kw == "sum" { scan_split_commas(&first) } else { Vec::new() };
+    let tgts = if kw == "sum" || kw == "count" { scan_split_commas(&to) } else { Vec::new() };
+    if kw == "sum" && (sums.len() != tgts.len() || sums.iter().any(|x| x.is_empty()) || tgts.iter().any(|x| x.is_empty())) { return Err(format!("line {}: SUM needs as many variables as expressions", n)); }
+    for t in &tgts { scan_line(&mut lines, n, &[X(t), S(":= 0")])?; }
+    let from_top = !continue_kw && (has_all || !(has_rest || has_next || has_while || has_rec));
+    if continue_kw { scan_line(&mut lines, n, &[S("SKIP")])?; }
+    if from_top { scan_line(&mut lines, n, &[S("GO TOP")])?; }
+    let body = |lines: &mut Vec<(usize, Vec<Tok>)>| -> Result<(), String> {
+        if kw == "count" { scan_line(lines, n, &[X(&tgts[0]), S(":="), X(&tgts[0]), S("+ 1")])?; }
+        else if kw == "sum" { for (t, e) in tgts.iter().zip(sums.iter()) { scan_line(lines, n, &[X(t), S(":="), X(t), S("+ ("), X(e), S(")")])?; } }
+        else { scan_line(lines, n, &[S(&format!("{} := .T.", fv))])?; scan_line(lines, n, &[S("EXIT")])?; }
+        Ok(())
+    };
+    let locating = kw == "locate" || continue_kw;
+    if locating { scan_line(&mut lines, n, &[S(&format!("LOCAL {} := .F.", fv))])?; }
+    if has_rec {
+        scan_line(&mut lines, n, &[S("GO"), X(&rec)])?;
+        if locating {
+            // LOCATE ... RECORD n: test record n once; EXIT needs an enclosing loop (D7b).
+            scan_line(&mut lines, n, &[S("DO WHILE .T.")])?;
+            scan_line(&mut lines, n, &[S("IF ("), X(&cond), S(")")])?;
+            body(&mut lines)?;
+            scan_line(&mut lines, n, &[S("ENDIF")])?;
+            scan_line(&mut lines, n, &[S("EXIT")])?;
+            scan_line(&mut lines, n, &[S("ENDDO")])?;
+        } else {
+            if has_for { scan_line(&mut lines, n, &[S("IF ("), X(&cond), S(")")])?; }
+            body(&mut lines)?;
+            if has_for { scan_line(&mut lines, n, &[S("ENDIF")])?; }
+        }
+    } else {
+        if has_next { scan_line(&mut lines, n, &[S(&format!("LOCAL {} := 0", iv))])?; }
+        let mut head: Vec<ScanPiece> = Vec::new();
+        let nxs = format!("{} < (", iv);
+        if has_next { head.push(S(&nxs)); head.push(X(&nx)); head.push(S(") .AND. !Eof()")); } else { head.push(S("!Eof()")); }
+        if has_while { head.push(S(" .AND. (")); head.push(X(&wh)); head.push(S(")")); }
+        let mut dw: Vec<ScanPiece> = vec![S("DO WHILE")]; dw.extend(head);
+        scan_line(&mut lines, n, &dw)?;
+        if has_for { scan_line(&mut lines, n, &[S("IF ("), X(&cond), S(")")])?; }
+        body(&mut lines)?;
+        if has_for { scan_line(&mut lines, n, &[S("ENDIF")])?; }
+        if has_next {
+            scan_line(&mut lines, n, &[S(&format!("{} := {} + 1", iv, iv))])?;
+            scan_line(&mut lines, n, &[S(&format!("IF {} < (", iv)), X(&nx), S(")")])?;
+            scan_line(&mut lines, n, &[S("SKIP")])?;
+            scan_line(&mut lines, n, &[S("ENDIF")])?;
+        } else { scan_line(&mut lines, n, &[S("SKIP")])?; }
+        scan_line(&mut lines, n, &[S("ENDDO")])?;
+    }
+    if locating {
+        scan_line(&mut lines, n, &[S(&format!("dbsetfound({})", fv))])?;
+        if kw == "locate" {
+            LAST_LOCATE.with(|l| *l.borrow_mut() = Some((cond.clone(), wh.clone(), if has_next { 1 } else if has_rec { 2 } else { 0 })));
+            SCAN_ST.with(|c| { let mut c = c.borrow_mut(); c.0 += 1; if depth > 0 { c.1 = true; } c.3.clear(); });
+        }
+    }
+    Ok(lines)
+}
+
+// Member-chain / compound send assignment statements (package 2):
+//   `::peer:n := e`, `Self:peer:n := e`, `r:n op= e` with op in + - *.
+// Returns Ok(true) when a statement was produced. Compound forms evaluate the
+// receiver twice, so the receiver must be a plain local, Self or `::data`
+// (anything else is a named limit); `/=` keeps the existing decimal limit.
+fn parse_send_assign_stmt(toks: &[Tok], n: usize, out: &mut Vec<Stmt>) -> Result<bool, String> {
+    let mut depth = 0i32;
+    let mut hit: Option<(usize, Option<char>)> = None;
+    for (j, t) in toks.iter().enumerate() {
+        match t {
+            Tok::LParen | Tok::LBracket | Tok::LBrace => depth += 1,
+            Tok::RParen | Tok::RBracket | Tok::RBrace => depth -= 1,
+            Tok::Assign if depth == 0 => { hit = Some((j, None)); break; }
+            Tok::Plus | Tok::Minus | Tok::Star if depth == 0 && toks.get(j + 1) == Some(&Tok::Eq) => {
+                let op = match t { Tok::Plus => '+', Tok::Minus => '-', _ => '*' };
+                hit = Some((j, Some(op))); break;
+            }
+            Tok::Slash if depth == 0 && toks.get(j + 1) == Some(&Tok::Eq) && j >= 2 && toks[j - 2] == Tok::Colon => {
+                return Err(format!("line {}: `recv:name /= e` is not in this increment: Harbour division yields decimals (oracle hk246) and the float/decimal design is parked (hk226-hk233)", n));
+            }
+            _ => {}
+        }
+    }
+    let (k, op) = match hit { Some(h) => h, None => return Ok(false) };
+    if k < 3 || toks[k - 2] != Tok::Colon { return Ok(false); }
+    let mname = match &toks[k - 1] { Tok::Ident(m) => m.clone(), _ => return Ok(false) };
+    check_ident(&mname, n)?;
+    let rest_at = if op.is_some() { k + 2 } else { k + 1 };
+    let recv = parse_expr_tokens(toks[..k - 2].to_vec(), n)?;
+    let e = parse_expr_tokens(toks[rest_at..].to_vec(), n)?;
+    match op {
+        None => out.push(Stmt::SendSet(n, recv, mname, e)),
+        Some(op) => {
+            if !matches!(recv, Expr::Var(_) | Expr::SelfObj | Expr::SelfGet(_)) {
+                return Err(format!("line {}: `recv:name {}= e` through a chained or call receiver is not in this increment (the receiver would be evaluated twice)", n, op));
+            }
+            let cur = Expr::Send(Box::new(recv.clone()), mname.clone(), Vec::new());
+            out.push(Stmt::SendSet(n, recv, mname, Expr::Bin(op, Box::new(cur), Box::new(e))));
+        }
+    }
+    Ok(true)
+}
+
 fn parse_stmts(lines: &[(usize, Vec<Tok>)], i: &mut usize, out: &mut Vec<Stmt>, depth: usize) -> Result<(), String> {
+    if depth == 0 { LAST_LOCATE.with(|l| *l.borrow_mut() = None); SCAN_ST.with(|c| *c.borrow_mut() = (0, false, false, Vec::new())); }
     if depth > MAX_DEPTH {
         return Err("nesting too deep (64 levels max)".to_string());
     }
@@ -2502,11 +2880,13 @@ fn parse_stmts(lines: &[(usize, Vec<Tok>)], i: &mut usize, out: &mut Vec<Stmt>, 
             let mut declaration = toks.clone();
             declaration[0] = Tok::KwLocal;
             let mut local = Vec::new();
+            let saved_scan = (LAST_LOCATE.with(|l| l.borrow().clone()), SCAN_ST.with(|c| c.borrow().clone()));
             parse_stmts(&[(n, declaration)], &mut 0, &mut local, depth)?;
+            LAST_LOCATE.with(|l| *l.borrow_mut() = saved_scan.0); SCAN_ST.with(|c| *c.borrow_mut() = saved_scan.1);
             for st in local {
                 if let Stmt::Local(ln, name, value) = st {
-                    if !matches!(&value, Expr::Nil) && !matches!(&value, Expr::Int(v) if v.parse::<i64>().is_ok()) {
-                        return Err(format!("line {}: local STATIC currently requires a folded i64 constant initializer; NIL, floats and owned payloads need persistent tagged storage", n));
+                    if !matches!(&value, Expr::Nil | Expr::Str(_) | Expr::DArrNew | Expr::Float(..) | Expr::FloatV(..) | Expr::Log(_)) && !matches!(&value, Expr::Int(v) if v.parse::<i64>().is_ok()) && !matches!(&value,Expr::ArrLit(es)if es.iter().all(const_array_init)) {
+                        return Err(format!("line {}: local STATIC requires NIL, folded i64, literal float/logical/string or constant shared array; hash initializers remain outside this increment", n));
                     }
                     out.push(Stmt::Static(ln, name, value));
                 }
@@ -2514,8 +2894,10 @@ fn parse_stmts(lines: &[(usize, Vec<Tok>)], i: &mut usize, out: &mut Vec<Stmt>, 
             *i += 1;
             continue;
         }
-        if matches!(&toks[0],Tok::Ident(k) if k.eq_ignore_ascii_case("wait")) && toks.len()==1 {
-            out.push(Stmt::CallStmt(n,Expr::Call("hrbase_wait".to_string(),vec![])));*i+=1;continue;
+        if matches!(&toks[0],Tok::Ident(k) if k.eq_ignore_ascii_case("wait")) && toks.get(1)!=Some(&Tok::LParen) {
+            if toks.len()==1 {out.push(Stmt::CallStmt(n,Expr::Call("hrbase_wait".to_string(),vec![])));*i+=1;continue;}
+            if let [_,Tok::Str(prompt)]=toks.as_slice() {out.push(Stmt::CallStmt(n,Expr::Call("hrbase_wait".to_string(),vec![Expr::Str(prompt.clone())])));*i+=1;continue;}
+            return Err(format!("line {}: WAIT supports no argument or one literal string prompt in this increment",n));
         }
         match toks[0].clone() {
             Tok::KwInit | Tok::KwExit if toks.get(1) == Some(&Tok::KwFunction) => return Ok(()),
@@ -2571,14 +2953,49 @@ fn parse_stmts(lines: &[(usize, Vec<Tok>)], i: &mut usize, out: &mut Vec<Stmt>, 
                 // (oracle hk17). Iterates array elements and hash VALUES
                 // (hk17/hk18/hk26).
                 if toks.get(1) == Some(&Tok::KwEach) {
-                    let id = match toks.get(2) {
-                        Some(Tok::Ident(id)) => { check_ident(id, n)?; id.clone() }
-                        _ => return Err(format!("line {}: expected `for each <var> in <collection>`", n)),
-                    };
-                    if toks.get(3) != Some(&Tok::KwIn) || toks.len() < 5 {
+                    // Harbour admits several enumerate variables over as
+                    // many collections (own probes m_*): the iteration is
+                    // lockstep over ONE shared index and stops at the
+                    // shortest collection; a count mismatch is its E0054.
+                    let mut vars = Vec::new();
+                    let mut vi = 2;
+                    loop {
+                        match toks.get(vi) {
+                            Some(Tok::Ident(id)) => { check_ident(id, n)?; vars.push(id.clone()); }
+                            _ => return Err(format!("line {}: expected `for each <var> in <collection>`", n)),
+                        }
+                        if toks.get(vi + 1) == Some(&Tok::Comma) { vi += 2; } else { break; }
+                    }
+                    if toks.get(vi + 1) != Some(&Tok::KwIn) || toks.len() < vi + 3 {
                         return Err(format!("line {}: expected `for each <var> in <collection>`", n));
                     }
-                    let coll = parse_expr_tokens(toks[4..].to_vec(), n)?;
+                    // Trailing DESCEND iterates last-to-first (own probe
+                    // fe_desc2, oracle-pinned: indices stay real, so
+                    // __enumisfirst/islast remain index-based).
+                    let mut ctoks = toks[vi + 2..].to_vec();
+                    let desc = matches!(ctoks.last(), Some(Tok::Ident(w)) if w.eq_ignore_ascii_case("descend"));
+                    if desc { ctoks.pop(); }
+                    // Split the collection list on top-level commas.
+                    let mut parts: Vec<Vec<Tok>> = Vec::new();
+                    let mut cur: Vec<Tok> = Vec::new();
+                    let mut cdepth = 0i32;
+                    for t in ctoks {
+                        match t {
+                            Tok::LParen | Tok::LBracket | Tok::LBrace => cdepth += 1,
+                            Tok::RParen | Tok::RBracket | Tok::RBrace => cdepth -= 1,
+                            Tok::Comma if cdepth == 0 => { parts.push(std::mem::take(&mut cur)); continue; }
+                            _ => {}
+                        }
+                        cur.push(t);
+                    }
+                    parts.push(cur);
+                    if parts.iter().any(|p| p.is_empty()) {
+                        return Err(format!("line {}: expected `for each <var> in <collection>`", n));
+                    }
+                    if vars.len() != parts.len() {
+                        return Err(format!("line {}: incorrect number of enumerate variables (Harbour E0054: one variable per collection)", n));
+                    }
+                    let id = vars[0].clone();
                     *i += 1;
                     let mut body = Vec::new();
                     parse_stmts(lines, i, &mut body, depth + 1)?;
@@ -2589,7 +3006,22 @@ fn parse_stmts(lines: &[(usize, Vec<Tok>)], i: &mut usize, out: &mut Vec<Stmt>, 
                         return Err(format!("line {}: `next` takes no expression", n));
                     }
                     *i += 1;
-                    out.push(Stmt::ForEach(n, id, coll, body));
+                    if vars.len() > 1 {
+                        let mut colls = Vec::new();
+                        for p in parts { colls.push(parse_expr_tokens(p, n)?); }
+                        let mut body = body;
+                        if colls.iter().all(|c| matches!(c, Expr::Var(_))) {
+                            foreach_assign_to_writeback(&mut body, &vars);
+                        }
+                        out.push(Stmt::ForEachMulti(n, vars, colls, body, desc));
+                    } else {
+                        let coll = parse_expr_tokens(parts.into_iter().next().unwrap(), n)?;
+                        let mut body = body;
+                        if matches!(coll, Expr::Var(_)) {
+                            foreach_assign_to_writeback(&mut body, std::slice::from_ref(&id));
+                        }
+                        out.push(Stmt::ForEach(n, id, coll, body, desc));
+                    }
                     continue;
                 }
                 if toks.iter().any(|t| *t == Tok::KwIn) {
@@ -2837,6 +3269,7 @@ fn parse_stmts(lines: &[(usize, Vec<Tok>)], i: &mut usize, out: &mut Vec<Stmt>, 
                         Some(Tok::Ident(id)) => { check_ident(id, n)?; id.clone() }
                         t => return Err(format!("line {}: expected identifier, got {:?}", n, t)),
                     };
+                    SCAN_ST.with(|c| c.borrow_mut().3.push(id.clone()));
                     if it.len() == 1 {
                         out.push(Stmt::Local(n, id, Expr::Nil));
                     } else if it.get(1)==Some(&Tok::LBracket) {
@@ -3063,6 +3496,7 @@ fn parse_stmts(lines: &[(usize, Vec<Tok>)], i: &mut usize, out: &mut Vec<Stmt>, 
                                 _ => None,
                             };
                             if let Some(v) = &var {
+                                AMP_MEMVARS.with(|c| c.borrow_mut().insert(v.to_ascii_uppercase()));
                                 if PARSE_MEMVARS.with(|c| c.borrow().contains(&v.to_ascii_uppercase())) {
                                     return Err(format!("line {}: RECOVER variable `{}` is a PRIVATE/PUBLIC (MEMVAR) binding; the recover variable must be a LOCAL in this increment", cn, v));
                                 }
@@ -3112,6 +3546,7 @@ fn parse_stmts(lines: &[(usize, Vec<Tok>)], i: &mut usize, out: &mut Vec<Stmt>, 
                                 _ => None,
                             };
                             if let Some(v) = &var {
+                                AMP_MEMVARS.with(|c| c.borrow_mut().insert(v.to_ascii_uppercase()));
                                 if PARSE_MEMVARS.with(|c| c.borrow().contains(&v.to_ascii_uppercase())) {
                                     return Err(format!("line {}: CATCH variable `{}` is a PRIVATE/PUBLIC (MEMVAR) binding; the catch variable must be a LOCAL in this increment", cn, v));
                                 }
@@ -3145,16 +3580,211 @@ fn parse_stmts(lines: &[(usize, Vec<Tok>)], i: &mut usize, out: &mut Vec<Stmt>, 
                 *i += 1;
                 out.push(Stmt::Try(n, body, catch, finally));
             }
+            Tok::Ident(id) if id.eq_ignore_ascii_case("field") && matches!(toks.get(1), Some(Tok::Ident(_))) => {
+                // FIELD a, b [IN alias] (D2): declaration only. Lowered to marker
+                // statements that main() strips into a per-function table before any
+                // analysis; the marker never reaches the checker or codegen.
+                let mut names: Vec<String> = Vec::new();
+                let mut k = 1usize;
+                loop {
+                    match toks.get(k) {
+                        Some(Tok::Ident(f)) => { names.push(f.clone()); AMP_MEMVARS.with(|c| c.borrow_mut().insert(f.to_ascii_uppercase())); k += 1; }
+                        _ => return Err(format!("line {}: FIELD expects a field name list", n)),
+                    }
+                    match toks.get(k) {
+                        Some(Tok::Comma) => { k += 1; continue; }
+                        _ => break,
+                    }
+                }
+                let mut alias = String::new();
+                if matches!(toks.get(k), Some(Tok::KwIn)) {
+                    match toks.get(k + 1) {
+                        Some(Tok::Ident(a)) if k + 2 == toks.len() => alias = a.to_ascii_uppercase(),
+                        _ => return Err(format!("line {}: FIELD ... IN expects one alias name", n)),
+                    }
+                } else if k != toks.len() {
+                    return Err(format!("line {}: FIELD: unexpected token after the name list", n));
+                }
+                for f in names {
+                    out.push(Stmt::CallStmt(n, Expr::Call("dbffielddecl".to_string(), vec![Expr::Str(f), Expr::Str(alias.clone())])));
+                }
+                *i += 1;
+                continue;
+            }
+            Tok::Ident(id) if id.eq_ignore_ascii_case("use")
+                && (toks.len() == 1 || matches!(toks.get(1), Some(Tok::Ident(_)) | Some(Tok::Str(_)))) => {
+                // `use(` stays an ordinary call (tests t695/t887 define a function named use); USE (expr) is not a command here.
+                // USE command (D1): desugared onto dbUseArea/dbCloseArea with the
+                // literal six-argument form. Measured on the pinned oracle
+                // (probes use_forms, use_readonly_write, use_dup_alias): default
+                // driver DBFNTX, default extension .dbf, alias = upper-cased file
+                // stem unless ALIAS is given, clauses accepted in any order,
+                // default open is exclusive read-write, bare USE closes the area.
+                if toks.len() == 1 {
+                    out.push(Stmt::CallStmt(n, Expr::Call("dbclosearea".to_string(), vec![])));
+                    *i += 1;
+                    continue;
+                }
+                let file = match &toks[1] { Tok::Ident(f) | Tok::Str(f) => f.clone(), _ => unreachable!() };
+                let (mut alias, mut new, mut shared, mut excl, mut ro) = (None::<String>, false, false, false, false);
+                let mut k = 2usize;
+                while k < toks.len() {
+                    let w = match &toks[k] { Tok::Ident(w) => w.to_ascii_lowercase(), _ => return Err(format!("line {}: USE: unexpected token after the file name", n)) };
+                    match w.as_str() {
+                        "alias" => {
+                            match toks.get(k + 1) {
+                                Some(Tok::Ident(a)) | Some(Tok::Str(a)) if alias.is_none() => { alias = Some(a.to_ascii_uppercase()); k += 2; }
+                                _ => return Err(format!("line {}: USE ALIAS expects one alias name (identifier or string), once", n)),
+                            }
+                        }
+                        "new" => { new = true; k += 1; }
+                        "exclusive" => { excl = true; k += 1; }
+                        "shared" => { shared = true; k += 1; }
+                        "readonly" => { ro = true; k += 1; }
+                        "via" | "index" => return Err(format!("line {}: USE {} is outside this increment (default DBFNTX, no index list)", n, w.to_ascii_uppercase())),
+                        _ => return Err(format!("line {}: USE: unknown clause `{}`", n, w)),
+                    }
+                }
+                if shared && excl { return Err(format!("line {}: USE cannot combine SHARED and EXCLUSIVE", n)); }
+                let base = file.rsplit(|c| c == '/' || c == '\\').next().unwrap_or("").to_string();
+                let path = if base.contains('.') { file.clone() } else { format!("{}.dbf", file) };
+                let alias = match alias {
+                    Some(a) => a,
+                    None => {
+                        let stem = base.split('.').next().unwrap_or("").to_ascii_uppercase();
+                        if stem.is_empty() || !stem.chars().all(|c| c.is_ascii_alphanumeric() || c == '_') || stem.chars().next().map_or(true, |c| c.is_ascii_digit()) {
+                            return Err(format!("line {}: USE cannot derive an alias from this file name; write ALIAS name", n));
+                        }
+                        stem
+                    }
+                };
+                out.push(Stmt::CallStmt(n, Expr::Call("dbusearea".to_string(), vec![
+                    Expr::Log(new), Expr::Str("DBFNTX".to_string()), Expr::Str(path), Expr::Str(alias), Expr::Log(shared), Expr::Log(ro)])));
+                *i += 1;
+                continue;
+            }
+            Tok::Ident(id) if (id.eq_ignore_ascii_case("go") || id.eq_ignore_ascii_case("goto"))
+                && matches!(toks.get(1), Some(Tok::Ident(_)) | Some(Tok::Int(_)) | Some(Tok::Minus) | Some(Tok::KwTo)) => {
+                // GO / GOTO command (D4), desugared onto dbGoTop/dbGoBottom/dbGoto.
+                // Measured on the pinned oracle (probes d4_go_forms, d4_go_empty,
+                // d4_go_var_names, negative/go_to, negative/goto_to_top): the forms
+                // are GO|GOTO TOP, GO|GOTO BOTTOM and GO|GOTO <expr>; a TO word is a
+                // Harbour syntax error (E0030); TOP/BOTTOM as the only operand
+                // wins over a variable of that name only for the keyword spelling.
+                if matches!(toks.get(1), Some(Tok::KwTo)) {
+                    return Err(format!("line {}: GO/GOTO TO is a syntax error in Harbour (E0030; oracle probes go_to, goto_to_top); write GO <n>, GO TOP or GO BOTTOM", n));
+                }
+                if toks.len() == 2 {
+                    if let Some(Tok::Ident(w)) = toks.get(1) {
+                        if w.eq_ignore_ascii_case("top") || w.eq_ignore_ascii_case("bottom") {
+                            let f = if w.eq_ignore_ascii_case("top") { "dbgotop" } else { "dbgobottom" };
+                            out.push(Stmt::CallStmt(n, Expr::Call(f.to_string(), vec![])));
+                            *i += 1;
+                            continue;
+                        }
+                    }
+                }
+                if matches!(toks.get(1), Some(Tok::Ident(w)) if w.eq_ignore_ascii_case("record")) {
+                    return Err(format!("line {}: GO RECORD is outside this increment (use GO <n>)", n));
+                }
+                let e = parse_expr_tokens(toks[1..].to_vec(), n)?;
+                out.push(Stmt::CallStmt(n, Expr::Call("dbgoto".to_string(), vec![e])));
+                *i += 1;
+                continue;
+            }
+            Tok::Ident(id) if id.eq_ignore_ascii_case("skip")
+                && (toks.len() == 1 || matches!(toks.get(1), Some(Tok::Ident(_)) | Some(Tok::Int(_)) | Some(Tok::Minus))) => {
+                // SKIP command (D4): SKIP [<expr>] over dbSkip. ALIAS/IN forms are not covered.
+                if toks.len() == 1 {
+                    out.push(Stmt::CallStmt(n, Expr::Call("dbskip".to_string(), vec![])));
+                    *i += 1;
+                    continue;
+                }
+                if toks.iter().skip(1).any(|t| matches!(t, Tok::Ident(w) if w.eq_ignore_ascii_case("alias") || w.eq_ignore_ascii_case("in"))) || toks.iter().skip(1).any(|t| matches!(t, Tok::KwIn)) {
+                    return Err(format!("line {}: SKIP ... ALIAS/IN is outside this increment (single work area)", n));
+                }
+                let e = parse_expr_tokens(toks[1..].to_vec(), n)?;
+                out.push(Stmt::CallStmt(n, Expr::Call("dbskip".to_string(), vec![e])));
+                *i += 1;
+                continue;
+            }
+            Tok::Ident(id) if id.eq_ignore_ascii_case("close") && toks.len() == 2
+                && matches!(toks.get(1), Some(Tok::Ident(w)) if w.eq_ignore_ascii_case("databases") || w.eq_ignore_ascii_case("all")) => {
+                // CLOSE DATABASES / CLOSE ALL (D6a): close every area, then area 1 is selected (probe d6_select_basic).
+                out.push(Stmt::CallStmt(n, Expr::Call("dbcloseall".to_string(), vec![])));
+                *i += 1;
+                continue;
+            }
+            Tok::Ident(id) if (id.eq_ignore_ascii_case("count") || id.eq_ignore_ascii_case("sum") || id.eq_ignore_ascii_case("locate") || id.eq_ignore_ascii_case("continue"))
+                && (if id.eq_ignore_ascii_case("continue") { toks.len() == 1 } else { matches!(toks.get(1), Some(Tok::Ident(_)) | Some(Tok::KwTo) | Some(Tok::KwFor) | Some(Tok::KwWhile) | Some(Tok::KwNext)) }) => {
+                // COUNT / SUM / LOCATE / CONTINUE (D7): expanded into DO WHILE loops over SKIP (oracle probes d7_count, d7_sum, d7_locate).
+                let synth = dbf_scan_expand(&id[..], toks, n, depth)?;
+                let mut j = 0usize;
+                parse_stmts(&synth, &mut j, out, depth.max(1))?;
+                *i += 1;
+                continue;
+            }
+            Tok::Ident(id) if id.eq_ignore_ascii_case("select") && toks.len() >= 2
+                && matches!(toks.get(1), Some(Tok::Ident(_)) | Some(Tok::Int(_)) | Some(Tok::LParen))
+                && (!matches!(toks.get(1), Some(Tok::LParen)) || parse_expr_tokens(toks[1..].to_vec(), n).is_ok()) => {
+                // SELECT command (D6a): SELECT <n>, SELECT <alias> (an identifier is always an alias name), SELECT (<expr>).
+                // `select(` stays a call. Measured: probes d6_select_basic, d6_select_reuse.
+                if matches!(toks.get(1), Some(Tok::LParen)) {
+                    let e = parse_expr_tokens(toks[1..].to_vec(), n)?;
+                    // Marker: the post-parse pass makes it the command, or a plain call when the program defines its own `select`.
+                    out.push(Stmt::CallStmt(n, Expr::Call("dbselectparen".to_string(), vec![e])));
+                } else if toks.len() != 2 {
+                    return Err(format!("line {}: SELECT expects one area number, alias name or parenthesized expression", n));
+                } else if let Some(Tok::Int(v)) = toks.get(1) {
+                    let e = parse_expr_tokens(vec![Tok::Int(v.clone())], n)?;
+                    out.push(Stmt::CallStmt(n, Expr::Call("dbselect".to_string(), vec![e])));
+                } else if let Some(Tok::Ident(a)) = toks.get(1) {
+                    out.push(Stmt::CallStmt(n, Expr::Call("dbselectalias".to_string(), vec![Expr::Str(a.to_ascii_uppercase())])));
+                }
+                *i += 1;
+                continue;
+            }
+            Tok::Ident(id) if id.eq_ignore_ascii_case("append")
+                && matches!(toks.get(1), Some(Tok::Ident(w)) if w.eq_ignore_ascii_case("blank")) && toks.len() == 2 => {
+                // APPEND BLANK (D5) over dbAppend (measured: probes d5_append_blank, d5_append_empty).
+                out.push(Stmt::CallStmt(n, Expr::Call("dbappend".to_string(), vec![])));
+                *i += 1;
+                continue;
+            }
+            Tok::Ident(id) if (id.eq_ignore_ascii_case("delete") || id.eq_ignore_ascii_case("recall"))
+                && (toks.len() == 1 || matches!(toks.get(1), Some(Tok::Ident(w)) if ["record","next","all","rest"].iter().any(|k| w.eq_ignore_ascii_case(k))) || matches!(toks.get(1), Some(Tok::KwFor) | Some(Tok::KwWhile) | Some(Tok::KwNext))) => {
+                // DELETE / RECALL (D5): the current record, or RECORD <n> (the oracle moves to
+                // that record first, probe d5_delete_scopes), over dbDelete / dbRecall.
+                let f = if id.eq_ignore_ascii_case("delete") { "dbdelete" } else { "dbrecall" };
+                if toks.len() == 1 {
+                    out.push(Stmt::CallStmt(n, Expr::Call(f.to_string(), vec![])));
+                } else if matches!(toks.get(1), Some(Tok::Ident(w)) if w.eq_ignore_ascii_case("record")) && toks.len() > 2 {
+                    let e = parse_expr_tokens(toks[2..].to_vec(), n)?;
+                    out.push(Stmt::CallStmt(n, Expr::Call("dbgoto".to_string(), vec![e])));
+                    out.push(Stmt::CallStmt(n, Expr::Call(f.to_string(), vec![])));
+                } else {
+                    return Err(format!("line {}: {} with a NEXT/ALL/REST/FOR/WHILE scope is outside this increment (current record or RECORD <n> only)", n, id.to_ascii_uppercase()));
+                }
+                *i += 1;
+                continue;
+            }
             Tok::Ident(id) if id.eq_ignore_ascii_case("replace") => {
                 // REPLACE field WITH expr (D2 write increment): the unscoped
                 // single-field form over the current record, lowered to the
                 // same dbffieldput(name, alias, expr) call the assignment
                 // lowering emits. The multi-field form and the FOR/WHILE/
                 // NEXT/REST/ALL/RECORD scopes are outside this increment.
-                let rest=&toks[1..];
-                if rest.iter().any(|t| matches!(t, Tok::Comma)) {
-                    return Err(format!("line {}: REPLACE with several fields is outside this increment (one REPLACE per field)", n));
+                // D5: several fields (`REPLACE a WITH x, b WITH y`) are split at the
+                // top-level commas and lowered to one dbffieldput each, in order
+                // (measured: later fields see earlier writes, probe d5_replace_multi).
+                let mut segs: Vec<Vec<Tok>> = vec![Vec::new()];
+                let mut sd = 0i32;
+                for t in toks[1..].iter() {
+                    match t { Tok::LParen | Tok::LBrace | Tok::LBracket => sd += 1, Tok::RParen | Tok::RBrace | Tok::RBracket => sd -= 1, _ => {} }
+                    if sd == 0 && matches!(t, Tok::Comma) { segs.push(Vec::new()); } else { segs.last_mut().unwrap().push(t.clone()); }
                 }
+                for seg in segs.iter() {
+                let rest: &[Tok] = &seg[..];
                 let (f,alias,et) = if rest.len() >= 6 && matches!(&rest[1],Tok::Minus) && matches!(&rest[2],Tok::Gt) {
                     let a=match &rest[0] {Tok::Ident(a)=>a.clone(),_=>return Err(format!("line {}: REPLACE expects a field or alias->field name",n))};
                     let f=match &rest[3] {Tok::Ident(f)=>f.clone(),_=>return Err(format!("line {}: REPLACE expects a field name after ->",n))};
@@ -3179,6 +3809,7 @@ fn parse_stmts(lines: &[(usize, Vec<Tok>)], i: &mut usize, out: &mut Vec<Stmt>, 
                 }
                 let e = parse_expr_tokens(et.to_vec(), n)?;
                 out.push(Stmt::CallStmt(n, Expr::Call("dbffieldput".to_string(), vec![Expr::Str(f), Expr::Str(alias), e])));
+                }
                 *i += 1;
                 continue;
             }
@@ -3194,6 +3825,48 @@ fn parse_stmts(lines: &[(usize, Vec<Tok>)], i: &mut usize, out: &mut Vec<Stmt>, 
                 *i += 1;
                 continue;
             }
+            Tok::Ident(id) if id.eq_ignore_ascii_case("memvar")
+                && (bare_memvar_decl_shape(&toks) || matches!(toks.get(1), Some(Tok::Ident(_)))) => {
+                // Bare `MEMVAR a, b, c` declaration statement (S13; census:
+                // codebl2/get/getblock/menuto/omacro/speedstr/switch).
+                // Routing: `memvar` followed by an identifier is always an
+                // attempted declaration - a well-formed list declares, a
+                // malformed one (`MEMVAR m_c := 5`) takes the named
+                // rejection below. Any other second token (`memvar := 1`,
+                // `memvar[1] := x`, `memvar()`, `memvar++`, `MEMVAR ,`,
+                // bare `MEMVAR`) is the ordinary identifier `memvar` and
+                // belongs to the generic ident arm (oracle mm1-mm4,mm9,mm10).
+                // Declaration only - no privatization, no initializer;
+                // names join the same memvar-resolution set PRIVATE uses.
+                // MACRO_CONTEXT matches the PRIVATE arm: it pulls the
+                // memvar runtime support (hrmacro_declare et al.) into
+                // the emitted binary.
+                // Harbour rejects a MEMVAR declaration after an executable
+                // statement (E0004; oracle mm8). Declarations are LOCAL,
+                // STATIC and the memvar statements.
+                // Only LOCAL and STATIC (compile-time declarations) and
+                // earlier bare MEMVAR statements may precede it: PRIVATE
+                // and PUBLIC are executable in Harbour (oracle mb1-mb3:
+                // E0004 even for a bare `PRIVATE x`).
+                if out.iter().any(|s| !matches!(s, Stmt::Local(..) | Stmt::Static(..) | Stmt::MemvarUse(..))) {
+                    return Err(format!("line {}: MEMVAR declaration follows executable statement (Harbour E0004; oracle mm8/mb1-mb3)", n));
+                }
+                MACRO_CONTEXT.with(|c|c.set(true));
+                let rest=&toks[1..];let mut depth=0i32;let mut start=0;let mut spans=Vec::new();
+                for(k,t)in rest.iter().enumerate(){match t {Tok::LParen|Tok::LBracket|Tok::LBrace=>depth+=1,Tok::RParen|Tok::RBracket|Tok::RBrace=>depth-=1,Tok::Comma if depth==0=>{spans.push(&rest[start..k]);start=k+1;},_=>{}}}spans.push(&rest[start..]);
+                for it in spans {
+                    let id=match it {[Tok::Ident(id)]=>{check_global_ident(id,n)?;id.clone()},_=>return Err(format!("line {}: MEMVAR declaration expects an identifier",n))};
+                    { PARSE_MEMVARS.with(|c| c.borrow_mut().insert(id.to_ascii_uppercase())); AMP_MEMVARS.with(|c| c.borrow_mut().insert(id.to_ascii_uppercase())); }
+                    // MemvarUse registers the name as a runtime memvar
+                    // slot but CREATES nothing (oracle mm6: reading a
+                    // never-created name raises BASE/1003 at runtime;
+                    // oracle ma1/ma2: a name another function created
+                    // with PRIVATE/PUBLIC resolves through the dynamic
+                    // memvar scope - that is the real MEMVAR pattern).
+                    out.push(Stmt::MemvarUse(n, id.clone()));
+                }
+                *i+=1;
+            }
             Tok::Ident(id) => {
                 // DO CASE body terminators (oracles hk374-hk376): inside a
                 // nested body these hand control back to the enclosing
@@ -3207,7 +3880,7 @@ fn parse_stmts(lines: &[(usize, Vec<Tok>)], i: &mut usize, out: &mut Vec<Stmt>, 
                 {
                     return Ok(());
                 }
-                if id.eq_ignore_ascii_case("altd") && toks.len()==3 && toks[1]==Tok::LParen && toks[2]==Tok::RParen {
+                if (id.eq_ignore_ascii_case("altd")||id.eq_ignore_ascii_case("ctinit")||id.eq_ignore_ascii_case("ctexit")) && toks.len()==3 && toks[1]==Tok::LParen && toks[2]==Tok::RParen {
                     // Keep the call in the AST: whether it is the (no-op)
                     // builtin or a user function ALTD is decided after the
                     // user function names are registered.
@@ -3282,6 +3955,8 @@ fn parse_stmts(lines: &[(usize, Vec<Tok>)], i: &mut usize, out: &mut Vec<Stmt>, 
                     if matches!(toks.get(1), Some(Tok::Ident(name)) if name.eq_ignore_ascii_case("fixed")) {
                         if toks.len() == 3
                             && matches!(toks.get(2), Some(Tok::Ident(v)) if v.eq_ignore_ascii_case("on") || v.eq_ignore_ascii_case("off")) {
+                            let on=matches!(toks.get(2),Some(Tok::Ident(v))if v.eq_ignore_ascii_case("on"));
+                            out.push(Stmt::CallStmt(n,Expr::Call("hbc_set_fixed".into(),vec![Expr::Log(on)])));
                             *i += 1;
                             continue;
                         }
@@ -3846,6 +4521,7 @@ fn parse_stmts(lines: &[(usize, Vec<Tok>)], i: &mut usize, out: &mut Vec<Stmt>, 
                 if toks.len() >= 3 && toks[1] == Tok::Colon {
                     // o:name := e (simple receiver) or o:M(...) / o:name as
                     // a statement whose value is discarded (oracle cl2).
+                    if toks.len() >= 4 && toks.iter().any(|t| matches!(t, Tok::Plus | Tok::Minus | Tok::Star | Tok::Slash)) && parse_send_assign_stmt(toks, n, out)? { *i += 1; continue; }
                     if toks.len() >= 4 {
                         if let [_, Tok::Colon, Tok::Ident(mname), Tok::Assign, rest @ ..] = toks.as_slice() {
                             check_ident(mname, n)?;
@@ -3853,6 +4529,33 @@ fn parse_stmts(lines: &[(usize, Vec<Tok>)], i: &mut usize, out: &mut Vec<Stmt>, 
                             out.push(Stmt::SendSet(n, Expr::Var(id.clone()), mname.clone(), e));
                             *i += 1;
                             continue;
+                        }
+                        // Chained receiver `a:b:c := e` / `a:m(1):c := e`: the
+                        // first top-level `:=` must follow `: Ident`; everything
+                        // before the colon is parsed as the receiver expression.
+                        {
+                            let mut depth = 0i32;
+                            let mut k = None;
+                            for (j, t) in toks.iter().enumerate() {
+                                match t {
+                                    Tok::LParen | Tok::LBracket | Tok::LBrace => depth += 1,
+                                    Tok::RParen | Tok::RBracket | Tok::RBrace => depth -= 1,
+                                    Tok::Assign if depth == 0 => { k = Some(j); break; }
+                                    _ => {}
+                                }
+                            }
+                            if let Some(k) = k {
+                                if k >= 4 {
+                                    if let (Tok::Ident(mname), Tok::Colon) = (&toks[k - 1], &toks[k - 2]) {
+                                        check_ident(mname, n)?;
+                                        let recv = parse_expr_tokens(toks[..k - 2].to_vec(), n)?;
+                                        let e = parse_expr_tokens(toks[k + 1..].to_vec(), n)?;
+                                        out.push(Stmt::SendSet(n, recv, mname.clone(), e));
+                                        *i += 1;
+                                        continue;
+                                    }
+                                }
+                            }
                         }
                         let e = parse_expr_tokens(toks.to_vec(), n)?;
                         match e {
@@ -4016,6 +4719,13 @@ fn parse_stmts(lines: &[(usize, Vec<Tok>)], i: &mut usize, out: &mut Vec<Stmt>, 
                 // Harbour also assigns with a single `=` in statement
                 // position (oracle hk214: `x = 41 + 1`, `c = 'eq'`); `=`
                 // stays a comparison inside expressions.
+                if toks.len() >= 4 && toks[1] == Tok::Minus && toks[2] == Tok::Gt && toks[3] == Tok::LParen {
+                    // alias->(expr) as a statement (D6b): the value is dropped.
+                    let e = parse_expr_tokens(toks.clone(), n)?;
+                    out.push(Stmt::CallStmt(n, e));
+                    *i += 1;
+                    continue;
+                }
                 if toks.len() < 3 || (toks[1] != Tok::Assign && toks[1] != Tok::Eq) {
                     return Err(format!("line {}: statement not in the subset (identifier-led line is not an assignment; expected `name := expr`)", n));
                 }
@@ -4031,12 +4741,26 @@ fn parse_stmts(lines: &[(usize, Vec<Tok>)], i: &mut usize, out: &mut Vec<Stmt>, 
                 for(k,t)in rest.iter().enumerate(){match t {Tok::LParen|Tok::LBracket|Tok::LBrace=>depth+=1,Tok::RParen|Tok::RBracket|Tok::RBrace=>depth-=1,Tok::Comma if depth==0=>{spans.push(&rest[start..k]);start=k+1;},_=>{}}}spans.push(&rest[start..]);
                 for it in spans {
                     let id=match it.first(){Some(Tok::Ident(id))=>{check_global_ident(id,n)?;id.clone()},_=>return Err(format!("line {}: MEMVAR declaration expects an identifier",n))};
-                    PARSE_MEMVARS.with(|c| c.borrow_mut().insert(id.to_ascii_uppercase()));
+                    { PARSE_MEMVARS.with(|c| c.borrow_mut().insert(id.to_ascii_uppercase())); AMP_MEMVARS.with(|c| c.borrow_mut().insert(id.to_ascii_uppercase())); }
                     if it.len()==1 {out.push(Stmt::MemvarDecl(n,private,id));}
                     else if it.len()>=3&&matches!(it[1],Tok::Assign|Tok::Eq){out.push(Stmt::MemvarSet(n,private,id,parse_expr_tokens(it[2..].to_vec(),n)?));}
                     else{return Err(format!("line {}: MEMVAR declaration expects name [:= expression]",n));}
                 }
                 *i+=1;
+            }
+            Tok::LParen
+                if matches!(toks.as_slice(), [Tok::LParen, Tok::At, Tok::Ident(_), Tok::RParen, Tok::Colon, Tok::Ident(_), Tok::Assign, ..]) =>
+            {
+                // `(@o):name := e` (S8): Harbour compiles it and fails at
+                // runtime - BASE/1005 "No exported variable" (oracle f4),
+                // like the send form.
+                if let [Tok::LParen, Tok::At, Tok::Ident(id), Tok::RParen, Tok::Colon, Tok::Ident(mname), Tok::Assign, rest @ ..] = toks.as_slice() {
+                    check_ident(id, n)?;
+                    check_ident(mname, n)?;
+                    let e = parse_expr_tokens(rest.to_vec(), n)?;
+                    out.push(Stmt::SendSet(n, Expr::RefEval(id.clone()), mname.clone(), e));
+                    *i += 1;
+                }
             }
             Tok::ColonColon => {
                 // ::name := e (statement form inside a method body)
@@ -4052,6 +4776,21 @@ fn parse_stmts(lines: &[(usize, Vec<Tok>)], i: &mut usize, out: &mut Vec<Stmt>, 
                         out.push(Stmt::SelfSet(n, mname.clone(), e));
                         *i += 1;
                     }
+                    [Tok::ColonColon, Tok::Ident(mname), op_tok @ (Tok::Plus | Tok::Minus | Tok::Star), Tok::Eq, rest @ ..] => {
+                        // ::name op= e (S10, foreach2 line 86): desugars to
+                        // `::name := ::name op e`, same as the local form
+                        // (oracle hk246). `rest` must be non-empty; an empty
+                        // right side falls to parse_expr_tokens' named error.
+                        let op = match op_tok { Tok::Plus => '+', Tok::Minus => '-', _ => '*' };
+                        check_ident(mname, n)?;
+                        let e = parse_expr_tokens(rest.to_vec(), n)?;
+                        out.push(Stmt::SelfSet(n, mname.clone(), Expr::Bin(op, Box::new(Expr::SelfGet(mname.clone())), Box::new(e))));
+                        *i += 1;
+                    }
+                    [Tok::ColonColon, Tok::Ident(_), Tok::Slash, Tok::Eq, ..] => {
+                        return Err(format!("line {}: `::name /= e` is not in this increment: Harbour division yields decimals (oracle hk246) and the float/decimal design is parked (hk226-hk233)", n));
+                    }
+                    _ if parse_send_assign_stmt(toks, n, out)? => { *i += 1; }
                     _ => {
                         let e = parse_expr_tokens(toks.to_vec(), n)?;
                         match e {
@@ -4094,6 +4833,16 @@ fn parse_stmts(lines: &[(usize, Vec<Tok>)], i: &mut usize, out: &mut Vec<Stmt>, 
                 out.push(Stmt::CallStmt(n, e));
                 *i += 1;
             }
+            // `Self:name := e`, `Self:name op= e`, `Self:M(...)`, `Self:peer:n := e` as statements
+            // (Self is the method receiver, the same object as `::`).
+            Tok::KwSelfTok if toks.len() >= 3 && toks[1] == Tok::Colon => {
+                if parse_send_assign_stmt(&toks, n, out)? { *i += 1; continue; }
+                let e = parse_expr_tokens(toks.to_vec(), n)?;
+                match e {
+                    Expr::Send(..) => { out.push(Stmt::SendStmt(n, e)); *i += 1; continue; }
+                    _ => return Err(format!("line {}: message-send statement not in the subset", n)),
+                }
+            }
             t => return Err(format!("line {}: statement not in the subset ({:?})", n, t)),
         }
     }
@@ -4122,8 +4871,147 @@ struct Prog {
     externs: Vec<(usize, String)>,
 }
 
+thread_local! {
+    // FD1: DATA names whose every visible store and INIT is an integer by syntax (see compute_int_only).
+    static INT_ONLY_DATA: std::cell::RefCell<std::collections::HashSet<String>> = std::cell::RefCell::new(std::collections::HashSet::new());
+    static FD1_PENDING: std::cell::RefCell<Vec<(usize, char, String)>> = std::cell::RefCell::new(Vec::new());
+    static FD1_FLOATY: std::cell::Cell<bool> = std::cell::Cell::new(true);
+    static FD1_OPEN: std::cell::RefCell<std::collections::HashSet<String>> = std::cell::RefCell::new(std::collections::HashSet::new());
+}
+fn fd1_int_expr(e: &Expr, ok: &std::collections::HashSet<String>) -> bool {
+    match e {
+        Expr::Int(_) | Expr::Nil | Expr::Log(_) => true,
+        Expr::Bin('+' | '-' | '*', a, b) => fd1_int_expr(a, ok) && fd1_int_expr(b, ok),
+        Expr::SelfGet(n) => ok.contains(&n.to_lowercase()),
+        // `o:n` with no arguments reads DATA `n` (member names that are also method names are never in `ok`)
+        Expr::Send(_, n, a) if a.is_empty() && !n.starts_with('@') => ok.contains(&n.to_lowercase()),
+        _ => false,
+    }
+}
+fn fd1_collect_stores(ss: &[Stmt], out: &mut Vec<(String, *const Expr)>) {
+    for st in ss {
+        match st {
+            Stmt::SelfSet(_, n, e) | Stmt::SendSet(_, _, n, e) => out.push((n.to_lowercase(), e as *const Expr)),
+            Stmt::If(_, _, a, b) => { fd1_collect_stores(a, out); fd1_collect_stores(b, out); }
+            Stmt::While(_, _, b) | Stmt::For(_, _, _, _, _, b) | Stmt::ForEach(_, _, _, b, _) | Stmt::ForEachMulti(_, _, _, b, _) => fd1_collect_stores(b, out),
+            Stmt::Switch(_, _, arms, other) => { for (_, _, b) in arms { fd1_collect_stores(b, out); } if let Some((_, b)) = other { fd1_collect_stores(b, out); } }
+            Stmt::Try(_, a, c, f) => { fd1_collect_stores(a, out); if let Some((_, b)) = c { fd1_collect_stores(b, out); } if let Some(b) = f { fd1_collect_stores(b, out); } }
+            _ => {}
+        }
+    }
+}
+// FD1: a DATA name is "provably integer-only" when every INIT of that name and every
+// store to that name anywhere in the program is an integer by syntax (literal, NIL,
+// logical, + - * of those, or a read of another such member). Anything else (a
+// parameter, a call, a division, a float) leaves the name open: it may hold a float.
+fn compute_int_only(classes: &[ClassDecl], funcs: &[Func], methods: &[MethodDef]) {
+    let mut ok: std::collections::HashSet<String> = std::collections::HashSet::new();
+    let mut bad: std::collections::HashSet<String> = std::collections::HashSet::new();
+    for c in classes { for (n, init) in &c.datas {
+        let l = n.to_lowercase();
+        ok.insert(l.clone());
+        if let Some(e) = init { if !matches!(e, Expr::Int(_) | Expr::Nil | Expr::Log(_)) { bad.insert(l); } }
+    } }
+    // a name that is also a method name anywhere is never provably DATA-only
+    for c in classes { for (mn, _, _) in &c.methods { let l = mn.to_lowercase(); ok.remove(&l); bad.insert(l); } }
+    for m in methods { let l = m.f.name.to_lowercase(); ok.remove(&l); bad.insert(l); }
+    for b in &bad { ok.remove(b); }
+    FD1_OPEN.with(|v| *v.borrow_mut() = bad.clone());
+    FD1_PENDING.with(|v| v.borrow_mut().clear());
+    let mut stores: Vec<(String, *const Expr)> = Vec::new();
+    for f in funcs { fd1_collect_stores(&f.stmts, &mut stores); }
+    for m in methods { fd1_collect_stores(&m.f.stmts, &mut stores); }
+    loop {
+        let mut changed = false;
+        for (n, e) in &stores {
+            if ok.contains(n) && !fd1_int_expr(unsafe { &**e }, &ok) { ok.remove(n); changed = true; }
+        }
+        if !changed { break; }
+    }
+    INT_ONLY_DATA.with(|v| *v.borrow_mut() = ok);
+}
+// FD1: every typed store to a DATA name (`::n :=` and `o:n :=`) that is not integer/logical/NIL opens the name.
+fn fd1_note_store(lname: &str, t: Ty, e: &Expr) {
+    if INT_ONLY_DATA.with(|v| v.borrow().contains(lname)) { return; }
+    if !matches!(t, Ty::I64 | Ty::Bool) && !matches!(e, Expr::Nil) { FD1_OPEN.with(|v| { v.borrow_mut().insert(lname.to_string()); }); }
+}
+fn fd1_final_check() -> Result<(), String> {
+    let open = FD1_OPEN.with(|v| v.borrow().clone());
+    let mut pend = FD1_PENDING.with(|v| v.borrow().clone());
+    pend.sort();
+    for (n, op, nm) in pend {
+        if open.contains(&nm) {
+            return Err(format!("line {}: `{}` on the DATA member `{}` outside a Dyn-aware consumer is a covered LIMIT (FD1): the member can hold a float at run time (a non-integer value is stored into it), Harbour computes it by kind and this increment would fail with a type error; assign the result to a LOCAL declared without a value first, or print it directly", n, op, nm));
+        }
+    }
+    Ok(())
+}
+fn fd1_data_read(e: &Expr, env: &mut [Local], sigs: &mut Vec<Sig>, n: usize) -> Option<String> {
+    match e {
+        Expr::SelfGet(nm) => Some(nm.to_lowercase()),
+        Expr::Send(r, nm, args) if args.is_empty() && !nm.starts_with('@') => {
+            let lname = nm.to_lowercase();
+            match type_expr(r, env, sigs, n) {
+                Ok(Ty::Obj(ci)) if data_lookup(ci, &lname).is_some() && method_lookup(ci, &lname).is_none() => Some(lname),
+                _ => None,
+            }
+        }
+        _ => None,
+    }
+}
+
+thread_local! {static VARIADIC_HEADERS: std::cell::RefCell<std::collections::HashMap<String,usize>>=std::cell::RefCell::new(std::collections::HashMap::new());}
+// FD1: a program with no float source cannot hold a float in a Dyn. Float sources, by syntax: `/`, `^`, `**`,
+// a decimal literal (digit '.' digit), and ANY call to a name that is not (a) defined in the program or
+// (b) in FD1_NONFLOAT_CALLS. That list holds only builtins measured against the oracle (tests/fd1/builtins):
+// they return a non-numeric value, an integer, or forward a value whose float-ness already has a source in
+// the text. Float producers (round with positive digits, mod, exp, log, sqrt, val, seconds, hb_random,
+// hb_secondscpu, ...) and every builtin not measured are therefore NOT in the list: they switch the rule on.
+const FD1_NONFLOAT_CALLS: &[&str] = &["qout", "qqout", "outstd", "outerr", "str", "len", "hb_ntos", "valtype", "empty", "chr", "asc",
+    "substr", "left", "right", "upper", "lower", "trim", "ltrim", "rtrim", "alltrim", "space", "replicate", "asize", "array", "aclone",
+    "atail", "ascan", "hb_ascan", "at", "hb_bitand", "hb_bitor", "hb_bitxor", "hb_bitnot", "hb_bittest",
+    "hb_bitshift", "hb_bchar", "hb_bcode", "hb_hhaskey", "hb_hset", "hb_hash", "dtos", "stod", "date", "time", "year", "month", "day",
+    "dow", "cmonth", "padl", "padr", "padc", "strtran", "type", "hb_valtostr", "hb_tstostr", "hb_randomint", "hb_milliseconds", "hb_threadstart", "hb_threadjoin",
+    "abs", "int", "max", "min", "iif", "eval", "aadd", "hb_hget", "aeval", "adel", "ains", "if", "while", "elseif", "case", "return",
+    "switch", "for", "until", "do", "with", "each", "to", "in", "and", "or", "not", "begin", "recover", "catch", "try", "using", "step"];
+fn fd1_floaty(src: &str) -> bool {
+    let l = src.to_lowercase();
+    if l.contains('/') || l.contains('^') || l.contains("**") { return true; }
+    let b = l.as_bytes();
+    for i in 1..b.len().saturating_sub(1) { if b[i] == b'.' && b[i - 1].is_ascii_digit() && b[i + 1].is_ascii_digit() { return true; } }
+    // identifier tokens
+    let mut toks: Vec<(usize, usize)> = Vec::new();
+    let mut i = 0;
+    while i < b.len() {
+        if b[i].is_ascii_alphabetic() || b[i] == b'_' {
+            let st = i;
+            while i < b.len() && (b[i].is_ascii_alphanumeric() || b[i] == b'_') { i += 1; }
+            toks.push((st, i));
+        } else { i += 1; }
+    }
+    let mut defined: std::collections::HashSet<&str> = std::collections::HashSet::new();
+    for w in 1..toks.len() {
+        let prev = &l[toks[w - 1].0..toks[w - 1].1];
+        if matches!(prev, "function" | "procedure" | "method" | "class") { defined.insert(&l[toks[w].0..toks[w].1]); }
+    }
+    for &(st, en) in &toks {
+        let mut k = en;
+        while k < b.len() && (b[k] == b' ' || b[k] == b'\t') { k += 1; }
+        if k >= b.len() || b[k] != b'(' { continue; }
+        if st > 0 && b[st - 1] == b':' { continue; }
+        let w = &l[st..en];
+        if defined.contains(w) || FD1_NONFLOAT_CALLS.contains(&w) { continue; }
+        return true;
+    }
+    false
+}
 fn parse(src: &str) -> Result<Prog, String> {
+    FD1_FLOATY.with(|v| v.set(fd1_floaty(src)));
+    AMP_STRINGS.with(|v| v.borrow_mut().clear());
+    AMP_MEMVARS.with(|v| v.borrow_mut().clear());
+    VARIADIC_HEADERS.with(|v|v.borrow_mut().clear());
     module_static::reset();
+    SCOPES.with(|m| m.borrow_mut().clear());
     FOR_INLINE_BLOCKS.with(|v|v.borrow_mut().clear());
     MODULE_SCALAR_GETTERS.with(|v|v.borrow_mut().clear());
     MACRO_CONTEXT.with(|c|c.set(false));
@@ -4153,6 +5041,7 @@ fn parse(src: &str) -> Result<Prog, String> {
 
     let mut module_slots: Vec<(usize, String, Expr)> = Vec::new();
     let mut funcs: Vec<Func> = Vec::new();
+    let lines = class_var::desugar(lines)?;
     let mut classes: Vec<ClassDecl> = Vec::new();
     let mut methods: Vec<MethodDef> = Vec::new();
     let mut requests: Vec<(usize, String)> = Vec::new();
@@ -4182,10 +5071,24 @@ fn parse(src: &str) -> Result<Prog, String> {
             // is genuinely inert names a function defined in this same
             // file; anything else would silently skip a required effect.
             // Validated after the whole file is parsed.
-            match toks.get(1) {
-                Some(Tok::Ident(sym)) if toks.len() == 2 => requests.push((n, sym.to_lowercase())),
-                _ => return Err(format!("line {}: REQUEST with a symbol list is not in this increment (the subset has no module linking)", n)),
+            // D3: a comma list is accepted (oracle probe r3); each symbol is validated
+            // alone below. The malformed shapes keep the old named message.
+            let mut k = 1usize;
+            let mut ok = toks.len() >= 2;
+            let mut syms: Vec<String> = Vec::new();
+            while ok && k < toks.len() {
+                match toks.get(k) {
+                    Some(Tok::Ident(sym)) => { syms.push(sym.to_lowercase()); k += 1; }
+                    _ => { ok = false; break; }
+                }
+                match toks.get(k) {
+                    None => break,
+                    Some(Tok::Comma) => { k += 1; if k >= toks.len() { ok = false; } }
+                    _ => { ok = false; }
+                }
             }
+            if !ok { return Err(format!("line {}: REQUEST with a symbol list is not in this increment (the subset has no module linking)", n)); }
+            for sym in syms { requests.push((n, sym)); }
             i += 1;
             continue;
         }
@@ -4209,15 +5112,14 @@ fn parse(src: &str) -> Result<Prog, String> {
             i += 1;
             continue;
         }
-        if toks[0] == Tok::KwExit && toks.get(1) == Some(&Tok::KwFunction) {
-            return Err(format!("line {}: EXIT PROCEDURE is not in this increment (teardown ordering needs its own design)", n));
-        }
+        let exit_hook=toks[0] == Tok::KwExit && toks.get(1) == Some(&Tok::KwFunction);
         let init = toks[0] == Tok::KwInit && toks.get(1) == Some(&Tok::KwFunction);
-        let mut init_header = if init { toks[1..].to_vec() } else { toks.to_vec() };
+        let mut init_header = if init || exit_hook { toks[1..].to_vec() } else { toks.to_vec() };
         // The original initproc.prg calls its hook Init, a contextual name.
         if init && init_header.get(1) == Some(&Tok::KwInit) {
             init_header[1] = Tok::Ident("init".to_string());
         }
+        if exit_hook && init_header.get(1)==Some(&Tok::KwExit) {init_header[1]=Tok::Ident("exit".to_string());}
         let toks: &[Tok] = &init_header;
         // STATIC FUNCTION/PROCEDURE is plain visibility: a single-module
         // compiler has one visibility domain (oracle hk249). Module
@@ -4240,12 +5142,15 @@ fn parse(src: &str) -> Result<Prog, String> {
                             Expr::DArrNew => true,
                             _ => false,
                         };
-                        if !matches!(&value, Expr::Nil | Expr::Log(_) | Expr::Str(_)) && !matches!(&value, Expr::Int(v) if v.parse::<i64>().is_ok()) && !array_init {
-                            return Err(format!("line {}: module STATIC requires a folded i64, logical or string scalar or a constant array initializer (i64/logical/string/NIL cells, nested and empty arrays admitted); NIL, Date, float and hash initializers are not in this increment", line));
+                        if matches!(&value,Expr::Bin('/',..)) {return Err(format!("line {}: module STATIC division initializer is not folded in this increment; use a literal float constant",line));}
+                        if matches!(&value,Expr::Float(..)|Expr::FloatV(..)) && (!CURDIR_LINUX_NATIVE.with(|v|v.get()) || MACRO_CONTEXT.with(|v|v.get())) {return Err(format!("line {}: module STATIC float constants require ordinary Linux without macros",line));}
+                        if !matches!(&value, Expr::Nil | Expr::Log(_) | Expr::Str(_) | Expr::Float(..) | Expr::FloatV(..)) && !matches!(&value, Expr::Int(v) if v.parse::<i64>().is_ok()) && !array_init {
+                            return Err(format!("line {}: module STATIC requires a folded i64, logical or string scalar or a constant array initializer (i64/logical/string/NIL cells, nested and empty arrays admitted); Date and hash initializers are not in this increment; float slots retain their scalar type", line));
                         }
                         if module_slots.iter().any(|(_, id, _)| id == &name) {
                             return Err(format!("line {}: duplicate module STATIC `{}`", line, name));
                         }
+                        AMP_MEMVARS.with(|c| c.borrow_mut().insert(name.to_ascii_uppercase()));
                         module_slots.push((line, name, value));
                     }
                 }
@@ -4281,10 +5186,22 @@ fn parse(src: &str) -> Result<Prog, String> {
             }
             i += 1;
             let mut decl = ClassDecl { name: cname, parent, datas: Vec::new(), methods: Vec::new() };
+            // scope sections: (datas.len(), methods.len(), code) at each `HIDDEN:` style line
+            let mut marks: Vec<(usize, usize, u8)> = vec![(0, 0, 0)];
+            let mut ro_names: std::collections::HashSet<String> = std::collections::HashSet::new();
             loop {
                 if i >= lines.len() { return Err(format!("class `{}` without ENDCLASS", decl.name)); }
                 let (ln, lt) = &lines[i];
                 let ln = *ln;
+                let lt_clean: Vec<Tok>;
+                let lt: &Vec<Tok> = if matches!(lt.last(), Some(Tok::Ident(w)) if w.eq_ignore_ascii_case("readonly") || w.eq_ignore_ascii_case("ro"))
+                    && (matches!(lt.first(), Some(Tok::KwData)) || matches!(lt.first(), Some(Tok::Ident(v)) if v.eq_ignore_ascii_case("var")))
+                    && (lt.len() == 3 || (lt.len() > 4 && lt[2] == Tok::KwInit && matches!(lt[lt.len() - 2], Tok::Int(_) | Tok::Str(_) | Tok::Float(..) | Tok::LogT | Tok::LogF | Tok::KwNil | Tok::RParen | Tok::RBrace | Tok::RBracket))) {
+                    let nm = match lt.get(1) { Some(Tok::Ident(x)) => x.to_lowercase(), _ => return Err(format!("line {}: READONLY needs a single DATA name", ln)) };
+                    ro_names.insert(nm);
+                    lt_clean = lt[..lt.len() - 1].to_vec();
+                    &lt_clean
+                } else { lt };
                 // INLINE is a single return expression with the same implicit
                 // Self and parameter handling as an out-of-line method.
                 if let [Tok::KwMethod, Tok::Ident(name), Tok::LParen, rest @ ..] = lt.as_slice() {
@@ -4307,11 +5224,44 @@ fn parse(src: &str) -> Result<Prog, String> {
                 // VAR is the native hbclass alias for DATA. A bare list
                 // declares independent NIL-initialized slots, not one name.
                 if matches!(lt.first(), Some(Tok::KwData)) || matches!(lt.first(), Some(Tok::Ident(v)) if v.eq_ignore_ascii_case("var")) {
-                    if lt[1..].iter().all(|t| matches!(t, Tok::Ident(_) | Tok::Comma)) {
+                    if lt[1..].iter().all(|t| matches!(t, Tok::Ident(_) | Tok::Comma)) && !lt[1..].iter().any(|t| matches!(t, Tok::Ident(a) if a.eq_ignore_ascii_case("as"))) {
                         if matches!(lt.last(), Some(Tok::Comma)) { return Err(format!("line {}: trailing comma in DATA list", ln)); }
                         let names = parse_param_names(&lt[1..], ln).map_err(|m| m.replace("parameter", "DATA name"))?;
                         if names.is_empty() { return Err(format!("line {}: empty DATA list", ln)); }
                         for name in names { decl.datas.push((name, None)); }
+                        i += 1;
+                        continue;
+                    }
+                }
+                // `VAR x AS NUMERIC|CHARACTER|STRING|LOGICAL [INIT e]` (oracle t1):
+                // NUMERIC defaults to 0, LOGICAL to .F., the others to NIL. Harbour also
+                // raises BASE/44 when a value of another type is assigned; that run-time
+                // check is NOT implemented (declared gap). A mismatching INIT literal is
+                // accepted by Harbour without error (oracle n2 prints it) and so here.
+                if matches!(lt.first(), Some(Tok::KwData)) || matches!(lt.first(), Some(Tok::Ident(v)) if v.eq_ignore_ascii_case("var")) {
+                    if let Some(ap) = lt.iter().position(|t| matches!(t, Tok::Ident(a) if a.eq_ignore_ascii_case("as"))) {
+                        let (ty, rest) = match lt.get(ap + 1..) {
+                            Some([Tok::Ident(ty), rest @ ..]) => (ty, rest),
+                            _ => return Err(format!("line {}: expected a type after AS", ln)),
+                        };
+                        if ap < 2 || !lt[1..ap].iter().all(|t| matches!(t, Tok::Ident(_) | Tok::Comma)) {
+                            return Err(format!("line {}: unsupported DATA ... AS declaration", ln));
+                        }
+                        if matches!(lt[ap - 1], Tok::Comma) { return Err(format!("line {}: trailing comma in DATA list", ln)); }
+                        let names = parse_param_names(&lt[1..ap], ln).map_err(|m| m.replace("parameter", "DATA name"))?;
+                        let tl = ty.to_ascii_lowercase();
+                        if !matches!(tl.as_str(), "numeric" | "character" | "string" | "logical") {
+                            return Err(format!("line {}: `AS {}` is not in this increment (only NUMERIC, CHARACTER, STRING, LOGICAL)", ln, ty));
+                        }
+                        let init = match rest {
+                            [] => match tl.as_str() { "numeric" => Some(Expr::Int("0".to_string())), "logical" => Some(Expr::Log(false)), _ => None },
+                            [Tok::KwInit, e @ ..] if names.len() == 1 => Some(parse_expr_tokens(e.to_vec(), ln)?),
+                            [Tok::KwInit, ..] => return Err(format!("line {}: `VAR a, b AS {} INIT ...` (INIT on a list) is not in this increment", ln, ty)),
+                            _ => return Err(format!("line {}: `VAR ... AS {}` with other clauses is not in this increment", ln, ty)),
+                        };
+                        for d in names {
+                            decl.datas.push((d, init.clone()));
+                        }
                         i += 1;
                         continue;
                     }
@@ -4323,6 +5273,9 @@ fn parse(src: &str) -> Result<Prog, String> {
                         i += 1;
                     }
                     [Tok::KwEndclass] => { i += 1; break; }
+                    // Harbour also accepts the two-word END CLASS spelling
+                    // (hbclass; oracle ec1/ec2).
+                    [Tok::Ident(e), Tok::KwClass] if e.eq_ignore_ascii_case("end") => { i += 1; break; }
                     [Tok::KwData, Tok::Ident(d)] => { check_ident(d, ln)?; decl.datas.push((d.clone(), None)); i += 1; }
                     [Tok::KwData, Tok::Ident(d), Tok::KwInit, rest @ ..] => {
                         check_ident(d, ln)?;
@@ -4341,11 +5294,42 @@ fn parse(src: &str) -> Result<Prog, String> {
                         decl.methods.push((m.clone(), ps, true));
                         i += 1;
                     }
-                    [Tok::Ident(scope), Tok::Colon] | [Tok::Ident(scope)] if matches!(scope.to_ascii_lowercase().as_str(), "protected" | "hidden" | "exported") => {
+                    // EXPORT:/EXPORTED: is the default scope; accepting it changes nothing.
+                    [Tok::Ident(scope), Tok::Colon] if matches!(scope.to_ascii_lowercase().as_str(), "export" | "exported") => { marks.push((decl.datas.len(), decl.methods.len(), 0)); i += 1; }
+                    [Tok::Ident(scope), Tok::Colon] if matches!(scope.to_ascii_lowercase().as_str(), "protected" | "hidden") => {
+                        marks.push((decl.datas.len(), decl.methods.len(), if scope.eq_ignore_ascii_case("hidden") { 2 } else { 1 }));
+                        i += 1;
+                    }
+                    [Tok::Ident(scope)] if matches!(scope.to_ascii_lowercase().as_str(), "protected" | "hidden" | "exported") => {
                         return Err(format!("line {}: class scopes ({}:, ...) are not in this increment - Harbour enforces them at runtime (oracle cl8)", ln, scope));
                     }
                     _ => return Err(format!("line {}: class member line not in the subset (DATA / METHOD / ENDCLASS)", ln)),
                 }
+            }
+            {
+                let cl = decl.name.to_lowercase();
+                let mut codes: Vec<(String, u8)> = Vec::new();
+                for (mi, (dn, _)) in decl.datas.iter().enumerate() {
+                    let c = marks.iter().rev().find(|m| m.0 <= mi).map(|m| m.2).unwrap_or(0);
+                    let ro = if ro_names.contains(&dn.to_lowercase()) { 4 } else { 0 };
+                    codes.push((dn.to_lowercase(), c | ro));
+                }
+                for (mi, (mn, _, _)) in decl.methods.iter().enumerate() {
+                    let c = marks.iter().rev().find(|m| m.1 <= mi).map(|m| m.2).unwrap_or(0);
+                    codes.push((mn.to_lowercase(), c));
+                }
+                for (nm, code) in &codes {
+                    // a scoped member redeclared across a parent/child pair would need two cells
+                    let mut par = decl.parent.clone();
+                    while let Some(pn) = par {
+                        let pl = pn.to_lowercase();
+                        if let Some(pc) = SCOPES.with(|m| m.borrow().get(&(pl.clone(), nm.clone())).copied()) {
+                            if pc != 0 || *code != 0 { return Err(format!("class `{}`: member `{}` redeclares a parent member and a scope or READONLY applies; not in this increment", decl.name, nm)); }
+                        }
+                        par = classes.iter().find(|c| c.name.eq_ignore_ascii_case(&pl)).and_then(|c| c.parent.clone());
+                    }
+                }
+                for (nm, code) in codes { SCOPES.with(|m| m.borrow_mut().insert((cl.clone(), nm), code)); }
             }
             classes.push(decl);
             continue;
@@ -4360,6 +5344,13 @@ fn parse(src: &str) -> Result<Prog, String> {
                 [Tok::KwMethod, Tok::Ident(m), Tok::LParen, Tok::RParen, Tok::KwClass, Tok::Ident(c)] => {
                     check_ident(m, n)?; check_ident(c, n)?;
                     (m.clone(), Vec::new(), c.clone())
+                }
+                // Harbour also accepts the two-word METHOD FUNCTION
+                // spelling of a method implementation (hbclass; oracle
+                // mf1: METHOD FUNCTION run() CLASS MFC prints 7).
+                [Tok::KwMethod, Tok::KwFunction, Tok::Ident(m), Tok::LParen, rest @ .., Tok::RParen, Tok::KwClass, Tok::Ident(c)] => {
+                    check_ident(m, n)?; check_ident(c, n)?;
+                    (m.clone(), parse_param_names(rest, n)?, c.clone())
                 }
                 _ => return Err(format!("line {}: expected `METHOD Name(params) CLASS ClassName`", n)),
             };
@@ -4412,6 +5403,18 @@ fn parse(src: &str) -> Result<Prog, String> {
             }
             return Err(format!("line {}: code outside a function (Harbour silently drops top-level statements after the first group - hk247c/hk247f; this increment rejects them by name)", n));
         }
+        let mut header=toks.to_vec();
+        let variadic=header.contains(&Tok::Ellipsis);
+        if variadic {
+            if init || exit_hook {return Err(format!("line {}: variadic INIT/EXIT headers are outside this increment",n));}
+            let pos=header.iter().position(|t|*t==Tok::Ellipsis).unwrap();
+            if pos+2!=header.len() || header.last()!=Some(&Tok::RParen) || pos<3 || (pos>3 && (pos%2==0 || header[pos-1]!=Tok::Comma)) {
+                return Err(format!("line {}: ellipsis must be the final function parameter",n));
+            }
+            header.remove(pos);
+            if pos>3 {header.remove(pos-1);}
+        }
+        let toks=header.as_slice();
         let (name, params) = match toks {
             [Tok::KwFunction, Tok::Ident(id), Tok::LParen, Tok::RParen] => {
                 check_global_ident(id, n)?;
@@ -4438,11 +5441,16 @@ fn parse(src: &str) -> Result<Prog, String> {
             }
             _ => return Err(format!("line {}: expected `function name(...)`", n)),
         };
+        if variadic {
+            if name=="main" {return Err(format!("line {}: variadic Main is outside this increment",n));}
+            VARIADIC_HEADERS.with(|v|v.borrow_mut().insert(name.clone(),params.len()));
+        }
+        if exit_hook && !params.is_empty() {return Err(format!("line {}: EXIT hook parameters are outside this increment",n));}
         if init && !params.is_empty() {
             return Err(format!("line {}: INIT procedures with parameters are not in this increment", n));
         }
         i += 1;
-        PARSE_MEMVARS.with(|c| c.borrow_mut().clear()); let mut f = Func { init, name: if init { format!("{}$", name) } else { name }, params, ret: None, stmts: Vec::new(), dyn_names: std::collections::HashSet::new() };
+        PARSE_MEMVARS.with(|c| c.borrow_mut().clear()); let mut f = Func { init, name: if init { format!("{}$", name) } else if exit_hook {format!("{}$exit",name)} else { name }, params, ret: None, stmts: Vec::new(), dyn_names: std::collections::HashSet::new() };
         parse_stmts(&lines, &mut i, &mut f.stmts, 0)?;
         let explicit_return = i < lines.len() && lines[i].1[0] == Tok::KwReturn;
         let boundary = i >= lines.len()
@@ -4465,23 +5473,35 @@ fn parse(src: &str) -> Result<Prog, String> {
             return Err(format!("function `{}` without closing return", f.name));
         };
         f.stmts.push(stmt);
-        if init {
-            // A startup call has no user argument frame or result consumer.
+        if init || exit_hook {
+            // A startup/teardown call has no user argument frame or result consumer.
             // Keep retained values/global storage outside this first route.
             fn check_init(ss: &[Stmt]) -> bool {
                 ss.iter().all(|st| match st {
-                    Stmt::Static(..) => false,
+                    Stmt::Static(..) => true,
                     Stmt::Ret(_, None | Some(Expr::Nil)) => true,
                     Stmt::Ret(..) => false,
                     Stmt::If(_, _, a, b) => check_init(a) && check_init(b),
-                    Stmt::While(_, _, b) | Stmt::For(_, _, _, _, _, b) | Stmt::ForEach(_, _, _, b) => check_init(b),
+                    Stmt::While(_, _, b) | Stmt::For(_, _, _, _, _, b) | Stmt::ForEach(_, _, _, b, _) | Stmt::ForEachMulti(_, _, _, b, _) => check_init(b),
                     Stmt::Switch(_, _, arms, other) => arms.iter().all(|(_,_,b)| check_init(b)) && other.as_ref().map_or(true, |(_,b)| check_init(b)),
                     _ => true,
                 })
             }
             if !check_init(&f.stmts) {
-                return Err(format!("line {}: INIT procedures require bare/NIL returns and no STATIC declarations in this increment", n));
+                return Err(format!("line {}: {} procedures require bare/NIL returns in this increment", n,if exit_hook {"EXIT"}else{"INIT"}));
             }
+        }
+        if exit_hook && EXIT_LLVM_MODE.with(|v|v.get()) {return Err(format!("line {}: EXIT hook LLVM guard: --experimental-llvm does not implement teardown callbacks",n));}
+        if exit_hook && (!CURDIR_LINUX_NATIVE.with(|v|v.get()) || MACRO_CONTEXT.with(|v|v.get())) {
+            return Err(format!("line {}: EXIT hook platform guard requires ordinary Linux without macros",n));
+        }
+        if exit_hook && f.stmts.iter().any(|st|matches!(st,Stmt::Static(_,_,Expr::Nil))) {return Err(format!("line {}: EXIT STATIC NIL or missing initializer is outside this increment",n));}
+        if init && f.stmts.iter().any(|st|matches!(st,Stmt::Static(_,_,Expr::Nil))) {
+            return Err(format!("line {}: INIT STATIC NIL or missing initializer is outside this increment",n));
+        }
+        if init && f.stmts.iter().any(|st|matches!(st,Stmt::Static(..)))
+            && (!CURDIR_LINUX_NATIVE.with(|v|v.get()) || MACRO_CONTEXT.with(|v|v.get())) {
+            return Err(format!("line {}: INIT STATIC platform guard requires ordinary Linux without macros",n));
         }
         funcs.push(f);
         if explicit_return { i += 1; }
@@ -4494,7 +5514,12 @@ fn parse(src: &str) -> Result<Prog, String> {
     // helpers are selected by dbUseArea, never external module linkage.
     // Other module/init requests remain named rejections.
     for (ln, sym) in &requests {
-        if !sym.eq_ignore_ascii_case("dbfcdx") && !funcs.iter().any(|f| f.name.eq_ignore_ascii_case(sym)) {
+        // D3 allowlist, measured on the oracle (no observable effect, links fine): the RDD
+        // names (our DBF adapter is incorporated; dbUseArea's literal-driver rule still decides
+        // what runs) and the always-present standard GT. Codepage, language, other GT and PP
+        // modules stay named rejections.
+        let inert = ["dbf", "dbfntx", "dbfcdx", "dbffpt", "hb_gt_std", "hb_gt_std_default"];
+        if !inert.iter().any(|w| sym.eq_ignore_ascii_case(w)) && !funcs.iter().any(|f| f.name.eq_ignore_ascii_case(sym)) {
             return Err(format!("line {}: REQUEST `{}` cannot be honored: the subset has no module linking; only functions defined in this file may be requested", ln, sym));
         }
     }
@@ -4514,7 +5539,76 @@ fn parse(src: &str) -> Result<Prog, String> {
         });
         if safe&&returns==1{MODULE_SCALAR_GETTERS.with(|v|v.borrow_mut().insert(f.name.clone()));}
     }
+    {
+        let mut bound: std::collections::HashSet<String> = AMP_MEMVARS.with(|v| v.borrow().clone());
+        for f in funcs.iter().chain(methods.iter().map(|m| &m.f)) {
+            for p in f.params.iter() { bound.insert(p.to_ascii_uppercase()); }
+            visit_stmts_ref(&f.stmts, &mut |st| match st {
+                Stmt::Local(_, id, _) | Stmt::Static(_, id, _) | Stmt::MemvarDecl(_, _, id) | Stmt::MemvarSet(_, _, id, _) | Stmt::MemvarUse(_, id) => { bound.insert(id.to_ascii_uppercase()); }
+                Stmt::For(_, id, ..) | Stmt::ForEach(_, id, ..) => { bound.insert(id.to_ascii_uppercase()); }
+                _ => {}
+            }, &mut |_| {});
+        }
+        if let Some((name, line)) = AMP_STRINGS.with(|v| v.borrow().iter().find(|(nm, _)| bound.contains(nm)).cloned()) {
+            return Err(format!("line {}: string literal with macro text `&{}`: the program also binds a variable of that name, and Harbour substitutes a PRIVATE/PUBLIC string variable at run time (a declared LOCAL is E0042); not in this increment", line, name.to_ascii_lowercase()));
+        }
+    }
     Ok(Prog { funcs, classes, methods, externs })
+}
+
+// Own black-box specification: a trailing header ellipsis admits extra
+// arguments. This bounded direct-call route materializes the finite maximum
+// arity as inaccessible frame slots. Calls still pass their original count
+// through the existing PCount ABI; omitted slots keep the ordinary NIL pad.
+fn prepare_variadic_headers(prog:&mut Prog, ordinary_linux:bool)->Result<(),String> {
+    let mut arities=VARIADIC_HEADERS.with(|v|v.borrow().clone());
+    if arities.is_empty(){return Ok(());}
+    if !ordinary_linux || !prog.classes.is_empty() || !prog.methods.is_empty() || !prog.externs.is_empty() {
+        return Err("variadic headers require ordinary Linux without macros, classes or external functions in this increment".into());
+    }
+    let mut bad=false;
+    for f in &prog.funcs {visit_stmts_ref(&f.stmts,&mut |_|{},&mut |e| {
+        match e {
+            Expr::FuncRef(_) | Expr::BlockLit(..)=>bad=true,
+            Expr::Call(id,args)=>{
+                if id.starts_with("hb_thread") || id=="eval" {bad=true;}
+                if let Some(n)=arities.get_mut(id){*n=(*n).max(args.len());}
+            }, _=>{}
+        }
+    });}
+    if bad {return Err("variadic headers require direct calls without threads, function references or codeblocks in this increment".into());}
+    let user_aparams=prog.funcs.iter().any(|f|f.name=="hb_aparams");
+    if !user_aparams && prog.funcs.iter().any(|f|matches!(f.name.as_str(),"pcount"|"hb_pvalue")) {
+        let mut snapshot=false;
+        for f in &prog.funcs {if arities.contains_key(&f.name) {visit_stmts_ref(&f.stmts,&mut |st| {if matches!(st,Stmt::Local(_,_,Expr::Call(id,args))if id=="hb_aparams"&&args.is_empty()){snapshot=true;}},&mut |_|{});}}
+        if snapshot {return Err("hb_AParams snapshot lowering cannot use overridden PCount or hb_PValue in this increment".into());}
+    }
+    fn snapshots(ss:&mut Vec<Stmt>,next:&mut usize) {
+        let mut out=Vec::new();
+        let mut declarations=true;
+        for st in std::mem::take(ss) {
+            if !matches!(st,Stmt::Local(..)|Stmt::Static(..)) {declarations=false;}
+            if let Stmt::Local(n,id,Expr::Call(name,args))=&st {
+                if declarations && name=="hb_aparams" && args.is_empty() {
+                    let(n,id)=(*n,id.clone());let counter=format!("$aparams{}",next);*next+=1;
+                    out.push(Stmt::Local(n,id.clone(),Expr::DArrNew));
+                    out.push(Stmt::Local(n,counter.clone(),Expr::Int("0".into())));
+                    out.push(Stmt::For(n,counter.clone(),Expr::Int("1".into()),Expr::Call("pcount".into(),vec![]),Expr::Int("1".into()),vec![Stmt::AAdd(n,id,Expr::Call("hb_pvalue".into(),vec![Expr::Var(counter)]))]));
+                    continue;
+                }
+            }
+            out.push(st);
+        }
+        *ss=out;
+    }
+    for f in &mut prog.funcs {
+        if !user_aparams && arities.contains_key(&f.name) {snapshots(&mut f.stmts,&mut 0);}
+        if let Some(max)=arities.get(&f.name) {
+            if *max>64 {return Err("variadic direct-call limit is 64 scalar arguments in this increment".into());}
+            for i in f.params.len()..*max {f.params.push(format!("$ellipsis{}",i));}
+        }
+    }
+    Ok(())
 }
 
 // Comma-separated parameter names out of a method declaration's token
@@ -4621,6 +5715,7 @@ thread_local! {
     // (HB_FUNC) through hbc_ext_dispatch instead of the internal
     // calling convention.
     static EXTERNS: std::cell::RefCell<std::collections::HashSet<String>> = std::cell::RefCell::new(std::collections::HashSet::new());
+    static LLVM_DYNAMIC_STEP_PROFILE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     static CHECKED_I64: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     // One entry per statement being generated, innermost last: Some((name,
     // line, stub label)) when the statement skipped its trace write. An
@@ -4797,11 +5892,24 @@ thread_local! {static FOR_LOCAL_NAMES: std::cell::RefCell<std::collections::Hash
 thread_local! {static SCALAR_DYN_EMPTY_LOCALS: std::cell::RefCell<std::collections::HashSet<String>> = std::cell::RefCell::new(std::collections::HashSet::new());}
 fn set_numeric(f: &Func) {
     let mut scalar=std::collections::HashSet::new();
-    visit_stmts_ref(&f.stmts,&mut |st|if let Stmt::Local(_,v,Expr::Nil)=st {scalar.insert(v.clone());},&mut |_|{});
-    let scalar_literal=|e:&Expr|matches!(e,Expr::Nil|Expr::Int(_)|Expr::Float(..)|Expr::FloatV(..)|Expr::Str(_)|Expr::Log(_));
+    visit_stmts_ref(&f.stmts,&mut |st|if let Stmt::Local(_,v,e)=st {if matches!(e,Expr::Nil)||matches!(e,Expr::Call(id,_)if id=="hbc_main_arg"){scalar.insert(v.clone());}},&mut |_|{});
+    // Syntactic scalar producer proof only, never a speculative type check.
+    // String concatenation of measured string leaves/producers cannot install
+    // an array/object into an ordinary Dyn local. Variables/user calls remain
+    // excluded; arity and argument typing still run in the normal checker.
+    fn scalar_string(e:&Expr)->bool {match e {
+        Expr::Str(_)=>true,
+        Expr::Bin('+',a,b)=>scalar_string(a)&&scalar_string(b),
+        Expr::Call(id,args) if ["hb_ps","hb_dirbase"].iter().any(|n|is_builtin(id,n))=>args.is_empty(),
+        Expr::Call(id,args) if ["upper","lower"].iter().any(|n|is_builtin(id,n))=>args.len()==1&&scalar_string(&args[0]),
+        Expr::Call(id,args) if ["chr","space"].iter().any(|n|is_builtin(id,n))=>matches!(args.as_slice(),[Expr::Int(_)]),
+        _=>false
+    }}
+    let scalar_literal=|e:&Expr|matches!(e,Expr::Nil|Expr::Int(_)|Expr::Float(..)|Expr::FloatV(..)|Expr::Str(_)|Expr::Log(_))||matches!(e,Expr::Call(id,_)if id=="hbc_main_arg")||scalar_string(e);
     visit_stmts_ref(&f.stmts,&mut |st|match st {
         Stmt::Assign(_,v,e)|Stmt::Local(_,v,e) if !scalar_literal(e)=>{scalar.remove(v);},
         Stmt::For(_,v,..)|Stmt::ForEach(_,v,..)=>{scalar.remove(v);},
+        Stmt::ForEachMulti(_,vs,..)=>{for v in vs {scalar.remove(v);}},
         _=>{}
     },&mut |_|{});
     visit_stmts_ref(&f.stmts,&mut |_|{},&mut |e|match e {
@@ -4838,6 +5946,39 @@ struct Local {
 // class table: parent's DATA casillas first, own DATA appended; method slots
 // are hierarchy-wide constants (the parent's slot table is cloned and
 // overrides patched in place) so a send is 2 loads + an indirect call.
+thread_local! { static SEND_SITES: std::cell::RefCell<std::collections::BTreeSet<(String, u32, bool)>> = std::cell::RefCell::new(std::collections::BTreeSet::new()); static STMT_SEND: std::cell::Cell<bool> = std::cell::Cell::new(false); }
+// Compile-time model of Harbour's runtime scope checks (oracle: tests/scopes).
+// A legal access compiles unchanged. An access Harbour would reject at run
+// time (error BASE/41) is a named compile error, never a silent success.
+fn scope_check(recv: u32, member: &str, write: bool, n: usize) -> Result<(), String> {
+    // `::Super:name()` dispatches from the lexical owner's parent (oracle: a HIDDEN parent method is BASE/41 there too)
+    let (recv, member) = if let Some(rest) = member.strip_prefix("@super/") {
+        let m = CUR_METHOD_CLASS.with(|c| c.get());
+        if m < 0 { return Ok(()); }
+        match CLASSES.with(|v| v.borrow()[m as usize].parent) { Some(p) => (p, rest), None => return Ok(()) }
+    } else if let Some(rest) = member.strip_prefix("@cls/") { (recv, rest.split_once('/').map(|x| x.1).unwrap_or(rest)) } else { (recv, member) };
+    let (owner, code) = {
+        let mut c = Some(recv);
+        let mut found = None;
+        while let Some(ci) = c {
+            let (nm, par) = CLASSES.with(|v| { let v = v.borrow(); (v[ci as usize].name.to_lowercase(), v[ci as usize].parent) });
+            if let Some(code) = SCOPES.with(|m| m.borrow().get(&(nm, member.to_string())).copied()) { found = Some((ci, code)); break; }
+            c = par;
+        }
+        match found { Some(x) => x, None => return Ok(()) }
+    };
+    let m = CUR_METHOD_CLASS.with(|c| c.get());
+    let is_desc = |mut c: i64| -> bool { while c >= 0 { if c as u32 == owner { return true; } c = CLASSES.with(|v| v.borrow()[c as usize].parent.map(|p| p as i64).unwrap_or(-1)); } false };
+    let scope = code & 3;
+    let bad = if scope == 2 { m != owner as i64 } else if scope == 1 { !is_desc(m) } else { false };
+    if bad {
+        return Err(format!("line {}: access to {} member `{}` of class `{}` from here raises a Harbour scope violation at run time (BASE/41, oracle tests/scopes); not compiled", n, if scope == 2 { "HIDDEN" } else { "PROTECTED" }, member, class_name(owner)));
+    }
+    if write && code & 4 != 0 && !is_desc(m) {
+        return Err(format!("line {}: assignment to READONLY member `{}` of class `{}` from here raises a Harbour scope violation at run time (BASE/41, oracle tests/scopes); not compiled", n, member, class_name(owner)));
+    }
+    Ok(())
+}
 #[derive(Clone)]
 struct ClassInfo {
     name: String,                    // original case, for diagnostics
@@ -4850,12 +5991,17 @@ struct ClassInfo {
     inits: Vec<(u32, Expr)>,         // own DATA INIT: (flat offset, scalar expr)
 }
 thread_local! {
+    static FIELD_MAP: std::cell::RefCell<std::collections::HashMap<String, String>> = std::cell::RefCell::new(std::collections::HashMap::new());
+    static AIDX_USED: std::cell::Cell<bool> = std::cell::Cell::new(false);
+    static AIDX_NAME: std::cell::RefCell<String> = std::cell::RefCell::new(String::from("__hbc_aidx"));
     static CLASSES: std::cell::RefCell<Vec<ClassInfo>> = std::cell::RefCell::new(Vec::new());
     static THREADS: std::cell::Cell<bool> = std::cell::Cell::new(false);
     static MUTEX: std::cell::Cell<bool> = std::cell::Cell::new(false);
     static THUNK_TEXT: std::cell::RefCell<Vec<(String, String)>> = std::cell::RefCell::new(Vec::new());
     static METHOD_CLASS: std::cell::RefCell<std::collections::HashMap<String, u32>> = std::cell::RefCell::new(std::collections::HashMap::new());
     static CUR_METHOD_CLASS: std::cell::Cell<i64> = std::cell::Cell::new(-1);
+    // (class lowercase, member lowercase) -> 0 exported, 1 protected, 2 hidden, +4 READONLY
+    static SCOPES: std::cell::RefCell<std::collections::HashMap<(String,String),u8>> = std::cell::RefCell::new(std::collections::HashMap::new());
     // Checker -> codegen handoff: (function, local) pairs the checker
     // NARROWED from Dyn to an object slot (`local o; o := TClass()`).
     // Both layout passes consult it so the slot is 8-byte kind-9 from
@@ -4882,6 +6028,16 @@ fn method_lookup(ci: u32, lname: &str) -> Option<(u32, String)> {
         // Super starts at the lexical owner's parent, not the instance class.
         let (owner, name) = if let Some(name) = lname.strip_prefix("@super/") {
             (table[ci as usize].parent?, name)
+        } else if let Some(rest) = lname.strip_prefix("@cls/") {
+            // `::Base:Method()`: start the lookup at the named ancestor.
+            let (cn, name) = rest.split_once('/')?;
+            let key = cn.to_lowercase();
+            let o = table.iter().position(|x| x.name.to_lowercase() == key)? as u32;
+            let mut cur = table[ci as usize].parent;
+            let mut ok = false;
+            while let Some(k) = cur { if k == o { ok = true; break; } cur = table[k as usize].parent; }
+            if !ok { return None; }
+            (o, name)
         } else { (ci, lname) };
         table[owner as usize].slots.iter().enumerate().find(|(_, (n, _))| n == name).map(|(i, (_, f))| (i as u32, f.clone()))
     })
@@ -4899,6 +6055,13 @@ fn data_lookup(ci: u32, lname: &str) -> Option<u32> {
         None
     })
 }
+// A class METHOD named __enumStart/__enumSkip (mangled `class____enumstart`),
+// not any free function whose name merely ends the same way.
+fn enum_protocol_method(name: &str) -> bool {
+    let l = name.to_lowercase();
+    (l.ends_with("____enumstart") || l.ends_with("____enumskip")) && METHOD_CLASS.with(|m| m.borrow().contains_key(name))
+}
+
 fn class_is_a(d: u32, b: u32) -> bool {
     CLASSES.with(|c| {
         let t = c.borrow();
@@ -4909,6 +6072,61 @@ fn class_is_a(d: u32, b: u32) -> bool {
         }
         false
     })
+}
+// Object-valued DATA (package 1): one static class per DATA slot, inferred from
+// every `::name := X():New(...)` style store (a store typed Obj). Key: the
+// declaring class and the flat offset. NIL stays allowed (nullable slot).
+thread_local! {
+    static DATA_OBJ: std::cell::RefCell<std::collections::BTreeMap<(u32, u32), u32>> = std::cell::RefCell::new(std::collections::BTreeMap::new());
+}
+fn data_obj_key(ci: u32, lname: &str) -> Option<(u32, u32)> {
+    CLASSES.with(|c| {
+        let t = c.borrow();
+        let mut cur = Some(ci);
+        while let Some(k) = cur {
+            if let Some((_, off)) = t[k as usize].datas.iter().find(|(n, _)| n == lname) { return Some((k, *off)); }
+            cur = t[k as usize].parent;
+        }
+        None
+    })
+}
+fn data_obj_get(ci: u32, lname: &str) -> Option<u32> {
+    let k = data_obj_key(ci, lname)?;
+    DATA_OBJ.with(|m| m.borrow().get(&k).copied())
+}
+fn nullable_objs() -> bool { module_static::has_objects() || DATA_OBJ.with(|m| !m.borrow().is_empty()) }
+// A store into DATA `name` of class `ci`: an object value fixes (or widens to a
+// common ancestor is NOT done: a subclass of the slot class is accepted, an
+// unrelated class is a named rejection); a scalar into an object slot is
+// rejected; literal NIL is always fine.
+fn data_store_check(n: usize, ci: u32, name: &str, t: Ty, e: &Expr) -> Result<(), String> {
+    let lname = name.to_lowercase();
+    let key = data_obj_key(ci, &lname);
+    if let (Ty::Obj(cj), Some(k)) = (t, key) {
+        if method_results::active() || timestamp::object_lifetimes() { return Err(format!("line {}: object DATA `{}` is not supported in the method-results / object-lifetime runtime profile", n, name)); }
+        return DATA_OBJ.with(|m| {
+            let mut m = m.borrow_mut();
+            match m.get(&k).copied() {
+                None => { m.insert(k, cj); Ok(()) }
+                Some(cur) if class_is_a(cj, cur) => Ok(()),
+                Some(cur) if class_is_a(cur, cj) => { m.insert(k, cj); Ok(()) }
+                Some(cur) => Err(format!("line {}: DATA `{}` is assigned objects of unrelated classes `{}` and `{}`; an object DATA holds one static class (or its subclasses) in this increment", n, name, class_name(cur), class_name(cj))),
+            }
+        });
+    }
+    if let Some(k) = key {
+        if DATA_OBJ.with(|m| m.borrow().contains_key(&k)) {
+            if matches!(e, Expr::Nil) { return Ok(()); }
+            return Err(format!("line {}: DATA `{}` holds objects elsewhere in the program; storing a value that is not provably an object of that class (or NIL) is not in this increment", n, name));
+        }
+    }
+    check_data_value(n, name, t)?;
+    fd1_note_store(&lname, t, e);
+    Ok(())
+}
+fn cg_obj_slot_read(out: &mut String, off: u32) {
+    let k = fresh_lbl();
+    out.push_str(&format!("    mov {}(%rax), %rcx\n    mov {}(%rax), %rax\n    cmp $13, %rcx\n    je .Lodr{k}\n    xor %eax, %eax\n    jmp .Lodd{k}\n.Lodr{k}:\n    test %rax, %rax\n    je .Lodd{k}\n    sub $16, %rsp\n    mov %rax, (%rsp)\n    mov %rax, %rdi\n    call hrobj_retain\n    mov (%rsp), %rax\n    add $16, %rsp\n.Lodd{k}:\n", 16 + off * 16, 16 + off * 16 + 8));
 }
 // DATA INIT expressions: scalar shapes only in this increment (literals,
 // arithmetic on them, plain function calls like nextid()). No arrays,
@@ -5026,9 +6244,24 @@ fn build_class_table(decls: &[ClassDecl], methods: &[MethodDef]) -> Result<Vec<C
         // `ClassName__new` whose body is `return Self`; main() materializes
         // the Func. An explicit CONSTRUCTOR under another name stays the
         // typing constructor.
-        if !slots.iter().any(|(x, _)| x == "new") {
+        // C11: Harbour's default New calls Init with the same arguments (a user-defined New replaces
+        // the default one and Init is then NOT called; oracle probes a1/a2). A class whose chain has an
+        // Init gets its own synthesized New (static `Self:Init(...)`, so a child's override is honoured).
+        let new_pos = slots.iter().position(|(x, _)| x == "new");
+        let has_init = slots.iter().any(|(x, _)| x == "init");
+        let user_new = match new_pos {
+            Some(p) => methods.iter().any(|m| m.f.name.eq_ignore_ascii_case(&slots[p].1)),
+            None => false,
+        };
+        if new_pos.is_none() || (has_init && !user_new) {
             let fname = format!("{}__new", d.name);
-            slots.push(("new".to_string(), fname.clone()));
+            match new_pos {
+                Some(p) => {
+                    if ctor.as_deref() == Some(slots[p].1.as_str()) { ctor = Some(fname.clone()); }
+                    slots[p].1 = fname.clone();
+                }
+                None => slots.push(("new".to_string(), fname.clone())),
+            }
             if ctor.is_none() { ctor = Some(fname); }
         }
         let ndatas = own_start + datas.len() as u32;
@@ -5084,6 +6317,8 @@ thread_local! {
     static BYREF_PARAMS: std::cell::RefCell<std::collections::HashMap<String, Vec<usize>>> = std::cell::RefCell::new(std::collections::HashMap::new());
     // Parameters that already received the tagged slot for lack of evidence.
     static DEFAULT_DYN: std::cell::RefCell<std::collections::HashSet<(String,usize)>> = std::cell::RefCell::new(std::collections::HashSet::new());
+    // C11: synthesized default-New functions (they forward Self to Init; the receiver is not an escaping object argument).
+    static SYNTH_NEW: std::cell::RefCell<std::collections::HashSet<String>> = std::cell::RefCell::new(std::collections::HashSet::new());
     // Late phase: enabled only after the ordinary fixpoint converged with the
     // no-evidence parameter error. A program that compiles today is unchanged.
     static DEFAULT_ENABLED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
@@ -5605,6 +6840,10 @@ fn pin_params(f: &Func, sigs: &[Sig]) -> Result<(Vec<Option<Ty>>, Option<String>
                     for a in args { pin_vars(f,a,Ty::Str,pin,n)?; walk(f,a,sigs,lit,pin,printed,n)?; }
                     return Ok(());
                 }
+                if (is_builtin(id,"wordrem")||is_builtin(id,"wordonly")||is_builtin(id,"wordone")||is_builtin(id,"charrepl")) {for (k,a) in args.iter().enumerate() {if k==3 {walk(f,a,sigs,lit,pin,printed,n)?;} else {pin_vars(f,a,Ty::Str,pin,n)?;walk(f,a,sigs,lit,pin,printed,n)?;}}return Ok(());}
+                if (is_builtin(id,"charodd")||is_builtin(id,"chareven")||is_builtin(id,"charmix")||is_builtin(id,"charshl")||is_builtin(id,"charshr")||is_builtin(id,"charrll")||is_builtin(id,"charrlr")) {for (k,a) in args.iter().enumerate() {if k==1 && !is_builtin(id,"charmix") {walk(f,a,sigs,lit,pin,printed,n)?;} else {pin_vars(f,a,Ty::Str,pin,n)?;walk(f,a,sigs,lit,pin,printed,n)?;}}return Ok(());}
+                if (is_builtin(id,"charswap")||is_builtin(id,"charrem")||is_builtin(id,"charone")||is_builtin(id,"charonly")||is_builtin(id,"charmirr")||is_builtin(id,"wordswap")) {for (k,a) in args.iter().enumerate() {if k==1 && (is_builtin(id,"charmirr")||is_builtin(id,"wordswap")) {walk(f,a,sigs,lit,pin,printed,n)?;} else {pin_vars(f,a,Ty::Str,pin,n)?;walk(f,a,sigs,lit,pin,printed,n)?;}}return Ok(());}
+                if is_builtin(id,"charadd")||is_builtin(id,"charand")||is_builtin(id,"charor")||is_builtin(id,"charxor")||is_builtin(id,"charsub") {for a in args {pin_vars(f,a,Ty::Str,pin,n)?;walk(f,a,sigs,lit,pin,printed,n)?;}return Ok(());}
                 if is_builtin(id,"hb_bat")||is_builtin(id,"hb_brat") {for a in args {pin_vars(f,a,Ty::Str,pin,n)?;walk(f,a,sigs,lit,pin,printed,n)?;}return Ok(());}
                 if is_builtin(id,"hb_bsubstr") {
                     for (k,a) in args.iter().enumerate() {pin_vars(f,a,if k==0 {Ty::Str} else {Ty::I64},pin,n)?;walk(f,a,sigs,lit,pin,printed,n)?;}
@@ -5893,7 +7132,7 @@ fn pin_params(f: &Func, sigs: &[Sig]) -> Result<(Vec<Option<Ty>>, Option<String>
     fn walk_stmts(f: &Func, stmts: &[Stmt], sigs: &[Sig], lit: &mut Vec<(String, Ty)>, pin: &mut Vec<Option<Ty>>, printed: &mut Vec<ParamUse>, nil_ret: bool) -> Result<(), String> {
         for st in stmts {
             match st {
-                Stmt::MemvarDecl(..)=>{},
+                Stmt::MemvarDecl(..)|Stmt::MemvarUse(..)=>{},
                 Stmt::Local(n, name, e) | Stmt::Static(n, name, e) => {
                     walk(f, e, sigs, lit, pin, printed, *n)?;
                     if date_typed(e, lit, sigs, f, pin) { lit.push((name.clone(), Ty::Date)); }
@@ -5970,7 +7209,11 @@ fn pin_params(f: &Func, sigs: &[Sig]) -> Result<(Vec<Option<Ty>>, Option<String>
                     walk(f, a, sigs, lit, pin, printed, *n)?; walk(f, b, sigs, lit, pin, printed, *n)?;
                     walk_stmts(f, body, sigs, lit, pin, printed, nil_ret)?;
                 }
-                Stmt::ForEach(n, lv, c, body) => {
+                Stmt::ForEachMulti(n, _, cs, body, _) => {
+                    for c in cs { walk(f, c, sigs, lit, pin, printed, *n)?; }
+                    walk_stmts(f, body, sigs, lit, pin, printed, nil_ret)?;
+                }
+                Stmt::ForEach(n, lv, c, body, _) => {
                     // ASC of the iterator supplies string evidence for an
                     // otherwise unconstrained collection parameter. It is
                     // not a caller-shape guess: incompatible callers reject.
@@ -6221,7 +7464,7 @@ fn pin_params(f: &Func, sigs: &[Sig]) -> Result<(Vec<Option<Ty>>, Option<String>
         stmts.iter().any(|s| match s {
             Stmt::Ret(_, None) => true,
             Stmt::If(_, _, a, b) => any_nil_ret(a) || any_nil_ret(b),
-            Stmt::While(_, _, b) | Stmt::For(_, _, _, _, _, b) | Stmt::ForEach(_, _, _, b) => any_nil_ret(b),
+            Stmt::While(_, _, b) | Stmt::For(_, _, _, _, _, b) | Stmt::ForEach(_, _, _, b, _) | Stmt::ForEachMulti(_, _, _, b, _) => any_nil_ret(b),
             _ => false,
         })
     }
@@ -6229,6 +7472,8 @@ fn pin_params(f: &Func, sigs: &[Sig]) -> Result<(Vec<Option<Ty>>, Option<String>
     walk_stmts(f, &f.stmts, sigs, &mut lit, &mut pin, &mut printed, nil_ret)?;
     for i in 0..n {
         if let Some(line)=printed[i].len_line {
+            let string_arg=matches!(sigs.iter().find(|s|s.name==f.name).and_then(|s|s.arg_ev.get(i)).copied().flatten(),Some(Ty::Str|Ty::StrOwn));
+            if pin[i].is_none() && string_arg {pin[i]=Some(Ty::StrOwn);}
             if !matches!(pin[i],Some(Ty::Str|Ty::StrOwn)) {pin_vars(f,&Expr::Var(f.params[i].clone()),Ty::DArr,&mut pin,line)?;}
         }
     }
@@ -6260,6 +7505,9 @@ fn pin_params(f: &Func, sigs: &[Sig]) -> Result<(Vec<Option<Ty>>, Option<String>
                 }
             }
             (Some(a), Some(b)) if a == b => {}
+            // C16: the body already pins an object class; an object argument is only evidence for a
+            // parameter the body leaves open, so the body's pin stays (the pre-C16 behaviour).
+            (Some(Ty::Obj(_)), Some(Ty::Obj(_))) => {}
             // An integer argument to a float parameter converts at the
             // boundary (63zd; oracles hk302/hk303/hk307).
             (Some(Ty::F64), Some(Ty::I64)) => {}
@@ -6322,6 +7570,18 @@ fn pin_params(f: &Func, sigs: &[Sig]) -> Result<(Vec<Option<Ty>>, Option<String>
         if pin[i].is_none() && DEFAULT_ENABLED.with(|v|v.get()) && !byref_param(&f.name,i) {
             pin[i] = Some(Ty::Dyn);
             DEFAULT_DYN.with(|m|{m.borrow_mut().insert((f.name.clone(),i));});
+        }
+        // Object FOR EACH (S12a; own probes fe1-fe5): the synthetic
+        // protocol sends pass the Dyn loop variable by reference, so the
+        // pointee of __enumStart/__enumskip's first declared parameter
+        // (call-site index 1, after Self) is Dyn even when no user call
+        // site spells `@x`.
+        if i == 1 && byref_param(&f.name, i) {
+            if enum_protocol_method(&f.name) {
+                // Forced, not defaulted: the caller's slot is the Dyn
+                // loop variable whatever the body writes into it.
+                pin[i] = Some(Ty::Dyn);
+            }
         }
         if pin[i].is_none() && pin_err.is_none() {
             pin_err = Some(format!("cannot infer the type of parameter `{}` of function `{}` (returning or copying it is not enough; print it, use it in arithmetic, or compare it against a value of known type)", p, f.name));
@@ -6489,7 +7749,7 @@ fn expr_mentions(e: &Expr, name: &str) -> bool {
     match e {
         Expr::Seq(es) => es.iter().any(|e| expr_mentions(e, name)),
         Expr::Var(v) | Expr::Inc(v, _, _) => v == name,
-        Expr::ByRef(v) => v == name,
+        Expr::ByRef(v) | Expr::RefEval(v) => v == name,
         Expr::Bin(_, a, b) | Expr::Cmp(_, a, b) | Expr::LAnd(a, b) | Expr::LOr(a, b) => expr_mentions(a, name) || expr_mentions(b, name),
         Expr::LNot(a) => expr_mentions(a, name),
         Expr::Call(_, args) => args.iter().any(|a| expr_mentions(a, name)),
@@ -6539,7 +7799,7 @@ fn expr_uses_dbf(e: &Expr) -> bool {
         Expr::BlockLit(_, _, es) => es.iter().any(expr_uses_dbf),
         Expr::Send(o, _, args) => expr_uses_dbf(o) || args.iter().any(expr_uses_dbf),
         Expr::FloatV(..) | Expr::Float(..) | Expr::Int(_) | Expr::Str(_) | Expr::Var(_) | Expr::Inc(..)
-        | Expr::ByRef(_) | Expr::FuncRef(_) | Expr::DArrNew | Expr::SelfObj | Expr::SelfGet(_)
+        | Expr::ByRef(_) | Expr::RefEval(_) | Expr::FuncRef(_) | Expr::DArrNew | Expr::SelfObj | Expr::SelfGet(_)
         | Expr::Nil | Expr::Log(_) => false,
     }
 }
@@ -6560,22 +7820,24 @@ fn stmts_use_dbf(stmts: &[Stmt]) -> bool {
         Stmt::If(_, c, t, el) => expr_uses_dbf(c) || stmts_use_dbf(t) || stmts_use_dbf(el),
         Stmt::While(_, c, b) => expr_uses_dbf(c) || stmts_use_dbf(b),
         Stmt::For(_, _, a, b, c, body) => expr_uses_dbf(a) || expr_uses_dbf(b) || expr_uses_dbf(c) || stmts_use_dbf(body),
-        Stmt::ForEach(_, _, c, body) => expr_uses_dbf(c) || stmts_use_dbf(body),
+        Stmt::ForEach(_, _, c, body, _) => expr_uses_dbf(c) || stmts_use_dbf(body),
+        Stmt::ForEachMulti(_, _, cs, body, _) => cs.iter().any(|c| expr_uses_dbf(c)) || stmts_use_dbf(body),
         Stmt::Switch(_, sel, arms, otherwise) => expr_uses_dbf(sel) || arms.iter().any(|(_, _, b)| stmts_use_dbf(b)) || otherwise.as_ref().is_some_and(|(_, b)| stmts_use_dbf(b)),
         Stmt::Try(_, body, catch, finally) => stmts_use_dbf(body) || catch.as_ref().is_some_and(|(_, b)| stmts_use_dbf(b)) || finally.as_ref().is_some_and(|b| stmts_use_dbf(b)),
-        Stmt::HMerge(..) | Stmt::HClear(..) | Stmt::MemvarDecl(..) | Stmt::Exit(_) | Stmt::Loop(_) | Stmt::CatchBind(..) => false,
+        Stmt::HMerge(..) | Stmt::HClear(..) | Stmt::MemvarDecl(..) | Stmt::MemvarUse(..) | Stmt::Exit(_) | Stmt::Loop(_) | Stmt::CatchBind(..) => false,
     })
 }
 fn collect_declared(stmts: &[Stmt], out: &mut std::collections::HashSet<String>) {
     for s in stmts {
         match s {
-            Stmt::Local(_, id, _) | Stmt::Static(_, id, _) | Stmt::MemvarSet(_, _, id, _) | Stmt::MemvarDecl(_, _, id)
-            | Stmt::For(_, id, ..) | Stmt::ForEach(_, id, _, _) | Stmt::CatchBind(_, id) => { out.insert(id.clone()); }
+            Stmt::Local(_, id, _) | Stmt::Static(_, id, _) | Stmt::MemvarSet(_, _, id, _) | Stmt::MemvarDecl(_, _, id) | Stmt::MemvarUse(_, id)
+            | Stmt::For(_, id, ..) | Stmt::ForEach(_, id, _, _, _) | Stmt::CatchBind(_, id) => { out.insert(id.clone()); }
+            Stmt::ForEachMulti(_, vs, _, _, _) => { for id in vs { out.insert(id.clone()); } }
             _ => {}
         }
         match s {
             Stmt::If(_, _, t, el) => { collect_declared(t, out); collect_declared(el, out); }
-            Stmt::While(_, _, b) | Stmt::For(_, _, _, _, _, b) | Stmt::ForEach(_, _, _, b) => collect_declared(b, out),
+            Stmt::While(_, _, b) | Stmt::For(_, _, _, _, _, b) | Stmt::ForEach(_, _, _, b, _) | Stmt::ForEachMulti(_, _, _, b, _) => collect_declared(b, out),
             Stmt::Switch(_, _, arms, otherwise) => { for (_, _, b) in arms { collect_declared(b, out); } if let Some((_, b)) = otherwise { collect_declared(b, out); } }
             Stmt::Try(_, body, catch, finally) => {
                 collect_declared(body, out);
@@ -6590,9 +7852,16 @@ fn rewrite_field_expr(e: &mut Expr, declared: &std::collections::HashSet<String>
     match e {
         Expr::Var(id) => {
             if !declared.contains(id) && !shadows.iter().any(|x| x == id) {
-                *e = Expr::Call("dbffieldref".to_string(), vec![Expr::Str(id.clone())]);
+                let al = FIELD_MAP.with(|m| m.borrow().get(&id.to_ascii_lowercase()).cloned()).unwrap_or_default();
+                let mut a = vec![Expr::Str(id.clone())];
+                if !al.is_empty() { a.push(Expr::Str(al)); }
+                *e = Expr::Call("dbffieldref".to_string(), a);
             }
         }
+        // `(@x)` names stay as-is: declared variables read as borrows;
+        // undeclared ones fail at type_expr with the undefined-variable
+        // message (field-by-ref is outside S7).
+        Expr::RefEval(_) => {}
         Expr::BlockLit(_, ps, es) => {
             let base = shadows.len();
             shadows.extend(ps.iter().cloned());
@@ -6622,6 +7891,17 @@ fn rewrite_field_stmts(stmts: &mut [Stmt], declared: &std::collections::HashSet<
         // is NOT a field store in Harbour 3.2 (it assigns a memvar; measured
         // by tests/dbf/harbour-rdd). Mark it so the checker can say so
         // instead of the generic undefined-variable error.
+        if let Stmt::Assign(n, id, e) = s {
+            let fm = FIELD_MAP.with(|m| m.borrow().get(&id.to_ascii_lowercase()).cloned());
+            if let Some(al) = fm {
+                if !declared.contains(id.as_str()) && !shadows.iter().any(|x| x == id) {
+                    let mut e = std::mem::replace(e, Expr::Nil);
+                    rewrite_field_expr(&mut e, declared, shadows);
+                    *s = Stmt::CallStmt(*n, Expr::Call("dbffieldput".to_string(), vec![Expr::Str(id.clone()), Expr::Str(al), e]));
+                    continue;
+                }
+            }
+        }
         if hb_rdd() {
             if let Stmt::Assign(n, id, e) = s {
                 if !declared.contains(id.as_str()) && !shadows.iter().any(|x| x == id) {
@@ -6648,10 +7928,11 @@ fn rewrite_field_stmts(stmts: &mut [Stmt], declared: &std::collections::HashSet<
             Stmt::If(_, c, t, el) => { rewrite_field_expr(c, declared, shadows); rewrite_field_stmts(t, declared, shadows); rewrite_field_stmts(el, declared, shadows); }
             Stmt::While(_, c, b) => { rewrite_field_expr(c, declared, shadows); rewrite_field_stmts(b, declared, shadows); }
             Stmt::For(_, _, a, b, c, body) => { rewrite_field_expr(a, declared, shadows); rewrite_field_expr(b, declared, shadows); rewrite_field_expr(c, declared, shadows); rewrite_field_stmts(body, declared, shadows); }
-            Stmt::ForEach(_, _, c, body) => { rewrite_field_expr(c, declared, shadows); rewrite_field_stmts(body, declared, shadows); }
+            Stmt::ForEach(_, _, c, body, _) => { rewrite_field_expr(c, declared, shadows); rewrite_field_stmts(body, declared, shadows); }
+            Stmt::ForEachMulti(_, _, cs, body, _) => { for c in cs { rewrite_field_expr(c, declared, shadows); } rewrite_field_stmts(body, declared, shadows); }
             Stmt::Switch(_, sel, arms, otherwise) => { rewrite_field_expr(sel, declared, shadows); for (_, _, b) in arms { rewrite_field_stmts(b, declared, shadows); } if let Some((_, b)) = otherwise { rewrite_field_stmts(b, declared, shadows); } }
             Stmt::Try(_, body, catch, finally) => { rewrite_field_stmts(body, declared, shadows); if let Some((_, b)) = catch { rewrite_field_stmts(b, declared, shadows); } if let Some(b) = finally { rewrite_field_stmts(b, declared, shadows); } }
-            Stmt::HMerge(..) | Stmt::HClear(..) | Stmt::MemvarDecl(..) | Stmt::Exit(_) | Stmt::Loop(_) | Stmt::CatchBind(..) => {}
+            Stmt::HMerge(..) | Stmt::HClear(..) | Stmt::MemvarDecl(..) | Stmt::MemvarUse(..) | Stmt::Exit(_) | Stmt::Loop(_) | Stmt::CatchBind(..) => {}
         }
     }
 }
@@ -6756,9 +8037,13 @@ fn borrow_stmts_ok(stmts: &[Stmt], pname: &str) -> Option<usize> {
                 if lv == pname || !borrow_expr_ok(a, pname) || !borrow_expr_ok(b, pname) || !borrow_expr_ok(c,pname) { Some(*n) }
                 else { borrow_stmts_ok(body, pname) }
             }
-            Stmt::ForEach(n, lv, coll, body) => {
+            Stmt::ForEach(n, lv, coll, body, _) => {
                 // FOR EACH over (or into) a borrowed parameter: deferred.
                 if lv == pname || !borrow_expr_ok(coll, pname) { Some(*n) }
+                else { borrow_stmts_ok(body, pname) }
+            }
+            Stmt::ForEachMulti(n, vs, colls, body, _) => {
+                if vs.iter().any(|lv| lv == pname) || colls.iter().any(|c| !borrow_expr_ok(c, pname)) { Some(*n) }
                 else { borrow_stmts_ok(body, pname) }
             }
             _ => None,
@@ -6938,6 +8223,9 @@ fn round_lowering_gap(e: &Expr, is_static_arr: &dyn Fn(&str) -> bool, call_arg: 
         Expr::Var(name) => {
             if is_static_arr(name) { Some("a whole static-array argument") } else { None }
         }
+        Expr::RefEval(name) => {
+            if is_static_arr(name) { Some("a whole static-array argument") } else { None }
+        }
         Expr::Inc(name, ..) => {
             if is_static_arr(name) { Some("a ++/-- step over a whole static array") } else { None }
         }
@@ -7073,6 +8361,19 @@ fn val_lowering_gap(e: &Expr, is_static_arr: &dyn Fn(&str) -> bool) -> Option<&'
     }
 }
 
+// Root receiver of a send chain: `(@x)` in `(@x):a` and in `(@x):a:b`
+// (S8; Harbour fails the whole chain at the first send, oracle f5).
+fn refeval_root(e: &Expr) -> Option<String> {
+    let mut c = e;
+    loop {
+        match c {
+            Expr::RefEval(id) => return Some(id.clone()),
+            Expr::Send(r, _, _) => c = r.as_ref(),
+            _ => return None,
+        }
+    }
+}
+
 fn type_expr(e: &Expr, env: &mut [Local], sigs: &mut Vec<Sig>, n: usize) -> Result<Ty, String> {
     if matches!(e,Expr::Bin(_,a,b) if timestamp::known(a)||timestamp::known(b)){
         return Err(format!("line {}: timestamp arithmetic and comparison are not in phase 1",n));
@@ -7180,6 +8481,7 @@ fn type_expr(e: &Expr, env: &mut [Local], sigs: &mut Vec<Sig>, n: usize) -> Resu
                 "line {}: use of moved value `{}` (heap values - strings and dynamic arrays - move on assignment, call or return; they do not copy)", n, id)),
             Some(v) => Ok(v.ty),
         },
+
         Expr::Call(id, args) => {
             if id==INTERNAL_CELL_INC {
                 if !DECIMAL_LOCAL_PROFILE.with(|v|v.get())||MACRO_CONTEXT.with(|v|v.get()){return Err(format!("line {}: expression ++/-- requires a variable lvalue in this increment (cell update needs ordinary Linux without macros)",n));}
@@ -7283,6 +8585,25 @@ fn type_expr(e: &Expr, env: &mut [Local], sigs: &mut Vec<Sig>, n: usize) -> Resu
                     // workarea argument is admitted and ignored (one
                     // workarea adapter).
                     if args.len()>1 || (args.len()==1 && type_expr(&args[0],env,sigs,n)?!=Ty::I64) {return Err(format!("line {}: dbCommit takes an optional integer workarea argument",n));}
+                } else if id=="dbsetfound" {
+                    if DBF_WINDOWS.with(|v|v.get()) {return Err(format!("line {}: LOCATE needs the D7 runtime, which the Windows DBF blob does not contain yet (regenerate it with the dbf-blobs workflow)",n));}
+                    if args.len()!=1 || !matches!(type_expr(&args[0],env,sigs,n)?,Ty::Bool) {return Err(format!("line {}: internal dbSetFound expects a logical",n));}
+                } else if id=="dbaliasexpr" {
+                    if DBF_WINDOWS.with(|v|v.get()) {return Err(format!("line {}: alias->(expr) needs the D6a runtime, which the Windows DBF blob does not contain yet (regenerate it with the dbf-blobs workflow)",n));}
+                    if args.len()!=2 || !matches!(&args[0],Expr::Str(_)) {return Err(format!("line {}: internal alias->(expr) expects an alias and an expression",n));}
+                    type_expr(&args[1],env,sigs,n)?;
+                } else if matches!(id.as_str(),"dbselect"|"dbselectalias"|"dbselectfn"|"dbaliasfn"|"dbusedfn"|"dbcloseall") {
+                    // D6a (oracle probes d6_*): work-area table in the Linux runtime blob. The Windows blob predates it
+                    // (it needs the dbf-blobs workflow), so these forms are a named rejection there.
+                    if DBF_WINDOWS.with(|v|v.get()) {return Err(format!("line {}: work-area selection (SELECT/Select()/Alias()/Used()) needs the D6a runtime, which the Windows DBF blob does not contain yet (regenerate it with the dbf-blobs workflow)",n));}
+                    match id.as_str() {
+                        "dbselect" => if args.len()!=1 || !matches!(type_expr(&args[0],env,sigs,n)?,Ty::I64) {return Err(format!("line {}: SELECT expects an integer area number, an alias name or a parenthesized integer expression",n));},
+                        "dbselectalias" => if args.len()!=1 || !matches!(&args[0],Expr::Str(_)) {return Err(format!("line {}: internal SELECT alias expects a literal alias",n));},
+                        "dbselectfn" => if args.len()>1 || (args.len()==1 && !matches!(type_expr(&args[0],env,sigs,n)?,Ty::Str|Ty::StrOwn)) {return Err(format!("line {}: Select() takes no argument or one alias string",n));},
+                        "dbaliasfn" => if args.len()>1 || (args.len()==1 && type_expr(&args[0],env,sigs,n)?!=Ty::I64) {return Err(format!("line {}: Alias() takes no argument or one integer area number",n));},
+                        "dbcloseall" => if !args.is_empty() {return Err(format!("line {}: CLOSE DATABASES takes no arguments",n));},
+                        _ => if !args.is_empty() {return Err(format!("line {}: Used() without an alias argument is the only form in this increment",n));},
+                    }
                 } else if id=="dbgoto" {
                     if args.len()!=1 || !matches!(type_expr(&args[0],env,sigs,n)?,Ty::I64) {return Err(format!("line {}: dbGoto expects one integer record number",n));}
                 } else if id=="dbsetorder" {
@@ -7582,6 +8903,56 @@ fn type_expr(e: &Expr, env: &mut [Local], sigs: &mut Vec<Sig>, n: usize) -> Resu
                 if !matches!(type_expr(&args[0],env,sigs,n)?,Ty::Str|Ty::StrOwn) {return Err(format!("line {}: hb_StrIsUTF8 require a typed string in this increment",n));}
                 apply_moves(&args[0],env,sigs,false);return Ok(Ty::Bool);
             }
+            if is_builtin(id,"charadd")||is_builtin(id,"charand")||is_builtin(id,"charor")||is_builtin(id,"charxor")||is_builtin(id,"charsub") {
+                if !DECIMAL_LOCAL_PROFILE.with(|v|v.get()) || MACRO_CONTEXT.with(|v|v.get()) {return Err(format!("line {}: hbct CharAdd/CharAnd/CharOr/CharXor require ordinary Linux without threads or macros",n));}
+                if args.len()!=2 {return Err(format!("line {}: hbct CharAdd/CharAnd/CharOr/CharXor require exactly two typed string arguments (NIL/missing/other-type behavior is not in this increment)",n));}
+                for a in args {if !matches!(type_expr(a,env,sigs,n)?,Ty::Str|Ty::StrOwn) {return Err(format!("line {}: hbct CharAdd/CharAnd/CharOr/CharXor require typed strings",n));}}
+                return Ok(Ty::StrOwn);
+            }
+            if (is_builtin(id,"charswap")||is_builtin(id,"charrem")||is_builtin(id,"charone")||is_builtin(id,"charonly")||is_builtin(id,"charmirr")||is_builtin(id,"wordswap")) {
+                if !DECIMAL_LOCAL_PROFILE.with(|v|v.get()) || MACRO_CONTEXT.with(|v|v.get()) {return Err(format!("line {}: hbct CharSwap/CharRem/CharOne/CharOnly/CharMirr/WordSwap require ordinary Linux without threads or macros",n));}
+                let two_str = is_builtin(id,"charrem")||is_builtin(id,"charonly");
+                let ok = if two_str {args.len()==2} else if is_builtin(id,"charswap") {args.len()==1} else {args.len()==1||args.len()==2};
+                if !ok {return Err(format!("line {}: hbct string function argument count not in this increment (missing/extra arguments not measured)",n));}
+                let flag = args.len()==2 && (is_builtin(id,"charmirr")||is_builtin(id,"wordswap"));
+                for (k,a) in args.iter().enumerate() {
+                    let t=type_expr(a,env,sigs,n)?;
+                    if flag && k==1 {if t!=Ty::Bool {return Err(format!("line {}: hbct CharMirr/WordSwap flag must be a typed logical (NIL/other types not in this increment)",n));}}
+                    else if !matches!(t,Ty::Str|Ty::StrOwn) {return Err(format!("line {}: hbct string functions require typed strings (NIL/other types not in this increment)",n));}
+                }
+                return Ok(Ty::StrOwn);
+            }
+            if (is_builtin(id,"charodd")||is_builtin(id,"chareven")||is_builtin(id,"charmix")||is_builtin(id,"charshl")||is_builtin(id,"charshr")||is_builtin(id,"charrll")||is_builtin(id,"charrlr")) {
+                if !DECIMAL_LOCAL_PROFILE.with(|v|v.get()) || MACRO_CONTEXT.with(|v|v.get()) {return Err(format!("line {}: hbct CharOdd/CharEven/CharMix/CharShl/CharShr/CharRll/CharRlr require ordinary Linux without threads or macros",n));}
+                let want = if is_builtin(id,"charodd")||is_builtin(id,"chareven") {1} else {2};
+                if args.len()!=want {return Err(format!("line {}: hbct string function argument count not in this increment (missing/extra arguments not measured)",n));}
+                let shift = is_builtin(id,"charshl")||is_builtin(id,"charshr")||is_builtin(id,"charrll")||is_builtin(id,"charrlr");
+                for (k,a) in args.iter().enumerate() {
+                    let t=type_expr(a,env,sigs,n)?;
+                    if shift && k==1 {if t!=Ty::I64 {return Err(format!("line {}: hbct CharShl/CharShr/CharRll/CharRlr count must be a typed integer (float/NIL/other types not in this increment)",n));}}
+                    else if !matches!(t,Ty::Str|Ty::StrOwn) {return Err(format!("line {}: hbct string functions require typed strings (NIL/other types not in this increment)",n));}
+                }
+                return Ok(Ty::StrOwn);
+            }
+            if (is_builtin(id,"wordrem")||is_builtin(id,"wordonly")||is_builtin(id,"wordone")||is_builtin(id,"charrepl")) {
+                if !DECIMAL_LOCAL_PROFILE.with(|v|v.get()) || MACRO_CONTEXT.with(|v|v.get()) {return Err(format!("line {}: hbct WordRem/WordOnly/WordOne/CharRepl require ordinary Linux without threads or macros",n));}
+                let ok = if is_builtin(id,"charrepl") {args.len()==3||args.len()==4} else if is_builtin(id,"wordone") {args.len()==1||args.len()==2} else {args.len()==2};
+                if !ok {return Err(format!("line {}: hbct string function argument count not in this increment (missing/extra arguments not measured)",n));}
+                let flag = args.len()==4;
+                for (k,a) in args.iter().enumerate() {
+                    let t=type_expr(a,env,sigs,n)?;
+                    if flag && k==3 {if t!=Ty::Bool {return Err(format!("line {}: hbct CharRepl flag must be a typed logical (NIL/other types not in this increment)",n));}}
+                    else if !matches!(t,Ty::Str|Ty::StrOwn) {return Err(format!("line {}: hbct string functions require typed strings (NIL/other types not in this increment)",n));}
+                }
+                return Ok(Ty::StrOwn);
+            }
+            if is_builtin(id,"ascpos")||is_builtin(id,"valpos") {
+                if !DECIMAL_LOCAL_PROFILE.with(|v|v.get()) || MACRO_CONTEXT.with(|v|v.get()) {return Err(format!("line {}: hbct AscPos/ValPos require ordinary Linux without threads or macros",n));}
+                if args.is_empty()||args.len()>2 {return Err(format!("line {}: hbct AscPos/ValPos require a typed string and an optional typed integer position",n));}
+                if !matches!(type_expr(&args[0],env,sigs,n)?,Ty::Str|Ty::StrOwn) {return Err(format!("line {}: hbct AscPos/ValPos require a typed string first argument",n));}
+                if args.len()==2 && type_expr(&args[1],env,sigs,n)?!=Ty::I64 {return Err(format!("line {}: hbct AscPos/ValPos position must be a typed integer (string/float/NIL positions are not in this increment)",n));}
+                return Ok(Ty::I64);
+            }
             if is_builtin(id,"hb_bat")||is_builtin(id,"hb_brat") {
                 let byte_name=if is_builtin(id,"hb_brat"){"hb_BRAt"}else{"hb_BAt"};
                 if !DECIMAL_LOCAL_PROFILE.with(|v|v.get()) || MACRO_CONTEXT.with(|v|v.get()) {return Err(format!("line {}: {byte_name} requires ordinary Linux without threads or macros",n));}
@@ -7610,6 +8981,18 @@ fn type_expr(e: &Expr, env: &mut [Local], sigs: &mut Vec<Sig>, n: usize) -> Resu
                 if args.len()!=1 {return Err(format!("line {}: hb_BLen require exactly one typed string in this increment",n));}
                 if !matches!(type_expr(&args[0],env,sigs,n)?,Ty::Str|Ty::StrOwn) {return Err(format!("line {}: hb_BLen require a typed string in this increment",n));}
                 apply_moves(&args[0],env,sigs,false);return Ok(Ty::I64);
+            }
+            if is_builtin(id,"hb_dirbase") {
+                if !DECIMAL_LOCAL_PROFILE.with(|v|v.get()) || MACRO_CONTEXT.with(|v|v.get()) || !args.is_empty() {return Err(format!("line {}: hb_DirBase requires no arguments on ordinary Linux without threads/macros",n));}
+                return Ok(Ty::StrOwn);
+            }
+            if is_builtin(id,"hb_diskspace") {
+                if !DECIMAL_LOCAL_PROFILE.with(|v|v.get()) || MACRO_CONTEXT.with(|v|v.get()) {return Err(format!("line {}: hb_DiskSpace requires ordinary Linux without threads or macros",n));}
+                if args.len()!=2 || !matches!(&args[0],Expr::Var(_)|Expr::Str(_)) || !matches!(&args[1],Expr::Int(v)if matches!(v.as_str(),"0"|"1"|"2"|"3")) {return Err(format!("line {}: hb_DiskSpace requires a typed string leaf and literal selector0..3 in this increment",n));}
+                let path_ty=type_expr(&args[0],env,sigs,n)?;
+                let scalar_dyn=path_ty==Ty::Dyn && matches!(&args[0],Expr::Var(v)if SCALAR_DYN_EMPTY_LOCALS.with(|m|m.borrow().contains(v))&&!static_dyn(v)&&!is_sarr(v)&&!module_static::is_module_binding(v)&&env.iter().rev().any(|x|x.name==*v&&!x.byref));
+                if !matches!(path_ty,Ty::Str|Ty::StrOwn) && !scalar_dyn {return Err(format!("line {}: hb_DiskSpace requires a typed string or proven ordinary scalar Dyn local path",n));}
+                apply_moves(&args[0],env,sigs,false);return Ok(Ty::F64);
             }
             if is_builtin(id,"hb_osfilemask") {
                 if !DECIMAL_LOCAL_PROFILE.with(|v|v.get()) || MACRO_CONTEXT.with(|v|v.get()) {return Err(format!("line {}: hb_osFileMask requires ordinary Linux without threads or macros in this increment",n));}
@@ -7767,6 +9150,7 @@ fn type_expr(e: &Expr, env: &mut [Local], sigs: &mut Vec<Sig>, n: usize) -> Resu
                 return Ok(Ty::Bool);
             }
             if is_builtin(id, "valtype") {
+                let _scalar_copy=ValtypeScalarCopy::enter();
                 if !method_results::active() && method_valtype::active(&CUR_FN.with(|c|c.borrow().clone()),e) {return method_valtype::check(e,env,sigs,n);}
                 // ValType(x): a one-character type tag (hk88-hk92). Borrows
                 // its argument; the argument evaluates fully with its
@@ -7779,11 +9163,28 @@ fn type_expr(e: &Expr, env: &mut [Local], sigs: &mut Vec<Sig>, n: usize) -> Resu
                 }
                 if DECIMAL_LOCAL_PROFILE.with(|v|v.get())&&!MACRO_CONTEXT.with(|v|v.get())&&shared_local::literal(&args[0]){return Ok(Ty::Str);}
                 if shared_local::active()&&matches!(&args[0],Expr::Index2(v,..)|Expr::Index3(v,..)|Expr::Index4(v,..)if shared_local::current(v)&&env.iter().any(|x|x.name==*v&&x.ty==Ty::Dyn)){type_expr(&args[0],env,sigs,n)?;return Ok(Ty::Str);}
+                // Argument checking can consume owned locals. Cache a call's
+                // checked type so shape guards and the final type check do not
+                // apply its moves again.
+                let checked_call_ty = if matches!(&args[0],Expr::Call(..)) || (matches!(&args[0],Expr::Bin(..)) && valtype_float_arithmetic(&args[0])) || matches!(&args[0],Expr::Cmp(..)) {
+                    Some(type_expr(&args[0],env,sigs,n)?)
+                } else { None };
                 match &args[0] {
                     Expr::Call(id,aa) if shared_local::active()&&is_builtin(id,"atail")&&matches!(aa.as_slice(),[Expr::Var(v)]if shared_local::current(v))=>{},
                     Expr::Send(..) if method_results::send(&args[0]) => {} ,
                     Expr::Send(o,_,aa) if timestamp::scalar_empty() && aa.is_empty() && matches!(o.as_ref(),Expr::Var(_)) && type_expr(&args[0],env,sigs,n)?==Ty::Dyn => {},
-                    Expr::Int(_) | Expr::Str(_) | Expr::Nil | Expr::Var(_) => {}
+                    // S13: ValType(x:__enumbase()) on an array enumerator
+                    // (hk_ebase: "A"). The send itself is checked by the
+                    // __enumbase arm (which also rejects the hash base).
+                    Expr::Send(o,m,aa) if CURDIR_LINUX_NATIVE.with(|v|v.get()) && m.eq_ignore_ascii_case("__enumbase") && aa.is_empty()
+                        && matches!(o.as_ref(),Expr::Var(v) if ENUM_VALUE_CHECK.with(|v2|v2.borrow().iter().rev().find(|(n,_,_,_)|n==v).map_or(false,|(_,ok,_,k)|*ok)))
+                        && type_expr(&args[0],env,sigs,n)?==Ty::Dyn => {},
+                    Expr::Int(_) | Expr::Float(..) | Expr::FloatV(..) | Expr::Str(_) | Expr::Nil | Expr::Log(_) | Expr::Var(_) => {}
+                    Expr::Call(..) if checked_call_ty==Some(Ty::F64) => {}
+                    Expr::Call(id,..) if sigs.iter().any(|s|s.name==*id) && matches!(checked_call_ty,Some(Ty::I64|Ty::Bool)) => {}
+                    Expr::Call(id,..) if sigs.iter().any(|s|s.name==*id) && matches!(checked_call_ty,Some(Ty::Str|Ty::StrOwn)) => {}
+                    Expr::Bin(..) if valtype_float_arithmetic(&args[0]) && matches!(checked_call_ty,Some(Ty::I64|Ty::F64)) => {}
+                    Expr::Cmp(_,a,b) if valtype_float_arithmetic(a) && valtype_float_arithmetic(b) && checked_call_ty==Some(Ty::Bool) => {}
                     Expr::Call(id, _) if id==INTERNAL_STOD || is_output_call(id) || is_builtin(id,"date") || is_builtin(id,"ctod") || dbf_result(id).is_some() || timestamp::family(id) || (DECIMAL_LOCAL_PROFILE.with(|v|v.get())&&is_builtin(id,"asort")) => {}
                     Expr::Index(v, _) => {
                         // DArr4 first level: child-array casilla -
@@ -7862,9 +9263,10 @@ fn type_expr(e: &Expr, env: &mut [Local], sigs: &mut Vec<Sig>, n: usize) -> Resu
                             }
                         }
                     }
-                    e => match type_expr(e, env, sigs, n)? {
+                    e => match if let Some(t)=checked_call_ty {t} else {type_expr(e, env, sigs, n)?} {
                         Ty::I64 | Ty::Str | Ty::StrOwn | Ty::DArr | Ty::DArrU | Ty::DArr2 | Ty::DArr3 | Ty::DArr4 | Ty::DArrS | Ty::DArrRef | Ty::Arr(_) | Ty::Dyn | Ty::Bool | Ty::Date | Ty::Obj(_) => {}
                         // A statically typed hash or codeblock variable.
+                        Ty::F64 => {}
                         Ty::Hash | Ty::Block(..) if matches!(e, Expr::Var(_)) => {}
                         _ => return Err(format!("line {}: `ValType` is not measured for this type in this PoC", n)),
                     },
@@ -7926,6 +9328,13 @@ fn type_expr(e: &Expr, env: &mut [Local], sigs: &mut Vec<Sig>, n: usize) -> Resu
                         };
                     }
                     _ => {}
+                }
+                // S13: len(x:__enumbase()) on an array enumerator reads the
+                // container's element count through the borrowed reference
+                // (hk_ebase: 2). The send is checked by the __enumbase arm.
+                if CURDIR_LINUX_NATIVE.with(|v|v.get()) && matches!(&args[0], Expr::Send(o,m,aa) if m.eq_ignore_ascii_case("__enumbase") && aa.is_empty() && matches!(o.as_ref(),Expr::Var(v) if ENUM_VALUE_CHECK.with(|v2|v2.borrow().iter().rev().find(|(n,_,_,_)|n==v).map_or(false,|(_,ok,_,k)|*ok)))) {
+                    type_expr(&args[0], env, sigs, n)?;
+                    return Ok(Ty::I64);
                 }
                 return match type_expr(&args[0], env, sigs, n)? {
                     t @ (Ty::AView | Ty::DArrDyn | Ty::DArr | Ty::DArrU | Ty::DArr2 | Ty::DArr3 | Ty::DArr4 | Ty::DArrS | Ty::Arr(_) | Ty::Hash) => {
@@ -8624,6 +10033,14 @@ fn type_expr(e: &Expr, env: &mut [Local], sigs: &mut Vec<Sig>, n: usize) -> Resu
                 }
                 return Ok(Ty::F64);
             }
+            if is_builtin(id,"tone") {
+                if !DECIMAL_LOCAL_PROFILE.with(|v|v.get()) || MACRO_CONTEXT.with(|v|v.get()) {return Err(format!("line {}: Tone requires ordinary Linux GTSTD without threads/macros",n));}
+                if args.len()!=2 || args.iter().any(|e|!matches!(e,Expr::Int(_)|Expr::Float(..))) {return Err(format!("line {}: Tone requires two numeric literals in this increment",n));}
+                for a in args {let t=type_expr(a,env,sigs,n)?;if !matches!(t,Ty::I64|Ty::F64){return Err(format!("line {}: Tone requires numeric literals",n));}}
+                let ticks=match &args[1]{Expr::Int(v)=>v.parse::<f64>().unwrap_or(f64::NAN),Expr::Float(v,_)=>v.parse::<f64>().unwrap_or(f64::NAN),_=>unreachable!()};
+                if !ticks.is_finite() || !(0.0..=182.0).contains(&ticks) {return Err(format!("line {}: Tone duration literal requires finite0..182ticks in this increment",n));}
+                return Ok(Ty::Dyn);
+            }
             if is_builtin(id, "hb_idlesleep") {
                 // hb_idleSleep([nSeconds]) (rtl/idle.c:133): negative is a
                 // no-op, zero serves the idle queue once (no idle tasks in
@@ -8739,6 +10156,17 @@ fn type_expr(e: &Expr, env: &mut [Local], sigs: &mut Vec<Sig>, n: usize) -> Resu
             if is_builtin(id,"date") {
                 if !args.is_empty() { return Err(format!("line {}: `date` takes no arguments",n)); }
                 return Ok(Ty::Date);
+            }
+            if is_builtin(id,"errorlevel") {
+                if !CURDIR_LINUX_NATIVE.with(|v|v.get()) || MACRO_CONTEXT.with(|v|v.get()) {return Err(format!("line {}: ErrorLevel requires ordinary Linux without macros",n));}
+                if args.len()>1 {return Err(format!("line {}: ErrorLevel takes zero or one i64 argument in this increment",n));}
+                if args.len()==1 && type_expr(&args[0],env,sigs,n)?!=Ty::I64 {return Err(format!("line {}: ErrorLevel setter requires i64 in this increment",n));}
+                ERRORLEVEL_USED.with(|v|v.set(true));return Ok(Ty::I64);
+            }
+            if is_builtin(id,"hb_milliseconds") {
+                if !DECIMAL_LOCAL_PROFILE.with(|v|v.get()) || MACRO_CONTEXT.with(|v|v.get()) {return Err(format!("line {}: hb_MilliSeconds requires ordinary Linux without threads or macros in this increment",n));}
+                if !args.is_empty() {return Err(format!("line {}: hb_MilliSeconds currently supports no arguments; ignored argument effects are outside this increment",n));}
+                return Ok(Ty::I64);
             }
             if is_builtin(id,"seconds") {
                 if !args.is_empty() { return Err(format!("line {}: `seconds` takes no arguments",n)); }
@@ -8935,13 +10363,13 @@ fn type_expr(e: &Expr, env: &mut [Local], sigs: &mut Vec<Sig>, n: usize) -> Resu
                 return Ok(Ty::StrOwn);
             }
             if id=="hrbase_wait" {
-                if !args.is_empty()||!CURDIR_LINUX_NATIVE.with(|v|v.get())||THREADS.with(|v|v.get()) {return Err(format!("line {}: bare WAIT is measured only on ordinary Linux GTSTD",n));}return Ok(Ty::I64);
+                if args.len()>1||!args.iter().all(|a|matches!(a,Expr::Str(_)))||!CURDIR_LINUX_NATIVE.with(|v|v.get())||THREADS.with(|v|v.get()) {return Err(format!("line {}: WAIT literal prompt is measured only on ordinary Linux GTSTD",n));}return Ok(Ty::I64);
             }
             if id=="hbc_set_decimals" {
                 if args.len()!=1 || !matches!(&args[0],Expr::Int(_)) {return Err(format!("line {}: internal SET DECIMALS store expects one integer",n));}
                 return Ok(Ty::I64);
             }
-            if is_builtin(id,"altd") {
+            if is_builtin(id,"altd")||is_builtin(id,"ctinit")||is_builtin(id,"ctexit") {
                 // Reached only outside a bare `ALTD()` statement (that form is
                 // accepted in check_stmts): the value form has no defined result.
                 let _ = args;
@@ -8956,6 +10384,12 @@ fn type_expr(e: &Expr, env: &mut [Local], sigs: &mut Vec<Sig>, n: usize) -> Resu
             if is_builtin(id,"__setcentury") {
                 if !DECIMAL_LOCAL_PROFILE.with(|v|v.get()) || MACRO_CONTEXT.with(|v|v.get()) {return Err(format!("line {}: __SetCentury requires ordinary Linux without threads or macros",n));}
                 if args.len()>1 || !args.iter().all(|a|matches!(a,Expr::Str(_)|Expr::Log(_)|Expr::Int(_)|Expr::Nil)){return Err(format!("line {}: __SetCentury supports zero or one literal string/logical/integer/NIL argument in this increment",n));}
+                return Ok(Ty::Bool);
+            }
+            if id=="hbc_set_fixed" || is_builtin(id,"set") && matches!(args.first(),Some(Expr::Int(v))if v=="2") {
+                if !CURDIR_LINUX_NATIVE.with(|v|v.get()) || MACRO_CONTEXT.with(|v|v.get()) || args.len()>2 || args.is_empty() {return Err(format!("line {}: SET FIXED supports ordinary Linux without macros only",n));}
+                let value=if id=="hbc_set_fixed" {args.first()}else{args.get(1)};
+                if value.map_or(false,|a|!matches!(a,Expr::Log(_)|Expr::Nil)){return Err(format!("line {}: Set FIXED accepts literal logical or NIL only",n));}
                 return Ok(Ty::Bool);
             }
             if is_builtin(id,"set") {
@@ -9636,6 +11070,11 @@ fn type_expr(e: &Expr, env: &mut [Local], sigs: &mut Vec<Sig>, n: usize) -> Resu
                 let s = &sigs[si];
                 (s.params.clone(), s.borrowed.clone(), s.arr_moved.clone(), s.aview.clone(), s.ret, s.inferred.clone())
             };
+            if VARIADIC_HEADERS.with(|v|v.borrow().contains_key(id)) {
+                for a in args {
+                    if matches!(a,Expr::ByRef(_)) {return Err(format!("line {}: variadic calls require by-value scalar arguments in this increment",n));}
+                }
+            }
             if args.len() > sig_params.len() {
                 // EXTRA arguments stay rejected (multiarg registered limit):
                 // hb_PValue introspection names only the declared list.
@@ -9708,6 +11147,8 @@ fn type_expr(e: &Expr, env: &mut [Local], sigs: &mut Vec<Sig>, n: usize) -> Resu
                             match ty {
                                 Ok(Ty::F64) => Some(Ty::F64),
                                 Ok(Ty::Date) => Some(Ty::Date),
+                                Ok(Ty::Obj(c)) if !(i == 0 && METHOD_CLASS.with(|m| m.borrow().contains_key(id))) => Some(Ty::Obj(c)), // C16 (never the Self receiver): an object argument is call-site evidence for its parameter (typed Obj; differing classes merge to Dyn and stay rejected)
+                                Ok(Ty::Str|Ty::StrOwn) if VALTYPE_SCALAR_COPY.with(|v|v.get()>0) => Some(Ty::StrOwn),
                                 _ => None,
                             }
                         },
@@ -9737,7 +11178,10 @@ fn type_expr(e: &Expr, env: &mut [Local], sigs: &mut Vec<Sig>, n: usize) -> Resu
                     // errors are dropped like any other; the converged
                     // round reports them by name.
                     if !matches!(a, Expr::ByRef(_)) {
-                        type_expr(a, env, sigs, n)?;
+                        let ta=type_expr(a, env, sigs, n)?;
+                        if VARIADIC_HEADERS.with(|v|v.borrow().contains_key(id)) && !matches!(ta,Ty::I64|Ty::Bool|Ty::Str|Ty::StrOwn|Ty::F64) && !matches!(a,Expr::Nil) {
+                            return Err(format!("line {}: variadic calls require typed scalar or literal NIL arguments in this increment",n));
+                        }
                     }
                     continue;
                 }
@@ -9953,13 +11397,16 @@ fn type_expr(e: &Expr, env: &mut [Local], sigs: &mut Vec<Sig>, n: usize) -> Resu
                 // operand through the Dyn route (a float payload is combined by kind).
                 if sig_params[i] == Ty::Dyn { mark_dynplus(a, env, sigs, n); }
                 let ta = type_expr(a, env, sigs, n)?;
+                if VARIADIC_HEADERS.with(|v|v.borrow().contains_key(id)) && !matches!(ta,Ty::I64|Ty::Bool|Ty::Str|Ty::StrOwn|Ty::F64) && !matches!(a,Expr::Nil) {
+                    return Err(format!("line {}: variadic calls require typed scalar or literal NIL arguments in this increment",n));
+                }
                 if (method_arrays::active()||timestamp::object_lifetimes()) && sig_params[i]==Ty::StrOwn{return Err(format!("line {}: B2 owned-string parameters are outside argument-unwind scope",n));}
                 if method_results::active() && ta==Ty::Dyn && sig_params[i]==Ty::I64{return Err(format!("line {}: B1 does not implicitly extract a Dyn call argument as integer; use a typed local",n));}
                 if ta==Ty::Dyn && sig_params[i]==Ty::I64 && RETYPED_VAL_FUNCTIONS.with(|v|v.borrow().contains(&CUR_FN.with(|c|c.borrow().clone()))) {
                     return Err(format!("line {}: retyped VAL parameter to a static integer parameter is not covered in this increment; use a Dyn receiver",n));
                 }
                 if !method_results::active() && method_valtype::parameter(id,i) {method_valtype::argument(id,a,ta,n)?;}
-                if dd_call && !((method_results::active()||timestamp::scalar_empty()) && i==0 && METHOD_CLASS.with(|m|m.borrow().contains_key(id))) && !method_results::position(id,i) && matches!(ta, Ty::Obj(_)) && !DEFAULT_DYN.with(|m| m.borrow().contains(&(sigs[si].name.clone(), i))) {
+                if dd_call && !(i==0 && matches!(a, Expr::SelfObj) && SYNTH_NEW.with(|m| m.borrow().contains(&CUR_FN.with(|c| c.borrow().clone())))) && !((method_results::active()||timestamp::scalar_empty()) && i==0 && METHOD_CLASS.with(|m|m.borrow().contains_key(id))) && !method_results::position(id,i) && matches!(ta, Ty::Obj(_)) && !DEFAULT_DYN.with(|m| m.borrow().contains(&(sigs[si].name.clone(), i))) {
                     return Err(format!("line {}: an object argument (argument {}) in a call to `{}`, which has a parameter without type evidence, is outside the dynamic increment in this increment (the boundary screen for object values could not release its reference)", n, i + 1, id));
                 }
                 if ta == Ty::AView && !sig_aview[i] {
@@ -10008,7 +11455,7 @@ fn type_expr(e: &Expr, env: &mut [Local], sigs: &mut Vec<Sig>, n: usize) -> Resu
                         }
                         // A Dyn target CLONES at the boundary (the
                         // caller keeps its value), so no move is marked.
-                        if sig_params[i] != Ty::Dyn && !sig_string_copy[i] && module_static::current(v) != Some(Ty::StrOwn) {
+                        if sig_params[i] != Ty::Dyn && !sig_string_copy[i] && !valtype_scalar_copy(id,a,sigs) && module_static::current(v) != Some(Ty::StrOwn) {
                             if let Some(x) = env.iter_mut().find(|x| x.name == *v && matches!(x.ty, Ty::Str | Ty::StrOwn)) { x.moved = true; }
                         }
                     }
@@ -10048,6 +11495,7 @@ fn type_expr(e: &Expr, env: &mut [Local], sigs: &mut Vec<Sig>, n: usize) -> Resu
                     || (ta == Ty::Bool && sig_params[i] == Ty::Dyn) // tagged 3 at the call (hk264)
                     || (matches!(ta, Ty::Obj(_)) && sig_params[i] == Ty::Dyn) // object tags 13 in place (sharing, hk-registered)
                     || matches!((ta, sig_params[i]), (Ty::Obj(d), Ty::Obj(b)) if class_is_a(d, b)) // is-a: a descendant object fills a base slot
+                    || (ta == Ty::StrOwn && sig_params[i] == Ty::Str && valtype_scalar_copy(id,a,sigs))
                     || (ta == Ty::Str && sig_params[i] == Ty::StrOwn); // rodata: copied at the call boundary
                 if !ok {
                     // Two codeblocks of different arity: name both arities so
@@ -10098,6 +11546,25 @@ fn type_expr(e: &Expr, env: &mut [Local], sigs: &mut Vec<Sig>, n: usize) -> Resu
             if *op == '%' { mark_dynplus(a, env, sigs, n); mark_dynplus(b, env, sigs, n); }
             let ta = type_expr(a, env, sigs, n)?;
             let tb = type_expr(b, env, sigs, n)?;
+            // FD1 (oracle tests/fd1): `Dyn op int` extracts an integer unless a Dyn-aware
+            // consumer marked this node. A DATA read may hold a float at run time; Harbour
+            // computes it by kind, this increment would die with a type error. Rejected by name.
+            if matches!(*op, '+' | '-' | '*') && (ta == Ty::Dyn || tb == Ty::Dyn) && matches!(ta, Ty::Dyn | Ty::I64) && matches!(tb, Ty::Dyn | Ty::I64)
+                && !dynplus_marked(e) {
+                for (side, t) in [(a, ta), (b, tb)] {
+                    if t != Ty::Dyn { continue; }
+                    if fd1_data_read(side, env, sigs, n).is_none() && FD1_FLOATY.with(|v| v.get()) && (matches!(&**side, Expr::Call(id, _) if sigs.iter().any(|s| s.name == *id)) || matches!(&**side, Expr::Send(..))) {
+                        return Err(format!("line {}: `{}` on a Dyn value outside a Dyn-aware consumer is a covered LIMIT (FD1): the value can hold a float at run time and this increment would fail with a type error", n, op));
+                    }
+                    if let Some(nm) = fd1_data_read(side, env, sigs, n) {
+                        if !INT_ONLY_DATA.with(|v| v.borrow().contains(&nm)) {
+                            // decided after inference: only a member that really receives a
+                            // non-integer store (or INIT) is rejected (see fd1_final_check)
+                            FD1_PENDING.with(|v| { let mut v = v.borrow_mut(); if !v.iter().any(|x| x.0 == n && x.1 == *op && x.2 == nm) { v.push((n, *op, nm)); } });
+                        }
+                    }
+                }
+            }
             if ta==Ty::Date || tb==Ty::Date {
                 // Date arithmetic (issue #1 "sumar fechas"): date + days
                 // and date - days keep the date; date - date is the
@@ -10239,6 +11706,9 @@ fn type_expr(e: &Expr, env: &mut [Local], sigs: &mut Vec<Sig>, n: usize) -> Resu
         }
         Expr::Nil => Ok(Ty::Dyn),
         Expr::ByRef(_) => Err(format!("line {}: `@` is only valid directly as a call argument (hk221)", n)),
+        // Unreachable by parsing (`(@x)` is produced only before `:` and
+        // the Send arm intercepts it); kept as a named error, fail-closed.
+        Expr::RefEval(_) => Err(format!("line {}: `(@x)` is only valid as a message receiver in this increment", n)),
         Expr::FuncRef(_) => Err(format!("line {}: `@f()` function references are only valid as hb_threadStart's first argument in this increment", n)),
         Expr::Log(_) => Ok(Ty::Bool),
         Expr::LNot(a) => {
@@ -10756,6 +12226,25 @@ fn type_expr(e: &Expr, env: &mut [Local], sigs: &mut Vec<Sig>, n: usize) -> Resu
             _ => Err(format!("line {}: `Self` outside a method", n)),
         },
         Expr::Send(recv, name, args) => {
+            let send_discarded = STMT_SEND.with(|f| f.replace(false));
+            if let Some(id) = refeval_root(recv) {
+                // `(@x):msg` (S7, chains S8): Harbour compiles the form, and every
+                // message through it fails at runtime - oracle re3/a7:
+                // BASE/1004 "No exported method" for an existing DATA and
+                // an existing exported METHOD alike, while the same sends
+                // without `@` print their values (control a13). The subset
+                // compiles the send and raises its own runtime type error,
+                // matching the measured behavior; argument expressions
+                // still type-check. Receivers cover object variables only.
+                for a in args { type_expr(a, env, sigs, n)?; }
+                return match env.iter().find(|v| v.name == *id) {
+                    None => Err(format!("line {}: undefined variable `{}`", n, id)),
+                    Some(v) if v.moved => Err(format!(
+                        "line {}: use of moved value `{}` (heap values - strings and dynamic arrays - move on assignment, call or return; they do not copy)", n, id)),
+                    Some(v) if matches!(v.ty, Ty::Obj(_)) => Ok(Ty::Dyn),
+                    _ => Err(format!("line {}: `(@x)` message receivers cover object variables in this increment", n)),
+                };
+            }
             if (name.eq_ignore_ascii_case("__enumisfirst")||name.eq_ignore_ascii_case("__enumislast")) && CURDIR_LINUX_NATIVE.with(|v|v.get()) && DECIMAL_LOCAL_PROFILE.with(|v|v.get()) && !MACRO_CONTEXT.with(|v|v.get())
                 && !IN_BLOCK.with(|v|v.get()) && !shared_local::active()
                 && matches!(recv.as_ref(),Expr::Var(id) if ENUM_INDEX_CHECK.with(|v|v.borrow().contains(id)) && env.iter().rev().find(|v|v.name==*id).map_or(false,|v|matches!(v.ty,Ty::Dyn|Ty::Str) && v.ro)) {
@@ -10773,6 +12262,123 @@ fn type_expr(e: &Expr, env: &mut [Local], sigs: &mut Vec<Sig>, n: usize) -> Resu
                 && matches!(recv.as_ref(),Expr::Var(id) if ENUM_INDEX_CHECK.with(|v|v.borrow().contains(id)) && env.iter().rev().find(|v|v.name==*id).map_or(false,|v|matches!(v.ty,Ty::Dyn|Ty::Str) && v.ro)) {
                 if !args.is_empty(){return Err(format!("line {}: __enumIndex only supports the active iterator getter without arguments",n));}
                 return Ok(Ty::I64);
+            }
+            if (name.eq_ignore_ascii_case("__enumvalue") || name == "@fe_assign") && CURDIR_LINUX_NATIVE.with(|v|v.get()) && DECIMAL_LOCAL_PROFILE.with(|v|v.get()) && !MACRO_CONTEXT.with(|v|v.get())
+                && !IN_BLOCK.with(|v|v.get()) && !shared_local::active()
+                && matches!(recv.as_ref(),Expr::Var(id) if ENUM_VALUE_CHECK.with(|v|v.borrow().iter().rev().find(|(n,_,_,_)|n==id).map_or(false,|(_,ok,_,_)|*ok)) && env.iter().rev().find(|v|v.name==*id).map_or(false,|v|v.ty==Ty::Dyn && v.ro)) {
+                // Oracle hk_ev/hk_evset (pinned 694428e1): read returns the
+                // current element; one argument writes back INTO the
+                // container. Scalars write into plain arrays and hashes;
+                // strings write into string arrays via an ownership clone
+                // (own probes s_lit/s_rw/s_cat).
+                if args.len()>1 {return Err(format!("line {}: __enumValue takes zero arguments (read) or one (write back)",n));}
+                if args.len()==1 {
+                    let wid = if let Expr::Var(id) = recv.as_ref() { id } else { unreachable!("checked iterator") };
+                    let (writable, skind) = ENUM_VALUE_CHECK.with(|v| v.borrow().iter().rev().find(|(n,_,_,_)| n == wid).map(|(_,_,w,k)| (*w,*k))).unwrap_or((false, 0));
+                    if !writable {
+                        if name == "@fe_assign" {
+                            return Err(format!("line {}: cannot assign to the `for` loop variable `{}` (it advances only via the loop itself)", n, wid));
+                        }
+                        return Err(format!("line {}: __enumValue write-back iterates only dynamic arrays or hashes in this increment (a borrowed or static one is out)",n));
+                    }
+                    let at = type_expr(&args[0], env, sigs, n)?;
+                    // Kind 2 (DArrS / DArrU string arrays) takes a
+                    // statically-known string only: a scalar would break
+                    // the all-strings invariant the indexed overwrite of
+                    // such an array relies on. Kinds 0/1 stay scalar-only.
+                    let arg_bad = if skind == 2 { !matches!(at, Ty::Str | Ty::StrOwn) } else { !matches!(at, Ty::I64 | Ty::Bool) };
+                    if arg_bad {
+                        if name == "@fe_assign" {
+                            return Err(format!("line {}: cannot assign to the `for` loop variable `{}` (it advances only via the loop itself)", n, wid));
+                        }
+                        if skind == 2 {
+                            return Err(format!("line {}: __enumValue write-back into an array of strings takes a string value (scalars keep the all-strings invariant)",n));
+                        }
+                        return Err(format!("line {}: __enumValue write-back supports integer or logical values in this increment",n));
+                    }
+                }
+                return Ok(Ty::Dyn);
+            }
+            // S13 (own probes b2/b6/b7/b8/b9/b10 + hk_ebase vs the pinned
+            // oracle): __enumbase on an ARRAY enumerator yields the
+            // collection as a borrowed Dyn reference (tag 18 for a
+            // scalar/Dyn-cell array, tag 19 for a string array): a writable
+            // reference (b[1]:=99 mutates the container), it outlives the
+            // loop, the holder can be reassigned, and it passes to
+            // functions. Hash base is a named rejection this slice (b4:
+            // the base is the hash itself, ValType "H", Len = entries).
+            if name.eq_ignore_ascii_case("__enumbase") && CURDIR_LINUX_NATIVE.with(|v|v.get()) && DECIMAL_LOCAL_PROFILE.with(|v|v.get()) && !MACRO_CONTEXT.with(|v|v.get())
+                && !IN_BLOCK.with(|v|v.get()) && !shared_local::active()
+                && matches!(recv.as_ref(),Expr::Var(id) if ENUM_VALUE_CHECK.with(|v|v.borrow().iter().rev().find(|(n,_,_,_)|n==id).map_or(false,|(_,ok,_,_)|*ok)) && env.iter().rev().find(|v|v.name==*id).map_or(false,|v|v.ty==Ty::Dyn && v.ro)) {
+                if !args.is_empty(){return Err(format!("line {}: __enumbase only supports the active iterator getter without arguments",n));}
+                let wid = if let Expr::Var(id)=recv.as_ref(){id}else{unreachable!("checked iterator")};
+                let ek = ENUM_VALUE_CHECK.with(|v| v.borrow().iter().rev().find(|(n,_,_,_)| n == wid).map(|(_,_,_,k)| *k)).unwrap_or(0);
+                if ek == 1 { return Err(format!("line {}: __enumbase on a hash enumerator is not in this increment (own probe b4 vs the pinned oracle: the base is the hash itself, ValType \"H\")", n)); }
+                ENUM_ARRBASE_USED.with(|v| v.set(true));
+                return Ok(Ty::Dyn);
+            }
+            // Object FOR EACH pseudo-methods (S12a; own probes fe1-fe5):
+            // __enumindex is the hidden 0-based counter, __enumvalue()
+            // reads the current value (the variable itself). Write-back
+            // and the first/last/key/base observers are named rejections
+            // (the (@enum):__enumvalue mutation channel is the
+            // Dyn-dispatch item; fe5 shows Harbour's object-enum
+            // first/last state does not track the class protocol).
+            if matches!(recv.as_ref(), Expr::Var(id) if ENUM_OBJ_CHECK.with(|v| v.borrow().iter().any(|n| n == id))) {
+                if name.eq_ignore_ascii_case("__enumindex") && args.is_empty() { return Ok(Ty::I64); }
+                if name.eq_ignore_ascii_case("__enumvalue") || name == "@fe_assign" {
+                    if args.is_empty() && name != "@fe_assign" { return Ok(Ty::Dyn); }
+                    if args.len() > 1 { return Err(format!("line {}: __enumValue takes zero arguments (read) or one (write back)", n)); }
+                    // S12b (own probe p5b vs oracle): on an object
+                    // enumerator, x:__enumvalue(v) is a plain assignment
+                    // to the loop variable - the collection is untouched.
+                    // Accept the shapes a Dyn local's assignment accepts
+                    // in this increment; anything else is a named
+                    // rejection, never a silent store.
+                    let at = type_expr(&args[0], env, sigs, n)?;
+                    let lit_arr = matches!(&args[0], Expr::ArrLit(es) if !es.is_empty() && es.iter().all(|x| matches!(x, Expr::Int(_) | Expr::Str(_) | Expr::Nil | Expr::Log(_))));
+                    // S12c amendment (C2 gap 1; own probe f2c): on the
+                    // DEFAULT enumerator the write-back lands in the
+                    // object's DATA member, whose cells hold scalars only
+                    // in this increment (array/object construction into
+                    // DATA is rejected by name at New()); a tag-8 cell
+                    // would escape the DATA release machinery. The custom
+                    // protocol never touches the collection, so the array
+                    // form stays accepted there (obj_array).
+                    if lit_arr && matches!(recv.as_ref(), Expr::Var(id) if ENUM_OBJ_DEF.with(|v| v.borrow().iter().any(|n| n == id))) {
+                        return Err(format!("line {}: __enumValue write-back of an array on the DEFAULT object enumerator is not in this increment (the value lands in a DATA member, whose cells hold scalars only; own probe f2c: the oracle stores it)", n));
+                    }
+                    if !matches!(at, Ty::I64 | Ty::Bool | Ty::Dyn | Ty::Str | Ty::StrOwn | Ty::F64) && !lit_arr {
+                        return Err(format!("line {}: __enumValue write-back on an object enumerator takes a scalar, string, float or all-scalar-literal array value in this increment", n));
+                    }
+                    return Ok(Ty::Dyn);
+                }
+                // S12d (own probes e1-e4/e10/g1-g5): first/last are
+                // positional on the DEFAULT enumerator (isfirst idx==1,
+                // islast idx==nData, direction-independent; a custom
+                // start alone does not change them) and track the hidden
+                // 0-based counter on the custom protocol (isfirst
+                // idx<=iif(descend,0,1), islast idx>=1). __enumbase
+                // yields the object as a tag-16 Dyn pair (prints blank,
+                // probe g5); member sends on it stay Dyn-dispatch
+                // rejections (registered divergence vs e3/e6).
+                if (name.eq_ignore_ascii_case("__enumisfirst") || name.eq_ignore_ascii_case("__enumislast")) && args.is_empty() { return Ok(Ty::Bool); }
+                if name.eq_ignore_ascii_case("__enumbase") && args.is_empty() { return Ok(Ty::Dyn); }
+                if name.eq_ignore_ascii_case("__enumkey") && args.is_empty() {
+                    return Err(format!("line {}: `:{}` on an object enumerator is not in this increment (own probe fe5: Harbour's object-enum first/last state does not track the class protocol)", n, name));
+                }
+            }
+            if name == "@fe_assign" {
+                // Parser-lowered `x := v` on a `for each` variable: any
+                // shape the write-back intercept did not accept (other
+                // targets, borrowed or unsupported collections) keeps the
+                // original loop-variable diagnostic, so existing
+                // negatives keep their exact message (t483 family).
+                if let Expr::Var(id) = recv.as_ref() {
+                    if env.iter().rev().find(|v| v.name == *id).map_or(false, |v| v.ro) {
+                        return Err(format!("line {}: cannot assign to the `for` loop variable `{}` (it advances only via the loop itself)", n, id));
+                    }
+                }
             }
 
             if method_results::send(e){return method_results::check(e,env,sigs,n);}
@@ -10808,6 +12414,8 @@ fn type_expr(e: &Expr, env: &mut [Local], sigs: &mut Vec<Sig>, n: usize) -> Resu
             }
             if method_results::active() && matches!(recv.as_ref(),Expr::Call(..)|Expr::Send(..)) && method_lookup(ci,&name.to_lowercase()).is_none() && name.to_lowercase()!="classname"{return Err(format!("line {}: B1 temporary DATA receivers must first be stored in a local",n));}
             let lname = name.to_lowercase();
+            scope_check(ci, &lname, false, n)?;
+            if method_lookup(ci, &lname).is_some() { SEND_SITES.with(|ss| { ss.borrow_mut().insert((lname.clone(), ci, !send_discarded)); }); }
             if let Some((_, fname)) = method_lookup(ci, &lname) {
                 if args.iter().any(|a| matches!(a, Expr::ByRef(_))) {
                     return Err(format!("line {}: by-reference `@` message arguments are not in this increment", n));
@@ -10835,6 +12443,7 @@ fn type_expr(e: &Expr, env: &mut [Local], sigs: &mut Vec<Sig>, n: usize) -> Resu
                 if !args.is_empty() {
                     return Err(format!("line {}: `{}` is a DATA of class `{}`, not a method (codeblock DATA is not in this increment)", n, name, class_name(ci)));
                 }
+                if let Some(cj) = data_obj_get(ci, &lname) { return Ok(Ty::Obj(cj)); }
                 return Ok(Ty::Dyn); // DATA casilla read (tag-13 object)
             }
             Err(format!("line {}: class `{}` has no member `{}`", n, class_name(ci), name))
@@ -10845,10 +12454,12 @@ fn type_expr(e: &Expr, env: &mut [Local], sigs: &mut Vec<Sig>, n: usize) -> Resu
                 _ => return Err(format!("line {}: `Self:{}` outside a method", n, name)),
             };
             let lname = name.to_lowercase();
+            scope_check(ci, &lname, false, n)?;
             if method_lookup(ci, &lname).is_some() {
                 return Err(format!("line {}: `Self:{}` names a method - call it with `Self:{}(...)`", n, name, name));
             }
             if data_lookup(ci, &lname).is_some() {
+                if let Some(cj) = data_obj_get(ci, &lname) { return Ok(Ty::Obj(cj)); }
                 return Ok(Ty::Dyn);
             }
             Err(format!("line {}: class `{}` has no member `{}`", n, class_name(ci), name))
@@ -10897,7 +12508,29 @@ fn check_block_body(id: usize, params: &[String], body: &[Expr], env: &[Local], 
     // casillas only (string borrows, integers, Dyn); anything else (or a
     // moved local) is a named rejection.
     let mut caps: Vec<(String, Ty)> = Vec::new();
-    if CAPTURE_MODE.get().is_some() {
+    // A process-static integer needs no detached environment: capture its
+    // canonical address, not an owner-frame value. Keep AScan/ASort on
+    // their existing read-only capture path and reject mixed local captures.
+    let mut nested_static=false;
+    for e in body {visit_expr_ref(e,&mut |e|if let Expr::BlockLit(_,ps,es)=e {
+        for e in es {let mut ns=Vec::new();free_vars(e,&mut ns);if ns.iter().any(|v|!ps.contains(v)&&module_static::current_integer_slot(v)){nested_static=true;}}
+    });}
+    if CAPTURE_MODE.get().is_none() && nested_static && CURDIR_LINUX_NATIVE.with(|v|v.get()) && !MACRO_CONTEXT.with(|v|v.get()) {
+        return Err(format!("line {}: persistent integer Eval capture guard: nested STATIC references need a separate environment",n));
+    }
+    let mut static_names=Vec::new();
+    for e in body {let mut found=Vec::new();free_vars(e,&mut found);for v in found {if !params.contains(&v) && !static_names.contains(&v) {static_names.push(v);}}}
+    let static_only = CAPTURE_MODE.get().is_none() && !static_names.is_empty() && static_names.iter().all(|v|module_static::current_integer_slot(v))
+        && CURDIR_LINUX_NATIVE.with(|v|v.get()) && !MACRO_CONTEXT.with(|v|v.get());
+    // Name this boundary before the historical no-capture fallback. A
+    // mixed frame/static block must never be accepted as a static snapshot.
+    if CAPTURE_MODE.get().is_none() && !static_only && !static_names.is_empty()
+        && CURDIR_LINUX_NATIVE.with(|v|v.get()) && !MACRO_CONTEXT.with(|v|v.get()) {
+        let unsupported=static_names.iter().find(|v|!module_static::current_integer_slot(v)).unwrap_or(&static_names[0]);
+        return Err(format!("line {}: codeblock captures are not in this increment (`{}` is not a codeblock parameter); persistent integer Eval capture guard: local and mixed captures need a separate environment",n,unsupported));
+    }
+    if static_only {PERSISTENT_INTEGER_BLOCKS.with(|v|{v.borrow_mut().insert(id);});}
+    if CAPTURE_MODE.get().is_some() || static_only {
         for e in body {
             let mut found = Vec::new();
             free_vars(e, &mut found);
@@ -10939,7 +12572,7 @@ fn check_block_body(id: usize, params: &[String], body: &[Expr], env: &[Local], 
     BLOCK_PARAM_TYS.with(|m| m.borrow_mut().insert(id, (0..params.len()).map(|i| pty(i)).collect()));
     let mut benv: Vec<Local> = params.iter().enumerate().map(|(i, p)| Local { name: p.clone(), ty: pty(i), moved: false, ro: false, byref: false }).collect();
     for (cname, cty) in &caps {
-        benv.push(Local { name: cname.clone(), ty: *cty, moved: false, ro: true, byref: false });
+        benv.push(Local { name: cname.clone(), ty: *cty, moved: false, ro: !static_only, byref: false });
     }
     for (i, e) in body.iter().enumerate() {
         let t = type_expr(e, &mut benv, sigs, n)?;
@@ -11027,7 +12660,7 @@ fn has_value_return(stmts: &[Stmt]) -> bool {
         Stmt::Ret(_, Some(_)) => true,
         Stmt::If(_, _, t, e) => has_value_return(t) || has_value_return(e),
         Stmt::While(_, _, b) => has_value_return(b),
-        Stmt::For(_, _, _, _, _, b) | Stmt::ForEach(_, _, _, b) => has_value_return(b),
+        Stmt::For(_, _, _, _, _, b) | Stmt::ForEach(_, _, _, b, _) | Stmt::ForEachMulti(_, _, _, b, _) => has_value_return(b),
         _ => false,
     })
 }
@@ -11055,7 +12688,7 @@ fn prescan_dyn(f: &Func, sigs: &[Sig], ptys: &[Ty]) -> std::collections::HashSet
                 Stmt::Local(_, id, Expr::ArrLit(es)) if es.iter().any(|e| matches!(e, Expr::ArrLit(_) | Expr::DArrNew)) => { darr.insert(id.clone()); }
                 Stmt::If(_, _, t, e) => { scan_darr(t, darr); scan_darr(e, darr); }
                 Stmt::While(_, _, b) => scan_darr(b, darr),
-                Stmt::For(_, _, _, _, _, b) | Stmt::ForEach(_, _, _, b) => scan_darr(b, darr),
+                Stmt::For(_, _, _, _, _, b) | Stmt::ForEach(_, _, _, b, _) | Stmt::ForEachMulti(_, _, _, b, _) => scan_darr(b, darr),
                 Stmt::Switch(_, _, arms, otherwise) => { for (_, _, b) in arms { scan_darr(b, darr); } if let Some((_, ob)) = otherwise { scan_darr(ob, darr); } }
                 _ => {}
             }
@@ -11069,7 +12702,7 @@ fn prescan_dyn(f: &Func, sigs: &[Sig], ptys: &[Ty]) -> std::collections::HashSet
                 Stmt::Local(_, id, e) | Stmt::Static(_, id, e) | Stmt::Assign(_, id, e) => out.push((id, e)),
                 Stmt::If(_, _, t, e) => { collect(t, out); collect(e, out); }
                 Stmt::While(_, _, b) => collect(b, out),
-                Stmt::For(_, _, _, _, _, b) | Stmt::ForEach(_, _, _, b) => collect(b, out),
+                Stmt::For(_, _, _, _, _, b) | Stmt::ForEach(_, _, _, b, _) | Stmt::ForEachMulti(_, _, _, b, _) => collect(b, out),
                 Stmt::Switch(_, _, arms, otherwise) => { for (_, _, b) in arms { collect(b, out); } if let Some((_, ob)) = otherwise { collect(ob, out); } }
                 _ => {}
             }
@@ -11112,7 +12745,7 @@ fn prescan_dyn(f: &Func, sigs: &[Sig], ptys: &[Ty]) -> std::collections::HashSet
             // proven F64 call. Use existing Dyn ownership/storage, without
             // speculatively invoking type_expr or widening all F64 locals.
             let float_call = DECIMAL_LOCAL_PROFILE.with(|v|v.get()) && int_origins.contains(*name) &&
-                matches!(e,Expr::Call(id,_) if is_builtin(id,"seconds") || sigs.iter().any(|s|s.name==*id && s.ret==Some(Ty::F64)));
+                matches!(e,Expr::Call(id,_) if is_builtin(id,"seconds") || is_builtin(id,"val") || sigs.iter().any(|s|s.name==*id && s.ret==Some(Ty::F64)));
             if float_call || may_be_dyn(e, &dyn_names, &darr_names) {
                 dyn_names.insert((*name).clone());
             }
@@ -11217,7 +12850,8 @@ fn foreach_coll_untouched(stmts: &[Stmt], name: &str) -> bool {
         Stmt::If(_, c, a, b) => expr_ok(c, name) && foreach_coll_untouched(a, name) && foreach_coll_untouched(b, name),
         Stmt::While(_, c, b) => expr_ok(c, name) && foreach_coll_untouched(b, name),
         Stmt::For(_, _, a, b, c, body) => expr_ok(a, name) && expr_ok(b, name) && expr_ok(c,name) && foreach_coll_untouched(body, name),
-        Stmt::ForEach(_, _, c, body) => expr_ok(c, name) && foreach_coll_untouched(body, name),
+        Stmt::ForEach(_, _, c, body, _) => expr_ok(c, name) && foreach_coll_untouched(body, name),
+        Stmt::ForEachMulti(_, _, cs, body, _) => cs.iter().all(|c| expr_ok(c, name)) && foreach_coll_untouched(body, name),
         Stmt::Print(_, items, _) => items.iter().all(|i| expr_ok(i, name)),
         Stmt::Ret(_, Some(e)) => expr_ok(e, name),
         Stmt::CallStmt(_, e) => expr_ok(e, name),
@@ -11289,7 +12923,7 @@ fn foreach_barr_lv_ok(stmts: &[Stmt], name: &str) -> bool {
         Stmt::Local(_, _, e) | Stmt::Static(_, _, e) => !mentions(e, name),
         Stmt::If(_, _, a, b) => foreach_barr_lv_ok(a, name) && foreach_barr_lv_ok(b, name),
         Stmt::While(_, _, b) => foreach_barr_lv_ok(b, name),
-        Stmt::For(_, _, _, _, _, b) | Stmt::ForEach(_, _, _, b) => foreach_barr_lv_ok(b, name),
+        Stmt::For(_, _, _, _, _, b) | Stmt::ForEach(_, _, _, b, _) | Stmt::ForEachMulti(_, _, _, b, _) => foreach_barr_lv_ok(b, name),
         _ => true,
     })
 }
@@ -11302,7 +12936,7 @@ fn string_iterator_observer(f: &Func, p: &str) -> bool {
     let mut seen = false;
     f.params.len() == 1 && f.stmts.iter().all(|s| match s {
         Stmt::Local(_, id, Expr::Nil) => id != p,
-        Stmt::ForEach(_, lv, Expr::Var(c), body) if c == p && lv != p => {
+        Stmt::ForEach(_, lv, Expr::Var(c), body, _) if c == p && lv != p => {
             seen = true;
             foreach_string_asc_evidence(body, lv) && foreach_string_body_safe(body, lv)
         },
@@ -11382,7 +13016,8 @@ fn foreach_lv_int_ok(stmts: &[Stmt], name: &str) -> bool {
         Stmt::If(_, c, a, b) => !targets(c, name) && foreach_lv_int_ok(a, name) && foreach_lv_int_ok(b, name),
         Stmt::While(_, c, b) => !targets(c, name) && foreach_lv_int_ok(b, name),
         Stmt::For(_, lv, a, bnd, c, b) => lv != name && !targets(a, name) && !targets(bnd, name) && !targets(c,name) && foreach_lv_int_ok(b, name),
-        Stmt::ForEach(_, lv, _, b) => lv != name && foreach_lv_int_ok(b, name),
+        Stmt::ForEach(_, lv, _, b, _) => lv != name && foreach_lv_int_ok(b, name),
+        Stmt::ForEachMulti(_, vs, _, b, _) => vs.iter().all(|lv| lv != name) && foreach_lv_int_ok(b, name),
         Stmt::Print(_, es, _) => es.iter().all(|e| !targets(e, name)),
         Stmt::Ret(_, Some(e)) => !targets(e, name),
         Stmt::CallStmt(_, e) => !targets(e, name),
@@ -11394,11 +13029,37 @@ fn foreach_lv_int_ok(stmts: &[Stmt], name: &str) -> bool {
 // captured block values can also be readonly and have no hidden loop slot.
 thread_local! {
     static ENUM_KEY_CHECK: std::cell::RefCell<Vec<(String,bool)>> = const { std::cell::RefCell::new(Vec::new()) };
+    static ENUM_VALUE_CHECK: std::cell::RefCell<Vec<(String,bool,bool,u8)>> = const { std::cell::RefCell::new(Vec::new()) };
     static ENUM_KEY_EMIT: std::cell::RefCell<Vec<(String,usize,usize,bool)>> = const { std::cell::RefCell::new(Vec::new()) };
     static ENUM_INDEX_CHECK: std::cell::RefCell<Vec<String>> = const { std::cell::RefCell::new(Vec::new()) };
     // Iterator index plus static length or dynamic saved-length slot.
     static ENUM_END_EMIT: std::cell::RefCell<Vec<(String,usize,bool,usize)>> = const { std::cell::RefCell::new(Vec::new()) };
     static ENUM_INDEX_EMIT: std::cell::RefCell<Vec<(String,usize)>> = const { std::cell::RefCell::new(Vec::new()) };
+    // Object FOR EACH (S12a; own probes fe1-fe5): the loop variable of an
+    // object enumeration. CHECK gates the pseudo-method checker arms,
+    // EMIT carries the hidden 0-based index slot for codegen.
+    static ENUM_OBJ_CHECK: std::cell::RefCell<Vec<String>> = const { std::cell::RefCell::new(Vec::new()) };
+    static ENUM_OBJ_DEF: std::cell::RefCell<Vec<String>> = const { std::cell::RefCell::new(Vec::new()) };
+    // Names of the CURRENT function's `@`-received Dyn parameters whose
+    // pointee is an ordinary frame slot (the object FOR EACH protocol's
+    // loop variable; own probes fe1-fe5) - writes go through the pointer
+    // with frame-slot free/store semantics, not cg_persistent_store.
+    static ENUM_OBJ_TRY: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    static ENUM_SYNTH_SEND: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    static FE_FRAME_REFDYN: std::cell::RefCell<Vec<String>> = const { std::cell::RefCell::new(Vec::new()) };
+    static ENUM_OBJ_EMIT: std::cell::RefCell<Vec<(String,usize,usize,bool,String,i64,bool)>> = const { std::cell::RefCell::new(Vec::new()) };
+    static FEDATAWB_USED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    // S13: a value-enumerator `__enumbase()` passed checking somewhere in
+    // this compile. Set in the checker (all checking precedes codegen), so
+    // every cg arm and the runtime print blob emit their tag-18/19 dispatch
+    // conditionally: programs that never use the feature keep
+    // byte-identical asm.
+    // S13 NOTE: tags 18/19 only ever reach ValType/Len(x:__enumbase()) now
+    // (holders are rejected). The gated index-read/ArrSet/Len-Dyn/print arms
+    // keyed on this flag are UNREACHABLE today; they are kept, still gated,
+    // as groundwork for the slot-based holder slice (asm gate: 0 diffs).
+    static ENUM_ARRBASE_USED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    static ENUM_VALUE_EMIT: std::cell::RefCell<Vec<(String,usize,usize,u8)>> = const { std::cell::RefCell::new(Vec::new()) };
 }
 fn foreach_lv_readonly(stmts: &[Stmt], name: &str) -> bool {
     fn mentions(e: &Expr, name: &str) -> bool {
@@ -11440,6 +13101,10 @@ fn foreach_lv_readonly(stmts: &[Stmt], name: &str) -> bool {
             Expr::Seq(es) => es.iter().any(|e| in_call(e, name)),
             Expr::Set(_, r) => in_call(r, name),
             Expr::Call(id,args) if CURDIR_LINUX_NATIVE.with(|v|v.get()) && is_builtin(id,"empty") && matches!(args.as_slice(),[Expr::Var(v)] if v==name)=>false,
+            Expr::Call(id, args) if CURDIR_LINUX_NATIVE.with(|v|v.get()) && is_builtin(id,"valtype") && matches!(args.as_slice(),[Expr::Var(v)] if v==name) => false,
+            // S13: ValType/Len over the container base reference observes
+            // the collection, not the borrowed cell (hk_ebase).
+            Expr::Call(id, args) if CURDIR_LINUX_NATIVE.with(|v|v.get()) && (is_builtin(id,"valtype") || is_builtin(id,"len")) && matches!(args.as_slice(),[Expr::Send(r,m,ar)] if m.eq_ignore_ascii_case("__enumbase") && ar.is_empty() && matches!(r.as_ref(),Expr::Var(v) if v==name)) => false,
             Expr::Call(_, args) => args.iter().any(|a| mentions(a, name)),
             Expr::Bin(_, a, b) | Expr::Cmp(_, a, b) => in_call(a, name) || in_call(b, name),
             Expr::Index(_, i) | Expr::Index2(_, i, _) | Expr::Index3(_, i, _, _) | Expr::Index4(_, i, ..) => in_call(i, name),
@@ -11449,6 +13114,12 @@ fn foreach_lv_readonly(stmts: &[Stmt], name: &str) -> bool {
     stmts.iter().all(|s| match s {
         Stmt::Print(_, items, _) => items.iter().all(|i| !in_call(i, name)),
         Stmt::Assign(_,id,Expr::Send(recv,method,args)) if id!=name && method.eq_ignore_ascii_case("__enumkey") && args.is_empty() && matches!(recv.as_ref(),Expr::Var(v) if v==name)=>true,
+        // S13: the base reference is NOT storable (review C2: its tags
+        // point at the loop's stack stash, so a holder that outlives the
+        // loop, a reused slot or a returned/stored holder would read dead
+        // memory). Only ValType/Len(x:__enumbase()) are accepted, inside
+        // the loop. Holder forms (oracle probes b2/b6/b7/b9/b10) stay a
+        // named rejection until a slot-based slice.
         Stmt::Assign(_,id,e) if id!=name && (at_observer(e,name)||hex_slice_observer(e,name)||format_observer(e)||decode_observer(e,name))=>true,
         Stmt::Assign(_,id,Expr::Call(f,aa)) if CURDIR_LINUX_NATIVE.with(|v|v.get()) && id!=name && is_builtin(f,"hb_atokens")
             && matches!(aa.as_slice(),[Expr::Var(v),Expr::Str(_)] if v==name)=>true,
@@ -11466,7 +13137,7 @@ fn foreach_lv_readonly(stmts: &[Stmt], name: &str) -> bool {
         Stmt::Local(_, _, e) | Stmt::Static(_, _, e) => !mentions(e, name),
         Stmt::If(_, _, a, b) => foreach_lv_readonly(a, name) && foreach_lv_readonly(b, name),
         Stmt::While(_, _, b) => foreach_lv_readonly(b, name),
-        Stmt::For(_, _, _, _, _, b) | Stmt::ForEach(_, _, _, b) => foreach_lv_readonly(b, name),
+        Stmt::For(_, _, _, _, _, b) | Stmt::ForEach(_, _, _, b, _) | Stmt::ForEachMulti(_, _, _, b, _) => foreach_lv_readonly(b, name),
         _ => true,
     })
 }
@@ -11647,7 +13318,7 @@ fn discard_main_return_values(funcs:&mut [Func]) {
         match e {
             Expr::Seq(es) => es.into_iter().all(|x|parts(x,out)),
             // ALTD() stays a statement only (tests/altd-stmt).
-            Expr::Call(id,_) if is_builtin(&id,"altd") => false,
+            Expr::Call(id,_) if is_builtin(&id,"altd")||is_builtin(&id,"ctinit")||is_builtin(&id,"ctexit") => false,
             Expr::Call(..) => {out.push(e);true}
             e => pure(&e),
         }
@@ -11838,8 +13509,12 @@ fn bare_local_is_tokens(stmts:&[Stmt],idx:usize,name:&str)->bool {
                 if id==name || (!ready&&(expr_mentions(a,name)||expr_mentions(b,name)||expr_mentions(c,name))){return None;}
                 walk(body,name,ready,saw)?;
             },
-            Stmt::ForEach(_,id,c,body)=> {
+            Stmt::ForEach(_,id,c,body, _)=> {
                 if id==name || (!ready&&expr_mentions(c,name)){return None;}
+                walk(body,name,ready,saw)?;
+            },
+            Stmt::ForEachMulti(_,vs,cs,body, _)=> {
+                if vs.iter().any(|id| id==name) || (!ready&&cs.iter().any(|c| expr_mentions(c,name))){return None;}
                 walk(body,name,ready,saw)?;
             },
             // Exception paths, switch flow and dynamic storage are not
@@ -11865,7 +13540,8 @@ fn dyn_for_reads_only(body:&[Stmt],end:&Expr,name:&str)->bool {
     let mut targets=true;
     visit_stmts_ref(body,&mut |st| {match st {
         Stmt::Assign(_,v,_)|Stmt::Local(_,v,_)|Stmt::Static(_,v,_)=>if v==name{targets=false;},
-        Stmt::For(_,v,_,_,_,_)|Stmt::ForEach(_,v,_,_)=>if v==name{targets=false;},
+        Stmt::For(_,v,_,_,_,_)|Stmt::ForEach(_,v,_,_, _)=>if v==name{targets=false;},
+        Stmt::ForEachMulti(_,vs,_,_, _)=>if vs.iter().any(|v| v==name){targets=false;},
         Stmt::Print(..)|Stmt::Ret(..)|Stmt::If(..)|Stmt::While(..)|Stmt::Exit(..)|Stmt::Loop(..)|Stmt::CallStmt(..)=>{},
         Stmt::ArrSet(_,v,_,_)=>if v==name{targets=false;},
         _=>if stmt_mentions(st,name){targets=false;},
@@ -11915,7 +13591,7 @@ fn stmts_mention(stmts: &[Stmt], name: &str) -> bool {
 
 fn stmt_mentions(s: &Stmt, name: &str) -> bool {
     match s {
-        Stmt::MemvarDecl(_,_,id)=>id==name,
+        Stmt::MemvarDecl(_,_,id)|Stmt::MemvarUse(_,id)=>id==name,
         Stmt::Local(_, id, e) | Stmt::Static(_, id, e) => id == name || expr_mentions(e, name),
         Stmt::Print(_, items, _) => items.iter().any(|e| expr_mentions(e, name)),
         Stmt::Ret(_, Some(e)) => expr_mentions(e, name),
@@ -12009,8 +13685,11 @@ fn stmt_mentions(s: &Stmt, name: &str) -> bool {
                 || expr_mentions(b, name)
                 || stmts_mention(body, name)
         }
-        Stmt::ForEach(_, lv, c, body) => {
+        Stmt::ForEach(_, lv, c, body, _) => {
             lv == name || expr_mentions(c, name) || stmts_mention(body, name)
+        }
+        Stmt::ForEachMulti(_, vs, cs, body, _) => {
+            vs.iter().any(|lv| lv == name) || cs.iter().any(|c| expr_mentions(c, name)) || stmts_mention(body, name)
         }
     }
 }
@@ -12026,7 +13705,9 @@ fn check_stmts(stmts: &[Stmt], env: &mut Vec<Local>, sigs: &mut Vec<Sig>, ret: &
         match s {
             Stmt::SendStmt(n, e) => {
                 // Method call for effect (or an inert DATA read).
+                if matches!(e, Expr::Send(..)) { STMT_SEND.with(|f| f.set(true)); }
                 type_expr(e, env, sigs, *n)?;
+                STMT_SEND.with(|f| f.set(false));
             }
             Stmt::SelfSet(n, name, e) => {
                 let ci = match CUR_METHOD_CLASS.with(|c| c.get()) {
@@ -12034,16 +13715,33 @@ fn check_stmts(stmts: &[Stmt], env: &mut Vec<Local>, sigs: &mut Vec<Sig>, ret: &
                     _ => return Err(format!("line {}: `Self:{} :=` outside a method", n, name)),
                 };
                 let lname = name.to_lowercase();
+                scope_check(ci, &lname, true, *n)?;
                 if method_lookup(ci, &lname).is_some() {
                     return Err(format!("line {}: cannot assign to METHOD `{}` of class `{}` (methods are not assignable)", n, name, class_name(ci)));
                 }
                 if data_lookup(ci, &lname).is_none() {
                     return Err(format!("line {}: class `{}` has no DATA `{}`", n, class_name(ci), name));
                 }
-                check_data_value(*n, name, type_expr(e, env, sigs, *n)?)?;
+                data_store_check(*n, ci, name, type_expr(e, env, sigs, *n)?, e)?;
                 apply_moves(e, env, sigs, true);
             }
             Stmt::SendSet(n, recv, name, e) => {
+                if let Expr::RefEval(id) = recv {
+                    // `(@o):name := e` (S8): compiles, raises at runtime
+                    // (oracle f4: BASE/1005). Same receiver rule as sends.
+                    type_expr(e, env, sigs, *n)?;
+                    // Only the bad cases return; the admitted case falls
+                    // out of the match and the arm ends, so the enclosing
+                    // check_stmts loop continues with the NEXT statement
+                    // (a `return Ok(..)` here skipped the rest of the block).
+                    match env.iter().find(|v| v.name == *id) {
+                        None => return Err(format!("line {}: undefined variable `{}`", n, id)),
+                        Some(v) if v.moved => return Err(format!(
+                            "line {}: use of moved value `{}` (heap values - strings and dynamic arrays - move on assignment, call or return; they do not copy)", n, id)),
+                        Some(v) if matches!(v.ty, Ty::Obj(_)) => {}
+                        _ => return Err(format!("line {}: `(@x)` message receivers cover object variables in this increment", n)),
+                    }
+                } else {
                 if method_arrays::active() && !matches!(recv,Expr::Var(_)|Expr::SelfObj){return Err(format!("line {}: B2 DATA write receiver must be a variable or Self",n));}
                 let rt = type_expr(recv, env, sigs, *n)?;
                 let ci = match rt {
@@ -12061,17 +13759,22 @@ fn check_stmts(stmts: &[Stmt], env: &mut Vec<Local>, sigs: &mut Vec<Sig>, ret: &
                     }
                 };
                 let lname = name.to_lowercase();
+                scope_check(ci, &lname, true, *n)?;
                 if method_lookup(ci, &lname).is_some() {
                     return Err(format!("line {}: cannot assign to METHOD `{}` of class `{}` (methods are not assignable)", n, name, class_name(ci)));
                 }
                 if data_lookup(ci, &lname).is_none() {
                     return Err(format!("line {}: class `{}` has no DATA `{}`", n, class_name(ci), name));
                 }
-                check_data_value(*n, name, type_expr(e, env, sigs, *n)?)?;
+                if data_obj_get(ci, &lname).is_some() { return Err(format!("line {}: object DATA `{}` cannot be assigned through a send (`o:{} := v`) in this increment; assign it with `::{} := v` inside a method", n, name, name, name)); }
+                let tv = type_expr(e, env, sigs, *n)?;
+                check_data_value(*n, name, tv)?;
+                fd1_note_store(&lname, tv, e);
                 apply_moves(e, env, sigs, true);
+                }
             }
             Stmt::CallStmt(n, e) => {
-                if matches!(e, Expr::Call(id, args) if is_builtin(id,"altd") && args.is_empty()) {
+                if matches!(e, Expr::Call(id, args) if (is_builtin(id,"altd")||is_builtin(id,"ctinit")||is_builtin(id,"ctexit")) && args.is_empty()) {
                     continue; // ALTD() statement: the only accepted form of the no-op builtin
                 }
                 if matches!(e, Expr::Var(_)) {
@@ -12104,7 +13807,7 @@ fn check_stmts(stmts: &[Stmt], env: &mut Vec<Local>, sigs: &mut Vec<Sig>, ret: &
                     }
                 }
                 if matches!(s, Stmt::Static(..)) {
-                    if let Some(t @ (Ty::Bool | Ty::StrOwn | Ty::Obj(_))) = module_static::current(id) {
+                    if let Some(t @ (Ty::F64 | Ty::Bool | Ty::StrOwn | Ty::Obj(_))) = module_static::current(id) {
                         if env.iter().any(|v| v.name == *id) { return Err(format!("line {}: duplicate local `{}`", n, id)); }
                         env.push(Local { name:id.clone(), ty:t, moved:false, ro:false, byref:t == Ty::StrOwn });
                         continue;
@@ -12302,7 +14005,12 @@ fn check_stmts(stmts: &[Stmt], env: &mut Vec<Local>, sigs: &mut Vec<Sig>, ret: &
                 } else
                 {
                 if let Ty::Block(..) = t {
-                    return Err(format!("line {}: codeblocks cannot be returned in this increment", n));
+                    // A direct integer-STATIC block is a process-lifetime
+                    // code pointer. Its prologue reconstructs canonical
+                    // storage addresses; no callee-frame environment escapes.
+                    let persistent=matches!(e,Expr::BlockLit(id,_,_)if PERSISTENT_INTEGER_BLOCKS.with(|v|v.borrow().contains(id)))
+                        || matches!(e,Expr::Call(id,_)if CUR_FN.with(|v|*v.borrow()==*id) && PERSISTENT_BLOCK_RETURNS.with(|v|v.borrow().contains(id)));
+                    if !persistent {return Err(format!("line {}: codeblocks cannot be returned in this increment (only direct canonical integer STATIC blocks have a frame-independent return)",n));}
                 }
 
                 if t == Ty::DArrU && (!CURDIR_LINUX_NATIVE.with(|v|v.get()) || THREADS.with(|v|v.get())) {
@@ -12394,7 +14102,7 @@ fn check_stmts(stmts: &[Stmt], env: &mut Vec<Local>, sigs: &mut Vec<Sig>, ret: &
             }
             Stmt::For(n, var, start, end, step, body) => {
                 if !matches!(step,Expr::Int(_)) {
-                    if !CURDIR_LINUX_NATIVE.with(|v|v.get())||!DECIMAL_LOCAL_PROFILE.with(|v|v.get())||MACRO_CONTEXT.with(|v|v.get())||shared_local::active() {
+                    if (!(CURDIR_LINUX_NATIVE.with(|v|v.get())&&DECIMAL_LOCAL_PROFILE.with(|v|v.get()))&&!LLVM_DYNAMIC_STEP_PROFILE.with(|v|v.get()))||MACRO_CONTEXT.with(|v|v.get())||shared_local::active() {
                         return Err(format!("line {}: dynamic FOR STEP requires ordinary Linux without threads/macros/shared captures",n));
                     }
                     let before=env.clone();
@@ -12412,7 +14120,15 @@ fn check_stmts(stmts: &[Stmt], env: &mut Vec<Local>, sigs: &mut Vec<Sig>, ret: &
                 if before_end.iter().zip(env.iter()).any(|(a,b)| !a.moved && b.moved) {
                     return Err(format!("line {}: repeated `for` TO must not consume an owned local", n));
                 }
-                if (ts != Ty::I64 && !(method_arrays::active()&&ts==Ty::Dyn)) || (te != Ty::I64 && !(method_arrays::active()&&te==Ty::Dyn)) {
+                // Ordinary local Dyn TO is reloaded at every condition and
+                // compared numerically without truncating decimal bounds.
+                // START/STEP/counter remain integer, with no captured/byref
+                // bound or dynamic STEP in this bounded increment.
+                let dyn_to = te==Ty::Dyn && ts==Ty::I64 && matches!(step,Expr::Int(_))
+                    && CURDIR_LINUX_NATIVE.with(|v|v.get()) && DECIMAL_LOCAL_PROFILE.with(|v|v.get())
+                    && !MACRO_CONTEXT.with(|v|v.get()) && !shared_local::active()
+                    && matches!(end,Expr::Var(id) if FOR_LOCAL_NAMES.with(|m|m.borrow().contains(id)) && !byref_names.contains(id));
+                if (ts != Ty::I64 && !(method_arrays::active()&&ts==Ty::Dyn)) || (te != Ty::I64 && !dyn_to && !(method_arrays::active()&&te==Ty::Dyn)) {
                     return Err(format!("line {}: `for` bounds must be integers", n));
                 }
                 // Harbour REUSES a visible integer variable as the loop
@@ -12425,7 +14141,7 @@ fn check_stmts(stmts: &[Stmt], env: &mut Vec<Local>, sigs: &mut Vec<Sig>, ret: &
                         && !byref_names.contains(var) && !module_static::is_module_binding(var)
                         && CURDIR_LINUX_NATIVE.with(|v|v.get()) && DECIMAL_LOCAL_PROFILE.with(|v|v.get())
                         && !MACRO_CONTEXT.with(|v|v.get()) && !shared_local::active()
-                        && ts==Ty::I64 && te==Ty::I64 && !expr_mentions(start,var) && dyn_for_reads_only(body,end,var);
+                        && ts==Ty::I64 && (te==Ty::I64 || dyn_to) && !expr_mentions(start,var) && dyn_for_reads_only(body,end,var);
                     if (env[pos].ty != Ty::I64 && !dyn_counter) || env[pos].ro {
                         return Err(format!("line {}: `for` loop variable `{}` reuses a non-integer or read-only slot in this PoC", n, var));
                     }
@@ -12457,7 +14173,7 @@ fn check_stmts(stmts: &[Stmt], env: &mut Vec<Local>, sigs: &mut Vec<Sig>, ret: &
                 }
                 env.truncate(if reuse { outer } else { outer - 1 });
             }
-            Stmt::ForEach(n, var, coll, body) => {
+            Stmt::ForEach(n, var, coll, body, _) => {
                 // FOR EACH (oracles hk17-hk32): the collection is a
                 // VARIABLE, borrowed for the loop and alive afterwards
                 // (hk26). The loop variable must already exist - Harbour
@@ -12586,7 +14302,87 @@ fn check_stmts(stmts: &[Stmt], env: &mut Vec<Local>, sigs: &mut Vec<Sig>, ret: &
                 if string_iter && (!matches!(coll, Expr::Var(_)) || !foreach_string_body_safe(body, var)) {
                     return Err(format!("line {}: string `for each` requires a variable collection and an observation-only body (print, pure string/scalar observations, if, exit, loop or bare return); storage, mutation, user calls and nested iteration are not in this increment", n));
                 }
-                if !matches!(ct, Ty::DArr | Ty::DArrU | Ty::DArrS | Ty::Hash | Ty::Str | Ty::StrOwn | Ty::Arr(_)) {
+                // Object collection (S12a; own probes fe1-fe5): Harbour's
+                // enumeration protocol - o:__enumStart(@x, lDescend) and
+                // o:__enumSkip(@x, lDescend) return whether the just-set
+                // value runs the body; o:__enumStop() runs on EVERY exit
+                // (natural, `exit`, .F.-start); the pre-loop value of x is
+                // restored; x:__enumindex() is 0-based.
+                let obj_ci = if let Ty::Obj(ci) = ct { Some(ci) } else { None };
+                let mut obj_default_mode = false;
+                if let Some(ci) = obj_ci {
+                    if !matches!(coll, Expr::Var(_)) {
+                        return Err(format!("line {}: object `for each` iterates a variable in this increment (assign the expression to a variable first)", n));
+                    }
+                    // S12c (own probes d10-d18 vs the pinned oracle): the
+                    // protocol methods are OPTIONAL - Harbour classes have
+                    // defaults that enumerate the DATA casillas in
+                    // declaration order (inherited first), 1-based
+                    // __enumindex, DESCEND reversed. A custom
+                    // __enumStart gates the loop but its value is replaced
+                    // by the DATA load; a custom __enumStop runs on every
+                    // exit except BREAK. Both custom __enumStart and
+                    // __enumSkip present: the S12a fully-custom path
+                    // (0-based hidden index). __enumSkip without
+                    // __enumStart runs in-range on the oracle but its
+                    // counter semantics past the DATA range are murky
+                    // (probe d12d: BASE/1132) - a named rejection here.
+                    let has_start = method_lookup(ci, "__enumstart").is_some();
+                    let has_skip = method_lookup(ci, "__enumskip").is_some();
+                    obj_default_mode = !has_skip;
+                    if has_skip && !has_start {
+                        return Err(format!("line {}: object `for each` with a custom __enumSkip but no custom __enumStart is not in this increment (the oracle runs it in range; past the DATA range it raises BASE/1132 - own probes d12c/d12d)", n));
+                    }
+                    for m in ["__enumstart", "__enumskip"] {
+                        if let Some((_, fname)) = method_lookup(ci, m) {
+                            let np = sigs.iter().find(|sg| sg.name == fname).map(|sg| sg.params.len());
+                            if np != Some(3) {
+                                return Err(format!("line {}: object `for each` needs `{}` to declare exactly (x, lDescend) in this increment (Harbour also accepts other arities; the by-ref protocol call is only built for the two-parameter form)", n, m));
+                            }
+                        }
+                    }
+                    for d in 0..CLASSES.with(|c| c.borrow().len()) as u32 {
+                        if d == ci || !class_is_a(d, ci) { continue; }
+                        if has_skip {
+                            for m in ["__enumstart", "__enumskip", "__enumstop"] {
+                                if method_lookup(d, m).map(|(_, f)| f) != method_lookup(ci, m).map(|(_, f)| f) {
+                                    return Err(format!("line {}: object `for each` over a variable of class `{}` whose subclass `{}` overrides `{}` is not in this increment (the by-ref protocol call binds to the declared class; virtual dispatch through the method table is pending)", n, class_name(ci), class_name(d), m));
+                                }
+                            }
+                        } else {
+                            let differs = CLASSES.with(|c| c.borrow()[d as usize].ndatas != c.borrow()[ci as usize].ndatas)
+                                || ["__enumstart", "__enumskip", "__enumstop"].iter().any(|m| method_lookup(d, m).map(|(_, f)| f) != method_lookup(ci, m).map(|(_, f)| f));
+                            if differs {
+                                return Err(format!("line {}: object `for each` over a variable of class `{}` whose subclass `{}` adds DATA or overrides a protocol method is not in this increment (the default enumerator binds to the declared class)", n, class_name(ci), class_name(d)));
+                            }
+                        }
+                    }
+                    if ENUM_OBJ_CHECK.with(|v| !v.borrow().is_empty()) {
+                        return Err(format!("line {}: nested object `for each` is not in this increment", n));
+                    }
+                    if let Some(v) = env.iter().find(|v| v.name == *var) {
+                        if v.ty != Ty::Dyn {
+                            return Err(format!("line {}: object `for each` needs a Dyn loop variable (declare `{}` with a bare `local` first)", n, var));
+                        }
+                    }
+                    fn foreach_has_ret(ss: &[Stmt]) -> bool {
+                        for st in ss {
+                            match st {
+                                Stmt::Ret(..) => return true,
+                                Stmt::If(_, _, a, b) => { if foreach_has_ret(a) || foreach_has_ret(b) { return true; } }
+                                Stmt::While(_, _, b) | Stmt::For(_, _, _, _, _, b) | Stmt::ForEach(_, _, _, b, _) | Stmt::ForEachMulti(_, _, _, b, _) => { if foreach_has_ret(b) { return true; } }
+                                Stmt::Switch(_, _, arms, otherwise) => { for (_, _, b) in arms { if foreach_has_ret(b) { return true; } } if let Some((_, ob)) = otherwise { if foreach_has_ret(ob) { return true; } } }
+                                Stmt::Try(_, b, c, f) => { if foreach_has_ret(b) { return true; } if let Some((_, cb)) = c { if foreach_has_ret(cb) { return true; } } if let Some(fb) = f { if foreach_has_ret(fb) { return true; } } }
+                                _ => {}
+                            }
+                        }
+                        false
+                    }
+                    if foreach_has_ret(body) {
+                        return Err(format!("line {}: `return` inside an object `for each` body is not in this increment (the __enumStop unwind on return is pending; own probe fe3: Harbour runs __enumStop)", n));
+                    }
+                }
+                if !matches!(ct, Ty::DArr | Ty::DArrU | Ty::DArrS | Ty::Hash | Ty::Str | Ty::StrOwn | Ty::Arr(_)) && obj_ci.is_none() {
                     return Err(format!("line {}: `for each` needs a flat or string array or a hash in this increment", n));
                 }
                 let kp = match env.iter().position(|v| v.name == *var) {
@@ -12617,11 +14413,23 @@ fn check_stmts(stmts: &[Stmt], env: &mut Vec<Local>, sigs: &mut Vec<Sig>, ret: &
                 let mut env_body = env.clone();
                 ctxs.push(ChkCtx { is_loop: true, is_try: false, is_fin: false, pre, exits: Vec::new() });
                 let hash_key_iter=ct==Ty::Hash;
-                ENUM_KEY_CHECK.with(|v|v.borrow_mut().push((var.clone(),hash_key_iter)));
-                ENUM_INDEX_CHECK.with(|v|v.borrow_mut().push(var.clone()));
+                if obj_ci.is_some() {
+                    ENUM_OBJ_CHECK.with(|v|v.borrow_mut().push(var.clone()));
+                    if obj_default_mode { ENUM_OBJ_DEF.with(|v|v.borrow_mut().push(var.clone())); }
+                } else {
+                    ENUM_KEY_CHECK.with(|v|v.borrow_mut().push((var.clone(),hash_key_iter)));
+                    ENUM_INDEX_CHECK.with(|v|v.borrow_mut().push(var.clone()));
+                    ENUM_VALUE_CHECK.with(|v|v.borrow_mut().push((var.clone(),matches!(ct, Ty::DArr | Ty::DArrU | Ty::DArrS | Ty::Hash) && !sub_mid, matches!(ct, Ty::DArr | Ty::DArrU | Ty::DArrS | Ty::Hash) && !sub_mid, if ct == Ty::Hash { 1 } else if matches!(ct, Ty::DArrS | Ty::DArrU) { 2 } else { 0 })));
+                }
                 let checked = check_stmts(body, &mut env_body, sigs, ret, ctxs, dyn_names, byref_names, mixed_finally_line);
-                ENUM_INDEX_CHECK.with(|v|{v.borrow_mut().pop();});
-                ENUM_KEY_CHECK.with(|v|{v.borrow_mut().pop();});
+                if obj_ci.is_some() {
+                    ENUM_OBJ_CHECK.with(|v|{v.borrow_mut().pop();});
+                    if obj_default_mode { ENUM_OBJ_DEF.with(|v|{v.borrow_mut().pop();}); }
+                } else {
+                    ENUM_INDEX_CHECK.with(|v|{v.borrow_mut().pop();});
+                    ENUM_KEY_CHECK.with(|v|{v.borrow_mut().pop();});
+                    ENUM_VALUE_CHECK.with(|v|{v.borrow_mut().pop();});
+                }
                 let fb = checked?;
                 let fctx = ctxs.pop().expect("frame pushed above");
                 let pre = fctx.pre;
@@ -12634,6 +14442,11 @@ fn check_stmts(stmts: &[Stmt], env: &mut Vec<Local>, sigs: &mut Vec<Sig>, ret: &
                 }
                 let lv_ok = if string_iter {
                     true // The stricter observation-only proof above covers every body form.
+                } else if obj_ci.is_some() {
+                    // The class COPIES each value into the variable through
+                    // the by-ref protocol (own probe fe1): it is an
+                    // ordinary Dyn local for the body, not a borrow.
+                    true
                 } else if matches!(ct, Ty::Arr(_)) {
                     foreach_lv_int_ok(body, var)
                 } else if sub_mid {
@@ -12663,6 +14476,116 @@ fn check_stmts(stmts: &[Stmt], env: &mut Vec<Local>, sigs: &mut Vec<Sig>, ret: &
                 }
                 env[kp].ty = saved.0;
                 env[kp].ro = saved.1;
+            }
+            Stmt::ForEachMulti(n, vars, colls, body, _) => {
+                // Lockstep multi-enumeration (own probes m_len/m_desc/
+                // m_write/m_islast/m_mixed, oracle 694428e1): ONE shared
+                // 1-based index over as many collections as variables,
+                // stopping at the SHORTEST; __enumindex is shared,
+                // __enumisfirst/islast compare against each variable's
+                // OWN collection length. A count mismatch is Harbour's
+                // E0054, rejected by the parser. In this increment every
+                // collection is a plain variable of the usual iterable
+                // types.
+                {
+                    let mut seen = std::collections::HashSet::new();
+                    for v in vars {
+                        if !seen.insert(v) {
+                            return Err(format!("line {}: duplicate `for each` variable in this increment", n));
+                        }
+                    }
+                }
+                let mut cts = Vec::with_capacity(colls.len());
+                for coll in colls.iter() {
+                    if !matches!(coll, Expr::Var(_)) {
+                        return Err(format!("line {}: `for each` with several collections iterates plain variables in this increment (assign the expression to a variable first)", n));
+                    }
+                    let ct = type_expr(coll, env, sigs, *n)?;
+                    apply_moves(coll, env, sigs, false);
+                    if !matches!(ct, Ty::DArr | Ty::DArrU | Ty::DArrS | Ty::Hash | Ty::Str | Ty::StrOwn | Ty::Arr(_)) {
+                        return Err(format!("line {}: `for each` needs a flat or string array or a hash in this increment", n));
+                    }
+                    cts.push(ct);
+                }
+                for (var, coll) in vars.iter().zip(colls.iter()) {
+                    if let Expr::Var(cn) = coll {
+                        if cn == var {
+                            return Err(format!("line {}: `for each` loop variable cannot be the collection itself", n));
+                        }
+                    }
+                }
+                let mut saved: Vec<(Ty, bool)> = Vec::with_capacity(vars.len());
+                for (var, ct) in vars.iter().zip(cts.iter()) {
+                    let kp = match env.iter().position(|v| v.name == *var) {
+                        Some(k) => k,
+                        None => return Err(format!("line {}: `for each` loop variable `{}` must be declared first (Harbour errors BASE/1003 on an undeclared one)", n, var)),
+                    };
+                    saved.push((env[kp].ty.clone(), env[kp].ro));
+                    env[kp].ty = if matches!(ct, Ty::Str | Ty::StrOwn) { Ty::Str } else { Ty::Dyn };
+                    env[kp].ro = true;
+                }
+                for (var, ct) in vars.iter().zip(cts.iter()) {
+                    if matches!(ct, Ty::Str | Ty::StrOwn) && !foreach_string_body_safe(body, var) {
+                        return Err(format!("line {}: string `for each` requires an observation-only body (print, pure string/scalar observations, if, exit, loop or bare return) in this increment", n));
+                    }
+                }
+                let outer = env.len();
+                let pre: Vec<bool> = env.iter().map(|v| v.moved).collect();
+                let mut env_body = env.clone();
+                ctxs.push(ChkCtx { is_loop: true, is_try: false, is_fin: false, pre, exits: Vec::new() });
+                for (var, ct) in vars.iter().zip(cts.iter()) {
+                    ENUM_KEY_CHECK.with(|v|v.borrow_mut().push((var.clone(),*ct==Ty::Hash)));
+                    ENUM_INDEX_CHECK.with(|v|v.borrow_mut().push(var.clone()));
+                    ENUM_VALUE_CHECK.with(|v|v.borrow_mut().push((var.clone(),matches!(ct, Ty::DArr | Ty::DArrU | Ty::DArrS | Ty::Hash), matches!(ct, Ty::DArr | Ty::DArrU | Ty::DArrS | Ty::Hash), if *ct == Ty::Hash { 1 } else if matches!(ct, Ty::DArrS | Ty::DArrU) { 2 } else { 0 })));
+                }
+                let checked = check_stmts(body, &mut env_body, sigs, ret, ctxs, dyn_names, byref_names, mixed_finally_line);
+                for _ in vars.iter() {
+                    ENUM_INDEX_CHECK.with(|v|{v.borrow_mut().pop();});
+                    ENUM_KEY_CHECK.with(|v|{v.borrow_mut().pop();});
+                    ENUM_VALUE_CHECK.with(|v|{v.borrow_mut().pop();});
+                }
+                let fb = checked?;
+                let fctx = ctxs.pop().expect("frame pushed above");
+                let pre = fctx.pre;
+                let fexits = fctx.exits;
+                for coll in colls.iter() {
+                    if let Expr::Var(cn) = coll {
+                        let kc = env.iter().position(|v| v.name == *cn).expect("collection exists");
+                        if env_body[kc].moved || !foreach_coll_untouched(body, cn) {
+                            return Err(format!("line {}: the `for each` collection `{}` cannot be modified, moved or grown inside its own loop in this increment (the loop borrows it)", n, cn));
+                        }
+                    }
+                }
+                for (var, ct) in vars.iter().zip(cts.iter()) {
+                    let lv_ok = if matches!(ct, Ty::Str | Ty::StrOwn) {
+                        true
+                    } else if matches!(ct, Ty::Arr(_)) {
+                        foreach_lv_int_ok(body, var)
+                    } else {
+                        foreach_lv_readonly(body, var)
+                    };
+                    if !lv_ok {
+                        return Err(format!("line {}: the `for each` variable `{}` can only be printed, compared or used in arithmetic in this increment - its value borrows from the collection, so it cannot be returned, assigned, passed to a function or stored (registered limitation)", n, var));
+                    }
+                }
+                if fb {
+                    for k in 0..outer {
+                        if !pre[k] && env_body[k].moved {
+                            return Err(format!("line {}: `{}` is moved inside the `for each` body and not reassigned before `next` (the next iteration would use a moved value)", n, env[k].name));
+                        }
+                    }
+                }
+                for k in 0..outer {
+                    env[k].moved = pre[k] || (fb && env_body[k].moved) || fexits.iter().any(|xs| xs[k]);
+                    if env[k].ty == Ty::DArrU && matches!(env_body[k].ty, Ty::DArr | Ty::DArr2 | Ty::DArrDyn) {
+                        env[k].ty = env_body[k].ty;
+                    }
+                }
+                for (var, sv) in vars.iter().zip(saved.into_iter()) {
+                    let kp = env.iter().position(|v| v.name == *var).expect("checker found the local");
+                    env[kp].ty = sv.0;
+                    env[kp].ro = sv.1;
+                }
             }
             Stmt::Switch(n, sel, arms, otherwise) => {
                 let st = type_expr(sel, env, sigs, *n)?;
@@ -13665,6 +15588,17 @@ fn check_stmts(stmts: &[Stmt], env: &mut Vec<Local>, sigs: &mut Vec<Sig>, ret: &
                 }
                 }
             }
+            Stmt::MemvarUse(n,id) => {
+                // Bare MEMVAR: the name resolves through the runtime
+                // memvar scope (Dyn, off==0 slot; reads hrmacro_lookup,
+                // writes cg_memvar_put). Nothing is created here - a
+                // caller's PRIVATE/PUBLIC supplies the value (oracle
+                // ma1/ma2); if none exists the read is Harbour's
+                // BASE/1003 at runtime (oracle mm6).
+                MACRO_CONTEXT.with(|c|c.set(true));
+                if let Some(old)=env.iter().find(|v|v.name==*id){if old.ty!=Ty::Dyn{return Err(format!("line {}: LOCAL/MEMVAR same-name direct access is outside this stage",n));}}
+                else {env.push(Local{name:id.clone(),ty:Ty::Dyn,moved:false,ro:false,byref:false});}
+            }
             Stmt::MemvarDecl(n,_,id) | Stmt::MemvarSet(n,_,id,_) => {
                 if let Stmt::MemvarSet(_,_,_,e)=s {
                     let t=type_expr(e,env,sigs,*n)?;
@@ -13798,6 +15732,8 @@ fn check_stmts(stmts: &[Stmt], env: &mut Vec<Local>, sigs: &mut Vec<Sig>, ret: &
                     if !class_is_a(d, b) {
                         return Err(format!("line {}: type mismatch in assignment to `{}` (a `{}` is not a `{}`)", n, id, class_name(d), class_name(b)));
                     }
+                } else if env[idx].ty == Ty::Dyn && env[idx].byref && matches!(t, Ty::Obj(_)) && CUR_FN.with(|c| enum_protocol_method(&c.borrow())) {
+                    return Err(format!("line {}: an object written into the enumerator variable `{}` of an object `for each` protocol method is not in this increment (the by-ref store has no object form; strings, integers, floats and logicals work)", n, id));
                 } else if env[idx].ty == Ty::Dyn && matches!(t, Ty::Obj(_)) {
                     // Harbour idiom `local o; o := TClass()`: the Dyn
                     // local NARROWS to an object slot (8-byte casilla).
@@ -13885,6 +15821,7 @@ fn apply_moves(e: &Expr, env: &mut [Local], sigs: &[Sig], moving: bool) {
                 return;
             }
             if is_builtin(id, "valtype") {
+                let _scalar_copy=ValtypeScalarCopy::enter();
                 // ValType borrows its argument (hk88-hk92): nothing moves.
                 apply_moves(&args[0], env, sigs, false);
                 return;
@@ -13953,6 +15890,10 @@ fn apply_moves(e: &Expr, env: &mut [Local], sigs: &[Sig], moving: bool) {
                 return;
             }
             if is_builtin(id,"date") { return; }
+            if is_builtin(id,"errorlevel") {for a in args {apply_moves(a,env,sigs,false);}return;}
+            if is_builtin(id,"hb_milliseconds") { return; }
+            if is_builtin(id,"hb_dirbase") {return;}
+            if is_builtin(id,"hb_diskspace") {apply_moves(&args[0],env,sigs,false);return;}
             if is_builtin(id,"seconds") { return; }
             if is_builtin(id,"time") { return; }
             if is_builtin(id, "descend") {
@@ -13979,10 +15920,10 @@ fn apply_moves(e: &Expr, env: &mut [Local], sigs: &[Sig], moving: bool) {
             if is_builtin(id,"setcursor") {for a in args {apply_moves(a,env,sigs,false);}return;}
             if is_builtin(id,"transform") {for a in args {apply_moves(a,env,sigs,false);}return;}
             if is_builtin(id,"hb_sha1") || is_builtin(id,"hb_hmac_sha1") {for a in args {apply_moves(a,env,sigs,false);}return;}
-            if id=="hrbase_wait" {return;}
+            if id=="hrbase_wait" || id=="hbc_set_fixed" {return;}
             if id=="hbc_set_decimals" {return;}
             if id=="hbc_set_datefmt" || id=="hbc_set_century" || id=="hbc_set_epoch" || id=="hbc_quit" || id=="hbc_main_arg" {return;}
-            if is_builtin(id,"altd") {return;}
+            if is_builtin(id,"altd")||is_builtin(id,"ctinit")||is_builtin(id,"ctexit") {return;}
             if is_builtin(id,"inkey") {return;}
             if is_builtin(id,"file") || id=="hrfile_setdefault" || id=="hrfile_setpath" {
                 for a in args {apply_moves(a,env,sigs,false);}return;
@@ -13992,6 +15933,10 @@ fn apply_moves(e: &Expr, env: &mut [Local], sigs: &[Sig], moving: bool) {
                 for a in args { apply_moves(a,env,sigs,false); }
                 return;
             }
+            if (is_builtin(id,"wordrem")||is_builtin(id,"wordonly")||is_builtin(id,"wordone")||is_builtin(id,"charrepl")) {for a in args {apply_moves(a,env,sigs,false);}return;}
+            if (is_builtin(id,"charodd")||is_builtin(id,"chareven")||is_builtin(id,"charmix")||is_builtin(id,"charshl")||is_builtin(id,"charshr")||is_builtin(id,"charrll")||is_builtin(id,"charrlr")) {for a in args {apply_moves(a,env,sigs,false);}return;}
+            if (is_builtin(id,"charswap")||is_builtin(id,"charrem")||is_builtin(id,"charone")||is_builtin(id,"charonly")||is_builtin(id,"charmirr")||is_builtin(id,"wordswap")) {for a in args {apply_moves(a,env,sigs,false);}return;}
+            if is_builtin(id,"charadd")||is_builtin(id,"charand")||is_builtin(id,"charor")||is_builtin(id,"charxor")||is_builtin(id,"charsub")||is_builtin(id,"ascpos")||is_builtin(id,"valpos") {for a in args {apply_moves(a,env,sigs,false);}return;}
             if is_builtin(id,"hb_bat")||is_builtin(id,"hb_brat")||is_builtin(id,"hb_bsubstr")||is_builtin(id,"hb_bleft")||is_builtin(id,"hb_bright") {for a in args {apply_moves(a,env,sigs,false);}return;}
             if is_builtin(id,"hb_fileexists")||is_builtin(id,"hb_direxists")||is_builtin(id,"hb_strisutf8")||is_builtin(id,"hb_blen") {for a in args {apply_moves(a,env,sigs,false);}return;}
             if is_builtin(id,"getenv") || is_builtin(id,"hb_dirsepadd") || is_builtin(id,"hb_dirsepdel") || is_builtin(id,"hb_dirseptoos") || is_builtin(id,"hb_hextostr") || is_builtin(id,"hb_fnameext") || is_builtin(id,"hb_fnameextset") || is_builtin(id,"hb_fnameextsetdef") || is_builtin(id,"hb_fnamenameext") || is_builtin(id,"hb_fnamename") || is_builtin(id,"hb_fnamedir") || is_builtin(id,"hb_strtohex") || is_builtin(id,"hb_asciiupper") || is_builtin(id,"hb_asciilower") || is_builtin(id,"hb_hextonum") || is_builtin(id,"hb_base64encode") {for a in args {apply_moves(a,env,sigs,false);}return;}
@@ -14157,6 +16102,7 @@ fn apply_moves(e: &Expr, env: &mut [Local], sigs: &[Sig], moving: bool) {
                 for a in args { apply_moves(a, env, sigs, false); }
                 return;
             }
+            if is_builtin(id,"tone") {return;}
             if is_builtin(id, "hb_idlesleep") {
                 // The numeric seconds argument is READ only; nothing moves.
                 for a in args { apply_moves(a, env, sigs, false); }
@@ -14185,7 +16131,7 @@ fn apply_moves(e: &Expr, env: &mut [Local], sigs: &[Sig], moving: bool) {
                 // A static array argument is COPIED at the boundary (33l):
                 // the source variable keeps its value.
                 let copy = matches!(a, Expr::Var(v) if env.iter().any(|x| x.name == *v && matches!(x.ty, Ty::Arr(_))));
-                let m = !copy && !sig.string_iter_copy.get(i).copied().unwrap_or(false) && !sig.aview.get(i).copied().unwrap_or(false) && i < sig.params.len() && (sig.params[i] == Ty::Str || sig.params[i] == Ty::StrOwn || sig.params[i] == Ty::DArr || sig.params[i] == Ty::DArr2 || sig.params[i] == Ty::DArr3 || sig.params[i] == Ty::DArr4 || sig.params[i] == Ty::DArrS || sig.params[i] == Ty::Hash);
+                let m = !copy && !(matches!(sig.params.get(i),Some(Ty::Str|Ty::StrOwn)) && valtype_scalar_copy(id,a,sigs)) && !sig.string_iter_copy.get(i).copied().unwrap_or(false) && !sig.aview.get(i).copied().unwrap_or(false) && i < sig.params.len() && (sig.params[i] == Ty::Str || sig.params[i] == Ty::StrOwn || sig.params[i] == Ty::DArr || sig.params[i] == Ty::DArr2 || sig.params[i] == Ty::DArr3 || sig.params[i] == Ty::DArr4 || sig.params[i] == Ty::DArrS || sig.params[i] == Ty::Hash);
                 apply_moves(a, env, sigs, m);
             }
         }
@@ -14439,7 +16385,7 @@ impl<'a> EscPass<'a> {
     fn walk(&mut self, stmts: &[Stmt], depth: usize, in_loop: bool) {
         for s in stmts {
             match s {
-                Stmt::MemvarDecl(_,_,id)=>{self.note(id);self.esc(id,"MEMVAR resolver binding");},
+                Stmt::MemvarDecl(_,_,id)|Stmt::MemvarUse(_,id)=>{self.note(id);self.esc(id,"MEMVAR resolver binding");},
                 Stmt::Try(_, b, c, f) => {
                     // Bodies are ordinary branches for escape purposes; the
                     // pending exception binds a Dyn the runtime produced.
@@ -14511,12 +16457,22 @@ impl<'a> EscPass<'a> {
                     self.ensure_scratch(v);
                     self.walk(body, depth + 1, true);
                 }
-                Stmt::ForEach(_, v, coll, body) => {
+                Stmt::ForEach(_, v, coll, body, _) => {
                     self.process_expr(coll, &EscCtx::Observe, false, depth);
                     self.note(v);
                     if !self.decl.contains_key(v) { self.loop_decl.insert(v.clone()); }
                     self.decl.entry(v.clone()).or_insert((depth + 1, true));
                     self.ensure_scratch(v);
+                    self.walk(body, depth + 1, true);
+                }
+                Stmt::ForEachMulti(_, vs, colls, body, _) => {
+                    for coll in colls { self.process_expr(coll, &EscCtx::Observe, false, depth); }
+                    for v in vs {
+                        self.note(v);
+                        if !self.decl.contains_key(v) { self.loop_decl.insert(v.clone()); }
+                        self.decl.entry(v.clone()).or_insert((depth + 1, true));
+                        self.ensure_scratch(v);
+                    }
                     self.walk(body, depth + 1, true);
                 }
                 Stmt::Switch(_, sel, arms, oth) => {
@@ -14888,7 +16844,7 @@ impl<'a> EligW<'a> {
         for s in stmts {
             let line = stmt_line(s);
             match s {
-                Stmt::MemvarDecl(_,_,id)=>{self.mentions.push((id.clone(),line));},
+                Stmt::MemvarDecl(_,_,id)|Stmt::MemvarUse(_,id)=>{self.mentions.push((id.clone(),line));},
                 Stmt::Try(_, b, c, f) => {
                     self.walk(b, loop_stack);
                     if let Some((v, cb)) = c {
@@ -14936,12 +16892,24 @@ impl<'a> EligW<'a> {
                     self.walk(body, loop_stack);
                     loop_stack.pop();
                 }
-                Stmt::ForEach(_, v, coll, body) => {
+                Stmt::ForEach(_, v, coll, body, _) => {
                     self.note_expr(coll, line);
                     let end = max_line(body);
                     let frame = (line, end);
                     self.loop_vars.insert(v.clone());
                     self.declare(v, Some(frame));
+                    loop_stack.push(frame);
+                    self.walk(body, loop_stack);
+                    loop_stack.pop();
+                }
+                Stmt::ForEachMulti(_, vs, colls, body, _) => {
+                    for coll in colls { self.note_expr(coll, line); }
+                    let end = max_line(body);
+                    let frame = (line, end);
+                    for v in vs {
+                        self.loop_vars.insert(v.clone());
+                        self.declare(v, Some(frame));
+                    }
                     loop_stack.push(frame);
                     self.walk(body, loop_stack);
                     loop_stack.pop();
@@ -15011,7 +16979,7 @@ fn max_line(stmts: &[Stmt]) -> usize {
         m = m.max(stmt_line(s));
         match s {
             Stmt::If(_, _, t, el) => { m = m.max(max_line(t)); m = m.max(max_line(el)); }
-            Stmt::While(_, _, b) | Stmt::For(_, _, _, _, _, b) | Stmt::ForEach(_, _, _, b) => { m = m.max(max_line(b)); }
+            Stmt::While(_, _, b) | Stmt::For(_, _, _, _, _, b) | Stmt::ForEach(_, _, _, b, _) | Stmt::ForEachMulti(_, _, _, b, _) => { m = m.max(max_line(b)); }
             Stmt::Switch(_, _, arms, oth) => {
                 for (_, _, b) in arms { m = m.max(max_line(b)); }
                 if let Some((_, b)) = oth { m = m.max(max_line(b)); }
@@ -15246,13 +17214,13 @@ fn cg_i64_f64_format(out: &mut String) {
 
 // rax integer value, rdx scalar format -> rax Dyn tag, rdx payload.
 // Format is 0 runtime / 1 literal; clobbers r11 only.
-const HROBJ_BLOB: &str = include_str!("hrobj_blob.s");
-const HROBJ_BLOB_MT: &str = include_str!("hrobj_blob_mt.s");
+const HROBJ_BLOB: &str = lf_str!("hrobj_blob.s");
+const HROBJ_BLOB_MT: &str = lf_str!("hrobj_blob_mt.s");
 // Windows (PE/COFF) variants: same instruction stream, ELF-only
 // directives stripped. GENERATED by tests/generate_hrobj_windows_blob.py
 // (derivation ledger in its header); never edit by hand.
-const HROBJ_BLOB_WIN: &str = include_str!("hrobj_blob_win.s");
-const HROBJ_BLOB_MT_WIN: &str = include_str!("hrobj_blob_mt_win.s");
+const HROBJ_BLOB_WIN: &str = lf_str!("hrobj_blob_win.s");
+const HROBJ_BLOB_MT_WIN: &str = lf_str!("hrobj_blob_mt_win.s");
 
 // Thread runtime (threads F1, own clone(2)+futex design, Linux only):
 // hbc_tls_init seeds the main thread's %fs block; hbc_thread_start /
@@ -16626,6 +18594,14 @@ fn cg_data_value(e: &Expr, env: &[CgLocal], sigs: &[Sig], strs: &mut Vec<String>
         Ty::Bool => { cg_value(e, env, sigs, strs, out, target); out.push_str("    mov %rax, %rdx\n    mov $3, %eax\n"); }
         Ty::Date => { cg_value(e, env, sigs, strs, out, target); out.push_str("    mov %rax, %rdx\n    mov $11, %eax\n"); }
         Ty::Dyn => { cg_expr(e, env, sigs, strs, out, target); if !dyn_expr_owned(e) { cg_dyn_clone_if_str(out); } if method_arrays::active(){method_arrays::screen_data(out);} }
+        Ty::Obj(_) => {
+            cg_value(e, env, sigs, strs, out, target);
+            // An empty object slot reads as payload 0: it stays NIL (tag 1) and is
+            // never retained, so `::b := ::a` with `a` empty writes a NIL slot.
+            let k = fresh_lbl();
+            if !obj_fresh(e, env, sigs) { out.push_str(&format!("    test %rax, %rax\n    je .Lobjnp{k}\n    sub $16, %rsp\n    mov %rax, (%rsp)\n    mov %rax, %rdi\n    call hrobj_retain\n    mov (%rsp), %rax\n    add $16, %rsp\n.Lobjnp{k}:\n")); }
+            out.push_str(&format!("    mov %rax, %rdx\n    mov $13, %eax\n    test %rdx, %rdx\n    jne .Lobjnt{k}\n    mov $1, %eax\n.Lobjnt{k}:\n"));
+        }
         _ => unreachable!("checked: scalar DATA only"),
     }
 }
@@ -16669,10 +18645,29 @@ fn emit_class_runtime(sigs: &[Sig], strs: &mut Vec<String>, out: &mut String, ta
         (false, true) => HROBJ_BLOB_WIN,
         (true, true) => HROBJ_BLOB_MT_WIN,
     };
+    // Object-valued DATA: the release routine also frees tag-13 (object) slots,
+    // by recursive release. Only programs with an object DATA get this text;
+    // every other program keeps the original blob byte for byte.
+    let patched: String;
+    let blob = if !blob.is_empty() && DATA_OBJ.with(|m| !m.borrow().is_empty()) { patched = hrobj_blob_object_slots(blob); patched.as_str() } else { blob };
     out.push_str(blob);
     // The Linux blobs end in `.note` marker sections and the Windows
     // ones may end mid-body; re-enter .text for whatever comes next.
     out.push_str("\n    .text\n");
+}
+
+fn hrobj_blob_object_slots(blob: &str) -> String {
+    // The blobs are include_str! files: a Windows checkout with core.autocrlf turns their LF into CRLF
+    // (src/*.s had no eol attribute), and the anchors below end in `\n`. Normalise first so the patch
+    // does not depend on the checkout's line endings (R5; root cause of the red Windows CI of e8078658).
+    let blob: &str = &blob.replace("\r\n", "\n");
+    // Author's reading (not a measured guarantee): hrobj_release starts with `testq %rdi,%rdi; je`,
+    // so a null payload is tolerated; the codegen also never retains or releases payload 0.
+    let a = "\tje\t.Lhrobj_payload_free\n";
+    let b = "\n.Lhrobj_44:\n";
+    assert!(blob.matches(a).count() == 1 && blob.matches(b).count() == 1, "object runtime blob anchors changed");
+    let blob = blob.replacen(a, &format!("{}\tcmpq\t$13, 16(%rax)\n\tje\t.Lhrobj_objfree\n", a), 1);
+    blob.replacen(b, "\n.Lhrobj_objfree:\n\tmovq\t24(%rax), %rdi\n\taddl\t$1, %ebx\n\tcall\throbj_release\n\tmovq\t0(%rbp), %rdx\n\tcmpl\t%ebx, 20(%rdx)\n\tja\t.Lhrobj_41\n\tjmp\t.Lhrobj_39\n.Lhrobj_44:\n", 1)
 }
 
 fn cg_i64_tagged(out: &mut String) {
@@ -16888,9 +18883,21 @@ fn cg_expr_inner(e: &Expr, env: &[CgLocal], sigs: &[Sig], strs: &mut Vec<String>
             let ci = if ci >= 0 { ci as u32 } else { unreachable!("checked") };
             let off = data_lookup(ci, &name.to_lowercase()).expect("checked");
             let sv = env.iter().rev().find(|x| x.name == "Self").expect("method env has Self");
+            if matches!(expr_ty(e, env, sigs), Ty::Obj(_)) {
+                out.push_str(&format!("    mov -{}(%rbp), %rax\n", sv.off));
+                cg_obj_slot_read(out, off);
+                return;
+            }
             out.push_str(&format!("    mov -{}(%rbp), %rax\n    mov {}(%rax), %rdx\n    mov {}(%rax), %rax\n    call hbc_float_clone\n\n    cmp $4, %rax\n    jne 83f\n    mov %rdx, %rdi\n    mov -8(%rdx), %rsi\n    call hbc_strcpy\n    mov %rax, %rdx\n    mov $4, %eax\n83:\n", sv.off, 16 + off * 16 + 8, 16 + off * 16));
         }
         Expr::Send(recv, name, args) => {
+            if refeval_root(recv).is_some() {
+                // checked: `(@x):msg` (and chains, which fail at the first
+                // send) raise at runtime for every message (oracle re3/a7/
+                // f5 vs control a13); hbc_type_error does not return.
+                out.push_str("    call hbc_type_error\n");
+                return;
+            }
             if (name.eq_ignore_ascii_case("__enumisfirst")||name.eq_ignore_ascii_case("__enumislast")) && matches!(recv.as_ref(),Expr::Var(id) if ENUM_END_EMIT.with(|v|v.borrow().iter().any(|(n,_,_,_)|n==id))) && matches!(expr_ty(recv,env,sigs),Ty::Dyn|Ty::Str) {
                 let id=if let Expr::Var(id)=recv.as_ref(){id}else{unreachable!("checked iterator")};
                 let (index,fixed,bound)=ENUM_END_EMIT.with(|v|v.borrow().iter().rev().find(|(n,_,_,_)|n==id).map(|(_,i,f,b)|(*i,*f,*b))).expect("checked scalar iterator");
@@ -16908,7 +18915,230 @@ fn cg_expr_inner(e: &Expr, env: &[CgLocal], sigs: &[Sig], strs: &mut Vec<String>
                 let off=ENUM_INDEX_EMIT.with(|v|v.borrow().iter().rev().find(|(n,_)|n==id).map(|(_,o)|*o)).expect("checked active iterator");
                 out.push_str(&format!("    mov -{}(%rbp), %rax\n    xor %edx, %edx\n",off));return;
             }
+            if (name.eq_ignore_ascii_case("__enumvalue") || name == "@fe_assign") && matches!(recv.as_ref(),Expr::Var(id) if ENUM_VALUE_EMIT.with(|v|v.borrow().iter().any(|(n,_,_,_)|n==id))) && matches!(expr_ty(recv,env,sigs),Ty::Dyn) {
+                let id=if let Expr::Var(id)=recv.as_ref(){id}else{unreachable!("checked iterator")};
+                let (coll,index,ekind)=ENUM_VALUE_EMIT.with(|v|v.borrow().iter().rev().find(|(n,_,_,_)|n==id).map(|(_,c,i,h)|(*c,*i,*h))).expect("checked active iterator");
+                let lv_off = env.iter().rev().find(|v| v.name == *id).map(|v| v.off).expect("checked iterator local");
+                if args.is_empty() {
+                    // Read: the container element pair, as the loop head
+                    // loads it (hk_ev: the value survives loop-var reuse).
+                    if ekind == 1 {
+                        // Hash entry: [key 16][value 16] (own probe h_write).
+                        out.push_str(&format!("    mov -{}(%rbp), %rax\n    dec %rax\n    shl $5, %rax\n    add -{}(%rbp), %rax\n    mov 16(%rax), %rcx\n    mov 24(%rax), %rdx\n    mov %rcx, %rax\n",index,coll));return;
+                    }
+                    out.push_str(&format!("    mov -{}(%rbp), %rax\n    dec %rax\n    shl $4, %rax\n    add -{}(%rbp), %rax\n    mov (%rax), %rcx\n    mov 8(%rax), %rdx\n    mov %rcx, %rax\n",index,coll));return;
+                }
+                // Write-back (hk_evset): scalar pair into the container
+                // element; the expression evaluates once. The OLD
+                // element's tag-4 payload is freed once, before the
+                // store - the same protocol as `a[i] := v` (ains P2).
+                if ekind == 2 {
+                    // String write-back (s_lit/s_rw), the indexed
+                    // a[i] := v protocol (DArrS ArrSet): a borrowed or
+                    // rodata value - and any Var, whose slot keeps its
+                    // value - is hbc_strcpy-copied; an OWNED TEMPORARY
+                    // (upper(x), x + "z") MOVES in, tag 2 with the moved
+                    // buffer (cloning it would leak the temporary;
+                    // hb_memcheck probe: 100000 iterations, allocation
+                    // balance flat). The value exists BEFORE the old
+                    // cell payload is freed, so x := upper(x) can read
+                    // the very cell it overwrites, and the {tag 2,
+                    // owned} cell is the convention the overwrite frees
+                    // on the next store.
+                    cg_value(&args[0], env, sigs, strs, out, target);
+                    if expr_ty(&args[0], env, sigs) == Ty::Str || matches!(&args[0], Expr::Var(_)) {
+                        out.push_str("    mov %rax, %rdi\n    mov %rdx, %rsi\n    call hbc_strcpy\n");
+                    }
+                    out.push_str("    mov %rax, %r11\n    mov $2, %r10\n");
+                } else {
+                    cg_data_value(&args[0],env,sigs,strs,out,target);
+                    out.push_str("    mov %rax, %r10\n    mov %rdx, %r11\n");
+                }
+                if ekind == 1 {
+                    // Hash write-back: an entry can hold a TAG-4 OWNED
+                    // string (a hash literal with a Str value stores
+                    // hbc_strcpy's copy as tag 4). Free it once before
+                    // the store; tag 2 is a BORROWED view here (never
+                    // freed) and scalar tags own nothing.
+                    out.push_str("    sub $16, %rsp\n    mov %r10, (%rsp)\n    mov %r11, 8(%rsp)\n");
+                    out.push_str(&format!("    mov -{}(%rbp), %rax\n    dec %rax\n    shl $5, %rax\n    add -{}(%rbp), %rax\n",index,coll));
+                    let k = fresh_lbl();
+                    out.push_str(&format!("    @HBC_TAG_KIND@cmpq $4, 16(%rax)@HBC_TAG_END@\n    jne .Lhvwn{}\n    mov 24(%rax), %rdi\n    test %rdi, %rdi\n    jz .Lhvwn{}\n    sub $16, %rsp\n    mov %rax, (%rsp)\n    call hbc_freestr\n    mov (%rsp), %rax\n    add $16, %rsp\n.Lhvwn{}:\n    mov (%rsp), %r10\n    mov 8(%rsp), %r11\n    add $16, %rsp\n    mov %r10, 16(%rax)\n    mov %r11, 24(%rax)\n",k,k,k));
+                    out.push_str(&format!("    mov %r10, -{}(%rbp)\n    mov %r11, -{}(%rbp)\n    mov %r10, %rax\n    mov %r11, %rdx\n", lv_off, lv_off - 8));return;
+                }
+                out.push_str(&format!("    mov -{}(%rbp), %rax\n    dec %rax\n    shl $4, %rax\n    add -{}(%rbp), %rax\n",index,coll));
+                let k = fresh_lbl();
+                out.push_str(&format!("    sub $16, %rsp\n    mov %r10, (%rsp)\n    mov %r11, 8(%rsp)\n    cmpq $2, (%rax)\n    je .Levwf{}\n    cmpq $4, (%rax)\n    jne .Levwn{}\n.Levwf{}:\n    mov 8(%rax), %rdi\n    test %rdi, %rdi\n    jz .Levwn{}\n    sub $16, %rsp\n    mov %rax, (%rsp)\n    call hbc_freestr\n    mov (%rsp), %rax\n    add $16, %rsp\n.Levwn{}:\n    mov (%rsp), %r10\n    mov 8(%rsp), %r11\n    add $16, %rsp\n    mov %r10, (%rax)\n    mov %r11, 8(%rax)\n",k,k,k,k,k));
+                out.push_str(&format!("    mov %r10, -{}(%rbp)\n    mov %r11, -{}(%rbp)\n    mov %r10, %rax\n    mov %r11, %rdx\n", lv_off, lv_off - 8));return;
+            }
 
+            // Object FOR EACH (S12a; own probe fe5): __enumindex reads
+            // the hidden 0-based counter; __enumvalue() reads the loop
+            // variable (the current value the protocol set).
+            if name.eq_ignore_ascii_case("__enumindex") && matches!(recv.as_ref(),Expr::Var(id) if ENUM_OBJ_EMIT.with(|v|v.borrow().iter().any(|(n,_,_,_,_,_,_)|n==id))) && matches!(expr_ty(recv,env,sigs),Ty::Dyn) {
+                let id=if let Expr::Var(id)=recv.as_ref(){id}else{unreachable!("checked object iterator")};
+                let off=ENUM_OBJ_EMIT.with(|v|v.borrow().iter().rev().find(|(n,_,_,_,_,_,_)|n==id).map(|(_,o,_,_,_,_,_)|*o)).expect("checked object iterator");
+                out.push_str(&format!("    mov -{}(%rbp), %rax
+    xor %edx, %edx
+",off));return;
+            }
+            // S12d (own probes e1-e4/e10/g1-g5): first/last observers.
+            // DEFAULT enumerator (incl. custom start alone): positional,
+            // isfirst = idx==1, islast = idx==nData, direction-
+            // independent. Custom protocol: hidden 0-based counter,
+            // isfirst = idx<=iif(descend,0,1), islast = idx>=1.
+            if (name.eq_ignore_ascii_case("__enumisfirst")||name.eq_ignore_ascii_case("__enumislast")) && args.is_empty() && matches!(recv.as_ref(),Expr::Var(id) if ENUM_OBJ_EMIT.with(|v|v.borrow().iter().any(|(n,_,_,_,_,_,_)|n==id))) && matches!(expr_ty(recv,env,sigs),Ty::Dyn) {
+                let id=if let Expr::Var(id)=recv.as_ref(){id}else{unreachable!("checked object iterator")};
+                let (off,default_mode,ndatas,desc)=ENUM_OBJ_EMIT.with(|v|v.borrow().iter().rev().find(|(n,_,_,_,_,_,_)|n==id).map(|(_,io,_,dm,_,nd,ds)|(*io,*dm,*nd,*ds))).expect("checked object iterator");
+                out.push_str(&format!("    mov -{}(%rbp), %rax
+",off));
+                if name.eq_ignore_ascii_case("__enumisfirst") {
+                    if default_mode { out.push_str("    cmp $1, %rax
+    sete %al
+"); } else { out.push_str(&format!("    cmp ${}, %rax
+    setle %al
+", if desc { 0 } else { 1 })); }
+                } else if default_mode { out.push_str(&format!("    cmp ${}, %rax
+    sete %al
+", ndatas)); } else { out.push_str("    cmp $1, %rax
+    setge %al
+"); }
+                out.push_str("    movzbq %al, %rax
+    xor %edx, %edx
+");return;
+            }
+            // S12d: __enumbase yields the enumerated object as a borrowed
+            // tag-16 Dyn pair (registry-owned payload, never freed;
+            // prints blank like the oracle, probe g5).
+            if name.eq_ignore_ascii_case("__enumbase") && args.is_empty() && matches!(recv.as_ref(),Expr::Var(id) if ENUM_OBJ_EMIT.with(|v|v.borrow().iter().any(|(n,_,_,_,_,_,_)|n==id))) && matches!(expr_ty(recv,env,sigs),Ty::Dyn) {
+                let id=if let Expr::Var(id)=recv.as_ref(){id}else{unreachable!("checked object iterator")};
+                let cn=ENUM_OBJ_EMIT.with(|v|v.borrow().iter().rev().find(|(n,_,_,_,_,_,_)|n==id).map(|(_,_,_,_,c,_,_)|c.clone())).expect("checked object iterator");
+                let coll_off=env.iter().rev().find(|v| v.name == cn).map(|v| v.off).expect("checked object iterator collection");
+                out.push_str(&format!("    mov $16, %eax
+    mov -{}(%rbp), %rdx
+",coll_off));return;
+            }
+            // S13 (own probes b2/b6/b7/b8/b9/b10 + hk_ebase vs the pinned
+            // oracle): __enumbase on an ARRAY enumerator yields the
+            // collection as a borrowed Dyn pair - tag 18 for a
+            // scalar/Dyn-cell array (ekind 0), tag 19 for a string array
+            // (ekind 2) - over the SAME data pointer the loop indexes
+            // (count at payload-8, 16-byte cells). The reference is a
+            // writable alias of the container, never owned: the release
+            // paths allowlist tags 4/8/13 (+floats) and the boundary
+            // clones touch only tags 2/4 (+floats), so both tags pass
+            // through every ownership boundary untouched, like tag 16.
+            if name.eq_ignore_ascii_case("__enumbase") && args.is_empty() && matches!(recv.as_ref(),Expr::Var(id) if ENUM_VALUE_EMIT.with(|v|v.borrow().iter().any(|(n,_,_,_)|n==id))) && matches!(expr_ty(recv,env,sigs),Ty::Dyn) {
+                let id=if let Expr::Var(id)=recv.as_ref(){id}else{unreachable!("checked array iterator")};
+                let (coll,ekind)=ENUM_VALUE_EMIT.with(|v|v.borrow().iter().rev().find(|(n,_,_,_)|n==id).map(|(_,c,_,k)|(*c,*k))).expect("checked array iterator");
+                if ekind == 1 { out.push_str("    call hbc_type_error
+"); return; } // checked: the hash base is a named rejection
+                // ekind 0: an aadd-grown DArr keeps CAPACITY at
+                // payload-8 and the count in the slot's second word
+                // (hbc_aadd), so the borrowed pair points at the loop's
+                // {ptr,count} stash: consumers read (%rdx) for the base
+                // and 8(%rdx) for the count (hk_ebase printed capacity
+                // before this). ekind 2 (DArrS) keeps the count at
+                // payload-8, so the pair points at the data directly.
+                if ekind == 2 {
+                    out.push_str(&format!("    mov $19, %eax
+    mov -{}(%rbp), %rdx
+", coll));
+                } else {
+                    out.push_str(&format!("    mov $18, %eax
+    lea -{}(%rbp), %rdx
+", coll));
+                }return;
+            }
+            if name.eq_ignore_ascii_case("__enumvalue") && args.is_empty() && matches!(recv.as_ref(),Expr::Var(id) if ENUM_OBJ_EMIT.with(|v|v.borrow().iter().any(|(n,_,_,_,_,_,_)|n==id))) && matches!(expr_ty(recv,env,sigs),Ty::Dyn) {
+                let id=if let Expr::Var(id)=recv.as_ref(){id}else{unreachable!("checked object iterator")};
+                let lv_off = env.iter().rev().find(|v| v.name == *id).map(|v| v.off).expect("checked object iterator local");
+                out.push_str(&format!("    mov -{}(%rbp), %rax
+    mov -{}(%rbp), %rdx
+", lv_off, lv_off - 8));return;
+            }
+            // S12b (own probe p5b vs the pinned oracle): on an object
+            // enumerator, `x:__enumvalue(v)` (and the parser-lowered
+            // `x := v`) is a plain assignment to the loop variable; the
+            // collection is untouched. Store shapes mirror the by-ref
+            // protocol store (FE_FRAME_REFDYN), target a slot.
+            // S12c (own probe d17b): on the DEFAULT enumerator (no custom
+            // __enumSkip) the same write-back ALSO lands in the object's
+            // DATA[counter] member; the cell and the loop variable each
+            // own their payload (the cell gets a clone, like the
+            // iteration load).
+            if (name.eq_ignore_ascii_case("__enumvalue") || name == "@fe_assign") && args.len() == 1 && matches!(recv.as_ref(),Expr::Var(id) if ENUM_OBJ_EMIT.with(|v|v.borrow().iter().any(|(n,_,_,_,_,_,_)|n==id))) && matches!(expr_ty(recv,env,sigs),Ty::Dyn) {
+                let id=if let Expr::Var(id)=recv.as_ref(){id}else{unreachable!("checked object iterator")};
+                let (idx_off, default_mode, wcoll) = ENUM_OBJ_EMIT.with(|v|v.borrow().iter().rev().find(|(n,_,_,_,_,_,_)|n==id).map(|(_,io,_,dm,cn,_,_)|(*io,*dm,cn.clone()))).expect("checked object iterator");
+                let off = env.iter().rev().find(|v| v.name == *id).map(|v| v.off).expect("checked object iterator local");
+                let e2 = &args[0];
+                if matches!(e2, Expr::ArrLit(es) if !es.is_empty() && es.iter().all(|x| matches!(x, Expr::Int(_) | Expr::Str(_) | Expr::Nil | Expr::Log(_)))) {
+                    cg_darrdyn_literal(match e2 { Expr::ArrLit(es) => es, _ => unreachable!() }, strs, out);
+                    out.push_str("    mov %rax, %rdx\n    mov $8, %eax\n");
+                } else {
+                    match expr_ty(e2, env, sigs) {
+                        Ty::Dyn => {
+                            cg_expr(e2, env, sigs, strs, out, target);
+                            if !dyn_expr_owned(e2) {
+                                cg_dyn_clone_if_str(out);
+                                let ksh = fresh_lbl();
+                                out.push_str(&format!("    @HBC_TAG_KIND@cmp $16, %rax@HBC_TAG_END@\n    je .Lfwbarr{}\n    @HBC_TAG_KIND@cmp $8, %rax@HBC_TAG_END@\n    je hbc_type_error\n.Lfwbarr{}:\n", ksh, ksh));
+                            }
+                        }
+                        Ty::Str => {
+                            cg_value(e2, env, sigs, strs, out, target);
+                            out.push_str("    mov %rax, %rdi\n    mov %rdx, %rsi\n    call hbc_strcpy\n    mov %rax, %rdx\n    mov $4, %eax\n");
+                        }
+                        Ty::StrOwn if matches!(e2, Expr::Var(_)) => {
+                            cg_value(e2, env, sigs, strs, out, target);
+                            out.push_str("    mov %rax, %rdi\n    mov %rdx, %rsi\n    call hbc_strcpy\n    mov %rax, %rdx\n    mov $4, %eax\n");
+                        }
+                        Ty::StrOwn => {
+                            cg_value(e2, env, sigs, strs, out, target);
+                            out.push_str("    mov %rax, %rdx\n    mov $4, %eax\n");
+                        }
+                        Ty::I64 => {
+                            cg_expr(e2, env, sigs, strs, out, target);
+                            out.push_str("    mov %rax, %rdx\n    xor %eax, %eax\n");
+                        }
+                        Ty::Bool => {
+                            cg_expr(e2, env, sigs, strs, out, target);
+                            out.push_str("    mov %rax, %rdx\n    mov $3, %eax\n");
+                        }
+                        Ty::F64 => {
+                            cg_f64_load(e2, env, sigs, strs, out, target);
+                            out.push_str("    mov %rdi, %rsi\n    movq %xmm0, %rdi\n    call hbc_float_new\n");
+                        }
+                        _ => unreachable!("checker: object write-back value shape"),
+                    }
+                }
+                out.push_str("    sub $16, %rsp\n    mov %rax, (%rsp)\n    mov %rdx, 8(%rsp)\n");
+                if default_mode {
+                    // DATA[counter] gets its OWN clone of the value
+                    // (same clone shapes as the iteration load), then
+                    // the old cell payload is released and the clone
+                    // stored; the loop variable keeps the original
+                    // pair below.
+                    // Amendment 2 (C2): DATA cells hold scalars only in
+                    // this increment - a container Dyn (tag 8/13/16) must
+                    // never reach the cell, however it was produced (the
+                    // owned-Dyn path skips the per-shape tag screen).
+                    FEDATAWB_USED.with(|v| v.set(true));
+                    out.push_str("    @HBC_TAG_KIND@cmp $8, %rax@HBC_TAG_END@\n    je hbc_fedatawb_error\n    @HBC_TAG_KIND@cmp $13, %rax@HBC_TAG_END@\n    je hbc_fedatawb_error\n    @HBC_TAG_KIND@cmp $16, %rax@HBC_TAG_END@\n    je hbc_fedatawb_error\n");
+                    let wcoll_off = env.iter().rev().find(|v| v.name == wcoll).map(|v| v.off).expect("checked object iterator collection");
+                    out.push_str("    mov (%rsp), %rax\n    mov 8(%rsp), %rdx\n");
+                    cg_dyn_clone_if_str(out);
+                    let kw = fresh_lbl();
+                    out.push_str(&format!("    @HBC_TAG_KIND@cmp $16, %rax@HBC_TAG_END@\n    je .Lfwbdarr{}\n    @HBC_TAG_KIND@cmp $8, %rax@HBC_TAG_END@\n    jne .Lfwbdarr{}\n    mov %rdx, %rdi\n    call hbc_darrclone\n    mov %rax, %rdx\n    mov $8, %eax\n.Lfwbdarr{}:\n", kw, kw, kw));
+                    out.push_str("    sub $16, %rsp\n    mov %rax, (%rsp)\n    mov %rdx, 8(%rsp)\n");
+                    out.push_str(&format!("    mov -{}(%rbp), %r11\n    mov -{}(%rbp), %rax\n    dec %rax\n    shl $4, %rax\n    lea 16(%r11,%rax), %r11\n", wcoll_off, idx_off));
+                    let kf = fresh_lbl();
+                    out.push_str(&format!("    sub $16, %rsp\n    mov %r11, (%rsp)\n    mov (%r11), %rax\n    mov 8(%r11), %rdx\n    call hbc_float_release\n    mov (%rsp), %r11\n    @HBC_TAG_KIND@cmpq $4, (%r11)@HBC_TAG_END@\n    jne .Lfwbcfa{}\n    mov 8(%r11), %rdi\n    test %rdi, %rdi\n    je .Lfwbcfz{}\n    call hbc_freestr\n    jmp .Lfwbcfz{}\n.Lfwbcfa{}:\n    @HBC_TAG_KIND@cmpq $8, (%r11)@HBC_TAG_END@\n    jne .Lfwbcfz{}\n    mov 8(%r11), %rdi\n    test %rdi, %rdi\n    je .Lfwbcfz{}\n    mov -8(%rdi), %rsi\n    call hbc_dfree\n.Lfwbcfz{}:\n    mov (%rsp), %r11\n    mov 16(%rsp), %rax\n    mov %rax, (%r11)\n    mov 24(%rsp), %rax\n    mov %rax, 8(%r11)\n    add $32, %rsp\n", kf, kf, kf, kf, kf, kf, kf));
+                }
+                cg_dyn_free_old(out, off);
+                out.push_str(&format!("    mov (%rsp), %rax\n    mov 8(%rsp), %rdx\n    add $16, %rsp\n    mov %rax, -{}(%rbp)\n    mov %rdx, -{}(%rbp)\n", off, off - 8));
+                return;
+            }
             if method_results::send(e){method_results::emit(e,env,sigs,strs,out,target);return;}
             let ci = match expr_ty(recv, env, sigs) { Ty::Obj(ci) => ci, _ => unreachable!("checked") };
             let lname = name.to_lowercase();
@@ -16919,7 +19149,10 @@ fn cg_expr_inner(e: &Expr, env: &[CgLocal], sigs: &[Sig], strs: &mut Vec<String>
                 let mut cargs = Vec::with_capacity(args.len() + 1);
                 cargs.push((**recv).clone());
                 cargs.extend(args.iter().cloned());
-                DISPATCH_SLOT.with(|c| c.set(if lname.starts_with("@super/") { -1 } else { slot as i64 }));
+                // A send carrying a `@` argument (the object FOR EACH
+                // protocol's synthetic sends; S12a) calls the `__br`
+                // variant DIRECTLY: the mtable entry is the base body.
+                DISPATCH_SLOT.with(|c| c.set(if lname.starts_with("@super/") || lname.starts_with("@cls/") || (ENUM_SYNTH_SEND.with(|c| c.replace(false)) && args.iter().any(|a| matches!(a, Expr::ByRef(_)))) { -1 } else { slot as i64 }));
                 cg_expr_inner(&Expr::Call(fname, cargs), env, sigs, strs, out, target);
                 DISPATCH_SLOT.with(|c| c.set(-1));
                 return;
@@ -16928,7 +19161,7 @@ fn cg_expr_inner(e: &Expr, env: &[CgLocal], sigs: &[Sig], strs: &mut Vec<String>
                 // Read the runtime descriptor, not the receiver's inferred
                 // class: an inherited method still names the child instance.
                 cg_value(recv, env, sigs, strs, out, target);
-                if module_static::has_objects() { out.push_str("    test %rax, %rax\n    je hbc_objnil_error\n"); }
+                if nullable_objs() { out.push_str("    test %rax, %rax\n    je hbc_objnil_error\n"); }
                 let fresh_receiver = obj_fresh(recv, env, sigs);
                 if fresh_receiver { out.push_str("    sub $32, %rsp\n    mov %rax, (%rsp)\n"); }
                 out.push_str("    mov (%rax), %rax\n");
@@ -16949,10 +19182,19 @@ fn cg_expr_inner(e: &Expr, env: &[CgLocal], sigs: &[Sig], strs: &mut Vec<String>
             // DATA casilla read: compile-time offset, borrowed Dyn pair.
             let off = data_lookup(ci, &lname).expect("checked");
             cg_value(recv, env, sigs, strs, out, target);
-            if module_static::has_objects(){out.push_str("    test %rax, %rax\n    je hbc_objnil_error\n");}
+            if nullable_objs(){out.push_str("    test %rax, %rax\n    je hbc_objnil_error\n");}
+            // A FRESH receiver (an object DATA read or a call result) is an owned
+            // reference: the value is read out of it and the receiver is then
+            // released, so `b:peer:n` does not leak one reference per evaluation.
+            let fresh_recv = obj_fresh(recv, env, sigs);
+            if fresh_recv { out.push_str("    sub $32, %rsp\n    mov %rax, (%rsp)\n"); }
+            let fin = |out: &mut String| { if fresh_recv { out.push_str("    mov %rax, 8(%rsp)\n    mov %rdx, 16(%rsp)\n    mov (%rsp), %rdi\n    call hrobj_release\n    mov 8(%rsp), %rax\n    mov 16(%rsp), %rdx\n    add $32, %rsp\n"); } };
+            if matches!(expr_ty(e, env, sigs), Ty::Obj(_)) { cg_obj_slot_read(out, off); fin(out); return; }
             out.push_str(&format!("    mov {}(%rax), %rdx\n    mov {}(%rax), %rax\n    call hbc_float_clone\n\n    cmp $4, %rax\n    jne 83f\n    mov %rdx, %rdi\n    mov -8(%rdx), %rsi\n    call hbc_strcpy\n    mov %rax, %rdx\n    mov $4, %eax\n83:\n", 16 + off * 16 + 8, 16 + off * 16));
+            fin(out);
         }
         Expr::ByRef(_) => unreachable!("`@` arguments are emitted at the call site"),
+        Expr::RefEval(_) => unreachable!("checked: `(@x)` sends raise before receiver emission"),
         Expr::FuncRef(_) => unreachable!("`@f()` is marshaled by the hb_threadStart call site"),
         Expr::Int(v) => {
             out.push_str(&format!("    mov ${}, %rax\n", v));
@@ -17040,6 +19282,13 @@ fn cg_expr_inner(e: &Expr, env: &[CgLocal], sigs: &[Sig], strs: &mut Vec<String>
         Expr::Call(id,args) if dbf_result(id).is_some() => {
             match id.as_str() {
                 "dbusearea" if !hb_rdd() => {
+                    if !DBF_WINDOWS.with(|v|v.get()) {
+                        if let Expr::Str(al)=&args[3] {
+                            // D6a: the literal alias reaches the runtime work-area slot (Windows blob: compile-time only, as before).
+                            let it=strs.len();strs.push(al.to_ascii_uppercase());
+                            out.push_str(&format!("    lea .Lstr{}(%rip), %rdi\n    mov ${}, %esi\n    call hrdbf_app_alias_stage\n", it, al.len()));
+                        }
+                    }
                     cg_value(&args[2],env,sigs,strs,out,target);
                     out.push_str("    sub $16, %rsp\n    mov %rax, (%rsp)\n    mov %rax, %rdi\n    mov %rdx, %rsi\n");
                     out.push_str(if matches!(args[0],Expr::Log(true)){"    mov $1, %edx\n"}else{"    xor %edx, %edx\n"});
@@ -17098,6 +19347,45 @@ fn cg_expr_inner(e: &Expr, env: &[CgLocal], sigs: &[Sig], strs: &mut Vec<String>
                 },
                 "dbappend" | "dbcommit" | "dbdelete" | "dbrecall" => {
                     out.push_str(&format!("    call hrdbf_app_{}\n    mov $1, %eax\n    xor %edx, %edx\n", match id.as_str() {"dbappend"=>"append","dbcommit"=>"commit","dbdelete"=>"delete",_=>"recall"}));
+                },
+                "dbsetfound" => {
+                    cg_value(&args[0],env,sigs,strs,out,target);
+                    out.push_str("    mov %rax, %rdi\n    call hrdbf_app_set_found\n    mov $1, %eax\n    xor %edx, %edx\n");
+                },
+                "dbaliasexpr" => {
+                    let alias=match &args[0] {Expr::Str(a)=>a.to_ascii_uppercase(),_=>unreachable!("checked")};
+                    let alias_msg=format!("Error BASE/1002  Alias does not exist: {}\n",alias);
+                    let (ia,ial)=(strs.len(),strs.len()+1);
+                    strs.push(alias_msg.clone());strs.push(alias.clone());
+                    let k=DBF_FIELD_SITE.with(|c|{let k=c.get();c.set(k+1);k});
+                    out.push_str(&format!("    sub $32, %rsp\n    lea .Lstr{}(%rip), %rdi\n    mov ${}, %esi\n    call hrdbf_app_alias_enter\n    test %rax, %rax\n    jnz .Ldbfaexpr_in{}\n    lea .Lstr{}(%rip), %rdi\n    mov ${}, %esi\n    call hrm_fail\n.Ldbfaexpr_in{}:\n    mov %rax, (%rsp)\n",ial,alias.len(),k,ia,alias_msg.len(),k));
+                    cg_data_value(&args[1],env,sigs,strs,out,target);
+                    out.push_str("    mov %rax, 8(%rsp)\n    mov %rdx, 16(%rsp)\n    mov (%rsp), %rdi\n    call hrdbf_app_select\n    mov 8(%rsp), %rax\n    mov 16(%rsp), %rdx\n    add $32, %rsp\n");
+                },
+                "dbselect" => {
+                    cg_value(&args[0],env,sigs,strs,out,target);
+                    out.push_str("    mov %rax, %rdi\n    call hrdbf_app_select\n    mov $1, %eax\n    xor %edx, %edx\n");
+                },
+                "dbselectalias" => {
+                    let v=match &args[0] {Expr::Str(v)=>v.to_ascii_uppercase(),_=>unreachable!("checked")};
+                    let it=strs.len();strs.push(v.clone());
+                    out.push_str(&format!("    lea .Lstr{}(%rip), %rdi\n    mov ${}, %esi\n    call hrdbf_app_select_alias\n    mov $1, %eax\n    xor %edx, %edx\n", it, v.len()));
+                },
+                "dbusedfn" => { out.push_str("    call hrdbf_app_used\n"); },
+                "dbcloseall" => { out.push_str("    call hrdbf_app_close_all\n    mov $1, %eax\n    xor %edx, %edx\n"); },
+                "dbselectfn" => {
+                    if args.is_empty() { out.push_str("    call hrdbf_app_selected\n"); }
+                    else {
+                        cg_value(&args[0],env,sigs,strs,out,target);
+                        out.push_str("    sub $16, %rsp\n    mov %rax, (%rsp)\n    mov %rax, %rdi\n    mov %rdx, %rsi\n    call hrdbf_app_alias_area\n");
+                        if expr_ty(&args[0],env,sigs)==Ty::StrOwn && !matches!(&args[0],Expr::Var(_)) {out.push_str("    mov %rax, 8(%rsp)\n    mov (%rsp), %rdi\n    call hbc_freestr\n    mov 8(%rsp), %rax\n");}
+                        out.push_str("    add $16, %rsp\n");
+                    }
+                },
+                "dbaliasfn" => {
+                    if args.is_empty() { out.push_str("    xor %edi, %edi\n"); }
+                    else { cg_value(&args[0],env,sigs,strs,out,target); out.push_str("    mov %rax, %rdi\n"); }
+                    out.push_str("    lea hbc_strcpy(%rip), %rsi\n    call hrdbf_app_alias\n");
                 },
                 "dbgoto" => {
                     cg_value(&args[0],env,sigs,strs,out,target);
@@ -17163,9 +19451,15 @@ fn cg_expr_inner(e: &Expr, env: &[CgLocal], sigs: &[Sig], strs: &mut Vec<String>
                         out.push_str(&format!("    lea .Lstr{}(%rip), %rdi\n    mov ${}, %esi\n    call hrm_fail\n",ia,alias_msg.len()));
                     } else {
                         cg_data_value(&args[2],env,sigs,strs,out,target);
-                        out.push_str(&format!("    sub $32, %rsp\n    mov %rax, (%rsp)\n    mov %rdx, 8(%rsp)\n    lea .Lstr{}(%rip), %rdi\n    mov ${}, %esi\n    call hrdbf_app_fieldpos\n    test %rax, %rax\n    jg .Ldbfput_ok{}\n",iname,name.len(),k));
+                        // D6b: on Linux the alias names its own area (the value above was evaluated in the selected one).
+                        let enter=!alias.is_empty() && matches!(target,Target::Linux);
+                        let ial=strs.len(); if enter { strs.push(alias.clone()); }
+                        out.push_str("    sub $32, %rsp\n    mov %rax, (%rsp)\n    mov %rdx, 8(%rsp)\n");
+                        if enter { out.push_str(&format!("    lea .Lstr{}(%rip), %rdi\n    mov ${}, %esi\n    call hrdbf_app_alias_enter\n    test %rax, %rax\n    jnz .Ldbfput_in{}\n    lea .Lstr{}(%rip), %rdi\n    mov ${}, %esi\n    call hrm_fail\n.Ldbfput_in{}:\n    mov %rax, 16(%rsp)\n",ial,alias.len(),k,ia,alias_msg.len(),k)); }
+                        out.push_str(&format!("    lea .Lstr{}(%rip), %rdi\n    mov ${}, %esi\n    call hrdbf_app_fieldpos\n    test %rax, %rax\n    jg .Ldbfput_ok{}\n",iname,name.len(),k));
                         if !alias.is_empty() {out.push_str(&format!("    jz .Ldbfput_nofield{}\n    lea .Lstr{}(%rip), %rdi\n    mov ${}, %esi\n    call hrm_fail\n.Ldbfput_nofield{}:\n",k,ia,alias_msg.len(),k));}
                         out.push_str(&format!("    lea .Lstr{}(%rip), %rdi\n    mov ${}, %esi\n    call hrm_fail\n.Ldbfput_ok{}:\n    mov %rax, %rdi\n    mov (%rsp), %rsi\n    mov 8(%rsp), %rdx\n    call hrdbf_app_fieldput\n",ifd,field_msg.len(),k));
+                        if enter { out.push_str("    mov 16(%rsp), %rdi\n    call hrdbf_app_select\n"); }
                         cg_dyn_stack_release(out,0,false);
                         out.push_str("    add $32, %rsp\n");
                     }
@@ -17203,12 +19497,17 @@ fn cg_expr_inner(e: &Expr, env: &[CgLocal], sigs: &[Sig], strs: &mut Vec<String>
                     let (ia,ifd,iname)=(strs.len(),strs.len()+1,strs.len()+2);
                     strs.push(alias_msg.clone());strs.push(field_msg.clone());strs.push(name.clone());
                     let k=DBF_FIELD_SITE.with(|c|{let k=c.get();c.set(k+1);k});
+                    // D6b: on Linux an alias names its own area: select it for the read, restore afterwards.
+                    let enter=known && !alias.is_empty() && matches!(target,Target::Linux);
+                    let ial=strs.len(); if enter { strs.push(alias.clone()); }
                     if !known {
                         out.push_str(&format!("    lea .Lstr{}(%rip), %rdi\n    mov ${}, %esi\n    call hrm_fail\n",ia,alias_msg.len()));
                     } else {
+                        if enter { out.push_str(&format!("    sub $32, %rsp\n    lea .Lstr{}(%rip), %rdi\n    mov ${}, %esi\n    call hrdbf_app_alias_enter\n    test %rax, %rax\n    jnz .Ldbffield_in{}\n    lea .Lstr{}(%rip), %rdi\n    mov ${}, %esi\n    call hrm_fail\n.Ldbffield_in{}:\n    mov %rax, (%rsp)\n",ial,alias.len(),k,ia,alias_msg.len(),k)); }
                         out.push_str(&format!("    lea .Lstr{}(%rip), %rdi\n    mov ${}, %esi\n    call hrdbf_app_fieldpos\n    test %rax, %rax\n    jg .Ldbffield_ok{}\n",iname,name.len(),k));
                         if !alias.is_empty() {out.push_str(&format!("    jz .Ldbffield_nofield{}\n    lea .Lstr{}(%rip), %rdi\n    mov ${}, %esi\n    call hrm_fail\n.Ldbffield_nofield{}:\n",k,ia,alias_msg.len(),k));}
                         out.push_str(&format!("    lea .Lstr{}(%rip), %rdi\n    mov ${}, %esi\n    call hrm_fail\n.Ldbffield_ok{}:\n    mov %rax, %rdi\n    lea hbc_strcpy(%rip), %rsi\n    call hrdbf_app_get\n",ifd,field_msg.len(),k));
+                        if enter { out.push_str("    mov %rax, 8(%rsp)\n    mov %rdx, 16(%rsp)\n    mov (%rsp), %rdi\n    call hrdbf_app_select\n    mov 8(%rsp), %rax\n    mov 16(%rsp), %rdx\n    add $32, %rsp\n"); }
                     }
                 },
                 _ => {
@@ -17276,7 +19575,17 @@ fn cg_expr_inner(e: &Expr, env: &[CgLocal], sigs: &[Sig], strs: &mut Vec<String>
                     // Owned-string unification (63zf): a borrowed side is
                     // cloned here, on its own (taken) path only, so the
                     // unified result is a valid owned string.
-                    if to_strown && expr_ty(a, env, sigs) != Ty::StrOwn {
+                    // A by-reference string parameter side TYPES as StrOwn
+                    // (expr_ty maps RefStrOwn to it, hk216) but READS as a
+                    // borrow of the caller's buffer (the Var arm loads the
+                    // pointee pair without copying and the move-null below
+                    // only matches plain StrOwn slots): clone it too, or the
+                    // unified result aliases the caller's buffer and a
+                    // consumer that frees it (any StrOwn store, the for-each
+                    // string write-back) frees the caller's value - a double
+                    // free (found in the C2 write-back audit).
+                    let ref_borrow = matches!(a, Expr::Var(v) if env.iter().rev().any(|x| x.name == *v && x.ty == Ty::RefStrOwn));
+                    if to_strown && (expr_ty(a, env, sigs) != Ty::StrOwn || ref_borrow) {
                         out.push_str("    sub $16, %rsp\n    mov %rdx, (%rsp)\n    mov %rax, %rdi\n    mov %rdx, %rsi\n    call hbc_strcpy\n    mov (%rsp), %rdx\n    add $16, %rsp\n");
                     }
                     // An owned-variable side MOVES on this (taken) path:
@@ -17345,7 +19654,9 @@ fn cg_expr_inner(e: &Expr, env: &[CgLocal], sigs: &[Sig], strs: &mut Vec<String>
     @HBC_TAG_KIND@cmp $16, %r10@HBC_TAG_END@
     sete %cl
     or %cl, %al
-    movzbq %al, %rax
+");
+                    if ENUM_ARRBASE_USED.with(|v|v.get()) { out.push_str("    @HBC_TAG_KIND@cmp $18, %r10@HBC_TAG_END@\n    sete %cl\n    or %cl, %al\n    @HBC_TAG_KIND@cmp $19, %r10@HBC_TAG_END@\n    sete %cl\n    or %cl, %al\n"); }
+                    out.push_str("    movzbq %al, %rax
 ");
                 }
             };
@@ -17470,6 +19781,7 @@ fn cg_expr_inner(e: &Expr, env: &[CgLocal], sigs: &[Sig], strs: &mut Vec<String>
             }
         }
         Expr::Call(id, args) if is_builtin(id, "valtype") => {
+            let _scalar_copy=ValtypeScalarCopy::enter();
             if !method_results::active() && method_valtype::active(&CUR_FN.with(|c|c.borrow().clone()),e) {method_valtype::emit(e,env,sigs,strs,out,target);return;}
             // ValType(x) (hk88-hk92): a one-character tag as a 1-byte
             // string (rax=ptr, rdx=1). Static types classify at compile
@@ -17485,7 +19797,9 @@ fn cg_expr_inner(e: &Expr, env: &[CgLocal], sigs: &[Sig], strs: &mut Vec<String>
             }
             // %r10 = scalar Dyn tag: 0 i64 -> "N", 1 NIL -> "U", 2 str -> "C"
             fn vt_classify_scalar(strs: &mut Vec<String>, out: &mut String) {
-                out.push_str("    @HBC_TAG_KIND@cmp $6, %r10@HBC_TAG_END@\n    je 99f\n    @HBC_TAG_KIND@cmp $8, %r10@HBC_TAG_END@\n    je 99f\n    @HBC_TAG_KIND@cmp $16, %r10@HBC_TAG_END@\n    je 99f\n    @HBC_TAG_KIND@cmp $1, %r10@HBC_TAG_END@\n    je 95f\n    @HBC_TAG_KIND@cmp $2, %r10@HBC_TAG_END@\n    je 96f\n    @HBC_TAG_KIND@cmp $4, %r10@HBC_TAG_END@\n    je 96f\n    @HBC_TAG_KIND@cmp $3, %r10@HBC_TAG_END@\n    je 98f\n");
+                out.push_str("    @HBC_TAG_KIND@cmp $6, %r10@HBC_TAG_END@\n    je 99f\n    @HBC_TAG_KIND@cmp $8, %r10@HBC_TAG_END@\n    je 99f\n    @HBC_TAG_KIND@cmp $16, %r10@HBC_TAG_END@\n    je 99f\n");
+                if ENUM_ARRBASE_USED.with(|v|v.get()) { out.push_str("    @HBC_TAG_KIND@cmp $18, %r10@HBC_TAG_END@\n    je 99f\n    @HBC_TAG_KIND@cmp $19, %r10@HBC_TAG_END@\n    je 99f\n"); }
+                out.push_str("    @HBC_TAG_KIND@cmp $1, %r10@HBC_TAG_END@\n    je 95f\n    @HBC_TAG_KIND@cmp $2, %r10@HBC_TAG_END@\n    je 96f\n    @HBC_TAG_KIND@cmp $4, %r10@HBC_TAG_END@\n    je 96f\n    @HBC_TAG_KIND@cmp $3, %r10@HBC_TAG_END@\n    je 98f\n");
                 if !CLASSES.with(|c| c.borrow().is_empty()) {
                     let lo = fresh_lbl();
                     out.push_str(&format!("    @HBC_TAG_KIND@cmp $13, %r10@HBC_TAG_END@\n    jne .Lvto{}\n", lo));
@@ -17521,7 +19835,26 @@ fn cg_expr_inner(e: &Expr, env: &[CgLocal], sigs: &[Sig], strs: &mut Vec<String>
             if shared_local::active()&&matches!(&args[0],Expr::Index2(v,..)|Expr::Index3(v,..)|Expr::Index4(v,..)if shared_local::current(v)&&env.iter().any(|x|x.name==*v&&x.ty==Ty::Dyn)){
                 cg_value(&args[0],env,sigs,strs,out,target);out.push_str("    mov %rax, %r10\n");vt_classify_scalar(strs,out);return;
             }
+            if matches!(&args[0],Expr::Cmp(..)) && expr_ty(&args[0],env,sigs)==Ty::Bool {
+                cg_value(&args[0],env,sigs,strs,out,target);
+                vt_letter(strs,out,"L");return;
+            }
+            if matches!(&args[0],Expr::Bin(..)) && expr_ty(&args[0],env,sigs)==Ty::I64 {
+                cg_value(&args[0],env,sigs,strs,out,target);
+                vt_letter(strs,out,"N");return;
+            }
+            if expr_ty(&args[0],env,sigs)==Ty::F64 {
+                cg_f64_load(&args[0],env,sigs,strs,out,target);
+                vt_letter(strs,out,"N");return;
+            }
             match &args[0] {
+                Expr::Send(o,m,aa) if m.eq_ignore_ascii_case("__enumbase") && aa.is_empty() && matches!(o.as_ref(),Expr::Var(v) if ENUM_VALUE_EMIT.with(|v2|v2.borrow().iter().any(|(n,_,_,_)|n==v))) => {
+                    // S13: the borrowed base pair classifies by its tag
+                    // (18/19 -> "A", hk_ebase). Borrowed: nothing released.
+                    cg_expr(&args[0],env,sigs,strs,out,target);
+                    out.push_str("    mov %rax, %r10\n");
+                    vt_classify_scalar(strs,out);
+                }
                 Expr::Send(..) if method_results::send(&args[0]) || (timestamp::scalar_empty()&&expr_ty(&args[0],env,sigs)==Ty::Dyn)=>{
                     cg_value(&args[0],env,sigs,strs,out,target);
                     out.push_str("    sub $32, %rsp\n    mov %rax, (%rsp)\n    mov %rdx, 8(%rsp)\n    mov %rax, %r10\n");
@@ -17533,10 +19866,22 @@ fn cg_expr_inner(e: &Expr, env: &[CgLocal], sigs: &[Sig], strs: &mut Vec<String>
                     vt_classify_scalar(strs,out);cg_dyn_stack_release(out,0,true);
                     out.push_str("    add $16, %rsp\n");
                 }
+                Expr::Call(id,_) if sigs.iter().any(|s|s.name==*id) && matches!(expr_ty(&args[0],env,sigs),Ty::Str|Ty::StrOwn) => {
+                    let ty=expr_ty(&args[0],env,sigs);
+                    cg_value(&args[0],env,sigs,strs,out,target);
+                    if ty==Ty::StrOwn {out.push_str("    mov %rax, %rdi\n    call hbc_freestr\n");}
+                    vt_letter(strs,out,"C");
+                }
+                Expr::Call(id,_) if sigs.iter().any(|s|s.name==*id) && matches!(expr_ty(&args[0],env,sigs),Ty::I64|Ty::Bool) => {
+                    let ty=expr_ty(&args[0],env,sigs);
+                    cg_value(&args[0],env,sigs,strs,out,target);
+                    vt_letter(strs,out,if ty==Ty::Bool {"L"}else{"N"});
+                }
                 Expr::Call(id,_) if id==INTERNAL_STOD => vt_letter(strs,out,"D"),
                 Expr::Int(_) => vt_letter(strs, out, "N"),
                 Expr::Str(_) => vt_letter(strs, out, "C"),
                 Expr::Nil => vt_letter(strs, out, "U"),
+                Expr::Log(_) => vt_letter(strs,out,"L"),
                 Expr::Call(id, _) if is_output_call(id) => {
                     cg_expr(&args[0], env, sigs, strs, out, target);
                     vt_letter(strs, out, "U");
@@ -17572,7 +19917,8 @@ fn cg_expr_inner(e: &Expr, env: &[CgLocal], sigs: &[Sig], strs: &mut Vec<String>
                 Expr::Var(v) => {
                     let var = env.iter().rev().find(|x| x.name == *v).expect("checked");
                     match var.ty {
-                        Ty::I64 | Ty::RefI64 => vt_letter(strs, out, "N"),
+                        Ty::RefI64 if module_static::current(v)==Some(Ty::Bool) => vt_letter(strs,out,"L"),
+                        Ty::I64 | Ty::RefI64 | Ty::F64 => vt_letter(strs, out, "N"),
                         Ty::Date => vt_letter(strs,out,"D"),
                         Ty::Bool => vt_letter(strs, out, "L"), // hk197
                         Ty::Hash => vt_letter(strs, out, "H"),
@@ -17671,7 +20017,8 @@ fn cg_expr_inner(e: &Expr, env: &[CgLocal], sigs: &[Sig], strs: &mut Vec<String>
                                 cg_sarr_root(v, var.off, "%r11", out);
                                 out.push_str("    cmp $1, %rax\n    jl 87f\n    cmp (%r11), %rax\n    jg 87f\n    mov 24(%r11), %r11\n    dec %rax\n    shl $4, %rax\n    add %r11, %rax\n    mov (%rax), %r10\n    jmp 88f\n87:\n    call hbc_bound_error\n88:\n");
                             } else {
-                            out.push_str(&format!("    mov -{}(%rbp), %r11\n    @HBC_TAG_KIND@cmpq $8, -{}(%rbp)@HBC_TAG_END@\n    je 84f\n    @HBC_TAG_KIND@cmpq $16, -{}(%rbp)@HBC_TAG_END@\n    jne hbc_type_error\n    cmp $1, %rax\n    jl 87f\n    cmp (%r11), %rax\n    jg 87f\n    mov 24(%r11), %r11\n    jmp 83f\n84:\n    cmp $1, %rax\n    jl 87f\n    cmp -8(%r11), %rax\n    jg 87f\n83:\n", var.off - 8, var.off, var.off));
+                            let ab = if ENUM_ARRBASE_USED.with(|v2|v2.get()) { format!("    @HBC_TAG_KIND@cmpq $18, -{}(%rbp)@HBC_TAG_END@\n    je 85f\n    @HBC_TAG_KIND@cmpq $19, -{}(%rbp)@HBC_TAG_END@\n    je 84f\n", var.off, var.off) } else { String::new() };
+                            out.push_str(&format!("    mov -{}(%rbp), %r11\n    @HBC_TAG_KIND@cmpq $8, -{}(%rbp)@HBC_TAG_END@\n    je 84f\n{ab}    @HBC_TAG_KIND@cmpq $16, -{}(%rbp)@HBC_TAG_END@\n    jne hbc_type_error\n    cmp $1, %rax\n    jl 87f\n    cmp (%r11), %rax\n    jg 87f\n    mov 24(%r11), %r11\n    jmp 83f\n{ab2}84:\n    cmp $1, %rax\n    jl 87f\n    cmp -8(%r11), %rax\n    jg 87f\n83:\n", var.off - 8, var.off, var.off, ab2 = if ENUM_ARRBASE_USED.with(|v2|v2.get()) { "85:\n    cmp $1, %rax\n    jl 87f\n    cmp 8(%r11), %rax\n    jg 87f\n    mov (%r11), %r11\n    jmp 83f\n".to_string() } else { String::new() }));
                             out.push_str("    dec %rax\n    shl $4, %rax\n    add %r11, %rax\n    mov (%rax), %r10\n    jmp 88f\n87:\n    call hbc_bound_error\n88:\n");
                             }
                             vt_classify_scalar(strs, out);
@@ -17893,6 +20240,13 @@ fn cg_expr_inner(e: &Expr, env: &[CgLocal], sigs: &[Sig], strs: &mut Vec<String>
         }
         Expr::Call(id,_) if is_builtin(id,"date") => {
             out.push_str("    call hbc_date_today\n");
+        }
+        Expr::Call(id,args) if is_builtin(id,"errorlevel") => {
+            if args.is_empty(){out.push_str("    movslq hbc_errorlevel(%rip), %rax\n");}
+            else {cg_expr(&args[0],env,sigs,strs,out,target);out.push_str("    movslq hbc_errorlevel(%rip), %rdx\n    mov %eax, hbc_errorlevel(%rip)\n    mov %rdx, %rax\n");}
+        }
+        Expr::Call(id,_) if is_builtin(id,"hb_milliseconds") => {
+            out.push_str("    call hbc_milliseconds\n");
         }
         Expr::Call(id,_) if is_builtin(id,"seconds") => {
             out.push_str("    call hbc_seconds\n");
@@ -18197,9 +20551,12 @@ fn cg_expr_inner(e: &Expr, env: &[CgLocal], sigs: &[Sig], strs: &mut Vec<String>
             for i in 0..nstr{out.push_str(&format!("    mov {}(%rsp), %rdi\n    test %rdi, %rdi\n    je .Lsha_skip{guard}_{i}\n    call hbc_freestr\n.Lsha_skip{guard}_{i}:\n",i*16));}
             out.push_str(&format!("    add $128, %rsp\n    jmp hbc_seq_unwind\n.Lsha_done{guard}:\n"));
         }
-        Expr::Call(id,_) if id=="hrbase_wait" => {
+        Expr::Call(id,args) if id=="hrbase_wait" => {
             if THREADS.with(|v|v.get()){eprintln!("error: bare WAIT does not support threads in this increment");process::exit(1);}
-            out.push_str("    call hbc_base_wait\n");
+            if let Some(Expr::Str(prompt))=args.first() {
+                let i=strs.len();strs.push(format!("\n{}",prompt));
+                out.push_str(&format!("    lea .Lstr{i}(%rip), %rsi\n    mov ${}, %edx\n    call hbc_base_wait_prompt\n",prompt.len()+1));
+            } else {out.push_str("    call hbc_base_wait\n");}
         }
         Expr::Call(id,args) if id=="hbc_set_decimals" => {
             let v = match &args[0] { Expr::Int(v) => v.parse::<i64>().unwrap_or(2), _ => 2 };
@@ -18209,7 +20566,7 @@ fn cg_expr_inner(e: &Expr, env: &[CgLocal], sigs: &[Sig], strs: &mut Vec<String>
             let v = match &args[0] { Expr::Int(v) => v.parse::<i64>().unwrap_or(0), _ => 0 };
             out.push_str(&format!("    mov ${}, %edi\n    call hbc_date_set_fmt\n    movq ${}, .Ldate_pfmt(%rip)\n", v, v));
         }
-        Expr::Call(id,_) if is_builtin(id,"altd") => {
+        Expr::Call(id,_) if is_builtin(id,"altd")||is_builtin(id,"ctinit")||is_builtin(id,"ctexit") => {
             out.push_str("    xor %eax, %eax\n");
         }
         Expr::Call(id,args) if id=="hbc_main_arg" => {
@@ -18220,7 +20577,8 @@ fn cg_expr_inner(e: &Expr, env: &[CgLocal], sigs: &[Sig], strs: &mut Vec<String>
         Expr::Call(id,_) if id=="hbc_quit" => {
             // Back to _start, just after `call hbc_fn_main`: the slot below
             // the recorded stack pointer still holds that return address.
-            out.push_str("    mov hbc_quit_rsp(%rip), %rsp\n    sub $8, %rsp\n    ret\n");
+            if EXIT_QUIT_ROUTE.with(|v|v.get()) {out.push_str("    mov hbc_quit_rsp(%rip), %rsp\n    cmpq $0, hbc_exit_quit_target(%rip)\n    je .Lexit_hooks_begin\n    jmp .Lexit_hooks_done\n");}
+            else {out.push_str("    mov hbc_quit_rsp(%rip), %rsp\n    sub $8, %rsp\n    ret\n");}
         }
         Expr::Call(id,args) if id=="hbc_set_epoch" => {
             // The parser guarantees an integer literal in 0..=9999.
@@ -18249,6 +20607,11 @@ fn cg_expr_inner(e: &Expr, env: &[CgLocal], sigs: &[Sig], strs: &mut Vec<String>
                 let Expr::Str(mask)=&args[1]else{unreachable!()};let si=strs.len();strs.push(mask.clone());
                 out.push_str(&format!("    sub $16,%rsp\n    mov %rax,(%rsp)\n    mov %rdx,8(%rsp)\n    lea .Lstr{si}(%rip),%rdi\n    mov ${},%esi\n    mov ${fmt},%edx\n    mov ${},%ecx\n    call hbc_date_set_mask\n    movq ${fmt},.Ldate_pfmt(%rip)\n    mov (%rsp),%rax\n    mov 8(%rsp),%rdx\n    add $16,%rsp\n",mask.len(),if century{1}else{0}));
             }
+        }
+        Expr::Call(id,args) if id=="hbc_set_fixed" || is_builtin(id,"set") && matches!(args.first(),Some(Expr::Int(v))if v=="2") => {
+            out.push_str("    mov .Lset_fixed(%rip), %rax\n    xor %edx, %edx\n");
+            let value=if id=="hbc_set_fixed"{args.first()}else{args.get(1)};
+            if let Some(Expr::Log(v))=value{out.push_str(&format!("    movq ${}, .Lset_fixed(%rip)\n",if *v{1}else{0}));}
         }
         Expr::Call(id,args) if is_builtin(id,"set") => {
             // Source checker admits only selector5 and literal/NIL values.
@@ -18488,6 +20851,82 @@ fn cg_expr_inner(e: &Expr, env: &[CgLocal], sigs: &[Sig], strs: &mut Vec<String>
             if expr_ty(&args[0],env,sigs)==Ty::StrOwn && !matches!(&args[0],Expr::Var(_)) {out.push_str("    mov (%rsp), %rdi\n    call hbc_freestr\n");}
             out.push_str("    mov 8(%rsp), %rax\n    xor %edx, %edx\n    add $32, %rsp\n");
         }
+        Expr::Call(id,args) if is_builtin(id,"charadd")||is_builtin(id,"charand")||is_builtin(id,"charor")||is_builtin(id,"charxor")||is_builtin(id,"charsub") => {
+            let op=if is_builtin(id,"charadd"){0}else if is_builtin(id,"charand"){1}else if is_builtin(id,"charor"){2}else if is_builtin(id,"charsub"){4}else{3};
+            cg_value(&args[0],env,sigs,strs,out,target);
+            out.push_str("    sub $64, %rsp\n    mov %rax, (%rsp)\n    mov %rdx, 8(%rsp)\n");
+            cg_value(&args[1],env,sigs,strs,out,target);
+            out.push_str("    mov %rax, 16(%rsp)\n    mov %rdx, 24(%rsp)\n");
+            out.push_str(&format!("    mov (%rsp), %rdi\n    mov 8(%rsp), %rsi\n    mov 16(%rsp), %rdx\n    mov 24(%rsp), %rcx\n    mov ${}, %r8d\n    call hbc_ctbin_linux\n    mov %rax, 32(%rsp)\n    mov %rdx, 40(%rsp)\n",op));
+            for (k,a) in args.iter().enumerate() {
+                if expr_ty(a,env,sigs)==Ty::StrOwn && !matches!(a,Expr::Var(_)) {out.push_str(&format!("    mov {}(%rsp), %rdi\n    call hbc_freestr\n",k*16));}
+            }
+            out.push_str("    mov 32(%rsp), %rax\n    mov 40(%rsp), %rdx\n    add $64, %rsp\n");
+        }
+        Expr::Call(id,args) if (is_builtin(id,"wordrem")||is_builtin(id,"wordonly")||is_builtin(id,"wordone")||is_builtin(id,"charrepl")) => {
+            let repl=is_builtin(id,"charrepl");
+            let mode=if is_builtin(id,"wordrem"){0}else if is_builtin(id,"wordonly"){1}else if is_builtin(id,"wordone"){if args.len()==2{3}else{2}}else{4};
+            out.push_str("    sub $160, %rsp\n");
+            for (k,a) in args.iter().enumerate() {
+                cg_value(a,env,sigs,strs,out,target);
+                out.push_str(&format!("    mov %rax, {}(%rsp)\n    mov %rdx, {}(%rsp)\n",k*16,k*16+8));
+            }
+            // block at 64(%rsp): [s ptr,s len, a ptr,a len, b ptr,b len, flag]
+            let (si,ai,bi,fi):(usize,Option<usize>,Option<usize>,Option<usize>)= if repl {(1,Some(0),Some(2),if args.len()==4{Some(3)}else{None})} else if args.len()==2 {(1,Some(0),None,None)} else {(0,None,None,None)};
+            let mv=|out:&mut String,from:usize,to:usize,len:bool| {out.push_str(&format!("    mov {}(%rsp), %rax\n    mov %rax, {}(%rsp)\n",from*16+if len{8}else{0},64+to*8));};
+            mv(out,si,0,false);mv(out,si,1,true);
+            if let Some(ai)=ai {mv(out,ai,2,false);mv(out,ai,3,true);} else {out.push_str("    movq $0, 80(%rsp)\n    movq $0, 88(%rsp)\n");}
+            if let Some(bi)=bi {mv(out,bi,4,false);mv(out,bi,5,true);} else {out.push_str("    movq $0, 96(%rsp)\n    movq $0, 104(%rsp)\n");}
+            if let Some(fi)=fi {out.push_str(&format!("    mov {}(%rsp), %eax\n    mov %rax, 112(%rsp)\n",fi*16));} else {out.push_str("    movq $0, 112(%rsp)\n");}
+            out.push_str(&format!("    lea 64(%rsp), %rdi\n    mov ${}, %esi\n    call hbc_ctword_linux\n    mov %rax, 128(%rsp)\n    mov %rdx, 136(%rsp)\n",mode));
+            for (k,a) in args.iter().enumerate() {
+                if expr_ty(a,env,sigs)==Ty::StrOwn && !matches!(a,Expr::Var(_)) {out.push_str(&format!("    mov {}(%rsp), %rdi\n    call hbc_freestr\n",k*16));}
+            }
+            out.push_str("    mov 128(%rsp), %rax\n    mov 136(%rsp), %rdx\n    add $160, %rsp\n");
+        }
+        Expr::Call(id,args) if (is_builtin(id,"charodd")||is_builtin(id,"chareven")||is_builtin(id,"charmix")||is_builtin(id,"charshl")||is_builtin(id,"charshr")||is_builtin(id,"charrll")||is_builtin(id,"charrlr")) => {
+            let mode=if is_builtin(id,"charodd"){0}else if is_builtin(id,"chareven"){1}else if is_builtin(id,"charmix"){2}else if is_builtin(id,"charshl"){3}else if is_builtin(id,"charshr"){4}else if is_builtin(id,"charrll"){5}else{6};
+            out.push_str("    sub $64, %rsp\n");
+            for (k,a) in args.iter().enumerate() {
+                cg_value(a,env,sigs,strs,out,target);
+                out.push_str(&format!("    mov %rax, {}(%rsp)\n    mov %rdx, {}(%rsp)\n",k*16,k*16+8));
+            }
+            out.push_str("    mov (%rsp), %rdi\n    mov 8(%rsp), %rsi\n");
+            if args.len()==2 && mode==2 {out.push_str("    mov 16(%rsp), %rdx\n    mov 24(%rsp), %rcx\n");}
+            else if args.len()==2 {out.push_str("    mov 16(%rsp), %rdx\n    xor %ecx, %ecx\n");}
+            else {out.push_str("    xor %edx, %edx\n    xor %ecx, %ecx\n");}
+            out.push_str(&format!("    mov ${}, %r8d\n    call hbc_ctmisc_linux\n    mov %rax, 40(%rsp)\n    mov %rdx, 48(%rsp)\n",mode));
+            for (k,a) in args.iter().enumerate() {
+                if expr_ty(a,env,sigs)==Ty::StrOwn && !matches!(a,Expr::Var(_)) {out.push_str(&format!("    mov {}(%rsp), %rdi\n    call hbc_freestr\n",k*16));}
+            }
+            out.push_str("    mov 40(%rsp), %rax\n    mov 48(%rsp), %rdx\n    add $64, %rsp\n");
+        }
+        Expr::Call(id,args) if (is_builtin(id,"charswap")||is_builtin(id,"charrem")||is_builtin(id,"charone")||is_builtin(id,"charonly")||is_builtin(id,"charmirr")||is_builtin(id,"wordswap")) => {
+            let mode=if is_builtin(id,"charswap"){0}else if is_builtin(id,"charrem"){1}else if is_builtin(id,"charone"){if args.len()==2{3}else{2}}else if is_builtin(id,"charonly"){4}else if is_builtin(id,"charmirr"){5}else{6};
+            let two_str = mode==1||mode==3||mode==4;
+            out.push_str("    sub $96, %rsp\n");
+            for (k,a) in args.iter().enumerate() {
+                cg_value(a,env,sigs,strs,out,target);
+                out.push_str(&format!("    mov %rax, {}(%rsp)\n    mov %rdx, {}(%rsp)\n",k*16,k*16+8));
+            }
+            let (si,ti,fi):(usize,Option<usize>,Option<usize>)=if two_str {(1,Some(0),None)} else {(0,None,if args.len()==2{Some(1)}else{None})};
+            out.push_str(&format!("    mov {}(%rsp), %rdi\n    mov {}(%rsp), %rsi\n",si*16,si*16+8));
+            if let Some(ti)=ti {out.push_str(&format!("    mov {}(%rsp), %rdx\n    mov {}(%rsp), %rcx\n",ti*16,ti*16+8));} else {out.push_str("    xor %edx, %edx\n    xor %ecx, %ecx\n");}
+            if let Some(fi)=fi {out.push_str(&format!("    mov {}(%rsp), %r9\n",fi*16));} else {out.push_str("    xor %r9d, %r9d\n");}
+            out.push_str(&format!("    mov ${}, %r8d\n    call hbc_ctstr_linux\n    mov %rax, 64(%rsp)\n    mov %rdx, 72(%rsp)\n",mode));
+            for (k,a) in args.iter().enumerate() {
+                if expr_ty(a,env,sigs)==Ty::StrOwn && !matches!(a,Expr::Var(_)) {out.push_str(&format!("    mov {}(%rsp), %rdi\n    call hbc_freestr\n",k*16));}
+            }
+            out.push_str("    mov 64(%rsp), %rax\n    mov 72(%rsp), %rdx\n    add $96, %rsp\n");
+        }
+        Expr::Call(id,args) if is_builtin(id,"ascpos")||is_builtin(id,"valpos") => {
+            cg_value(&args[0],env,sigs,strs,out,target);
+            out.push_str("    sub $48, %rsp\n    mov %rax, (%rsp)\n    mov %rdx, 8(%rsp)\n");
+            if args.len()==2 {cg_value(&args[1],env,sigs,strs,out,target);out.push_str("    mov %rax, 16(%rsp)\n");}else{out.push_str("    movq $0, 16(%rsp)\n");}
+            out.push_str(&format!("    mov (%rsp), %rdi\n    mov 8(%rsp), %rsi\n    mov 16(%rsp), %rdx\n    mov ${}, %ecx\n    mov ${}, %r8d\n    call hbc_ctpos_linux\n    mov %rax, 24(%rsp)\n",if is_builtin(id,"valpos"){1}else{0},if args.len()==1{1}else{0}));
+            if expr_ty(&args[0],env,sigs)==Ty::StrOwn && !matches!(&args[0],Expr::Var(_)) {out.push_str("    mov (%rsp), %rdi\n    call hbc_freestr\n");}
+            out.push_str("    mov 24(%rsp), %rax\n    add $48, %rsp\n    xor %edx, %edx\n");
+        }
         Expr::Call(id,args) if is_builtin(id,"hb_bat")||is_builtin(id,"hb_brat") => {
             cg_value(&args[0],env,sigs,strs,out,target);
             out.push_str("    sub $32, %rsp\n    mov %rax, (%rsp)\n    mov %rdx, 8(%rsp)\n");
@@ -18515,6 +20954,18 @@ fn cg_expr_inner(e: &Expr, env: &[CgLocal], sigs: &[Sig], strs: &mut Vec<String>
             out.push_str("    sub $32, %rsp\n    mov %rax, (%rsp)\n    mov %rdx, 8(%rsp)\n");
             if expr_ty(&args[0],env,sigs)==Ty::StrOwn && !matches!(&args[0],Expr::Var(_)) {out.push_str("    mov (%rsp), %rdi\n    call hbc_freestr\n");}
             out.push_str("    mov 8(%rsp), %rax\n    xor %edx, %edx\n    add $32, %rsp\n");
+        }
+        Expr::Call(id,_) if is_builtin(id,"hb_dirbase") => {
+            out.push_str("    call hbc_dirbase_linux\n");
+        }
+        Expr::Call(id,args) if is_builtin(id,"hb_diskspace") => {
+            cg_value(&args[0],env,sigs,strs,out,target);
+            if expr_ty(&args[0],env,sigs)==Ty::Dyn {
+                let k=fresh_lbl();let msg="Limit: hb_DiskSpace scalar Dyn path requires a string value\n";let si=strs.len();strs.push(msg.to_string());
+                out.push_str(&format!("    cmp $4, %al\n    je .Ldiskpath{k}\n    lea .Lstr{si}(%rip), %rax\n    mov ${}, %edx\n    call hbc_write_bytes\n    jmp hbc_panic_exit\n.Ldiskpath{k}:\n    mov %rdx, %rax\n    mov -8(%rax), %rdx\n",msg.len()));
+            }
+            let selector=match &args[1]{Expr::Int(v)=>v,_=>unreachable!("checked disk selector")};
+            out.push_str(&format!("    mov %rax, %rdi\n    mov %rdx, %rsi\n    mov ${selector}, %edx\n    call hbc_diskspace_linux\n"));
         }
         Expr::Call(id,args) if is_builtin(id,"hb_osfilemask") => {
             let _=args;
@@ -19036,6 +21487,10 @@ fn cg_expr_inner(e: &Expr, env: &[CgLocal], sigs: &[Sig], strs: &mut Vec<String>
             out.push_str(&format!("    call hbc_math_{}
 ", id.to_lowercase()));
         }
+        Expr::Call(id,args) if is_builtin(id,"tone") => {
+            cg_f64_operand(&args[1],env,sigs,strs,out,target);
+            out.push_str("    call hbc_tone_linux\n    mov $1, %eax\n    xor %edx, %edx\n");
+        }
         Expr::Call(id,args) if is_builtin(id,"hb_idlesleep") => {
             // Both dispatch sides: a typed numeric feeds xmm0 directly; a
             // Dyn unpacks by kind (float pair through hbc_float_unpack,
@@ -19201,6 +21656,13 @@ fn cg_expr_inner(e: &Expr, env: &[CgLocal], sigs: &[Sig], strs: &mut Vec<String>
             }
             // len(a) for a dynamic array: the length word of the slot.
             match &args[0] {
+                Expr::Send(o,m,aa) if m.eq_ignore_ascii_case("__enumbase") && aa.is_empty() && matches!(o.as_ref(),Expr::Var(v) if ENUM_VALUE_EMIT.with(|v2|v2.borrow().iter().any(|(n,_,_,_)|n==v))) => {
+                    // S13: element count through the borrowed base pair
+                    // (tags 18/19 keep the count at payload-8, hk_ebase).
+                    cg_expr(&args[0],env,sigs,strs,out,target);
+                    let k9 = fresh_lbl();
+                    out.push_str(&format!("    mov %rax, %r10\n    @HBC_TAG_KIND@cmp $18, %r10@HBC_TAG_END@\n    je .Leb18d{}\n    @HBC_TAG_KIND@cmp $19, %r10@HBC_TAG_END@\n    je .Leblend{}\n    jmp hbc_len_error\n.Leb18d{}:\n    mov 8(%rdx), %rax\n    jmp .Lebdone{}\n.Leblend{}:\n    test %rdx, %rdx\n    jz hbc_len_error\n    mov -8(%rdx), %rax\n.Lebdone{}:\n",k9,k9,k9,k9,k9,k9));
+                }
                 Expr::Var(v) => {
                     let var = env.iter().rev().find(|x| x.name == *v).expect("checked");
                     match var.ty {
@@ -19220,6 +21682,7 @@ fn cg_expr_inner(e: &Expr, env: &[CgLocal], sigs: &[Sig], strs: &mut Vec<String>
                             // (same 8-byte header convention). A null
                             // payload or any other tag: registered error.
                             let k9 = fresh_lbl();
+                            let ab = if ENUM_ARRBASE_USED.with(|v|v.get()) { format!("    @HBC_TAG_KIND@cmp $18, %r10@HBC_TAG_END@\n    je .Llen18{}\n    @HBC_TAG_KIND@cmp $19, %r10@HBC_TAG_END@\n    je .Llend{}\n", k9, k9) } else { String::new() };
                             if is_sarr(v) && module_static::is_module_binding(v) {
                                 // Module static: the canonical casilla is
                                 // the shared .data label (probe p17).
@@ -19229,7 +21692,7 @@ fn cg_expr_inner(e: &Expr, env: &[CgLocal], sigs: &[Sig], strs: &mut Vec<String>
                             } else {
                                 out.push_str(&format!("    mov -{}(%rbp), %r10\n    mov -{}(%rbp), %rdx\n", var.off, var.off - 8));
                             }
-                            out.push_str(&format!("    @HBC_TAG_KIND@cmp $2, %r10@HBC_TAG_END@\n    je .Llend{}\n    @HBC_TAG_KIND@cmp $4, %r10@HBC_TAG_END@\n    je .Llend{}\n    @HBC_TAG_KIND@cmp $8, %r10@HBC_TAG_END@\n    je .Llend{}\n    @HBC_TAG_KIND@cmp $16, %r10@HBC_TAG_END@\n    je .Llen16{}\n    jmp hbc_len_error\n.Llend{}:\n    test %rdx, %rdx\n    jz hbc_len_error\n    mov -8(%rdx), %rax\n    jmp .Llendone{}\n.Llen16{}:\n    mov (%rdx), %rax\n.Llendone{}:\n", k9, k9, k9, k9, k9, k9, k9, k9));
+                            out.push_str(&format!("    @HBC_TAG_KIND@cmp $2, %r10@HBC_TAG_END@\n    je .Llend{}\n    @HBC_TAG_KIND@cmp $4, %r10@HBC_TAG_END@\n    je .Llend{}\n    @HBC_TAG_KIND@cmp $8, %r10@HBC_TAG_END@\n    je .Llend{}\n{ab}    @HBC_TAG_KIND@cmp $16, %r10@HBC_TAG_END@\n    je .Llen16{}\n    jmp hbc_len_error\n.Llend{}:\n    test %rdx, %rdx\n    jz hbc_len_error\n    mov -8(%rdx), %rax\n    jmp .Llendone{}\n.Llen16{}:\n    mov (%rdx), %rax\n{ab2}.Llendone{}:\n", k9, k9, k9, k9, k9, k9, k9, k9, ab2 = if ENUM_ARRBASE_USED.with(|v|v.get()) { format!("    jmp .Llendone{}\n.Llen18{}:\n    mov 8(%rdx), %rax\n", k9, k9) } else { String::new() }));
                         }
                         _ => unreachable!("checked"),
                     }
@@ -20965,7 +23428,7 @@ fn cg_expr_inner(e: &Expr, env: &[CgLocal], sigs: &[Sig], strs: &mut Vec<String>
                     out.push_str("    sub $16, %rsp\n    mov %rax, (%rsp)\n    mov %rdx, 8(%rsp)\n");
                     continue;
                 }
-                if (module_static::string_value(a) && pty != Some(Ty::Dyn)) || (ta == Ty::Str && pty == Some(Ty::StrOwn)) || pcopied.as_ref().and_then(|p| p.get(ai)).copied() == Some(true) {
+                if (matches!(ta,Ty::Str|Ty::StrOwn) && matches!(pty,Some(Ty::Str|Ty::StrOwn)) && valtype_scalar_copy(id,a,sigs)) || (module_static::string_value(a) && pty != Some(Ty::Dyn)) || (ta == Ty::Str && pty == Some(Ty::StrOwn)) || pcopied.as_ref().and_then(|p| p.get(ai)).copied() == Some(true) {
                     // Copy into the owned observer parameter; a named input
                     // keeps its owner. A computed input is freed AFTER copy.
                     let temp = ta == Ty::StrOwn && !matches!(a, Expr::Var(_));
@@ -21058,7 +23521,7 @@ fn cg_expr_inner(e: &Expr, env: &[CgLocal], sigs: &[Sig], strs: &mut Vec<String>
                 // Virtual send: Self is the FIRST (deepest) casilla, its
                 // pointer at casilla+0. Two loads + indirect call.
                 out.push_str(&format!("    mov {}(%rsp), %rax\n",16*(total-1)));
-                if module_static::has_objects(){
+                if nullable_objs(){
                     let k = fresh_lbl();
                     out.push_str(&format!("    test %rax, %rax\n    jne .Lobjcallok{k}\n"));
                     // The callee never starts on NIL. Release exactly its
@@ -21225,7 +23688,8 @@ fn cg_expr_inner(e: &Expr, env: &[CgLocal], sigs: &[Sig], strs: &mut Vec<String>
                 // reads through the same arm: dispatch on the root tag -
                 // tag 8 keeps the count-at--8 layout, tag 16 uses the
                 // object layout (len at O+0, cells at O+24).
-                out.push_str(&format!("    mov -{}(%rbp), %r11\n    @HBC_TAG_KIND@cmpq $8, -{}(%rbp)@HBC_TAG_END@\n    je 83f\n    @HBC_TAG_KIND@cmpq $16, -{}(%rbp)@HBC_TAG_END@\n    jne hbc_type_error\n    cmp $1, %rax\n    jl 81f\n    cmp (%r11), %rax\n    jg 81f\n    mov 24(%r11), %r11\n    jmp 84f\n83:\n    cmp $1, %rax\n    jl 81f\n    cmp -8(%r11), %rax\n    jg 81f\n84:\n", v.off - 8, v.off, v.off));
+                let ab = if ENUM_ARRBASE_USED.with(|v2|v2.get()) { format!("    @HBC_TAG_KIND@cmpq $18, -{}(%rbp)@HBC_TAG_END@\n    je 85f\n    @HBC_TAG_KIND@cmpq $19, -{}(%rbp)@HBC_TAG_END@\n    je 83f\n", v.off, v.off) } else { String::new() };
+                out.push_str(&format!("    mov -{}(%rbp), %r11\n    @HBC_TAG_KIND@cmpq $8, -{}(%rbp)@HBC_TAG_END@\n    je 83f\n{ab}    @HBC_TAG_KIND@cmpq $16, -{}(%rbp)@HBC_TAG_END@\n    jne hbc_type_error\n    cmp $1, %rax\n    jl 81f\n    cmp (%r11), %rax\n    jg 81f\n    mov 24(%r11), %r11\n    jmp 84f\n{ab2}83:\n    cmp $1, %rax\n    jl 81f\n    cmp -8(%r11), %rax\n    jg 81f\n84:\n", v.off - 8, v.off, v.off, ab2 = if ENUM_ARRBASE_USED.with(|v2|v2.get()) { "85:\n    cmp $1, %rax\n    jl 81f\n    cmp 8(%r11), %rax\n    jg 81f\n    mov (%r11), %r11\n    jmp 84f\n".to_string() } else { String::new() }));
                 out.push_str("    dec %rax\n    shl $4, %rax\n    add %r11, %rax\n    mov (%rax), %r11\n    mov 8(%rax), %rdx\n    mov %r11, %rax\n    jmp 82f\n");
                 out.push_str("81:\n    call hbc_bound_error\n82:\n");
                 return;
@@ -21883,13 +24347,13 @@ fn cg_str_f64(args: &[Expr], env: &[CgLocal], sigs: &[Sig], strs: &mut Vec<Strin
 fn macro_helpers(target: Target) -> String {
     let rodata = if target == Target::Windows { ".section .rdata,\"r\"" } else { ".section .rodata" };
     let mut h = String::from(MACRO_SHIMS);
-    h.push_str(include_str!("memvar_shims.s"));
-    h.push_str(include_str!("macro_call_shims.s"));
+    h.push_str(lf_str!("memvar_shims.s"));
+    h.push_str(lf_str!("macro_call_shims.s"));
     h.push_str(match target {
         Target::Windows => MACRO_FAIL_WINDOWS,
         _ => MACRO_FAIL_LINUX,
     });
-    h.push_str(&include_str!("../generated/hrmacro.s").replace("@HRM_RODATA@", rodata));
+    h.push_str(&lf_str!("../generated/hrmacro.s").replace("@HRM_RODATA@", rodata));
     h
 }
 const MACRO_SHIMS: &str = r"
@@ -22517,6 +24981,7 @@ fn expr_ty(e: &Expr, env: &[CgLocal], sigs: &[Sig]) -> Ty {
         Expr::Set(_, r) => expr_ty(r, env, sigs),
         Expr::Float(..) | Expr::FloatV(..) => Ty::F64,
         Expr::Int(_) | Expr::Inc(..) | Expr::IdxCompound(..) => Ty::I64,
+        Expr::RefEval(_) => Ty::Dyn, // unreachable: `(@x)` sends type at the Send arm (S7)
         Expr::Bin(op, a, b) => {
             // Compute each operand's type ONCE: the previous arm called
             // expr_ty repeatedly per node, which is exponential on long
@@ -22573,11 +25038,25 @@ fn expr_ty(e: &Expr, env: &[CgLocal], sigs: &[Sig]) -> Ty {
             ci if ci >= 0 => Ty::Obj(ci as u32),
             _ => Ty::Dyn,
         },
-        Expr::SelfGet(_) => Ty::Dyn, // DATA casilla
+        Expr::SelfGet(name) => {
+            let ci = CUR_METHOD_CLASS.with(|c| c.get());
+            if ci >= 0 { if let Some(cj) = data_obj_get(ci as u32, &name.to_lowercase()) { return Ty::Obj(cj); } }
+            Ty::Dyn // DATA casilla
+        }
         Expr::Send(recv, name, _) => {
+            if refeval_root(recv).is_some() { return Ty::Dyn; }
             if (name.eq_ignore_ascii_case("__enumisfirst")||name.eq_ignore_ascii_case("__enumislast")) && matches!(recv.as_ref(),Expr::Var(id) if ENUM_END_EMIT.with(|v|v.borrow().iter().any(|(n,_,_,_)|n==id))) && matches!(expr_ty(recv,env,sigs),Ty::Dyn|Ty::Str) {return Ty::Bool;}
             if name.eq_ignore_ascii_case("__enumkey") && matches!(recv.as_ref(),Expr::Var(id) if ENUM_KEY_EMIT.with(|v|v.borrow().iter().rev().find(|(n,_,_,_)|n==id).map_or(false,|(_,_,_,hash)|*hash))) && expr_ty(recv,env,sigs)==Ty::Dyn {return Ty::StrOwn;}
             if name.eq_ignore_ascii_case("__enumindex") && matches!(recv.as_ref(),Expr::Var(id) if ENUM_INDEX_EMIT.with(|v|v.borrow().iter().any(|(n,_)|n==id))) && matches!(expr_ty(recv,env,sigs),Ty::Dyn|Ty::Str) {return Ty::I64;}
+            if (name.eq_ignore_ascii_case("__enumvalue") || name == "@fe_assign") && matches!(recv.as_ref(),Expr::Var(id) if ENUM_VALUE_EMIT.with(|v|v.borrow().iter().any(|(n,_,_,_)|n==id))) && matches!(expr_ty(recv,env,sigs),Ty::Dyn) {return Ty::Dyn;}
+            // Object FOR EACH (S12a; own probe fe5): __enumindex reads
+            // the hidden 0-based counter, __enumvalue() is the current
+            // value (the loop variable itself).
+            if name.eq_ignore_ascii_case("__enumindex") && matches!(recv.as_ref(),Expr::Var(id) if ENUM_OBJ_EMIT.with(|v|v.borrow().iter().any(|(n,_,_,_,_,_,_)|n==id))) && expr_ty(recv,env,sigs)==Ty::Dyn {return Ty::I64;}
+            if (name.eq_ignore_ascii_case("__enumisfirst")||name.eq_ignore_ascii_case("__enumislast")) && matches!(recv.as_ref(),Expr::Var(id) if ENUM_OBJ_EMIT.with(|v|v.borrow().iter().any(|(n,_,_,_,_,_,_)|n==id))) && expr_ty(recv,env,sigs)==Ty::Dyn {return Ty::Bool;}
+            if name.eq_ignore_ascii_case("__enumbase") && matches!(recv.as_ref(),Expr::Var(id) if ENUM_OBJ_EMIT.with(|v|v.borrow().iter().any(|(n,_,_,_,_,_,_)|n==id))) && expr_ty(recv,env,sigs)==Ty::Dyn {return Ty::Dyn;}
+            if name.eq_ignore_ascii_case("__enumbase") && matches!(recv.as_ref(),Expr::Var(id) if ENUM_VALUE_EMIT.with(|v|v.borrow().iter().any(|(n,_,_,_)|n==id))) && expr_ty(recv,env,sigs)==Ty::Dyn {return Ty::Dyn;}
+            if name.eq_ignore_ascii_case("__enumvalue") && matches!(recv.as_ref(),Expr::Var(id) if ENUM_OBJ_EMIT.with(|v|v.borrow().iter().any(|(n,_,_,_,_,_,_)|n==id))) && expr_ty(recv,env,sigs)==Ty::Dyn {return Ty::Dyn;}
 
             if method_results::send(e){return Ty::Dyn;}
             if let Ty::Obj(ci) = expr_ty(recv, env, sigs) {
@@ -22596,6 +25075,9 @@ fn expr_ty(e: &Expr, env: &[CgLocal], sigs: &[Sig]) -> Ty {
                 if let Ty::Obj(ci) = expr_ty(recv, env, sigs) {
                     if data_lookup(ci, "classname").is_none() { return Ty::StrOwn; }
                 }
+            }
+            if let Ty::Obj(ci) = expr_ty(recv, env, sigs) {
+                if let Some(cj) = data_obj_get(ci, &name.to_lowercase()) { return Ty::Obj(cj); }
             }
             Ty::Dyn // DATA casilla
         }
@@ -22650,6 +25132,10 @@ fn expr_ty(e: &Expr, env: &[CgLocal], sigs: &[Sig]) -> Ty {
             if is_builtin(id, "eval") { return match expr_ty(&args[0], env, sigs) { Ty::Block(_, BRet::Nil) => Ty::Dyn, Ty::Block(_, BRet::Bool) => Ty::Bool, _ => Ty::I64 }; }
             if is_builtin(id, "asc") || is_builtin(id, "len") || is_builtin(id, "hb_memcheck") || is_builtin(id, "procline") { return Ty::I64; }
             if is_builtin(id,"date") || is_builtin(id,"ctod") { return Ty::Date; }
+            if is_builtin(id,"errorlevel") {return Ty::I64;}
+            if is_builtin(id,"hb_milliseconds") {return Ty::I64;}
+            if is_builtin(id,"hb_dirbase") {return Ty::StrOwn;}
+            if is_builtin(id,"hb_diskspace") {return Ty::F64;}
             if is_builtin(id, "seconds") { return Ty::F64; }
             if is_builtin(id, "time") { return Ty::StrOwn; }
             if is_builtin(id, "descend") {
@@ -22704,10 +25190,16 @@ fn expr_ty(e: &Expr, env: &[CgLocal], sigs: &[Sig]) -> Ty {
             if id=="hbc_main_arg" {return Ty::Dyn;}
             if id=="hbc_set_datefmt" || id=="hbc_set_century" || id=="hbc_set_epoch" || id=="hbc_quit" {return Ty::I64;}
             if is_builtin(id,"__setcentury") {return Ty::Bool;}
-            if is_builtin(id,"set") {return if set_date_mask_call(args){Ty::StrOwn}else{Ty::I64};}
-            if is_builtin(id,"altd") {return Ty::I64;}
+            if id=="hbc_set_fixed" {return Ty::Bool;}
+            if is_builtin(id,"set") {return if set_date_mask_call(args){Ty::StrOwn}else if matches!(args.first(),Some(Expr::Int(v))if v=="2"){Ty::Bool}else{Ty::I64};}
+            if is_builtin(id,"altd")||is_builtin(id,"ctinit")||is_builtin(id,"ctexit") {return Ty::I64;}
             if is_builtin(id,"setcursor") || is_builtin(id,"dirmake") || is_builtin(id,"inkey") {return Ty::I64;}
             if is_builtin(id,"hb_bsubstr")||is_builtin(id,"hb_bleft")||is_builtin(id,"hb_bright") {return Ty::StrOwn;}
+            if (is_builtin(id,"wordrem")||is_builtin(id,"wordonly")||is_builtin(id,"wordone")||is_builtin(id,"charrepl")) {return Ty::StrOwn;}
+            if (is_builtin(id,"charodd")||is_builtin(id,"chareven")||is_builtin(id,"charmix")||is_builtin(id,"charshl")||is_builtin(id,"charshr")||is_builtin(id,"charrll")||is_builtin(id,"charrlr")) {return Ty::StrOwn;}
+            if (is_builtin(id,"charswap")||is_builtin(id,"charrem")||is_builtin(id,"charone")||is_builtin(id,"charonly")||is_builtin(id,"charmirr")||is_builtin(id,"wordswap")) {return Ty::StrOwn;}
+            if is_builtin(id,"ascpos")||is_builtin(id,"valpos") {return Ty::I64;}
+            if is_builtin(id,"charadd")||is_builtin(id,"charand")||is_builtin(id,"charor")||is_builtin(id,"charxor")||is_builtin(id,"charsub") {return Ty::StrOwn;}
             if is_builtin(id,"hb_bat")||is_builtin(id,"hb_brat")||is_builtin(id,"hb_blen") {return Ty::I64;}
             if is_builtin(id,"hb_fileexists")||is_builtin(id,"hb_direxists")||is_builtin(id,"hb_strisutf8") {return Ty::Bool;}
             if is_builtin(id,"file") {return Ty::Bool;}
@@ -22739,6 +25231,7 @@ fn expr_ty(e: &Expr, env: &[CgLocal], sigs: &[Sig]) -> Ty {
             if is_builtin(id, "hb_mutexcreate") || is_builtin(id, "hb_mutexnotify") || is_builtin(id, "hb_mutexnotifyall") { return Ty::Dyn; }
             if is_builtin(id, "hb_mutexlock") || is_builtin(id, "hb_mutexunlock") || is_builtin(id, "hb_mutexsubscribe") || is_builtin(id, "hb_mutexsubscribenow") || is_builtin(id, "hb_mutexqueueinfo") || is_builtin(id, "hb_threadonce") { return Ty::Bool; }
             if is_builtin(id, "hb_mutexeval") { return Ty::I64; }
+            if is_builtin(id,"tone") {return Ty::Dyn;}
                         if is_builtin(id, "hb_idlesleep") { return Ty::Dyn; }
             match sigs.iter().find(|v| v.name == *id) {
                 Some(s) => s.ret.expect("checked"),
@@ -22810,7 +25303,8 @@ fn byref_names_in(stmts: &[Stmt]) -> std::collections::HashSet<String> {
                 Stmt::If(_, c, t, el) => { ex(c, out); st(t, out); st(el, out); }
                 Stmt::While(_, c, b) => { ex(c, out); st(b, out); }
                 Stmt::For(_, _, a, b, c, body) => { ex(a, out); ex(b, out); ex(c,out); st(body, out); }
-                Stmt::ForEach(_, _, c, body) => { ex(c, out); st(body, out); }
+                Stmt::ForEach(_, _, c, body, _) => { ex(c, out); st(body, out); }
+                Stmt::ForEachMulti(_, _, cs, body, _) => { for c in cs { ex(c, out); } st(body, out); }
                 Stmt::Switch(_, sel, arms, otherwise) => { ex(sel, out); for (_, _, b) in arms { st(b, out); } if let Some((_, ob)) = otherwise { st(ob, out); } }
                 _ => {}
             }
@@ -22844,7 +25338,7 @@ fn concat_assigned_in(stmts: &[Stmt]) -> std::collections::HashSet<String> {
             match s {
                 Stmt::Assign(_, id, e) if owned_assign(e) => { out.insert(id.clone()); }
                 Stmt::If(_, _, t, el) => { st(t, out); st(el, out); }
-                Stmt::While(_, _, b) | Stmt::For(_, _, _, _, _, b) | Stmt::ForEach(_, _, _, b) => st(b, out),
+                Stmt::While(_, _, b) | Stmt::For(_, _, _, _, _, b) | Stmt::ForEach(_, _, _, b, _) | Stmt::ForEachMulti(_, _, _, b, _) => st(b, out),
                 Stmt::Switch(_, _, arms, otherwise) => { for (_, _, b) in arms { st(b, out); } if let Some((_, ob)) = otherwise { st(ob, out); } }
                 Stmt::Try(_, b, c, f) => { st(b, out); if let Some((_, cb)) = c { st(cb, out); } if let Some(fb) = f { st(fb, out); } }
                 _ => {}
@@ -22893,7 +25387,8 @@ fn collect_byref_variants(funcs: &[Func]) -> std::collections::BTreeSet<(String,
                 Stmt::If(_, c, t, el) => { ex(c, out); st(t, out); st(el, out); }
                 Stmt::While(_, c, b) => { ex(c, out); st(b, out); }
                 Stmt::For(_, _, a, b, c, body) => { ex(a, out); ex(b, out); ex(c,out); st(body, out); }
-                Stmt::ForEach(_, _, c, body) => { ex(c, out); st(body, out); }
+                Stmt::ForEach(_, _, c, body, _) => { ex(c, out); st(body, out); }
+                Stmt::ForEachMulti(_, _, cs, body, _) => { for c in cs { ex(c, out); } st(body, out); }
                 Stmt::Switch(_, sel, arms, otherwise) => { ex(sel, out); for (_, _, b) in arms { st(b, out); } if let Some((_, ob)) = otherwise { st(ob, out); } }
                 _ => {}
             }
@@ -23018,7 +25513,7 @@ fn cg_ext_call(id: &str, args: &[Expr], env: &[CgLocal], sigs: &[Sig], strs: &mu
 // site (borrowed returns are retained, fresh returns transfer; hrobj_new
 // starts at 1). Vars and everything else are shared and need a retain.
 fn obj_fresh(e: &Expr, env: &[CgLocal], sigs: &[Sig]) -> bool {
-    matches!(e, Expr::Call(..) | Expr::Send(..)) && matches!(expr_ty(e, env, sigs), Ty::Obj(_))
+    matches!(e, Expr::Call(..) | Expr::Send(..) | Expr::SelfGet(..)) && matches!(expr_ty(e, env, sigs), Ty::Obj(_))
 }
 
 // rax=tag, rdx=payload -> the pair with any string (tag 2 or 4) cloned
@@ -23070,6 +25565,16 @@ fn cg_iif_tagged(e: &Expr, env: &[CgLocal], sigs: &[Sig], strs: &mut Vec<String>
 fn dyn_expr_owned(e: &Expr) -> bool {
     match e {
         Expr::Var(id)=>CG_MEMVAR_NAMES.with(|c|c.borrow().contains(id)),
+        // A `__enumvalue()` read yields the container's OWN cell
+        // (borrowed, like the loop variable itself): consumers clone
+        // strings on store and the SendStmt discard must not release it.
+        Expr::Send(recv, name, args) if name.eq_ignore_ascii_case("__enumvalue") && args.is_empty()
+            && matches!(recv.as_ref(), Expr::Var(id) if ENUM_VALUE_EMIT.with(|v| v.borrow().iter().any(|(n, _, _, _)| n == id))) => false,
+        // S13: `__enumbase()` yields a borrowed reference to the
+        // collection (the container owns the cells): consumers must not
+        // release it; the boundary clone passes tags 18/19 through.
+        Expr::Send(recv, name, args) if name.eq_ignore_ascii_case("__enumbase") && args.is_empty()
+            && matches!(recv.as_ref(), Expr::Var(id) if ENUM_VALUE_EMIT.with(|v| v.borrow().iter().any(|(n, _, _, _)| n == id))) => false,
         Expr::Call(..) | Expr::Send(..) | Expr::SelfGet(..) | Expr::Set(..) => true,
         Expr::Seq(es) => es.last().map_or(false, dyn_expr_owned),
         // Dyn+Dyn runtime '+' yields a fresh cell (owned string or integer).
@@ -23259,12 +25764,12 @@ fn const_array_init(e: &Expr) -> bool {
 fn layout_locals(stmts: &[Stmt], env: &mut Vec<CgLocal>, sigs: &[Sig], frame: &mut usize, darr_slots: &mut Vec<(usize, u8)>, dyn_names: &std::collections::HashSet<String>, byref_names: &std::collections::HashSet<String>, slot_names: &mut std::collections::HashMap<usize, String>) {
     for (si, s) in stmts.iter().enumerate() {
         match s {
-            Stmt::MemvarDecl(_,_,id)|Stmt::MemvarSet(_,_,id,_)=>{
+            Stmt::MemvarDecl(_,_,id)|Stmt::MemvarSet(_,_,id,_)|Stmt::MemvarUse(_,id)=>{
                 if !env.iter().any(|v|v.name==*id){env.push(CgLocal{name:id.clone(),ty:Ty::Dyn,off:0});}
             }
             Stmt::Static(_, id, _) => {
                 let k = module_static::current(id);
-                *frame += if k == Some(Ty::Dyn) { 16 } else { 8 };
+                *frame += if matches!(k,Some(Ty::Dyn|Ty::F64)) { 16 } else { 8 };
                 // A module fixed array binds as its arity; the frame slot is
                 // reserved but unused, since every cell route goes through
                 // the shared .data label (module_static::array_base). A
@@ -23272,6 +25777,7 @@ fn layout_locals(stmts: &[Stmt], env: &mut Vec<CgLocal>, sigs: &[Sig], frame: &m
                 let ty = match k {
                     Some(t @ Ty::Obj(_)) => t,
                     Some(Ty::Arr(n)) => Ty::Arr(n),
+                    Some(Ty::F64) => Ty::F64,
                     Some(Ty::StrOwn) => Ty::RefStrOwn,
                     Some(Ty::Dyn) => Ty::Dyn,
                     _ => if static_dyn(id) {Ty::RefDyn}else{Ty::RefI64},
@@ -23419,7 +25925,26 @@ fn layout_locals(stmts: &[Stmt], env: &mut Vec<CgLocal>, sigs: &[Sig], frame: &m
                 }
             }
             Stmt::CatchBind(..) | Stmt::Break(..) => {}
-            Stmt::ForEach(n, var, coll, body) => {
+            Stmt::ForEach(n, var, coll, body, _) => {
+                // Object collection (S12a; own probes fe1-fe5): the
+                // protocol keeps the iteration state inside the object,
+                // so the only hidden cells are the loop variable's body
+                // slot (the outer slot is never written, so the pre-loop
+                // value restores for free), the ok flag pair and the
+                // 0-based index. Lockstep with the codegen arm below.
+                if matches!(expr_ty(coll, env, sigs), Ty::Obj(_)) {
+                    *frame += 16; // loop variable: the current value as a Dyn pair
+                    let kl = env.iter().position(|v| v.name == *var).expect("checker found the local");
+                    let saved = (env[kl].ty.clone(), env[kl].off);
+                    env[kl].ty = Ty::Dyn;
+                    env[kl].off = *frame;
+                    *frame += 16; // ok flag pair (the __enumStart/__enumSkip result)
+                    *frame += 8;  // hidden slot: 0-based __enumindex
+                    layout_locals(body, env, sigs, frame, darr_slots, dyn_names, byref_names, slot_names);
+                    env[kl].ty = saved.0;
+                    env[kl].off = saved.1;
+                    continue;
+                }
                 // No shadow push: several codegen lookups take the FIRST
                 // name match, so the existing local is RETYPED to Dyn and
                 // pointed at the hidden element slot for the body, then
@@ -23442,6 +25967,29 @@ fn layout_locals(stmts: &[Stmt], env: &mut Vec<CgLocal>, sigs: &[Sig], frame: &m
                 layout_locals(body, env, sigs, frame, darr_slots, dyn_names, byref_names, slot_names);
                 env[kl].ty = saved.0;
                 env[kl].off = saved.1;
+            }
+            Stmt::ForEachMulti(_, vars, colls, body, _) => {
+                // Lockstep with the codegen arm: one hidden pair per
+                // collection (reserved even for static arrays), one
+                // bound slot, one shared index slot, one element slot
+                // per variable.
+                for _ in colls { *frame += 16; }
+                *frame += 8; // bound: the shortest collection's length
+                *frame += 8; // shared 1-based index
+                let mut saved = Vec::with_capacity(vars.len());
+                for (var, coll) in vars.iter().zip(colls.iter()) {
+                    *frame += 16;
+                    let kl = env.iter().position(|v| v.name == *var).expect("checker found the local");
+                    saved.push((env[kl].ty.clone(), env[kl].off));
+                    env[kl].ty = if matches!(expr_ty(coll, env, sigs), Ty::Str | Ty::StrOwn) { Ty::Str } else { Ty::Dyn };
+                    env[kl].off = *frame;
+                }
+                layout_locals(body, env, sigs, frame, darr_slots, dyn_names, byref_names, slot_names);
+                for (var, sv) in vars.iter().zip(saved.into_iter()) {
+                    let kl = env.iter().position(|v| v.name == *var).expect("checker found the local");
+                    env[kl].ty = sv.0;
+                    env[kl].off = sv.1;
+                }
             }
             _ => {}
         }
@@ -23978,8 +26526,10 @@ fn cg_cond_jump(cond: &Expr, env: &[CgLocal], sigs: &[Sig], strs: &mut Vec<Strin
                 CmpOp::Contains => {
                     if !a_tmp && !b_tmp {
                         cg_str_contains(out, fresh_lbl());
-                        out.push_str("    test %rax, %rax\n");
                     }
+                    // Temporary cleanup changes flags. Branch on the saved
+                    // boolean result, not ADD-rsp flags left by cleanup.
+                    out.push_str("    test %rax, %rax\n");
                     "jnz"
                 }
                 _ => {
@@ -24821,6 +27371,240 @@ fn ovf_stmt_end(strs: &mut Vec<String>) {
     }
 }
 
+// Object FOR EACH (S12a; own probes fe1-fe5, oracle 694428e1): Harbour's
+// enumeration protocol. The class keeps the iteration state; the loop is
+//   ok := o:__enumStart(@x, lDescend)
+//   WHILE ok: <body> ; ok := o:__enumSkip(@x, lDescend) ; idx++ ; END
+//   o:__enumStop()
+// __enumStop runs on EVERY exit (natural, `exit`, .F.-start; fe2); the
+// pre-loop value of x survives because the loop variable is RETYPED to a
+// hidden slot for the loop (the outer slot is never written; fe1);
+// x:__enumindex() is the hidden 0-based counter (fe1/fe5). Hidden slot
+// reservation is in lockstep with the layout_locals ForEach arm.
+#[allow(clippy::too_many_arguments)]
+fn cg_foreach_obj(n: usize, var: &str, coll: &Expr, body: &[Stmt], desc: bool, id: usize, env: &mut Vec<CgLocal>, frame: &mut usize, sigs: &[Sig], strs: &mut Vec<String>, out: &mut String, target: Target, fname: &str, label: &mut usize, flow: &[CgFrame], slots: &[(usize, u8)], dyn_names: &std::collections::HashSet<String>, byref_names: &std::collections::HashSet<String>) {
+    let _ = n;
+    let _ = label;
+    *frame += 16;
+    let xh_off = *frame;
+    *frame += 16;
+    let ok_off = *frame;
+    *frame += 8;
+    let idx_off = *frame;
+    let mark = env.len();
+    let kl = env.iter().position(|v| v.name == *var).expect("checker found the local");
+    let saved_lv = (env[kl].ty.clone(), env[kl].off);
+    let outer_off = saved_lv.1;
+    let coll_name = if let Expr::Var(cn) = coll { cn.clone() } else { unreachable!("checker: object `for each` iterates a variable") };
+    let ci = match env.iter().rev().find(|v| v.name == coll_name).map(|v| v.ty) {
+        Some(Ty::Obj(ci)) => ci,
+        _ => unreachable!("checker: object collection is object-typed"),
+    };
+    // S12c (own probes d10-d18): without a custom __enumSkip the class
+    // gets Harbour's DEFAULT enumerator: DATA casillas in declaration
+    // order (inherited first), 1-based counter, DESCEND reversed; a
+    // custom __enumStart gates the loop but its value is replaced by the
+    // DATA load; a custom __enumStop runs on every exit except BREAK.
+    let has_start = method_lookup(ci, "__enumstart").is_some();
+    let has_skip = method_lookup(ci, "__enumskip").is_some();
+    let has_stop = method_lookup(ci, "__enumstop").is_some();
+    let ndatas = CLASSES.with(|c| c.borrow()[ci as usize].ndatas) as i64;
+    // Fresh hidden cells (a statement inside an enclosing loop re-runs).
+    out.push_str(&format!("    movq $0, -{}(%rbp)
+    movq $0, -{}(%rbp)
+    movq $0, -{}(%rbp)
+    movq $0, -{}(%rbp)
+    movq $0, -{}(%rbp)
+", xh_off, xh_off - 8, ok_off, ok_off - 8, idx_off));
+    // Save the pre-loop value into the hidden slot: the same convention
+    // as a Dyn-to-Dyn variable copy (clone a string payload, keep heap
+    // floats, reject an owned scalar-cell array with the named error).
+    out.push_str(&format!("    mov -{}(%rbp), %rax
+    mov -{}(%rbp), %rdx
+", outer_off, outer_off - 8));
+    cg_dyn_clone_if_str(out);
+    let ksh = fresh_lbl();
+    // S12b: a pre-loop array (tag 8) is cloned into the hidden slot (own
+    // probe p8: the oracle restores it; the outer slot keeps the original
+    // reference, the hidden slot's clone is freed on every exit).
+    out.push_str(&format!("    @HBC_TAG_KIND@cmp $16, %rax@HBC_TAG_END@
+    je .Lfosarr{}
+    @HBC_TAG_KIND@cmp $8, %rax@HBC_TAG_END@
+    jne .Lfosarr{}
+    mov %rdx, %rdi
+    call hbc_darrclone
+    mov %rax, %rdx
+    mov $8, %eax
+.Lfosarr{}:
+", ksh, ksh, ksh));
+    out.push_str(&format!("    mov %rax, -{}(%rbp)
+    mov %rdx, -{}(%rbp)
+", xh_off, xh_off - 8));
+    // The loop variable resolves to the hidden slot for the whole loop.
+    env[kl].ty = Ty::Dyn;
+    env[kl].off = xh_off;
+    let send_start = Expr::Send(Box::new(Expr::Var(coll_name.clone())), "__enumstart".to_string(), vec![Expr::ByRef(var.to_string()), Expr::Log(desc)]);
+    let send_skip = Expr::Send(Box::new(Expr::Var(coll_name.clone())), "__enumskip".to_string(), vec![Expr::ByRef(var.to_string()), Expr::Log(desc)]);
+    let send_stop = Expr::Send(Box::new(Expr::Var(coll_name.clone())), "__enumstop".to_string(), Vec::new());
+    let coll_off = env.iter().rev().find(|v| v.name == coll_name).map(|v| v.off).expect("collection local");
+    if has_skip {
+        if !has_start { unreachable!("checker: __enumSkip without __enumStart is rejected by name"); }
+        // Fully-custom protocol (S12a): ok := o:__enumStart(@x, lDescend);
+        // the result coerces to a plain {3, b} casilla (a non-logical
+        // raises the named type error, like a Harbour WHILE condition).
+        let start_rty = expr_ty(&send_start, env, sigs);
+        ENUM_SYNTH_SEND.with(|c| c.set(true));
+        cg_expr(&send_start, env, sigs, strs, out, target);
+        ENUM_SYNTH_SEND.with(|c| c.set(false));
+        match start_rty {
+            Ty::Bool => {},
+            Ty::Dyn => out.push_str("    call hbc_dyn_to_log
+"),
+            _ => out.push_str("    call hbc_type_error
+"),
+        }
+        out.push_str(&format!("    movq $3, -{}(%rbp)
+    mov %rax, -{}(%rbp)
+", ok_off, ok_off - 8));
+        out.push_str(&format!(".Lfec_{}_{}:
+", fname, id));
+        out.push_str(&format!("    mov -{}(%rbp), %rax
+    test %rax, %rax
+    je .Lfee_{}_{}
+", ok_off - 8, fname, id));
+    } else {
+        // Default enumerator: counter 1..ndatas (DESCEND reversed).
+        out.push_str(&format!("    movq ${}, -{}(%rbp)
+", if desc { ndatas } else { 1 }, idx_off));
+        if has_start {
+            // A custom __enumStart still runs (side effects; its return
+            // gates the loop) but its value is replaced by the DATA load
+            // below (own probes d12/d13/d13b).
+            let start_rty = expr_ty(&send_start, env, sigs);
+            ENUM_SYNTH_SEND.with(|c| c.set(true));
+            cg_expr(&send_start, env, sigs, strs, out, target);
+            ENUM_SYNTH_SEND.with(|c| c.set(false));
+            match start_rty {
+                Ty::Bool => {},
+                Ty::Dyn => out.push_str("    call hbc_dyn_to_log
+"),
+                _ => out.push_str("    call hbc_type_error
+"),
+            }
+            out.push_str(&format!("    movq $3, -{}(%rbp)
+    mov %rax, -{}(%rbp)
+", ok_off, ok_off - 8));
+        } else {
+            out.push_str(&format!("    movq $3, -{}(%rbp)
+    movq ${}, -{}(%rbp)
+", ok_off, if ndatas > 0 { 1 } else { 0 }, ok_off - 8));
+        }
+        out.push_str(&format!(".Lfec_{}_{}:
+", fname, id));
+        out.push_str(&format!("    mov -{}(%rbp), %rax
+    test %rax, %rax
+    je .Lfee_{}_{}
+", ok_off - 8, fname, id));
+        // Range gate (a custom start returning .T. on an empty object
+        // must not read DATA out of bounds), then x := DATA[counter] as
+        // an OWNED clone (the cell stays the object's own).
+        out.push_str(&format!("    mov -{}(%rbp), %rax
+    cmp $1, %rax
+    jl .Lfee_{}_{}
+    cmp ${}, %rax
+    jg .Lfee_{}_{}
+", idx_off, fname, id, ndatas, fname, id));
+        out.push_str(&format!("    mov -{}(%rbp), %r11
+    mov -{}(%rbp), %rax
+    dec %rax
+    shl $4, %rax
+    lea 16(%r11,%rax), %r11
+    mov (%r11), %rax
+    mov 8(%r11), %rdx
+", coll_off, idx_off));
+        cg_dyn_clone_if_str(out);
+        let kd = fresh_lbl();
+        out.push_str(&format!("    @HBC_TAG_KIND@cmp $16, %rax@HBC_TAG_END@
+    je .Lfdarr{}
+    @HBC_TAG_KIND@cmp $8, %rax@HBC_TAG_END@
+    jne .Lfdarr{}
+    mov %rdx, %rdi
+    call hbc_darrclone
+    mov %rax, %rdx
+    mov $8, %eax
+.Lfdarr{}:
+", kd, kd, kd));
+        out.push_str("    sub $16, %rsp
+    mov %rax, (%rsp)
+    mov %rdx, 8(%rsp)
+");
+        cg_dyn_free_old(out, xh_off);
+        out.push_str(&format!("    mov (%rsp), %rax
+    mov 8(%rsp), %rdx
+    add $16, %rsp
+    mov %rax, -{}(%rbp)
+    mov %rdx, -{}(%rbp)
+", xh_off, xh_off - 8));
+    }
+    let mut inner = flow.to_vec();
+    inner.push(CgFrame::Loop(format!(".Lfes_{}_{}", fname, id), format!(".Lfee_{}_{}", fname, id), None));
+    ENUM_OBJ_EMIT.with(|v|v.borrow_mut().push((var.to_string(), idx_off, xh_off, !has_skip, coll_name.clone(), ndatas, desc)));
+    cg_stmts(body, env, frame, sigs, strs, out, target, fname, label, &inner, slots, dyn_names, byref_names);
+    ENUM_OBJ_EMIT.with(|v|{v.borrow_mut().pop();});
+    env.truncate(mark);
+    out.push_str(&format!(".Lfes_{}_{}:
+", fname, id));
+    if has_skip {
+        let skip_rty = expr_ty(&send_skip, env, sigs);
+        ENUM_SYNTH_SEND.with(|c| c.set(true));
+        cg_expr(&send_skip, env, sigs, strs, out, target);
+        ENUM_SYNTH_SEND.with(|c| c.set(false));
+        match skip_rty {
+            Ty::Bool => {},
+            Ty::Dyn => out.push_str("    call hbc_dyn_to_log
+"),
+            _ => out.push_str("    call hbc_type_error
+"),
+        }
+        out.push_str(&format!("    movq $3, -{}(%rbp)
+    mov %rax, -{}(%rbp)
+", ok_off, ok_off - 8));
+        out.push_str(&format!("    incq -{}(%rbp)
+    jmp .Lfec_{}_{}
+", idx_off, fname, id));
+    } else {
+        out.push_str(&format!("    {} -{}(%rbp)
+", if desc { "decq" } else { "incq" }, idx_off));
+        out.push_str(&format!("    movq $3, -{}(%rbp)
+    mov -{}(%rbp), %rax
+    cmp $1, %rax
+    jl 90f
+    cmp ${}, %rax
+    jle 91f
+90:
+    xor %eax, %eax
+    jmp 92f
+91:
+    mov $1, %eax
+92:
+    mov %rax, -{}(%rbp)
+", ok_off, idx_off, ndatas, ok_off - 8));
+        out.push_str(&format!("    jmp .Lfec_{}_{}
+", fname, id));
+    }
+    out.push_str(&format!(".Lfee_{}_{}:
+", fname, id));
+    if has_stop {
+        cg_expr(&send_stop, env, sigs, strs, out, target);
+    }
+    cg_dyn_free_old(out, xh_off);
+    out.push_str(&format!("    movq $0, -{}(%rbp)
+    movq $0, -{}(%rbp)
+", xh_off, xh_off - 8));
+    env[kl].ty = saved_lv.0;
+    env[kl].off = saved_lv.1;
+}
+
 fn cg_stmts(stmts: &[Stmt], env: &mut Vec<CgLocal>, frame: &mut usize, sigs: &[Sig], strs: &mut Vec<String>, out: &mut String, target: Target, fname: &str, label: &mut usize, flow: &[CgFrame], slots: &[(usize, u8)], dyn_names: &std::collections::HashSet<String>, byref_names: &std::collections::HashSet<String>) {
     // The arms below `continue`, so a statement's overflow entry is closed
     // at the top of the next iteration and after the loop.
@@ -24840,8 +27624,18 @@ fn cg_stmts(stmts: &[Stmt], env: &mut Vec<CgLocal>, frame: &mut usize, sigs: &[S
                 cg_value(e, env, sigs, strs, out, target);
                 match expr_ty(e, env, sigs) {
                     Ty::Dyn => {
-                        // Discarded casilla: owned string or object.
-                        out.push_str("    call hbc_float_release\n    @HBC_TAG_KIND@cmp $4, %rax@HBC_TAG_END@\n    jne 82f\n    mov %rdx, %rdi\n    call hbc_freestr\n    jmp 81f\n82:\n    @HBC_TAG_KIND@cmp $13, %rax@HBC_TAG_END@\n    jne 81f\n    mov %rdx, %rdi\n    call hrobj_release\n81:\n");
+                        // Discarded casilla: owned string or object. Tag
+                        // 13 exists only when classes are in the program
+                        // (ungated hrobj_release breaks classless Dyn
+                        // sends such as `__enumvalue` write-back). A
+                        // borrowed `__enumvalue()` read is never
+                        // released (it is the container's own cell).
+                        if !dyn_expr_owned(e) {
+                        } else if CLASSES.with(|c| !c.borrow().is_empty()) {
+                            out.push_str("    call hbc_float_release\n    @HBC_TAG_KIND@cmp $4, %rax@HBC_TAG_END@\n    jne 82f\n    mov %rdx, %rdi\n    call hbc_freestr\n    jmp 81f\n82:\n    @HBC_TAG_KIND@cmp $13, %rax@HBC_TAG_END@\n    jne 81f\n    mov %rdx, %rdi\n    call hrobj_release\n81:\n");
+                        } else {
+                            out.push_str("    call hbc_float_release\n    @HBC_TAG_KIND@cmp $4, %rax@HBC_TAG_END@\n    jne 81f\n    mov %rdx, %rdi\n    call hbc_freestr\n81:\n");
+                        }
                     }
                     Ty::Obj(_) => out.push_str("    mov %rax, %rdi\n    call hrobj_release\n"),
                     Ty::StrOwn => out.push_str("    mov %rax, %rdi\n    call hbc_freestr\n"),
@@ -24860,9 +27654,18 @@ fn cg_stmts(stmts: &[Stmt], env: &mut Vec<CgLocal>, frame: &mut usize, sigs: &[S
                 // tag 13 impossible in this increment).
                 out.push_str(&format!("    mov {}(%rax), %rdx\n    mov {}(%rax), %rax\n    call hbc_float_release\n    mov 16(%rsp), %rax\n",16+off*16+8,16+off*16));
                 out.push_str(&format!("    cmpq $4, {}(%rax)\n    jne 84f\n    mov {}(%rax), %rdi\n    test %rdi, %rdi\n    je 84f\n    call hbc_freestr\n84:\n", 16 + off * 16, 16 + off * 16 + 8));
+                if DATA_OBJ.with(|m| !m.borrow().is_empty()) {
+                    out.push_str(&format!("    mov 16(%rsp), %rax\n    cmpq $13, {}(%rax)\n    jne 85f\n    mov {}(%rax), %rdi\n    call hrobj_release\n85:\n", 16 + off * 16, 16 + off * 16 + 8));
+                }
                 out.push_str(&format!("    mov 16(%rsp), %rax\n    mov (%rsp), %rcx\n    mov %rcx, {}(%rax)\n    mov 8(%rsp), %rcx\n    mov %rcx, {}(%rax)\n    add $32, %rsp\n", 16 + off * 16, 16 + off * 16 + 8));
             }
             Stmt::SendSet(_, recv, name, e) => {
+                if matches!(recv, Expr::RefEval(_)) {
+                    // checked: `(@o):name := e` raises at runtime (oracle
+                    // f4); hbc_type_error does not return.
+                    out.push_str("    call hbc_type_error\n");
+                    continue;
+                }
                 let ci = match expr_ty(recv, env, sigs) { Ty::Obj(ci) => ci, _ => unreachable!("checked") };
                 let off = data_lookup(ci, &name.to_lowercase()).expect("checked");
                 cg_value(recv, env, sigs, strs, out, target);
@@ -24877,7 +27680,13 @@ fn cg_stmts(stmts: &[Stmt], env: &mut Vec<CgLocal>, frame: &mut usize, sigs: &[S
                 }
                 out.push_str(&format!("    mov 16(%rsp), %rax\n    mov {}(%rax), %rdx\n    mov {}(%rax), %rax\n    call hbc_float_release\n",16+off*16+8,16+off*16));
                 out.push_str(&format!("    mov 16(%rsp), %rax\n    cmpq $4, {}(%rax)\n    jne 84f\n    mov {}(%rax), %rdi\n    test %rdi, %rdi\n    je 84f\n    call hbc_freestr\n84:\n", 16 + off * 16, 16 + off * 16 + 8));
-                out.push_str(&format!("    mov 16(%rsp), %rax\n    mov (%rsp), %rcx\n    mov %rcx, {}(%rax)\n    mov 8(%rsp), %rcx\n    mov %rcx, {}(%rax)\n    add $32, %rsp\n", 16 + off * 16, 16 + off * 16 + 8));
+                out.push_str(&format!("    mov 16(%rsp), %rax\n    mov (%rsp), %rcx\n    mov %rcx, {}(%rax)\n    mov 8(%rsp), %rcx\n    mov %rcx, {}(%rax)\n", 16 + off * 16, 16 + off * 16 + 8));
+                // A call-result receiver is an OWNED temporary (S14 review):
+                // release it exactly once after the store.
+                if obj_fresh(recv, env, sigs) {
+                    out.push_str("    mov 16(%rsp), %rdi\n    call hrobj_release\n");
+                }
+                out.push_str("    add $32, %rsp\n");
             }
             Stmt::CallStmt(_, e) => {
                 if matches!(e, Expr::Var(_)) { continue; } // no owned result
@@ -24916,7 +27725,7 @@ fn cg_stmts(stmts: &[Stmt], env: &mut Vec<CgLocal>, frame: &mut usize, sigs: &[S
                 }
             }
             Stmt::Static(_, id, _) => {
-                *frame += if module_static::current(id) == Some(Ty::Dyn) { 16 } else { 8 };
+                *frame += if matches!(module_static::current(id),Some(Ty::Dyn|Ty::F64)) { 16 } else { 8 };
                 let off = *frame;
                 let owner = CUR_FN.with(|c| c.borrow().clone());
                 let arr_ty = module_static::current(id);
@@ -24933,6 +27742,7 @@ fn cg_stmts(stmts: &[Stmt], env: &mut Vec<CgLocal>, frame: &mut usize, sigs: &[S
                 let ty = match arr_ty {
                     Some(t @ Ty::Obj(_)) => t,
                     Some(Ty::Arr(n)) => Ty::Arr(n),
+                    Some(Ty::F64) => Ty::F64,
                     Some(Ty::StrOwn) => Ty::RefStrOwn,
                     Some(Ty::Dyn) => Ty::Dyn,
                     _ => if static_dyn(id) {Ty::RefDyn}else{Ty::RefI64},
@@ -25471,6 +28281,11 @@ fn cg_stmts(stmts: &[Stmt], env: &mut Vec<CgLocal>, frame: &mut usize, sigs: &[S
                 }
                 out.push_str(&format!(".Lforc_{}_{}:\n", fname, id));
                 cg_value(end, env, sigs, strs, out, target);
+                let numeric_dyn_to = expr_ty(end,env,sigs)==Ty::Dyn && !method_arrays::active();
+                if numeric_dyn_to {
+                    let positive=matches!(step,Expr::Int(v) if v.parse::<i64>().expect("checked")>0);
+                    out.push_str(&format!("    mov %rax, %rcx\n    mov %rdx, %r8\n    xor %eax, %eax\n    mov -{}(%rbp), %rdx\n    mov ${}, %r9d\n    call hbc_dynxcmp_n\n    test %rax, %rax\n    {} .Lfore_{}_{}\n",if dyn_counter{i_off-8}else{i_off},if positive{2}else{1},if positive{"jg"}else{"js"},fname,id));
+                } else {
                 if method_arrays::active() && expr_ty(end,env,sigs)==Ty::Dyn{method_arrays::integer(end,out);}
                 out.push_str(&format!("    mov %rax, -{}(%rbp)\n", end_off));
                 out.push_str(&format!("    mov -{}(%rbp), %rax\n", if dyn_counter{i_off-8}else{i_off}));
@@ -25480,6 +28295,7 @@ fn cg_stmts(stmts: &[Stmt], env: &mut Vec<CgLocal>, frame: &mut usize, sigs: &[S
                 } else {
                     cg_value(step,env,sigs,strs,out,target);
                     out.push_str(&format!("    test %rax, %rax\n    js .Lforneg_{fname}_{id}\n    mov -{counter}(%rbp), %rax\n    cmp -{end_off}(%rbp), %rax\n    jg .Lfore_{fname}_{id}\n    jmp .Lforbody_{fname}_{id}\n.Lforneg_{fname}_{id}:\n    mov -{counter}(%rbp), %rax\n    cmp -{end_off}(%rbp), %rax\n    jl .Lfore_{fname}_{id}\n.Lforbody_{fname}_{id}:\n",counter=if dyn_counter{i_off-8}else{i_off}));
+                }
                 }
                 if amem.is_some() { out.push_str("    call hbc_arena_mark\n"); }
                 let mut inner = flow.to_vec();
@@ -25512,9 +28328,15 @@ fn cg_stmts(stmts: &[Stmt], env: &mut Vec<CgLocal>, frame: &mut usize, sigs: &[S
                 out.push_str(&format!("    jmp .Lforc_{}_{}\n", fname, id));
                 out.push_str(&format!(".Lfore_{}_{}:\n", fname, id));
             }
-            Stmt::ForEach(n, var, coll, body) => {
+            Stmt::ForEach(n, var, coll, body, ref desc) => {
                 let id = *label;
                 *label += 1;
+                // Object collection (S12a; own probes fe1-fe5): the whole
+                // protocol loop is self-contained in cg_foreach_obj; the
+                // array/hash/string machinery below is untouched.
+                if matches!(coll, Expr::Var(ref cn) if matches!(env.iter().rev().find(|v| v.name == *cn).map(|v| &v.ty), Some(Ty::Obj(_)))) {
+                    cg_foreach_obj(*n, var, coll, body, *desc, id, env, frame, sigs, strs, out, target, fname, label, flow, slots, dyn_names, byref_names);
+                } else {
                 let amem = arena_loop_members(*n);
                 let mark = env.len();
                 // The collection is evaluated ONCE into a hidden pair.
@@ -25757,8 +28579,16 @@ fn cg_stmts(stmts: &[Stmt], env: &mut Vec<CgLocal>, frame: &mut usize, sigs: &[S
                 }
                 *frame += 8;
                 let idx_off = *frame;
+                if *desc {
+                    if static_arr {
+                        out.push_str(&format!("    movq ${}, -{}(%rbp)\n", static_len, idx_off));
+                    } else {
+                        out.push_str(&format!("    mov -{}(%rbp), %rax\n    mov %rax, -{}(%rbp)\n", coll_off - 8, idx_off));
+                    }
+                } else {
                 out.push_str(&format!("    movq $1, -{}(%rbp)
 ", idx_off));
+                }
                 *frame += 16;
                 let lv_off = *frame;
                 let ct = expr_ty(coll, env, sigs);
@@ -25775,7 +28605,12 @@ fn cg_stmts(stmts: &[Stmt], env: &mut Vec<CgLocal>, frame: &mut usize, sigs: &[S
                 out.push_str(&format!(".Lfec_{}_{}:
 ", fname, id));
                 trace_location(fname.split("__br").next().unwrap_or(fname), stmt_line(s), strs, out);
-                if static_arr {
+                if *desc {
+                    out.push_str(&format!("    mov -{}(%rbp), %rax
+    cmp $1, %rax
+    jl .Lfee_{}_{}
+", idx_off, fname, id));
+                } else if static_arr {
                     out.push_str(&format!("    mov -{}(%rbp), %rax
     cmp ${}, %rax
     jg .Lfee_{}_{}
@@ -25829,7 +28664,9 @@ fn cg_stmts(stmts: &[Stmt], env: &mut Vec<CgLocal>, frame: &mut usize, sigs: &[S
                 ENUM_KEY_EMIT.with(|v|v.borrow_mut().push((var.clone(),coll_off,idx_off,ct==Ty::Hash)));
                 ENUM_END_EMIT.with(|v|v.borrow_mut().push((var.clone(),idx_off,static_arr,if static_arr {static_len} else {coll_off-8})));
                 ENUM_INDEX_EMIT.with(|v|v.borrow_mut().push((var.clone(),idx_off)));
+                if matches!(ct, Ty::DArr | Ty::DArrU | Ty::DArrS | Ty::Hash) && !lv_borrow && !static_arr { ENUM_VALUE_EMIT.with(|v|v.borrow_mut().push((var.clone(),coll_off,idx_off,if ct==Ty::Hash { 1 } else if matches!(ct, Ty::DArrS | Ty::DArrU) { 2 } else { 0 }))); }
                 cg_stmts(body, env, frame, sigs, strs, out, target, fname, label, &inner, slots, dyn_names, byref_names);
+                if matches!(ct, Ty::DArr | Ty::DArrU | Ty::DArrS | Ty::Hash) && !lv_borrow && !static_arr { ENUM_VALUE_EMIT.with(|v|{v.borrow_mut().pop();}); }
                 ENUM_INDEX_EMIT.with(|v|{v.borrow_mut().pop();});
                 ENUM_KEY_EMIT.with(|v|{v.borrow_mut().pop();});
                 ENUM_END_EMIT.with(|v|{v.borrow_mut().pop();});
@@ -25845,11 +28682,144 @@ fn cg_stmts(stmts: &[Stmt], env: &mut Vec<CgLocal>, frame: &mut usize, sigs: &[S
                     }
                 }
                 env.truncate(mark);
-                out.push_str(&format!("    incq -{}(%rbp)
+                if *desc {
+                    out.push_str(&format!("    decq -{}(%rbp)
     jmp .Lfec_{}_{}
 ", idx_off, fname, id));
+                } else {
+                    out.push_str(&format!("    incq -{}(%rbp)
+    jmp .Lfec_{}_{}
+", idx_off, fname, id));
+                }
                 out.push_str(&format!(".Lfee_{}_{}:
 ", fname, id));
+                }
+            }
+            Stmt::ForEachMulti(n, vars, colls, body, ref desc) => {
+                // Lockstep multi-enumeration (own probes m_*): one hidden
+                // pair per collection, one bound slot holding the
+                // SHORTEST length, one shared 1-based index, one element
+                // slot per variable. DESCEND runs the shared index from
+                // the bound down to 1. All collections are plain
+                // variables (checker), so nothing owned is taken here.
+                let id = *label;
+                *label += 1;
+                let amem = arena_loop_members(*n);
+                let mark = env.len();
+                let mut coll_offs = Vec::with_capacity(colls.len());
+                let mut static_lens = Vec::with_capacity(colls.len());
+                for coll in colls.iter() {
+                    let sa = matches!(coll, Expr::Var(ref cn) if matches!(env.iter().rev().find(|v| v.name == *cn).map(|v| v.ty), Some(Ty::Arr(_))));
+                    if sa {
+                        static_lens.push(match env.iter().rev().find(|v| match coll { Expr::Var(cn) => v.name == *cn, _ => false }).map(|v| v.ty) { Some(Ty::Arr(k)) => k, _ => unreachable!("static_arr") });
+                    } else {
+                        static_lens.push(0);
+                    }
+                    *frame += 16;
+                    let co = if sa {
+                        match coll { Expr::Var(cn) => env.iter().rev().find(|v| v.name == *cn).expect("checked").off, _ => unreachable!("static_arr") }
+                    } else { *frame };
+                    coll_offs.push(co);
+                    if !sa {
+                        cg_value(coll, env, sigs, strs, out, target);
+                        out.push_str(&format!("    mov %rax, -{}(%rbp)\n    mov %rdx, -{}(%rbp)\n", co, co - 8));
+                    }
+                }
+                *frame += 8;
+                let bound_off = *frame;
+                for i in 0..colls.len() {
+                    if static_lens[i] > 0 {
+                        out.push_str(&format!("    mov ${}, %rax\n", static_lens[i]));
+                    } else {
+                        out.push_str(&format!("    mov -{}(%rbp), %rax\n", coll_offs[i] - 8));
+                    }
+                    if i == 0 {
+                        out.push_str(&format!("    mov %rax, -{}(%rbp)\n", bound_off));
+                    } else {
+                        let k = fresh_lbl();
+                        out.push_str(&format!("    cmp -{}(%rbp), %rax\n    jge .Lfem{}\n    mov %rax, -{}(%rbp)\n.Lfem{}:\n", bound_off, k, bound_off, k));
+                    }
+                }
+                *frame += 8;
+                let idx_off = *frame;
+                if *desc {
+                    out.push_str(&format!("    mov -{}(%rbp), %rax\n    mov %rax, -{}(%rbp)\n", bound_off, idx_off));
+                } else {
+                    out.push_str(&format!("    movq $1, -{}(%rbp)\n", idx_off));
+                }
+                let mut lv_offs = Vec::with_capacity(vars.len());
+                let mut saved_lv = Vec::with_capacity(vars.len());
+                for (var, coll) in vars.iter().zip(colls.iter()) {
+                    *frame += 16;
+                    lv_offs.push(*frame);
+                    let ct = expr_ty(coll, env, sigs);
+                    let kl = env.iter().position(|v| v.name == *var).expect("checker found the local");
+                    saved_lv.push((env[kl].ty.clone(), env[kl].off));
+                    env[kl].ty = if matches!(ct, Ty::Str | Ty::StrOwn) { Ty::Str } else { Ty::Dyn };
+                    env[kl].off = *frame;
+                }
+                out.push_str(&format!(".Lfec_{}_{}:\n", fname, id));
+                trace_location(fname.split("__br").next().unwrap_or(fname), stmt_line(s), strs, out);
+                if *desc {
+                    out.push_str(&format!("    mov -{}(%rbp), %rax\n    cmp $1, %rax\n    jl .Lfee_{}_{}\n", idx_off, fname, id));
+                } else {
+                    out.push_str(&format!("    mov -{}(%rbp), %rax\n    cmp -{}(%rbp), %rax\n    jg .Lfee_{}_{}\n", idx_off, bound_off, fname, id));
+                }
+                if amem.is_some() { out.push_str("    call hbc_arena_mark\n"); }
+                for i in 0..vars.len() {
+                    let co = coll_offs[i];
+                    let lo = lv_offs[i];
+                    if static_lens[i] > 0 {
+                        out.push_str(&format!("    mov -{}(%rbp), %rax\n    dec %rax\n    shl $3, %rax\n    lea -{}(%rbp), %r11\n    add %r11, %rax\n    mov (%rax), %rdx\n    xor %eax, %eax\n", idx_off, co));
+                    } else {
+                        let ct = expr_ty(&colls[i], env, sigs);
+                        out.push_str(&format!("    mov -{}(%rbp), %r11\n    mov -{}(%rbp), %rax\n    dec %rax\n", co, idx_off));
+                        match ct {
+                            Ty::Str | Ty::StrOwn => out.push_str("    add %r11, %rax\n    mov $1, %edx\n"),
+                            Ty::Hash => out.push_str("    shl $5, %rax\n    add %r11, %rax\n    mov 16(%rax), %rcx\n    mov 24(%rax), %rdx\n    mov %rcx, %rax\n"),
+                            _ => out.push_str("    shl $4, %rax\n    add %r11, %rax\n    mov (%rax), %rcx\n    mov 8(%rax), %rdx\n    mov %rcx, %rax\n"),
+                        }
+                    }
+                    out.push_str(&format!("    mov %rax, -{}(%rbp)\n    mov %rdx, -{}(%rbp)\n", lo, lo - 8));
+                }
+                let mut inner = flow.to_vec();
+                inner.push(CgFrame::Loop(format!(".Lfen_{}_{}", fname, id), format!(".Lfee_{}_{}", fname, id), amem.as_ref().map(|_| (*n, true))));
+                for i in 0..vars.len() {
+                    let ct = expr_ty(&colls[i], env, sigs);
+                    ENUM_KEY_EMIT.with(|v|v.borrow_mut().push((vars[i].clone(),coll_offs[i],idx_off,ct==Ty::Hash)));
+                    ENUM_END_EMIT.with(|v|v.borrow_mut().push((vars[i].clone(),idx_off,static_lens[i]>0,if static_lens[i]>0 {static_lens[i]} else {coll_offs[i]-8})));
+                    ENUM_INDEX_EMIT.with(|v|v.borrow_mut().push((vars[i].clone(),idx_off)));
+                    if matches!(ct, Ty::DArr | Ty::DArrU | Ty::DArrS | Ty::Hash) && static_lens[i] == 0 { ENUM_VALUE_EMIT.with(|v|v.borrow_mut().push((vars[i].clone(),coll_offs[i],idx_off,if ct==Ty::Hash { 1 } else if matches!(ct, Ty::DArrS | Ty::DArrU) { 2 } else { 0 }))); }
+                }
+                cg_stmts(body, env, frame, sigs, strs, out, target, fname, label, &inner, slots, dyn_names, byref_names);
+                for i in 0..vars.len() {
+                    let ct = expr_ty(&colls[i], env, sigs);
+                    if matches!(ct, Ty::DArr | Ty::DArrU | Ty::DArrS | Ty::Hash) && static_lens[i] == 0 { ENUM_VALUE_EMIT.with(|v|{v.borrow_mut().pop();}); }
+                    ENUM_INDEX_EMIT.with(|v|{v.borrow_mut().pop();});
+                    ENUM_KEY_EMIT.with(|v|{v.borrow_mut().pop();});
+                    ENUM_END_EMIT.with(|v|{v.borrow_mut().pop();});
+                }
+                for (var, sv) in vars.iter().zip(saved_lv.into_iter()) {
+                    let kl = env.iter().position(|v| v.name == *var).expect("checker found the local");
+                    env[kl].ty = sv.0;
+                    env[kl].off = sv.1;
+                }
+                out.push_str(&format!(".Lfen_{}_{}:\n", fname, id));
+                if let Some(mems) = &amem {
+                    out.push_str("    call hbc_arena_rewind\n");
+                    for m in mems {
+                        if let Some(v) = env.iter().rev().find(|v| v.name == *m) {
+                            out.push_str(&format!("    movq $0, -{}(%rbp)\n", v.off));
+                        }
+                    }
+                }
+                env.truncate(mark);
+                if *desc {
+                    out.push_str(&format!("    decq -{}(%rbp)\n    jmp .Lfec_{}_{}\n", idx_off, fname, id));
+                } else {
+                    out.push_str(&format!("    incq -{}(%rbp)\n    jmp .Lfec_{}_{}\n", idx_off, fname, id));
+                }
+                out.push_str(&format!(".Lfee_{}_{}:\n", fname, id));
             }
             Stmt::Try(_, body, catch, finally) => {
                 // TRY/CATCH/FINALLY on a runtime sequence stack (Harbour
@@ -25881,11 +28851,13 @@ fn cg_stmts(stmts: &[Stmt], env: &mut Vec<CgLocal>, frame: &mut usize, sigs: &[S
                 out.push_str(&format!("    lea {}(%rip), %rdi
     call hbc_seq_push
 ", handler));
+                if ENUM_OBJ_EMIT.with(|v| !v.borrow().is_empty()) { ENUM_OBJ_TRY.with(|c| c.set(c.get() + 1)); }
                 let mark = env.len();
                 cg_stmts(body, env, frame, sigs, strs, out, target, fname, label, flow, slots, dyn_names, byref_names);
                 env.truncate(mark);
                 out.push_str("    call hbc_seq_pop
 ");
+                if ENUM_OBJ_EMIT.with(|v| !v.borrow().is_empty()) { ENUM_OBJ_TRY.with(|c| c.set(c.get() - 1)); }
                 if finally.is_some() {
                     out.push_str(&format!("    call {}
 ", fin));
@@ -26068,6 +29040,28 @@ fn cg_stmts(stmts: &[Stmt], env: &mut Vec<CgLocal>, frame: &mut usize, sigs: &[S
                     }
                     _ => unreachable!("checked"),
                 }
+                if ENUM_OBJ_TRY.with(|c| c.get()) == 0 {
+                    if let Some((_, _, xh, _, _, _, _)) = ENUM_OBJ_EMIT.with(|v| v.borrow().last().cloned()) {
+                        // BREAK unwinds past the loop WITHOUT __enumStop
+                        // (oracle: obj_break): free the hidden slot's
+                        // current value (its clone / retained reference)
+                        // so the unwind does not leak it. The pre-loop
+                        // value still lives in the outer slot (never
+                        // written), so `x` reads restored after RECOVER.
+                        out.push_str("    sub $32, %rsp
+    mov %rax, (%rsp)
+    mov %rdx, 8(%rsp)
+");
+                        cg_dyn_free_old(out, xh);
+                        out.push_str(&format!("    movq $0, -{}(%rbp)
+    movq $0, -{}(%rbp)
+", xh, xh - 8));
+                        out.push_str("    mov (%rsp), %rax
+    mov 8(%rsp), %rdx
+    add $32, %rsp
+");
+                    }
+                }
                 out.push_str("    mov %rax, %rdi
     mov %rdx, %rsi
     call hbc_seq_break
@@ -26103,6 +29097,11 @@ fn cg_stmts(stmts: &[Stmt], env: &mut Vec<CgLocal>, frame: &mut usize, sigs: &[S
                     }
                 }
                 out.push_str(&format!("    jmp {}\n", c));
+            }
+            Stmt::MemvarUse(_,id)=>{
+                // Slot registration only - no hrmacro_declare, nothing is
+                // created (oracle mm6/ma1).
+                if !env.iter().any(|v|v.name==*id){env.push(CgLocal{name:id.clone(),ty:Ty::Dyn,off:0});}
             }
             Stmt::MemvarDecl(_,private,id)|Stmt::MemvarSet(_,private,id,_)=>{
                 if !env.iter().any(|v|v.name==*id){env.push(CgLocal{name:id.clone(),ty:Ty::Dyn,off:0});}
@@ -26143,6 +29142,140 @@ fn cg_stmts(stmts: &[Stmt], env: &mut Vec<CgLocal>, frame: &mut usize, sigs: &[S
                     continue;
                 }
                 if let Some(v)=env.iter().rev().find(|v|v.name==*id && v.ty==Ty::RefDyn) {
+                    if FE_FRAME_REFDYN.with(|s| s.borrow().contains(id)) {
+                        // Object FOR EACH (S12a): the pointee is an
+                        // ordinary frame Dyn slot (the hidden loop
+                        // variable). Dyn-to-Dyn write through the
+                        // pointer: the RHS normalizes to an owned Dyn
+                        // pair by its type (clone a borrowed value,
+                        // strcpy a string, tag scalars), the old pointee
+                        // payload is freed, then stored. Shapes without
+                        // a frame-slot form in this increment (dates,
+                        // floats, blocks, objects, array copies) hit the
+                        // named type error, as a Dyn-to-Dyn array copy
+                        // does.
+                        if matches!(e, Expr::ArrLit(es) if !es.is_empty() && es.iter().all(|x| matches!(x, Expr::Int(_) | Expr::Str(_) | Expr::Nil | Expr::Log(_)))) {
+                            // S12b: an all-scalar-literal array payload
+                            // becomes an owned Dyn-cell array (tag 8), the
+                            // same form a bare local's `x := {..}` takes
+                            // (ains P2). Indexed reads and writes on the
+                            // loop variable and through the by-ref
+                            // parameter then use the ordinary Dyn-cell
+                            // machinery (own probe p6 vs oracle).
+                            cg_darrdyn_literal(match e { Expr::ArrLit(es) => es, _ => unreachable!() }, strs, out);
+                            out.push_str("    mov %rax, %rdx
+    mov $8, %eax
+");
+                            out.push_str("    sub $16, %rsp
+    mov %rax, (%rsp)
+    mov %rdx, 8(%rsp)
+");
+                            out.push_str(&format!("    mov -{}(%rbp), %r11
+    mov (%r11), %rax
+    mov 8(%r11), %rdx
+    call hbc_float_release
+", v.off));
+                            let kw2 = fresh_lbl();
+                            out.push_str(&format!("    @HBC_TAG_KIND@cmpq $4, (%r11)@HBC_TAG_END@
+    jne .Lfrqa{}
+    mov 8(%r11), %rdi
+    test %rdi, %rdi
+    je .Lfrqz{}
+    call hbc_freestr
+    jmp .Lfrqz{}
+.Lfrqa{}:
+    @HBC_TAG_KIND@cmpq $8, (%r11)@HBC_TAG_END@
+    jne .Lfrqb{}
+    mov 8(%r11), %rdi
+    test %rdi, %rdi
+    je .Lfrqz{}
+    mov -8(%rdi), %rsi
+    call hbc_dfree
+    jmp .Lfrqz{}
+.Lfrqb{}:
+", kw2, kw2, kw2, kw2, kw2, kw2, kw2, kw2));
+                            if CLASSES.with(|c| !c.borrow().is_empty()) {
+                                out.push_str(&format!("    @HBC_TAG_KIND@cmpq $13, (%r11)@HBC_TAG_END@
+    jne .Lfrqz{}
+    mov 8(%r11), %rdi
+    test %rdi, %rdi
+    je .Lfrqz{}
+    call hrobj_release
+.Lfrqz{}:
+", kw2, kw2, kw2));
+                            } else {
+                                out.push_str(&format!(".Lfrqz{}:
+", kw2));
+                            }
+                            out.push_str("    mov (%rsp), %rax
+    mov 8(%rsp), %rdx
+    add $16, %rsp
+");
+                            out.push_str(&format!("    mov -{}(%rbp), %r11
+    mov %rax, (%r11)
+    mov %rdx, 8(%r11)
+", v.off));
+                            continue;
+                        }
+                        let rt = expr_ty(e, env, sigs);
+                        match rt {
+                            Ty::Dyn => {
+                                cg_expr(e, env, sigs, strs, out, target);
+                                if !dyn_expr_owned(e) {
+                                    // A borrowed object (tag 13) must be
+                                    // retained before it is stored: the
+                                    // old-value release and the loop's
+                                    // end both drop one reference.
+                                    if CLASSES.with(|c| !c.borrow().is_empty()) && !method_results::active() {
+                                        let kr = fresh_lbl();
+                                        out.push_str(&format!("    @HBC_TAG_KIND@cmp $13, %rax@HBC_TAG_END@\n    jne .Lfrobj{}\n    mov %rdx, %rdi\n    call hrobj_retain\n.Lfrobj{}:\n", kr, kr));
+                                    }
+                                    cg_dyn_clone_if_str(out);
+                                    let ksh = fresh_lbl();
+                                    out.push_str(&format!("    @HBC_TAG_KIND@cmp $16, %rax@HBC_TAG_END@\n    je .Lfrsarr{}\n    @HBC_TAG_KIND@cmp $8, %rax@HBC_TAG_END@\n    je hbc_type_error\n.Lfrsarr{}:\n", ksh, ksh));
+                                }
+                            }
+                            Ty::Str => {
+                                cg_value(e, env, sigs, strs, out, target);
+                                out.push_str("    mov %rax, %rdi\n    mov %rdx, %rsi\n    call hbc_strcpy\n    mov %rax, %rdx\n    mov $4, %eax\n");
+                            }
+                            Ty::StrOwn if matches!(e, Expr::Var(_)) => {
+                                cg_value(e, env, sigs, strs, out, target);
+                                out.push_str("    mov %rax, %rdi\n    mov %rdx, %rsi\n    call hbc_strcpy\n    mov %rax, %rdx\n    mov $4, %eax\n");
+                            }
+                            Ty::StrOwn => {
+                                cg_value(e, env, sigs, strs, out, target);
+                                out.push_str("    mov %rax, %rdx\n    mov $4, %eax\n");
+                            }
+                            Ty::I64 => {
+                                cg_expr(e, env, sigs, strs, out, target);
+                                out.push_str("    mov %rax, %rdx\n    xor %eax, %eax\n");
+                            }
+                            Ty::Bool => {
+                                cg_expr(e, env, sigs, strs, out, target);
+                                out.push_str("    mov %rax, %rdx\n    mov $3, %eax\n");
+                            }
+                            Ty::F64 => {
+                                cg_f64_load(e, env, sigs, strs, out, target);
+                                out.push_str("    mov %rdi, %rsi\n    movq %xmm0, %rdi\n    call hbc_float_new\n");
+                            }
+                            Ty::Dyn if false => unreachable!(),
+                            _ => {
+                                out.push_str("    call hbc_type_error\n");
+                            }
+                        }
+                        out.push_str("    sub $16, %rsp\n    mov %rax, (%rsp)\n    mov %rdx, 8(%rsp)\n");
+                        out.push_str(&format!("    mov -{}(%rbp), %r11\n    mov (%r11), %rax\n    mov 8(%r11), %rdx\n    call hbc_float_release\n", v.off));
+                        let kw = fresh_lbl();
+                        if CLASSES.with(|c| !c.borrow().is_empty()) {
+                            out.push_str(&format!("    @HBC_TAG_KIND@cmpq $4, (%r11)@HBC_TAG_END@\n    jne .Lfrwa{}\n    mov 8(%r11), %rdi\n    test %rdi, %rdi\n    je .Lfrwz{}\n    call hbc_freestr\n    jmp .Lfrwz{}\n.Lfrwa{}:\n    @HBC_TAG_KIND@cmpq $13, (%r11)@HBC_TAG_END@\n    jne .Lfrwb{}\n    mov 8(%r11), %rdi\n    test %rdi, %rdi\n    je .Lfrwz{}\n    call hrobj_release\n    jmp .Lfrwz{}\n.Lfrwb{}:\n    @HBC_TAG_KIND@cmpq $8, (%r11)@HBC_TAG_END@\n    jne .Lfrwz{}\n    mov 8(%r11), %rdi\n    test %rdi, %rdi\n    je .Lfrwz{}\n    mov -8(%rdi), %rsi\n    call hbc_dfree\n.Lfrwz{}:\n", kw, kw, kw, kw, kw, kw, kw, kw, kw, kw, kw));
+                        } else {
+                            out.push_str(&format!("    @HBC_TAG_KIND@cmpq $4, (%r11)@HBC_TAG_END@\n    jne .Lfrwa{}\n    mov 8(%r11), %rdi\n    test %rdi, %rdi\n    je .Lfrwz{}\n    call hbc_freestr\n    jmp .Lfrwz{}\n.Lfrwa{}:\n    @HBC_TAG_KIND@cmpq $8, (%r11)@HBC_TAG_END@\n    jne .Lfrwz{}\n    mov 8(%r11), %rdi\n    test %rdi, %rdi\n    je .Lfrwz{}\n    mov -8(%rdi), %rsi\n    call hbc_dfree\n.Lfrwz{}:\n", kw, kw, kw, kw, kw, kw, kw));
+                        }
+                        out.push_str("    mov (%rsp), %rax\n    mov 8(%rsp), %rdx\n    add $16, %rsp\n");
+                        out.push_str(&format!("    mov -{}(%rbp), %r11\n    mov %rax, (%r11)\n    mov %rdx, 8(%r11)\n", v.off));
+                        continue;
+                    }
                     cg_persistent_store(v,e,env,sigs,strs,out,target);continue;
                 }
 
@@ -26176,7 +29309,12 @@ fn cg_stmts(stmts: &[Stmt], env: &mut Vec<CgLocal>, frame: &mut usize, sigs: &[S
                     // metadata are dynamic): `a := 1.50` then `a := .123`
                     // reprints with the new precision.
                     cg_f64_load(e, env, sigs, strs, out, target);
-                    out.push_str(&format!("    movsd %xmm0, -{}(%rbp)\n    mov %rdi, -{}(%rbp)\n", off, off - 8));
+                    if module_static::current(id)==Some(Ty::F64) {
+                        let label=module_static::storage(&CUR_FN.with(|c|c.borrow().clone()),id);
+                        out.push_str(&format!("    movsd %xmm0, {}(%rip)\n    mov %rdi, {}+8(%rip)\n",label,label));
+                    } else {
+                        out.push_str(&format!("    movsd %xmm0, -{}(%rbp)\n    mov %rdi, -{}(%rbp)\n", off, off - 8));
+                    }
                     continue;
                 }
                 if lty == Ty::RefI64 {
@@ -27602,10 +30740,11 @@ fn cg_stmts(stmts: &[Stmt], env: &mut Vec<CgLocal>, frame: &mut usize, sigs: &[S
                     if v.ty==Ty::RefDyn {
                         out.push_str(&format!("    mov 24(%rsp), %r11\n    cmp $1, %rcx\n    jl .Lwbnd{}\n    cmp -8(%r11), %rcx\n    jg .Lwbnd{}\n",kw,kw));
                     }else{
-                    out.push_str(&format!("    mov -{}(%rbp), %r11\n    @HBC_TAG_KIND@cmpq $8, -{}(%rbp)@HBC_TAG_END@\n    je .Lwt8{}\n    @HBC_TAG_KIND@cmpq $16, -{}(%rbp)@HBC_TAG_END@\n    jne hbc_type_error\n    cmp $1, %rcx\n    jl .Lwbnd{}\n    cmp (%r11), %rcx\n    jg .Lwbnd{}\n    mov 24(%r11), %r11\n    jmp .Lwt9{}\n.Lwt8{}:\n    cmp $1, %rcx\n    jl .Lwbnd{}\n    cmp -8(%r11), %rcx\n    jg .Lwbnd{}\n.Lwt9{}:\n", v.off - 8, v.off, kw, v.off, kw, kw, kw, kw, kw, kw, kw));                    }
+                    let ab = if ENUM_ARRBASE_USED.with(|v2|v2.get()) { format!("    @HBC_TAG_KIND@cmpq $18, -{}(%rbp)@HBC_TAG_END@\n    je .Lwt18{}\n    @HBC_TAG_KIND@cmpq $19, -{}(%rbp)@HBC_TAG_END@\n    je .Lwt19{}\n", v.off, kw, v.off, kw) } else { String::new() };
+                    out.push_str(&format!("    mov -{}(%rbp), %r11\n    @HBC_TAG_KIND@cmpq $8, -{}(%rbp)@HBC_TAG_END@\n    je .Lwt8{}\n{ab}    @HBC_TAG_KIND@cmpq $16, -{}(%rbp)@HBC_TAG_END@\n    jne hbc_type_error\n    cmp $1, %rcx\n    jl .Lwbnd{}\n    cmp (%r11), %rcx\n    jg .Lwbnd{}\n    mov 24(%r11), %r11\n    jmp .Lwt9{}\n.Lwt8{}:\n    cmp $1, %rcx\n    jl .Lwbnd{}\n    cmp -8(%r11), %rcx\n    jg .Lwbnd{}\n.Lwt9{}:\n", v.off - 8, v.off, kw, v.off, kw, kw, kw, kw, kw, kw, kw));                    }
 
                     out.push_str("    mov %rcx, %r10\n    dec %r10\n    shl $4, %r10\n    add %r11, %r10\n");
-                    out.push_str(&format!("    mov %r10, 16(%rsp)\n    @HBC_TAG_KIND@cmpq $4, (%r10)@HBC_TAG_END@\n    jne .Lwnf{}\n    mov 8(%r10), %rdi\n    test %rdi, %rdi\n    jz .Lwnf{}\n    call hbc_freestr\n.Lwnf{}:\n    mov 16(%rsp), %r10\n    mov (%rsp), %rax\n    mov %rax, (%r10)\n    mov 8(%rsp), %rax\n    mov %rax, 8(%r10)\n{}    add $32, %rsp\n    jmp .Lwdone{}\n.Lwbnd{}:\n    call hbc_bound_error\n.Lwdone{}:\n", kw, kw, kw, if v.ty == Ty::RefDyn { "    mov 24(%rsp), %rdi\n    call hbc_persistent_payload_release\n" } else { "" }, kw, kw, kw));
+                    out.push_str(&format!("    mov %r10, 16(%rsp)\n    @HBC_TAG_KIND@cmpq $4, (%r10)@HBC_TAG_END@\n    jne .Lwnf{}\n    mov 8(%r10), %rdi\n    test %rdi, %rdi\n    jz .Lwnf{}\n    call hbc_freestr\n.Lwnf{}:\n    mov 16(%rsp), %r10\n    mov (%rsp), %rax\n    mov %rax, (%r10)\n    mov 8(%rsp), %rax\n    mov %rax, 8(%r10)\n{}    add $32, %rsp\n    jmp .Lwdone{}\n{wt18}{wt19}.Lwbnd{}:\n    call hbc_bound_error\n.Lwdone{}:\n", kw, kw, kw, if v.ty == Ty::RefDyn { "    mov 24(%rsp), %rdi\n    call hbc_persistent_payload_release\n" } else { "" }, kw, kw, kw, wt18 = if ENUM_ARRBASE_USED.with(|v2|v2.get()) { format!(".Lwt18{}:\n    cmp $1, %rcx\n    jl .Lwbnd{}\n    cmp 8(%r11), %rcx\n    jg .Lwbnd{}\n    mov (%r11), %r11\n    jmp .Lwt9{}\n", kw, kw, kw, kw) } else { String::new() }, wt19 = if ENUM_ARRBASE_USED.with(|v2|v2.get()) { format!(".Lwt19{}:\n    cmp $1, %rcx\n    jl .Lwbnd{}\n    cmp -8(%r11), %rcx\n    jg .Lwbnd{}\n    @HBC_TAG_KIND@cmpq $4, (%rsp)@HBC_TAG_END@\n    jne hbc_type_error\n    mov %rcx, %r10\n    dec %r10\n    shl $4, %r10\n    add %r11, %r10\n    mov %r10, 16(%rsp)\n    mov 8(%r10), %rdi\n    test %rdi, %rdi\n    jz .Lw19s{}\n    call hbc_freestr\n.Lw19s{}:\n    mov 16(%rsp), %r10\n    movq $2, (%r10)\n    mov 8(%rsp), %rax\n    mov %rax, 8(%r10)\n    add $32, %rsp\n    jmp .Lwdone{}\n", kw, kw, kw, kw, kw, kw) } else { String::new() }));
                 } else if v.ty == Ty::Hash {
                     // h[k] := v: value FIRST, then the key (probe h4).
                     // Both wait on the stack across hbc_hput, which copies
@@ -27910,7 +31049,7 @@ fn collect_blocks_expr(e: &Expr, out: &mut Vec<(usize, Vec<String>, Vec<Expr>)>)
 fn collect_blocks_stmts(stmts: &[Stmt], out: &mut Vec<(usize, Vec<String>, Vec<Expr>)>) {
     for s in stmts {
         match s {
-            Stmt::MemvarDecl(..)=>{},
+            Stmt::MemvarDecl(..)|Stmt::MemvarUse(..)=>{},
             Stmt::Try(_, b, c, f) => {
                 collect_blocks_stmts(b, out);
                 if let Some((_, cb)) = c { collect_blocks_stmts(cb, out); }
@@ -27945,7 +31084,8 @@ fn collect_blocks_stmts(stmts: &[Stmt], out: &mut Vec<(usize, Vec<String>, Vec<E
             Stmt::If(_, c, a, b) => { collect_blocks_expr(c, out); collect_blocks_stmts(a, out); collect_blocks_stmts(b, out); }
             Stmt::While(_, c, body) => { collect_blocks_expr(c, out); collect_blocks_stmts(body, out); }
             Stmt::For(_, _, a, b, c, body) => { collect_blocks_expr(a, out); collect_blocks_expr(b, out); collect_blocks_expr(c,out); collect_blocks_stmts(body, out); }
-            Stmt::ForEach(_, _, c, body) => { collect_blocks_expr(c, out); collect_blocks_stmts(body, out); }
+            Stmt::ForEach(_, _, c, body, _) => { collect_blocks_expr(c, out); collect_blocks_stmts(body, out); }
+            Stmt::ForEachMulti(_, _, cs, body, _) => { for c in cs { collect_blocks_expr(c, out); } collect_blocks_stmts(body, out); }
             Stmt::Switch(_, sel, arms, otherwise) => { collect_blocks_expr(sel, out); for (_, _, b) in arms { collect_blocks_stmts(b, out); } if let Some((_, ob)) = otherwise { collect_blocks_stmts(ob, out); } }
         }
     }
@@ -27998,7 +31138,11 @@ fn emit_block(owner: &str, id: usize, params: &[String], body: &[Expr], sigs: &[
         out.push_str(&format!("    mov %r10, -{}(%rbp)\n", ctx_off));
         for (cname, ooff, cty) in caps {
             let off = cap_offs.iter().find(|(n, _)| n == cname).map(|(_, o)| *o).expect("checked capture");
-            let _ = cty;
+            if *ooff==0 && *cty==Ty::RefI64 && module_static::integer_slot(owner,cname) {
+                let label=module_static::storage(owner,cname);
+                out.push_str(&format!("    lea {}(%rip), %rax\n    mov %rax, -{}(%rbp)\n",label,off));
+                continue;
+            }
             out.push_str(&format!("    mov -{}(%rbp), %r10\n", ctx_off));
             out.push_str(&format!("    mov -{}(%r10), %rax\n    mov -{}(%r10), %rdx\n", ooff, ooff - 8));
             out.push_str(&format!("    mov %rax, -{}(%rbp)\n    mov %rdx, -{}(%rbp)\n", off, off - 8));
@@ -28056,6 +31200,8 @@ fn cg_func(f: &Func, sigs: &[Sig], strs: &mut Vec<String>, out: &mut String, tar
             if let Stmt::Static(_, id, value) = st {
                 let words = match value {
                     Expr::Int(n) => format!("{}, 1", n),
+                    Expr::Float(text,dec) => {let v=harbour_parse_f64(text).expect("checked");format!("{}, {}",v.to_bits(),(float_literal_width(text,v)<<16)|*dec as u32)},
+                    Expr::FloatV(bits,dec) => {let v=f64::from_bits(*bits);let len=if v>9999999999.0||v< -999999999.0 {20u32}else{10};format!("{}, {}",bits,(len<<16)|*dec as u32)},
                     Expr::Nil if matches!(module_static::kind(&f.name,id),Some(Ty::Obj(_))) => "0, 0".to_string(),
                     Expr::Nil => "1, 0".to_string(),
                     Expr::Log(v) => format!("{}, 0", if *v {1}else{0}),
@@ -28081,6 +31227,17 @@ fn cg_func(f: &Func, sigs: &[Sig], strs: &mut Vec<String>, out: &mut String, tar
     let mut frame = 0usize;
     // Parameters occupy the first frame slots, sized by their pinned type.
     // (main has no signature entry: it returns nil and takes no parameters.)
+    FE_FRAME_REFDYN.with(|s|{
+        let mut v = s.borrow_mut();
+        v.clear();
+        if let Some(m) = byref {
+            if let Some(own) = sigs.iter().find(|sg| sg.name == f.name) {
+                for (i, pn) in f.params.iter().enumerate() {
+                    if m.get(i).copied().unwrap_or(false) && own.params[i] == Ty::Dyn { v.push(pn.clone()); }
+                }
+            }
+        }
+    });
     if !f.params.is_empty() {
         let own_sig = sigs.iter().find(|v| v.name == f.name).expect("checked");
         for (i, p) in f.params.iter().enumerate() {
@@ -28095,6 +31252,9 @@ fn cg_func(f: &Func, sigs: &[Sig], strs: &mut Vec<String>, out: &mut String, tar
                 match pty {
                     Ty::I64 | Ty::Bool => Ty::RefI64,
                     Ty::Str | Ty::StrOwn => Ty::RefStrOwn,
+                    // Object FOR EACH (S12a): the protocol's Dyn loop
+                    // variable passes by reference (forced variant).
+                    Ty::Dyn => Ty::RefDyn,
                     other => unreachable!("the checker rejects `@` on this parameter type: {:?}", other),
                 }
             } else { pty };
@@ -28171,7 +31331,7 @@ fn cg_func(f: &Func, sigs: &[Sig], strs: &mut Vec<String>, out: &mut String, tar
     if pcount_off>0 && f.name=="main" && MAIN_PCOUNT_ARGS.with(|v|v.get()) {out.push_str(&format!("    call hbc_main_argcount
     mov %rax, -{}(%rbp)
 ",pcount_off));}
-    else if pcount_off>0 {if f.name=="main" || f.init {out.push_str(&format!("    movq $0, -{}(%rbp)\n",pcount_off));}else{out.push_str(&format!("    mov %r11, -{}(%rbp)\n",pcount_off));}}
+    else if pcount_off>0 {if f.name=="main" || f.init || f.name.ends_with("$exit") {out.push_str(&format!("    movq $0, -{}(%rbp)\n",pcount_off));}else{out.push_str(&format!("    mov %r11, -{}(%rbp)\n",pcount_off));}}
 
     PROC_NAME.with(|v| *v.borrow_mut() = f.name.split("__br").next().unwrap_or(&f.name).to_ascii_uppercase());
     CUR_FN.with(|c| *c.borrow_mut() = f.name.clone());
@@ -28365,7 +31525,8 @@ fn cg_func(f: &Func, sigs: &[Sig], strs: &mut Vec<String>, out: &mut String, tar
         for (cname, _) in BLOCK_CAPTURES.with(|m| m.borrow().get(&id).cloned()).unwrap_or_default() {
             let loc = lenv.iter().find(|l| l.name == cname)
                 .unwrap_or_else(|| panic!("block #{} capture `{}` has no slot in `{}`", id, cname, f.name));
-            caps.push((cname, loc.off, loc.ty));
+            let persistent=PERSISTENT_INTEGER_BLOCKS.with(|v|v.borrow().contains(&id)) && module_static::integer_slot(&f.name,&cname);
+            caps.push((cname, if persistent {0}else{loc.off}, if persistent {Ty::RefI64}else{loc.ty}));
         }
         emit_block(&f.name, id, &ps, &body, sigs, strs, out, target, &caps);
     }
@@ -31445,7 +34606,9 @@ hbc_strcpy:
 
 # hbc_strcat: rdi=p1, rsi=len1, rdx=p2, rcx=len2 -> rax/rdx fresh owned
 # string (length at -8(%rax), like hbc_strcpy). Copies both operands;
-# neither is consumed. Platform-neutral: only hbc_alloc + register work.
+# neither is consumed. Results of 16+ bytes use cache-backed hbc_stralloc
+# (every result byte is filled below before exposure; capacity == length, so
+# hbc_freestr is unchanged); shorter results keep the direct hbc_alloc shape.
 hbc_strcat:
     push %rbp
     mov %rsp, %rbp
@@ -31457,15 +34620,22 @@ hbc_strcat:
     mov %rsi, %r13
     mov %rdx, %r14
     mov %rcx, %rbx
-    lea 16(%r13,%rbx), %rdi
+    lea (%r13,%rbx), %rsi
+    cmp $16, %rsi
+    jb 76f
+    call hbc_stralloc
+    mov %rax, %r10
+    jmp 77f
+76: lea 16(%r13,%rbx), %rdi
     call hbc_alloc
     mov %r13, %r10
     add %rbx, %r10
     mov %r10, (%rax)
     mov %r10, 8(%rax)
+    lea 16(%rax), %r10
+77: mov %r10, %rdi
     # Counted byte copies; operands may alias each other, but fresh output
     # does not alias either. Like other counted copies, ABI direction is clear.
-    lea 16(%rax), %rdi
     mov %r12, %rsi
     mov %r13, %rcx
     rep movsb
@@ -31474,7 +34644,7 @@ hbc_strcat:
     rep movsb
     mov %r13, %rdx
     add %rbx, %rdx
-    lea 16(%rax), %rax
+    mov %r10, %rax
     pop %r14
     pop %r13
     pop %r12
@@ -31508,15 +34678,22 @@ hbc_strgrow:
     mov %rax, (%rsp)
     cmp -16(%rbx), %rax
     ja 80f
-    lea (%rbx,%r12), %r11
+    cmp $32, %r14
+    jb 72f
+    lea (%rbx,%r12), %rdi
+    mov %r13, %rsi
+    mov %r14, %rcx
+    rep movsb
+    jmp 73f
+72: lea (%rbx,%r12), %r11
     xor %ecx, %ecx
-70: cmp %r14, %rcx
-    jae 71f
+74: cmp %r14, %rcx
+    jae 73f
     movzbl (%r13,%rcx), %r9d
     mov %r9b, (%r11,%rcx)
     inc %rcx
-    jmp 70b
-71: mov (%rsp), %rdx
+    jmp 74b
+73: mov (%rsp), %rdx
     mov %rdx, -8(%rbx)
     mov %rbx, %rax
     jmp 90f
@@ -31533,22 +34710,15 @@ hbc_strgrow:
     mov %rcx, (%r15)
     mov (%rsp), %rcx
     mov %rcx, 8(%r15)
-    xor %ecx, %ecx
-82: cmp %r12, %rcx
-    jae 83f
-    movzbl (%rbx,%rcx), %r9d
-    mov %r9b, 16(%r15,%rcx)
-    inc %rcx
-    jmp 82b
-83: lea 16(%r15,%r12), %r11
-    xor %ecx, %ecx
-84: cmp %r14, %rcx
-    jae 85f
-    movzbl (%r13,%rcx), %r9d
-    mov %r9b, (%r11,%rcx)
-    inc %rcx
-    jmp 84b
-85: mov %rbx, %rdi
+    lea 16(%r15), %rdi
+    mov %rbx, %rsi
+    mov %r12, %rcx
+    rep movsb
+    lea 16(%r15,%r12), %rdi
+    mov %r13, %rsi
+    mov %r14, %rcx
+    rep movsb
+    mov %rbx, %rdi
     call hbc_freestr
     lea 16(%r15), %rax
     mov (%rsp), %rdx
@@ -32771,6 +35941,48 @@ fn emit_sarr_desc(out: &mut String, strs: &mut Vec<String>, expr: &Expr) -> Stri
     label
 }
 
+// S12c amendment 2 (C2): named runtime backstop for the DEFAULT object
+// enumerator's write-back - a container Dyn (tag 8/13/16) must never
+// reach a DATA cell. Emitted only for programs with classes so class-free
+// programs keep byte-identical asm; the use-site guard is in
+// cg_expr_inner's object write-back arm.
+const FEDATAWB_HELPER_LINUX: &str = r"
+# hbc_fedatawb_error: container Dyn into a DEFAULT-enumerator DATA member
+# (structural backstop; every construction path is screened earlier).
+hbc_fedatawb_error:
+    cmpq $0, hbc_seq_depth(%rip)
+    jne .Lseqt_fedatawb
+    lea .Lfedatawbmsg(%rip), %rsi
+    mov $46, %edx
+    mov $1, %eax
+    mov $1, %edi
+    syscall
+    mov $60, %eax
+    mov $1, %edi
+    syscall
+.Lseqt_fedatawb:
+    lea .LseqD_fedatawb(%rip), %rsi
+    jmp hbc_seq_throw_error
+";
+const FEDATAWB_HELPER_WINDOWS: &str = r"
+# hbc_fedatawb_error: container Dyn into a DEFAULT-enumerator DATA member
+# (structural backstop; see the Linux helper).
+hbc_fedatawb_error:
+    cmpq $0, hbc_seq_depth(%rip)
+    jne .Lseqt_fedatawb
+    push %rbp
+    mov %rsp, %rbp
+    and $-16, %rsp
+    sub $48, %rsp
+    lea .Lfedatawbmsg(%rip), %rax
+    mov $46, %edx
+    call hbc_print_str
+    mov $1, %ecx
+    call ExitProcess
+.Lseqt_fedatawb:
+    lea .LseqD_fedatawb(%rip), %rsi
+    jmp hbc_seq_throw_error
+";
 fn emit_asm(funcs: &[Func], sigs: &[Sig], externs: &[String], target: Target, instrument: bool) -> String {
     box_gtstd::reset();
     let mut recoverable=false;
@@ -32796,20 +36008,22 @@ fn emit_asm(funcs: &[Func], sigs: &[Sig], externs: &[String], target: Target, in
     if MACRO_CONTEXT.with(|c|c.get())&&THREADS.with(|c|c.get()){eprintln!("error: MEMVAR/macro contexts with threads are outside this stage");process::exit(1);}
     if QUIT_USED.with(|v|v.get()) {
         if THREADS.with(|c|c.get()) {eprintln!("error: QUIT in a program with threads is outside this increment (it would return on the main thread's stack)");process::exit(1);}
-        if funcs.iter().any(|f| f.init && format!("{:?}", f.stmts).contains("\"hbc_quit\"")) {eprintln!("error: QUIT inside an INIT procedure is outside this increment (Main has not been entered)");process::exit(1);}
+        if !EXIT_QUIT_ROUTE.with(|v|v.get()) && funcs.iter().any(|f| f.init && format!("{:?}", f.stmts).contains("\"hbc_quit\"")) {eprintln!("error: QUIT inside an INIT procedure is outside this increment (Main has not been entered)");process::exit(1);}
     }
     let mut out = String::new();
+    if ERRORLEVEL_USED.with(|v|v.get()) {out.push_str(".data\n.align 8\nhbc_errorlevel: .quad 0\n.text\n");}
     if FILE_USED.with(|v|v.get()) {
         if FILE_PATH_LINE.with(|v|v.get().is_some()) && (DBF_USED.with(|v|v.get()) || hb_rdd() || THREADS.with(|v|v.get())) {
             eprintln!("error: SET DEFAULT/PATH with DBF or threads is outside this increment (shared path state is not integrated)");process::exit(1);
         }
-        out.push_str(match target {Target::Linux=>include_str!("../generated/hrfile_linux.s"),Target::Windows=>include_str!("../generated/hrfile_windows.s")});
+        out.push_str(match target {Target::Linux=>lf_str!("../generated/hrfile_linux.s"),Target::Windows=>lf_str!("../generated/hrfile_windows.s")});
     }
     out.push_str("# generated by hbc (PoC: Harbour syntax -> x86-64 assembly)\n");
     if QUIT_USED.with(|v|v.get()) {out.push_str("    .data\n    .align 8\nhbc_quit_rsp: .quad 0\n    .text\n");}
+    if EXIT_QUIT_ROUTE.with(|v|v.get()) {out.push_str("    .data\n.align 8\nhbc_exit_quit_target: .quad 0\n.text\n");}
     if MAIN_ARGS_USED.with(|v|v.get()) {out.push_str(match target {Target::Linux=>MAIN_ARG_LINUX,Target::Windows=>MAIN_ARG_WINDOWS});}
-    let gtstd_native=CURDIR_LINUX_NATIVE.with(|v|v.get())&&!THREADS.with(|v|v.get());
-    if gtstd_native {out.push_str(include_str!("gtstd_linux.s"));out.push_str(include_str!("../generated/hrgtstd.s"));}
+    let gtstd_native=(CURDIR_LINUX_NATIVE.with(|v|v.get())||LLVM_CONSOLE_SIDECAR.with(|v|v.get()))&&!THREADS.with(|v|v.get());
+    if gtstd_native {out.push_str(lf_str!("gtstd_linux.s"));out.push_str(lf_str!("../generated/hrgtstd.s"));}
     else {out.push_str(CONSOLE_NUL_HELPER);}
     if DIRMAKE_USED.with(|v|v.get()) {
         // Original MIT implementation. Compiler strings are counted, not
@@ -32859,6 +36073,10 @@ fn emit_asm(funcs: &[Func], sigs: &[Sig], externs: &[String], target: Target, in
             if MACRO_CONTEXT.with(|c|c.get()){out.push_str("    mov %rsp, %rbp\n    and $-16, %rsp\n    sub $256, %rsp\n    mov %rsp, %rdi\n    call hrmacro_start\n");}
             if funcs.iter().any(|f| f.stmts.iter().any(|st| matches!(st, Stmt::Static(_,_,Expr::Str(_))))) { out.push_str("    call hbc_module_strings_init\n"); }
             if funcs_have_shared_arrays(funcs) { out.push_str("    call hbc_module_arrays_init\n"); }
+            // QUIT from INIT skips remaining startup hooks and Main, but
+            // Harbour still executes EXIT hooks. Record the pristine entry
+            // stack before startup calls can overwrite their return slots.
+            if EXIT_QUIT_ROUTE.with(|v|v.get()) {out.push_str("    mov %rsp, hbc_quit_rsp(%rip)\n    movq $0, hbc_exit_quit_target(%rip)\n");}
             // Pinned oracle: INIT hooks run in reverse source order, once
             // before Main. Ordinary symbols cannot spell the '$' suffix.
             for f in funcs.iter().rev().filter(|f| f.init) {
@@ -32867,11 +36085,21 @@ fn emit_asm(funcs: &[Func], sigs: &[Sig], externs: &[String], target: Target, in
             }
             if MACRO_CONTEXT.with(|c|c.get()){out.push_str("    mov %rsp, %r10\n");}
             if QUIT_USED.with(|v|v.get()) {out.push_str("    mov %rsp, hbc_quit_rsp(%rip)\n");}
+            if EXIT_QUIT_ROUTE.with(|v|v.get()) {out.push_str("    movq $0, hbc_exit_quit_target(%rip)\n");}
             out.push_str("    call hbc_fn_main\n");
+            if EXIT_QUIT_ROUTE.with(|v|v.get()) {out.push_str(".Lexit_hooks_begin:\n    movq $1, hbc_exit_quit_target(%rip)\n");}
+            // Harbour oracle: EXIT hooks run in source order after Main,
+            // before persistent storage is released. INIT uses reverse order.
+            for f in funcs.iter().filter(|f|f.name.ends_with("$exit")) {
+                out.push_str(&format!("    call hbc_fn_{}\n",f.name));
+            }
+            if EXIT_QUIT_ROUTE.with(|v|v.get()) {out.push_str(".Lexit_hooks_done:\n");}
+            if funcs.iter().any(|f|f.name.ends_with("$exit")) {out.push_str("    movq $1, hbc_exit_hooks_completed(%rip)\n");}
             if MACRO_CONTEXT.with(|c|c.get()){out.push_str("    mov %rsp, %rdi\n    call hrmacro_destroy\n");}
             out.push_str("    call hbc_persistent_cleanup\n    call hbc_str_cache_flush\n");
             if gtstd_native {out.push_str("    call hbc_gtstd_close\n");}
-            out.push_str("    mov $60, %eax\n    xor %edi, %edi\n    syscall\n\n");
+            if ERRORLEVEL_USED.with(|v|v.get()) {out.push_str("    mov hbc_errorlevel(%rip), %edi\n    mov $60, %eax\n    syscall\n\n");}
+            else {out.push_str("    mov $60, %eax\n    xor %edi, %edi\n    syscall\n\n");}
         }
         Target::Windows => {
             // Process entry: no CRT. rsp % 16 == 8 on entry (loader calls
@@ -32910,7 +36138,19 @@ fn emit_asm(funcs: &[Func], sigs: &[Sig], externs: &[String], target: Target, in
     }
     // `@`-variants (hk216 family): one per (callee, mask) actually used;
     // the checker validated every one of these calls.
-    for (vname, mask) in collect_byref_variants(funcs) {
+    let mut byref_emit = collect_byref_variants(funcs);
+    // Object FOR EACH (S12a; own probes fe1-fe5): the protocol sends are
+    // synthetic (not in the AST), so force the `@x` variants of
+    // __enumStart/__enumSkip (call-site index 1, after Self) even when
+    // no user call site spells `@`.
+    for f in funcs {
+        if enum_protocol_method(&f.name) && f.params.len() >= 2 {
+            let mut mask = vec![false; f.params.len()];
+            mask[1] = true;
+            byref_emit.insert((f.name.clone(), mask));
+        }
+    }
+    for (vname, mask) in byref_emit {
         let f = funcs.iter().find(|f| f.name == *vname).expect("checked");
         cg_func(f, sigs, &mut strs, &mut out, target, Some(&mask));
     }
@@ -32972,9 +36212,9 @@ fn emit_asm(funcs: &[Func], sigs: &[Sig], externs: &[String], target: Target, in
     if funcs_have_shared_arrays(funcs) {
         out.push_str(SARR_HELPERS);
         if shared_local::active() {
-            out.push_str(include_str!("shared_collect.s"));
-            out.push_str(include_str!("shared_clone.s"));
-            out.push_str(include_str!("shared_compare.s"));
+            out.push_str(lf_str!("shared_collect.s"));
+            out.push_str(lf_str!("shared_clone.s"));
+            out.push_str(lf_str!("shared_compare.s"));
             out.push_str("hbc_sarr_mark_globals:\n    push %rbp\n    mov %rsp, %rbp\n");
             let mut seen=std::collections::HashSet::new();
             for f in funcs {for st in &f.stmts {if let Stmt::Static(_,n,_)=st {if module_static::kind(&f.name,n)==Some(Ty::Dyn) {let l=module_static::storage(&f.name,n);if seen.insert(l.clone()){out.push_str(&format!("    cmpq $16, {l}(%rip)\n    jne 1f\n    mov {l}+8(%rip), %rax\n    movq $1, 32(%rax)\n1:\n"));}}}}}
@@ -33585,9 +36825,9 @@ hbc_dbf_eprint:
                 // Harbour's run-time errors through hrm_fail.
                 if !MACRO_CONTEXT.with(|c|c.get()) {result.push_str(MACRO_FAIL_WINDOWS);}
             } else {
-            result.push_str(include_str!("../generated/hrdbf_windows.s"));
+            result.push_str(lf_str!("../generated/hrdbf_windows.s"));
             if result.contains("call hrdbf_app_fieldpos") || (result.contains("call hrm_fail") && !MACRO_CONTEXT.with(|c|c.get())) {
-                result.push_str(include_str!("../generated/hrdbf_fieldpos.s"));
+                result.push_str(lf_str!("../generated/hrdbf_fieldpos.s"));
                 if !MACRO_CONTEXT.with(|c|c.get()) {result.push_str(MACRO_FAIL_WINDOWS);}
             }
             }
@@ -34545,13 +37785,23 @@ hbc_dynxcmp_n:
     jne hbc_type_error
 2:  jmp hbc_dynxcmp
 "#;
-        if CLASSES.with(|c| !c.borrow().is_empty()) {
-            let marked = blob.replace("    @HBC_TAG_KIND@cmp $8, %rax@HBC_TAG_END@\n    je 13f\n    @HBC_TAG_KIND@cmp $16, %rax@HBC_TAG_END@\n    je 13f\n    mov %rax, %r10", "    @HBC_TAG_KIND@cmp $8, %rax@HBC_TAG_END@\n    je 13f\n    @HBC_TAG_KIND@cmp $16, %rax@HBC_TAG_END@\n    je 13f\n    @HBC_TAG_KIND@cmp $13, %rax@HBC_TAG_END@\n    je 13f\n    mov %rax, %r10");
-            debug_assert!(marked.contains("$13"), "print blob tag-13 arm must apply");
-            out.push_str(&marked);
+        let mut marked = if CLASSES.with(|c| !c.borrow().is_empty()) {
+            let m = blob.replace("    @HBC_TAG_KIND@cmp $8, %rax@HBC_TAG_END@\n    je 13f\n    @HBC_TAG_KIND@cmp $16, %rax@HBC_TAG_END@\n    je 13f\n    mov %rax, %r10", "    @HBC_TAG_KIND@cmp $8, %rax@HBC_TAG_END@\n    je 13f\n    @HBC_TAG_KIND@cmp $16, %rax@HBC_TAG_END@\n    je 13f\n    @HBC_TAG_KIND@cmp $13, %rax@HBC_TAG_END@\n    je 13f\n    mov %rax, %r10");
+            debug_assert!(m.contains("$13"), "print blob tag-13 arm must apply");
+            m
         } else {
-            out.push_str(blob);
+            blob.to_string()
+        };
+        if ENUM_ARRBASE_USED.with(|v| v.get()) {
+            // S13: a borrowed array base (tags 18/19) prints NOTHING, the
+            // same rule a Dyn-held array (tag 8) follows (oracle b9).
+            marked = marked.replace("    mov %rax, %r10\n    and $255, %r10", "    @HBC_TAG_KIND@cmp $18, %rax@HBC_TAG_END@\n    je 13f\n    @HBC_TAG_KIND@cmp $19, %rax@HBC_TAG_END@\n    je 13f\n    mov %rax, %r10\n    and $255, %r10");
+            assert!(marked.contains("$18"), "print blob tag-18 arm must apply");
         }
+        out.push_str(&marked);
+    }
+    if FEDATAWB_USED.with(|v| v.get()) {
+        out.push_str(match target { Target::Windows => FEDATAWB_HELPER_WINDOWS, _ => FEDATAWB_HELPER_LINUX });
     }
 
     out.push_str(r#"
@@ -34837,6 +38087,7 @@ hbc_objdyn_error:
     mov $60, %eax
     mov $1, %edi
     syscall
+
 
 hbc_divarg_error:
     cmpq $0, hbc_seq_depth(%rip)
@@ -36079,6 +39330,7 @@ hbc_free_lists: .skip 10240
     out = out.replace("@REG_BAD_W@", if instrument { REG_BAD_W } else { "" });
     out = out.replace("@REG_DATA@", if instrument { REG_DATA } else { "" });
     if gtstd_native {
+
         // Keep the former helpers under private legacy names, for a narrow
         // diff and to preserve every non-console caller's raw mode.
         out=out.replace("hbc_pstrt:\n", "hbc_pstrt:\n    jmp hbc_print_str\nhbc_pstrt_legacy:\n");
@@ -36093,43 +39345,51 @@ hbc_free_lists: .skip 10240
         let write = "    mov $1, %eax\n    mov $1, %edi\n    syscall";
         out=out.split("\nhbc_").map(|block| {
             if block.contains(exit) {
-                block.replace(write, &format!("    call hbc_gtstd_before_fatal\n{}",write))
+                // exit(1) blocks are the fatal helpers: terminate an open
+                // console line before their diagnostic write (Harbour's
+                // pre-dialog LF, own probes f_line/f_partial).
+                block.replace(write, &format!("    call hbc_gtstd_before_fatal_line\n{}",write))
             } else {block.to_string()}
         }).collect::<Vec<_>>().join("\nhbc_");
     }
     if out.contains("call hbc_base_wait") {
-        let helper=include_str!("base_wait_linux.s");
+        let helper=lf_str!("base_wait_linux.s");
         if gtstd_native {out.push_str(&helper.replace("    syscall\n", "    call hbc_gtstd_wait_write\n"));}
         else {out.push_str(helper);}
     }
-    if out.contains("call hbc_sha1_digest") || out.contains("call hbc_hmac_sha1_digest") {out.push_str(include_str!("../generated/hrsha1.s"));}
-    if out.contains("call hbc_tr_dims") || out.contains("call hbc_tr_apply") {out.push_str(include_str!("../generated/hrtransform.s"));}
-    if out.contains("call hbc_base_wait") || out.contains("call hbc_inkey_block_linux") || out.contains("hbc_cursor_") {out.push_str(include_str!("cursor_linux.s"));}
-    if out.contains("call hbc_brat_linux") {out.push_str(include_str!("brat_linux.s"));}
-    if out.contains("call hbc_bat_linux") {out.push_str(include_str!("bat_linux.s"));}
-    if out.contains("call hbc_bsubstr_linux") {out.push_str(include_str!("bsubstr_linux.s"));}
-    if out.contains("call hbc_bslice_linux") {out.push_str(include_str!("bslice_linux.s"));}
-    if out.contains("call hbc_strisutf8_linux") {out.push_str(include_str!("strisutf8_linux.s"));}
-    if out.contains("call hbc_pathexists_linux") {out.push_str(include_str!("pathexists_linux.s"));}
-    if out.contains("call hbc_fileio_memoread") {out.push_str(include_str!("memoread_linux.s"));}
-    if out.contains("call hbc_fileio_") { out.push_str(include_str!("fileio_linux.s")); }
-    if out.contains("hbc_flink_") || out.contains("hbc_ferror_") {out.push_str(include_str!("flink_linux.s"));}
-    if out.contains("call hbc_libname_linux") { out.push_str(include_str!("libname_linux.s")); }
-    if out.contains("call hbc_hextonum_linux") {out.push_str(include_str!("hextonum_linux.s"));}
-    if out.contains("call hbc_base64decode_linux") {out.push_str(include_str!("base64decode_linux.s"));}
-    if out.contains("call hbc_base64_linux") {out.push_str(include_str!("base64_linux.s"));}
-    if out.contains("call hbc_asciilower_linux") {out.push_str(include_str!("asciilower_linux.s"));}
-    if out.contains("call hbc_asciiupper_linux") {out.push_str(include_str!("asciiupper_linux.s"));}
-    if out.contains("call hbc_strtohex_linux") {out.push_str(include_str!("strtohex_linux.s"));}
-    if out.contains("call hbc_dirsepadd_linux") {out.push_str(include_str!("dirsepadd_linux.s"));}
-    if out.contains("call hbc_fnameextset_linux") || out.contains("call hbc_fnameextsetdef_linux") {out.push_str(include_str!("fnameextset_linux.s"));}
-    if out.contains("call hbc_fname_linux") {out.push_str(include_str!("fname_linux.s"));}
-    if out.contains("call hbc_hextostr_linux") {out.push_str(include_str!("hextostr_linux.s"));}
-    if out.contains("call hbc_dirseptoos_linux") {out.push_str(include_str!("dirseptoos_linux.s"));}
-    if out.contains("call hbc_dirsepdel_linux") {out.push_str(include_str!("dirsepdel_linux.s"));}
+    if out.contains("call hbc_sha1_digest") || out.contains("call hbc_hmac_sha1_digest") {out.push_str(lf_str!("../generated/hrsha1.s"));}
+    if out.contains("call hbc_tr_dims") || out.contains("call hbc_tr_apply") {out.push_str(lf_str!("../generated/hrtransform.s"));}
+    if out.contains("call hbc_base_wait") || out.contains("call hbc_inkey_block_linux") || out.contains("hbc_cursor_") {out.push_str(lf_str!("cursor_linux.s"));}
+    if out.contains("call hbc_brat_linux") {out.push_str(lf_str!("brat_linux.s"));}
+    if out.contains("call hbc_bat_linux") {out.push_str(lf_str!("bat_linux.s"));}
+    if out.contains("call hbc_bsubstr_linux") {out.push_str(lf_str!("bsubstr_linux.s"));}
+    if out.contains("call hbc_bslice_linux") {out.push_str(lf_str!("bslice_linux.s"));}
+    if out.contains("call hbc_strisutf8_linux") {out.push_str(lf_str!("strisutf8_linux.s"));}
+    if out.contains("call hbc_pathexists_linux") {out.push_str(lf_str!("pathexists_linux.s"));}
+    if out.contains("call hbc_fileio_memoread") {out.push_str(lf_str!("memoread_linux.s"));}
+    if out.contains("call hbc_fileio_") { out.push_str(lf_str!("fileio_linux.s")); }
+    if out.contains("hbc_flink_") || out.contains("hbc_ferror_") {out.push_str(lf_str!("flink_linux.s"));}
+    if out.contains("call hbc_libname_linux") { out.push_str(lf_str!("libname_linux.s")); }
+    if out.contains("call hbc_hextonum_linux") {out.push_str(lf_str!("hextonum_linux.s"));}
+    if out.contains("call hbc_base64decode_linux") {out.push_str(lf_str!("base64decode_linux.s"));}
+    if out.contains("call hbc_base64_linux") {out.push_str(lf_str!("base64_linux.s"));}
+    if out.contains("call hbc_asciilower_linux") {out.push_str(lf_str!("asciilower_linux.s"));}
+    if out.contains("call hbc_ctword_linux") {out.push_str(lf_str!("ct_word_linux.s"));}
+    if out.contains("call hbc_ctmisc_linux") {out.push_str(lf_str!("ct_misc_linux.s"));}
+    if out.contains("call hbc_ctstr_linux") {out.push_str(lf_str!("ct_str_linux.s"));}
+    if out.contains("call hbc_ctbin_linux") {out.push_str(lf_str!("ct_bin_linux.s"));}
+    if out.contains("call hbc_ctpos_linux") {out.push_str(lf_str!("ct_pos_linux.s"));}
+    if out.contains("call hbc_asciiupper_linux") {out.push_str(lf_str!("asciiupper_linux.s"));}
+    if out.contains("call hbc_strtohex_linux") {out.push_str(lf_str!("strtohex_linux.s"));}
+    if out.contains("call hbc_dirsepadd_linux") {out.push_str(lf_str!("dirsepadd_linux.s"));}
+    if out.contains("call hbc_fnameextset_linux") || out.contains("call hbc_fnameextsetdef_linux") {out.push_str(lf_str!("fnameextset_linux.s"));}
+    if out.contains("call hbc_fname_linux") {out.push_str(lf_str!("fname_linux.s"));}
+    if out.contains("call hbc_hextostr_linux") {out.push_str(lf_str!("hextostr_linux.s"));}
+    if out.contains("call hbc_dirseptoos_linux") {out.push_str(lf_str!("dirseptoos_linux.s"));}
+    if out.contains("call hbc_dirsepdel_linux") {out.push_str(lf_str!("dirsepdel_linux.s"));}
     if out.contains("call hbc_getenv_linux") {
         out=out.replacen("_start:\n","_start:\n    mov (%rsp), %rax\n    lea 16(%rsp,%rax,8), %rax\n    mov %rax, hbc_getenv_envp(%rip)\n",1);
-        out.push_str(include_str!("getenv_linux.s"));
+        out.push_str(lf_str!("getenv_linux.s"));
     }
     out = out.replace("@HEAP_OFF@", if MACHO_MODE.with(|v| v.get()) { "1" } else { "0" });
     if out.contains("call hbc_os_uname_linux") { out.push_str(OS_UNAME_LINUX_HELPER); }
@@ -36165,13 +39425,14 @@ hbc_free_lists: .skip 10240
     }
         let mut result=finalize_trace(out,target);
         if gtstd_native {
+        result=result.replace("hbc_print_sep:\n    lea .Lpad20(%rip), %rax\n    mov $1, %edx\n    jmp hbc_print_str\n","hbc_print_sep:\n    lea .Lpad20(%rip), %rax\n    mov $1, %edx\n    jmp hbc_gtstd_separator\n");
             // A Dyn render can fail before restoring raw diagnostic mode.
             result=result.replace("hbc_panic_exit:\n", "hbc_panic_exit:\n    movq $0, hbc_console_mode(%rip)\n");
         }
         if THREADS.with(|c| c.get()) { result = finalize_threads(result, target); }
         if active {
-            result=result.replace("    call hbc_fn_main\n", "    call hbc_fn_main\n    call hrdbf_app_close\n");
-            result=result.replace("hbc_panic_exit:\n", "hbc_panic_exit:\n    and $-16, %rsp\n    call hrdbf_app_close\n");
+            result=result.replace("    call hbc_fn_main\n", "    call hbc_fn_main\n    call hrdbf_app_close_all\n");
+            result=result.replace("hbc_panic_exit:\n", "hbc_panic_exit:\n    and $-16, %rsp\n    call hrdbf_app_close_all\n");
             for helper in ["hbc_print_dyn","hbc_print_dyncell"] {
                 let label=format!("{}:\n",helper);
                 result=result.replace(&label,&format!("{}    cmpb $11, %al\n    je hbc_dbf_print\n    cmpb $12, %al\n    je hbc_dbf_print\n",label));
@@ -36264,9 +39525,9 @@ hbc_dbf_eprint:
     ret
 "#);
             }
-            result.push_str(include_str!("../generated/hrdbf_linux.s"));
+            result.push_str(lf_str!("../generated/hrdbf_linux.s"));
             if result.contains("call hrdbf_app_fieldpos") || (result.contains("call hrm_fail") && !MACRO_CONTEXT.with(|c|c.get())) {
-                result.push_str(include_str!("../generated/hrdbf_fieldpos.s"));
+                // D6a: on Linux hrdbf_app_fieldpos lives in the runtime blob (it reads the selected work area).
                 if !MACRO_CONTEXT.with(|c|c.get()) {result.push_str(MACRO_FAIL_LINUX);}
             }
         }
@@ -36366,7 +39627,21 @@ fn finalize_trace(mut out: String, target: Target) -> String {
         out=out.replace("    dec %eax\n    mov %eax, hbc_seq_depth(%rip)\n    imul $96, %rax\n    lea hbc_seq_pads(%rip), %r11\n    add %rax, %r11\n    push %r11\n    push %r11\n    call hbc_aux_drain\n    pop %r11\n    pop %r11\n    mov 0(%r11), %rbx", "    dec %eax\n    imul $96, %rax\n    lea hbc_seq_pads(%rip), %r11\n    add %rax, %r11\n    mov hbc_frame_top(%rip), %rax\n    cmp 80(%r11), %rax\n    jne .Lfupropagate\n    decq hbc_seq_depth(%rip)\n    push %r11\n    push %r11\n    call hbc_aux_drain\n    pop %r11\n    pop %r11\n    mov 0(%r11), %rbx");
         out.push_str("\n.text\n.Lfupropagate:\n    mov 0(%rax), %r11\n    mov %r11, hbc_frame_top(%rip)\n    mov 8(%rax), %rbp\n    mov 16(%rax), %rsp\n    jmp *24(%rax)\n.bss\n.align 8\nhbc_frame_top: .quad 0\n.text\n");
     }
+    // Numeric output fields overflow to stars. Keep the owned Str() image
+    // generator unchanged: it already enforces its caller-selected width.
+    if CURDIR_LINUX_NATIVE.with(|v|v.get()) {out=out.replace(".Lf64_8b:\n    sub %r14, %r15", ".Lf64_8b:\n    cmp %r15, %r14\n    ja .Lf64_st\n    sub %r14, %r15");}
     out.push_str(dyn_float::HELPERS);
+    if out.contains(".Lset_fixed(%rip)") {
+        // Print-only entries. The owned formatter for Str() is generated
+        // separately from the unchanged F64_HELPER, so item metadata survives.
+        for name in ["hbc_print_f64","hbc_print_num_f64"] {
+            out=out.replace(&format!("\n{name}:\n"),&format!("\n{name}:\n    cmpq $0, .Lset_fixed(%rip)\n    je .Lfixed_{name}\n    mov .Lset_decimals(%rip), %rcx\n    cmp $435, %rcx\n    ja hbc_f64range_error\n    shr $16, %rdi\n    shl $16, %rdi\n    or %rcx, %rdi\n    jmp .Lfixed_hbc_print_f64\n.Lfixed_{name}:\n"));
+        }
+        for name in ["hbc_print_i64","hbc_print_i64c","hbc_print_i64w"] {
+            out=out.replace(&format!("\n{name}:\n"),&format!("\n{name}:\n    cmpq $0, .Lset_fixed(%rip)\n    je .Lfixed_{name}\n    push %rbp\n    mov %rsp, %rbp\n    call .Lfixed_{name}\n    mov .Lset_decimals(%rip), %rdx\n    test %rdx, %rdx\n    jz 991f\n    cmp $435, %rdx\n    ja hbc_f64range_error\n    inc %rdx\n    lea .Lnum_decimal_zeros(%rip), %rax\n    call hbc_print_str\n991:\n    leave\n    ret\n.Lfixed_{name}:\n"));
+        }
+        out.push_str(".data\n.align 8\n.Lset_fixed: .quad 0\n.text\n");
+    }
     if out.contains(".Lset_decimals(%rip)") {
         // Runtime SET DECIMALS state (Harbour default 2): division
         // result dec reads it, SET DECIMALS TO <n> writes it.
@@ -36390,12 +39665,12 @@ fn finalize_trace(mut out: String, target: Target) -> String {
     if timestamp::active()&&out.contains("hbc_asort_flat_shared:") {
         out=out.replace("    jmp hbc_asort_shared_cells\n","    lea hbc_asort_temporal_before(%rip), %r8\n    xor %r10d, %r10d\n    jmp hbc_asort_callback_shared\n");
         out=out.replace("    cmp $16, %r9\n    jne hbc_type_error\n.Lasfstagok:","    cmp $17, %r9\n    je .Lasfstagok\n    cmp $16, %r9\n    jne hbc_type_error\n.Lasfstagok:");
-        out.push_str(include_str!("asort_temporal.s"));
+        out.push_str(lf_str!("asort_temporal.s"));
     }
     if out.contains("call hbc_ts_now") {out.push_str(timestamp::NOW_HELPER);}
     if out.contains("call hbc_ts_") {
         let ro=if target==Target::Windows{".section .rdata,\"r\""}else{".section .rodata"};
-        out.push_str(&include_str!("../generated/hrtimestamp.s").replace("@HRTIMESTAMP_RODATA@",ro));
+        out.push_str(&lf_str!("../generated/hrtimestamp.s").replace("@HRTIMESTAMP_RODATA@",ro));
         out.push_str(timestamp::PRINT_HELPER);
         timestamp::comparison_helpers(&mut out);
 
@@ -36415,6 +39690,13 @@ fn finalize_trace(mut out: String, target: Target) -> String {
             match target {Target::Linux=>DATE_TODAY_LINUX,Target::Windows=>DATE_TODAY_WINDOWS}
         });
     }
+    if out.contains("call hbc_dirbase_linux") {
+        out=out.replacen("_start:\n","_start:\n    mov 8(%rsp), %rdi\n    mov (%rsp), %rax\n    lea 16(%rsp,%rax,8), %rsi\n    call hbc_dirbase_init\n",1);
+        out.push_str(lf_str!("dirbase_linux.s"));
+    }
+    if out.contains("call hbc_diskspace_linux") {out.push_str(lf_str!("diskspace_linux.s"));}
+    if out.contains("call hbc_tone_linux") {out.push_str(lf_str!("tone_linux.s"));}
+    if out.contains("call hbc_milliseconds") {out.push_str(MILLISECONDS_LINUX);}
     if out.contains("call hbc_seconds") {
         out.push_str(if MACHO_MODE.with(|v| v.get()) { SECONDS_DARWIN } else { match target {Target::Windows=>SECONDS_WINDOWS,_=>SECONDS_LINUX} });
     }
@@ -36427,7 +39709,7 @@ fn finalize_trace(mut out: String, target: Target) -> String {
     if out.contains("call hbc_atokens") {
         out.push_str(ATOKENS_HELPER);
     }
-    if out.contains("call hbc_asort_callback_shared")||out.contains("jmp hbc_asort_callback_shared") {out.push_str(include_str!("asort_callback.s"));}
+    if out.contains("call hbc_asort_callback_shared")||out.contains("jmp hbc_asort_callback_shared") {out.push_str(lf_str!("asort_callback.s"));}
     if out.contains("call hbc_asort_b") {
         out.push_str(ASORT_BLOCK_HELPER);
     }
@@ -36445,13 +39727,13 @@ fn finalize_trace(mut out: String, target: Target) -> String {
         }
         // Expand only this blob's private section marker for the target.
         let json_rodata = if target == Target::Windows { ".section .rdata,\"r\"" } else { ".section .rodata" };
-        out.push_str(&include_str!("../generated/hrjson.s").replace("@HRJSON_RODATA@", json_rodata));
+        out.push_str(&lf_str!("../generated/hrjson.s").replace("@HRJSON_RODATA@", json_rodata));
     }
     // The clean-room Transform layout blob: the ordinary-Linux finalize
     // path appends it earlier (inside the gtstd block), so this only
     // fires on Windows native, where it was missing.
     if (out.contains("call hbc_tr_dims") || out.contains("call hbc_tr_apply")) && !out.contains("hbc_tr_dims:") {
-        out.push_str(include_str!("../generated/hrtransform.s"));
+        out.push_str(lf_str!("../generated/hrtransform.s"));
     }
     // The clean-room date-render blob (the SET DATE / SET CENTURY state
     // and the layout core): hbc_dtoc / hbc_date_render reference it.
@@ -36459,7 +39741,7 @@ fn finalize_trace(mut out: String, target: Target) -> String {
         || out.contains("call hbc_date_set_fmt")
         || out.contains("call hbc_date_set_century") || out.contains("call hbc_date_get_century") || out.contains("call hbc_date_get_mask") || out.contains("call hbc_date_set_mask") || out.contains("call hbc_date_check_mask") || out.contains("call hbc_date_mask_has_year") {
         let date_rodata = if target == Target::Windows { ".section .rdata,\"r\"" } else { ".section .rodata" };
-        out.push_str(&include_str!("../generated/hrdate.s").replace("@HRDATE_RODATA@", date_rodata));
+        out.push_str(&lf_str!("../generated/hrdate.s").replace("@HRDATE_RODATA@", date_rodata));
     }
     // Add private stderr variants only when used. No mutable routing state:
     // nested OutStd/QOut and controlled diagnostics retain their destination.
@@ -36477,7 +39759,7 @@ fn finalize_trace(mut out: String, target: Target) -> String {
             let end = rest[..end].find("\n    .section").unwrap_or(end);
             let mut helper = rest[..end].replace("hbc_write_bytes", "hbc_eprint_str")
                 .replace("hbc_print_", "hbc_eprint_")
-                .replace(".Lf64_", ".Lef64_").replace(".Lnum_", ".Lenum_").replace(".Ldynfloat_", ".Ledynfloat_");
+                .replace(".Lfixed_", ".Lefixed_").replace(".Lf64_", ".Lef64_").replace(".Lnum_", ".Lenum_").replace(".Ldynfloat_", ".Ledynfloat_");
             helper = match target {
                 Target::Linux => helper.replace("mov $1, %edi", "mov $2, %edi"),
                 Target::Windows => helper.replace("mov $-11, %ecx", "mov $-12, %ecx"),
@@ -36605,8 +39887,12 @@ fn gtstd_terminal_boundaries(out: String) -> String {
     // Include late fixed-message handlers as well as the early runtime.
     // A final exit guard alone cannot preserve message-vs-pending-LF order.
     let out=out.split("\nhbc_").map(|block| {
-        if block.contains("jmp hbc_panic_exit") || block.contains("mov $60, %eax") {
-            let write="    mov $1, %eax\n    mov $1, %edi\n    syscall";
+        let write="    mov $1, %eax\n    mov $1, %edi\n    syscall";
+        if block.contains("jmp hbc_panic_exit") {
+            // Fatal helpers that only appear after the early pass: same
+            // open-line LF as the exit(1) blocks above.
+            block.replace(write,&format!("    call hbc_gtstd_before_fatal_line\n{}",write))
+        } else if block.contains("mov $60, %eax") {
             block.replace(write,&format!("    call hbc_gtstd_before_fatal\n{}",write))
         } else {block.to_string()}
     }).collect::<Vec<_>>().join("\nhbc_");
@@ -36689,8 +39975,14 @@ fn emit_strings(out: &mut String, strs: &[String]) {
     out.push_str(".Lregbadmsg:\n    .byte 73,110,116,101,114,110,97,108,32,101,114,114,111,114,58,32,97,108,108,111,99,97,116,105,111,110,32,114,101,103,105,115,116,114,121,32,109,105,115,109,97,116,99,104,10\n");
     out.push_str(".Lobjnilmsg:\n    .byte 79,98,106,101,99,116,32,97,99,99,101,115,115,32,111,110,32,78,73,76,10\n");
     out.push_str(".Lobjdymsg:\n    .byte 79,98,106,101,99,116,32,105,110,32,117,110,116,121,112,101,100,32,112,97,114,97,109,101,116,101,114,10\n");
+    if FEDATAWB_USED.with(|v| v.get()) {
+        out.push_str(".Lfedatawbmsg:\n    .byte 84,121,112,101,32,101,114,114,111,114,58,32,99,111,110,116,97,105,110,101,114,32,105,110,116,111,32,111,98,106,101,99,116,32,68,65,84,65,32,109,101,109,98,101,114,10\n");
+    }
     out.push_str(".quad 20\n.LseqD_objnil:\n    .byte 79,98,106,101,99,116,32,97,99,99,101,115,115,32,111,110,32,78,73,76\n");
     out.push_str(".quad 27\n.LseqD_objdyn:\n    .byte 79,98,106,101,99,116,32,105,110,32,117,110,116,121,112,101,100,32,112,97,114,97,109,101,116,101,114\n");
+    if FEDATAWB_USED.with(|v| v.get()) {
+        out.push_str(".quad 45\n.LseqD_fedatawb:\n    .byte 84,121,112,101,32,101,114,114,111,114,58,32,99,111,110,116,97,105,110,101,114,32,105,110,116,111,32,111,98,106,101,99,116,32,68,65,84,65,32,109,101,109,98,101,114\n");
+    }
     out.push_str(".Ldivargmsg:\n    .byte 65,114,103,117,109,101,110,116,32,101,114,114,111,114,58,32,47,10\n");
     out.push_str(".quad 17\n.LseqD_divarg:\n    .byte 65,114,103,117,109,101,110,116,32,101,114,114,111,114,58,32,47\n");
     out.push_str(".Lstrargmsg:\n    .byte 65,114,103,117,109,101,110,116,32,101,114,114,111,114,58,32,43,10\n");
@@ -38804,6 +42096,7 @@ hbc_objdyn_error:
     mov $1, %ecx
     call ExitProcess
 
+
 hbc_divarg_error:
     cmpq $0, hbc_seq_depth(%rip)
     jne .Lseqt_divarg
@@ -40168,7 +43461,8 @@ fn discover_root_params(fs:&[Func]) {
         Stmt::HCopy(_,_,_,a,b)=>for e in [a,b].into_iter().flatten(){ex(e,out);},
         Stmt::AFill(_,_,a,b,c)=>{ex(a,out);for e in [b,c].into_iter().flatten(){ex(e,out);}},
         Stmt::If(_,c,a,b)=>{ex(c,out);st(a,out);st(b,out);},
-        Stmt::While(_,c,b)|Stmt::ForEach(_,_,c,b)=>{ex(c,out);st(b,out);},
+        Stmt::While(_,c,b)|Stmt::ForEach(_,_,c,b, _)=>{ex(c,out);st(b,out);},
+        Stmt::ForEachMulti(_,_,cs,b, _)=>{for c in cs {ex(c,out);}st(b,out);},
         Stmt::For(_,_,a,b,c,ss)=>{ex(a,out);ex(b,out);ex(c,out);st(ss,out);},
         Stmt::Switch(_,c,arms,other)=>{ex(c,out);for(_,_,b)in arms{st(b,out);}if let Some((_,b))=other{st(b,out);}},
         _=>{},
@@ -40238,8 +43532,44 @@ fn validate_persistent(f:&Func)->Result<(),String> {
     walk(&f.stmts,&roots)
 }
 
+// Memory(n): oracle (harbour/core 694428e1, gtstd build) table, measured for
+// n in -2..2100 plus edge types: non-numeric -> 0; numbers truncate toward
+// zero; 0..4 and 101..104 = 9999; 1003 = 200; 1004 = 6400; 1005 = 10; else 0.
+fn memory_builtin_source(src: &str) -> Option<String> {
+    let mut called = false;
+    for (idx, raw) in src.lines().enumerate() {
+        let low = raw.to_ascii_lowercase();
+        if !low.contains("memory") { continue; }
+        // a definition line: [STATIC|INIT|EXIT] FUNCTION|PROCEDURE Memory
+        let words: Vec<&str> = low.split(|c: char| !(c.is_ascii_alphanumeric() || c == '_')).filter(|w| !w.is_empty()).collect();
+        // METHOD Memory(...) declares/defines a class member, not a call (S16b).
+        if words.iter().take(2).any(|w| *w == "method") { continue; }
+        let kw = words.iter().position(|w| *w == "function" || *w == "procedure");
+        if let Some(k) = kw {
+            if k <= 1 && words.get(k + 1) == Some(&"memory") { return None; }
+        }
+        let toks = match tokenize(raw, idx + 1) { Ok(t) => t, Err(_) => continue };
+        for (i, t) in toks.iter().enumerate() {
+            if let Tok::Ident(id) = t {
+                // `o:Memory(` is a message send, not the function (S16b).
+                if id.eq_ignore_ascii_case("memory") && matches!(toks.get(i + 1), Some(Tok::LParen))
+                    && !(i > 0 && toks[i - 1] == Tok::Colon) { called = true; }
+            }
+        }
+    }
+    if !called { return None; }
+    Some("\nFUNCTION Memory(n, a2, a3, a4, a5)\n   LOCAL m := 0\n   IF ValType(n) == \"N\"\n      m := Int(n)\n   ENDIF\n   IF m >= 0 .AND. m <= 4\n      RETURN 9999\n   ENDIF\n   IF m >= 101 .AND. m <= 104\n      RETURN 9999\n   ENDIF\n   IF m == 1003\n      RETURN 200\n   ENDIF\n   IF m == 1004\n      RETURN 6400\n   ENDIF\n   IF m == 1005\n      RETURN 10\n   ENDIF\nRETURN 0\n".to_string())
+}
+
 fn main() {
-    let args: Vec<String> = env::args().collect();
+    let mut args: Vec<String> = env::args().collect();
+    let force_hbc = args.get(1).map(|s| s.as_str()) == Some("--hbc-compile");
+    if force_hbc { args.remove(1); }
+    if !force_hbc {
+        let stem = std::path::Path::new(&args[0]).file_stem().map(|s| s.to_string_lossy().to_ascii_lowercase()).unwrap_or_default();
+        if stem == "hbmk2" { process::exit(hbmk2::run(&args[1..])); }
+        if args.get(1).map(|s| s.as_str()) == Some("--hbmk2") { process::exit(hbmk2::run(&args[2..])); }
+    }
     let mut pos: Vec<&String> = Vec::new();
     let mut target = if cfg!(windows) { Target::Windows } else { Target::Linux };
     let mut macho = cfg!(target_os = "macos");
@@ -40335,6 +43665,7 @@ fn main() {
     MACHO_MODE.with(|v| v.set(macho));
     MACHO_ARM64.with(|v| v.set(macho_arm64));
     CURDIR_LINUX_NATIVE.with(|v| v.set(!macho && !llvm && matches!(target, Target::Linux)));
+    EXIT_LLVM_MODE.with(|v|v.set(llvm));
     ORDINARY_NATIVE.with(|v| v.set(!macho && !llvm));
     DIRMAKE_WIN.with(|v| v.set(!macho && !llvm && matches!(target, Target::Windows)));
     INKEY_WIN.with(|v| v.set(!macho && !llvm && matches!(target, Target::Windows)));
@@ -40364,12 +43695,90 @@ fn main() {
         process::exit(1);
     }
 
+    // S16: Memory(n) is the pinned build's constant table (oracle probes m1/m2).
+    // Appended as an ordinary user FUNCTION only when the program calls
+    // Memory( and does not define its own, so every other program is unchanged.
+    if let Some(extra) = memory_builtin_source(&src) { src.push_str(&extra); }
     TRACE_ORIGINS.with(|m| *m.borrow_mut() = pre.origins.clone());
     PROC_LINES.with(|m| *m.borrow_mut() = pre.end_lines.clone());
+    AIDX_USED.with(|c| c.set(false));
+    // The helper name must not collide with a user symbol: pick the first
+    // `__hbc_aidx[_N]` that does not occur anywhere in the source text.
+    let aidx_name = {
+        let low = src.to_ascii_lowercase();
+        let mut nm = String::from("__hbc_aidx");
+        let mut k = 0u32;
+        while low.contains(&nm) { k += 1; nm = format!("__hbc_aidx_{}", k); }
+        nm
+    };
+    AIDX_NAME.with(|c| *c.borrow_mut() = aidx_name.clone());
     let mut prog = match parse(&src) {
         Ok(p) => p,
         Err(msg) => { eprintln!("error: {}", msg); process::exit(1); }
     };
+    if AIDX_USED.with(|c| c.get()) {
+        src.push_str(&format!("\nFUNCTION {}(a, i)\nRETURN a[i]\n", aidx_name));
+        AIDX_USED.with(|c| c.set(false));
+        prog = match parse(&src) {
+            Ok(p) => p,
+            Err(msg) => { eprintln!("error: {}", msg); process::exit(1); }
+        };
+    }
+    // FIELD declarations (D2): strip the parser's marker statements into a per-function table.
+    let mut field_decls: std::collections::HashMap<String, Vec<(String, String)>> = std::collections::HashMap::new();
+    for f in &mut prog.funcs {
+        let mut decls: Vec<(String, String)> = Vec::new();
+        let mut seen_exec = false;
+        let mut keep: Vec<Stmt> = Vec::new();
+        for st in std::mem::take(&mut f.stmts) {
+            if let Stmt::CallStmt(ln, Expr::Call(id, a)) = &st {
+                if id == "dbffielddecl" {
+                    if seen_exec { eprintln!("error: line {}: FIELD declaration follows executable statement (Harbour E0004; oracle probes field_after_exec, field_nested)", ln); process::exit(1); }
+                    if let (Some(Expr::Str(nm)), Some(Expr::Str(al))) = (a.first(), a.get(1)) {
+                        if decls.iter().any(|(d, _)| d.eq_ignore_ascii_case(nm)) {
+                            eprintln!("error: line {}: duplicate FIELD declaration of `{}` (Harbour E0003)", ln, nm); process::exit(1);
+                        }
+                        decls.push((nm.clone(), al.clone()));
+                    }
+                    continue;
+                }
+            }
+            if !matches!(st, Stmt::Local(..) | Stmt::Static(..) | Stmt::MemvarDecl(..) | Stmt::MemvarUse(..)) { seen_exec = true; }
+            keep.push(st);
+        }
+        f.stmts = keep;
+        // A marker left in a nested statement list (IF/FOR/WHILE/...) is a FIELD inside a block:
+        // Harbour E0004 (oracle probe field_nested).
+        let mut nested: Option<usize> = None;
+        visit_stmts_ref(&f.stmts, &mut |st| { if let Stmt::CallStmt(ln, Expr::Call(id, _)) = st { if id == "dbffielddecl" && nested.is_none() { nested = Some(*ln); } } }, &mut |_| {});
+        if let Some(ln) = nested { eprintln!("error: line {}: FIELD declaration follows executable statement (Harbour E0004; oracle probes field_after_exec, field_nested)", ln); process::exit(1); }
+        if !decls.is_empty() {
+            let mut declared: std::collections::HashSet<String> = f.params.iter().cloned().collect();
+            collect_declared(&f.stmts, &mut declared);
+            for (nm, _) in &decls {
+                if declared.iter().any(|d| d.eq_ignore_ascii_case(nm)) {
+                    eprintln!("error: function `{}`: FIELD `{}` conflicts with a parameter, LOCAL/STATIC, MEMVAR or PRIVATE of the same name (Harbour E0003; oracle probes field_memvar, field_private)", f.name, nm); process::exit(1);
+                }
+            }
+            field_decls.insert(f.name.clone(), decls);
+        }
+    }
+    // D6a: Select()/Alias()/Used() become internal DBF calls unless the program defines a function of that name.
+    {
+        let user_names: std::collections::HashSet<String> = prog.funcs.iter().map(|f| f.name.to_ascii_lowercase()).chain(prog.externs.iter().map(|(_, nm)| nm.to_ascii_lowercase())).collect();
+        for f in &mut prog.funcs {
+            visit_stmts_mut(&mut f.stmts, &mut |e, _| {
+                if let Expr::Call(id, _) = e {
+                    let l = id.to_ascii_lowercase();
+                    if l == "dbselectparen" { *id = if user_names.contains("select") { "select".to_string() } else { "dbselect".to_string() }; }
+                    if !user_names.contains(&l) {
+                        match l.as_str() { "select" => *id = "dbselectfn".to_string(), "alias" => *id = "dbaliasfn".to_string(), "used" => *id = "dbusedfn".to_string(), _ => {} }
+                    }
+                }
+            });
+        }
+    }
+    if let Err(msg)=prepare_variadic_headers(&mut prog, !macho && !macho_arm64 && !llvm && matches!(target,Target::Linux) && !MACRO_CONTEXT.with(|v|v.get())) {eprintln!("error: {}",msg);process::exit(1);}
     main_params_as_nil_locals(&mut prog.funcs, !macho && !macho_arm64 && !llvm);
     // Extend-System bridge (docs/EXTEND-BRIDGE.md): deduped EXTERNAL
     // symbols. A symbol also defined in this file is inert (like a
@@ -40390,9 +43799,10 @@ fn main() {
         let statics: std::collections::HashSet<&String> = f.stmts.iter().filter_map(|s| if let Stmt::Static(_,id,_) = s {Some(id)}else{None}).collect();
         fn validate(ss: &[Stmt], names: &std::collections::HashSet<&String>) -> Result<(), String> {
             for st in ss { match st {
-                Stmt::For(n,id,_,_,_,_) | Stmt::ForEach(n,id,_,_) if names.contains(id) => return Err(format!("line {}: STATIC loop counters require persistent counter lowering and are not in this increment",n)),
+                Stmt::For(n,id,_,_,_,_) | Stmt::ForEach(n,id,_,_, _) if names.contains(id) => return Err(format!("line {}: STATIC loop counters require persistent counter lowering and are not in this increment",n)),
+                Stmt::ForEachMulti(n,vs,_,_, _) if vs.iter().any(|id| names.contains(id)) => return Err(format!("line {}: STATIC loop counters require persistent counter lowering and are not in this increment",n)),
                 Stmt::If(_,_,a,b) => {validate(a,names)?;validate(b,names)?;},
-                Stmt::While(_,_,b) | Stmt::For(_,_,_,_,_,b) | Stmt::ForEach(_,_,_,b) => validate(b,names)?,
+                Stmt::While(_,_,b) | Stmt::For(_,_,_,_,_,b) | Stmt::ForEach(_,_,_,b, _) | Stmt::ForEachMulti(_,_,_,b, _) => validate(b,names)?,
                 Stmt::Switch(_,_,arms,other) => {for (_,_,b) in arms {validate(b,names)?;} if let Some((_,b))=other {validate(b,names)?;}},
                 _ => {}
             }} Ok(())
@@ -40404,21 +43814,50 @@ fn main() {
         // Classes (tag-13 objects, spike-validated flat model): build the
         // compile-time class table, then METHOD functions join `funcs`
         // below with an implicit leading `Self` parameter.
+        compute_int_only(&prog.classes, &prog.funcs, &prog.methods);
         let table = match build_class_table(&prog.classes, &prog.methods) {
             Ok(t) => t,
             Err(m) => { eprintln!("error: {}", m); process::exit(1); }
         };
         CLASSES.with(|c| *c.borrow_mut() = table);
         let mut mmap: std::collections::HashMap<String, u32> = std::collections::HashMap::new();
-        for m in &prog.methods {
+        for m in prog.methods.iter_mut() {
             let ci = class_find(&m.class_name).unwrap_or(0);
+            // `::Base:Method(...)` where Base is a strict ancestor of the
+            // lexical class and not a DATA name: qualified parent call.
+            visit_stmts_mut(&mut m.f.stmts, &mut |e, _| {
+                if let Expr::Send(r, name, sargs) = e {
+                    if let Expr::SelfGet(b) = &**r {
+                        let lb0 = b.to_lowercase();
+                        let ln0 = name.to_lowercase();
+                        // `::Base:data` read of an inherited DATA (no parens).
+                        if sargs.is_empty() && !name.starts_with('@') && lb0 != "super" && data_lookup(ci, &lb0).is_none()
+                            && class_find(&lb0).map_or(false, |bi| bi != ci && class_is_a(ci, bi))
+                            && method_lookup(ci, &ln0).is_none() && data_lookup(ci, &ln0).is_some() {
+                            let nm = name.clone();
+                            *e = Expr::SelfGet(nm);
+                            return;
+                        }
+                        let lb = b.to_lowercase();
+                        if lb != "super" && !name.starts_with('@') && data_lookup(ci, &lb).is_none() {
+                            if let Some(bi) = class_find(&lb) {
+                                if bi != ci && class_is_a(ci, bi) {
+                                    let nn = format!("@cls/{}/{}", lb, name);
+                                    **r = Expr::SelfObj;
+                                    *name = nn;
+                                }
+                            }
+                        }
+                    }
+                }
+            });
             mmap.insert(m.f.name.clone(), ci);
             // Validate lexical parent lookup before return-type inference can
             // mask a missing parent/member as a no-return function.
             let mut bad = None;
             visit_stmts_ref(&m.f.stmts, &mut |_| {}, &mut |e| {
                 if let Expr::Send(_, name, _) = e {
-                    if let Some(member) = name.strip_prefix("@super/") {
+                    if let Some(member) = name.strip_prefix("@super/").or_else(|| name.strip_prefix("@cls/")) {
                         if method_lookup(ci, name).is_none() {
                             bad = Some(format!("method `{}`: parent has no member `{}` for super dispatch", m.f.name, member));
                         }
@@ -40437,12 +43876,23 @@ fn main() {
                     && !prog.methods.iter().any(|m| m.f.name.eq_ignore_ascii_case(&fname))
                 {
                     mmap.insert(fname.clone(), ci as u32);
+                    let mut params = vec!["Self".to_string()];
+                    let mut stmts = Vec::new();
+                    if let Some((_, init_fn)) = info.slots.iter().find(|(x, _)| x == "init") {
+                        if let Some(im) = prog.methods.iter().find(|m| m.f.name.eq_ignore_ascii_case(init_fn)) {
+                            let args: Vec<Expr> = im.f.params.iter().map(|p| Expr::Var(p.clone())).collect();
+                            params.extend(im.f.params.iter().cloned());
+                            stmts.push(Stmt::SendStmt(0, Expr::Send(Box::new(Expr::SelfObj), "init".to_string(), args)));
+                        }
+                    }
+                    stmts.push(Stmt::Ret(0, Some(Expr::SelfObj)));
+                    SYNTH_NEW.with(|m| { m.borrow_mut().insert(fname.clone()); });
                     synth_new_funcs.push(Func {
                         init: false,
                         name: fname,
-                        params: vec!["Self".to_string()],
+                        params,
                         ret: None,
-                        stmts: vec![Stmt::Ret(0, Some(Expr::SelfObj))],
+                        stmts,
                         dyn_names: std::collections::HashSet::new(),
                     });
                 }
@@ -40450,7 +43900,7 @@ fn main() {
         });
         METHOD_CLASS.with(|c| *c.borrow_mut() = mmap);
     }
-    if llvm && prog.funcs.iter().any(|f| f.init) {
+    if llvm && prog.funcs.iter().any(|f| f.init || f.name.ends_with("$exit")) {
         eprintln!("error: LLVM scalar: INIT startup procedures are not in this increment");
         process::exit(1);
     }
@@ -40471,6 +43921,7 @@ fn main() {
             }
         });
     }
+    LLVM_DYNAMIC_STEP_PROFILE.with(|v|v.set(llvm && !macho && matches!(target,Target::Linux) && !decimal_thread_profile));
     DECIMAL_LOCAL_PROFILE.with(|v|v.set(CURDIR_LINUX_NATIVE.with(|v|v.get()) && !decimal_thread_profile));
     PCOUNT_PROFILE.with(|v|v.set((CURDIR_LINUX_NATIVE.with(|v|v.get()) || DIRMAKE_WIN.with(|v|v.get())) && !decimal_thread_profile));
     if (!DECIMAL_LOCAL_PROFILE.with(|v|v.get())||MACRO_CONTEXT.with(|v|v.get())) && funcs.iter().any(|f|f.stmts.iter().any(|s|matches!(s,Stmt::Static(_,id,_)if module_static::kind(&f.name,id)==Some(Ty::RefDyn)))){eprintln!("error: module STATIC NIL scalars require ordinary Linux without threads/macros");process::exit(1);}
@@ -40548,10 +43999,11 @@ fn main() {
 
     // DBF field-name access (D1b): bare undeclared identifiers in a
     // DBF-using program lower to dbffieldref calls before analysis.
-    if funcs.iter().any(|f| stmts_use_dbf(&f.stmts)) {
+    if !field_decls.is_empty() || funcs.iter().any(|f| stmts_use_dbf(&f.stmts)) {
         for f in &mut funcs {
             let mut declared: std::collections::HashSet<String> = f.params.iter().cloned().collect();
             collect_declared(&f.stmts, &mut declared);
+            FIELD_MAP.with(|m| *m.borrow_mut() = field_decls.get(&f.name).map(|v| v.iter().map(|(n, a)| (n.to_ascii_lowercase(), a.clone())).collect()).unwrap_or_default());
             rewrite_field_stmts(&mut f.stmts, &declared, &mut Vec::new());
         }
     }
@@ -40601,7 +44053,8 @@ fn main() {
                 Stmt::If(_, c, t, el) => { scan_byref_expr(c, cur, params, names, variants); scan_byref_stmts(t, cur, params, names, variants); scan_byref_stmts(el, cur, params, names, variants); }
                 Stmt::While(_, c, b) => { scan_byref_expr(c, cur, params, names, variants); scan_byref_stmts(b, cur, params, names, variants); }
                 Stmt::For(_, _, a, b, c, body) => { scan_byref_expr(c,cur,params,names,variants); scan_byref_expr(a, cur, params, names, variants); scan_byref_expr(b, cur, params, names, variants); scan_byref_stmts(body, cur, params, names, variants); }
-                Stmt::ForEach(_, _, c, body) => { scan_byref_expr(c, cur, params, names, variants); scan_byref_stmts(body, cur, params, names, variants); }
+                Stmt::ForEach(_, _, c, body, _) => { scan_byref_expr(c, cur, params, names, variants); scan_byref_stmts(body, cur, params, names, variants); }
+                Stmt::ForEachMulti(_, _, cs, body, _) => { for c in cs { scan_byref_expr(c, cur, params, names, variants); } scan_byref_stmts(body, cur, params, names, variants); }
                 Stmt::Switch(_, sel, arms, otherwise) => { scan_byref_expr(sel, cur, params, names, variants); for (_, _, b) in arms { scan_byref_stmts(b, cur, params, names, variants); } if let Some((_, ob)) = otherwise { scan_byref_stmts(ob, cur, params, names, variants); } }
                 _ => {}
             }
@@ -40612,6 +44065,19 @@ fn main() {
     let mut byref_variants: std::collections::BTreeSet<(String, Vec<bool>)> = std::collections::BTreeSet::new();
     for f in &funcs {
         scan_byref_stmts(&f.stmts, &f.name, &mut byref_params, &mut byref_locals, &mut byref_variants);
+    }
+    // Object FOR EACH (S12a; own probes fe1-fe5): Harbour's enumeration
+    // protocol passes the loop variable BY REFERENCE to __enumStart and
+    // __enumSkip (`o:__enumStart(@x, lDescend)`), so the first declared
+    // parameter of those methods (call-site index 1, after Self) is
+    // by-ref even when no user call site spells `@`.
+    for f in &funcs {
+        if enum_protocol_method(&f.name) && f.params.len() >= 2 {
+            byref_params.entry(f.name.clone()).or_default().push(1);
+            let mut mask = vec![false; f.params.len()];
+            mask[1] = true;
+            byref_variants.insert((f.name.clone(), mask));
+        }
     }
     BYREF_PARAMS.with(|m|*m.borrow_mut()=byref_params.clone());
     for f in &funcs {for (i,p) in f.params.iter().enumerate() {
@@ -40661,7 +44127,7 @@ fn main() {
                 match s {
                     Stmt::Ret(..) => out.push(s),
                     Stmt::If(_, _, a, b) => { rs(a, out); rs(b, out); }
-                    Stmt::While(_, _, b) | Stmt::For(_, _, _, _, _, b) | Stmt::ForEach(_, _, _, b) => rs(b, out),
+                    Stmt::While(_, _, b) | Stmt::For(_, _, _, _, _, b) | Stmt::ForEach(_, _, _, b, _) | Stmt::ForEachMulti(_, _, _, b, _) => rs(b, out),
                     Stmt::Switch(_, _, arms, otherwise) => { for (_, _, b) in arms { rs(b, out); } if let Some((_, ob)) = otherwise { rs(ob, out); } }
                     _ => {}
                 }
@@ -40687,7 +44153,7 @@ fn main() {
                 match s {
                     Stmt::Ret(_, e) => out.push(e.as_ref()),
                     Stmt::If(_, _, a, b) => { collect(a, out); collect(b, out); }
-                    Stmt::While(_, _, b) | Stmt::For(_, _, _, _, _, b) | Stmt::ForEach(_, _, _, b) => collect(b, out),
+                    Stmt::While(_, _, b) | Stmt::For(_, _, _, _, _, b) | Stmt::ForEach(_, _, _, b, _) | Stmt::ForEachMulti(_, _, _, b, _) => collect(b, out),
                     _ => {}
                 }
             }
@@ -40730,8 +44196,10 @@ fn main() {
             eprintln!("error: internal: type inference did not converge after {} rounds (monotone-refinement bound exceeded; please report this input)", cap);
             process::exit(1);
         }
+        SEND_SITES.with(|ss| ss.borrow_mut().clear());
         let mut cur: Vec<Sig> = Vec::with_capacity(funcs.len());
         let before = view.clone();
+        let dobj_before = DATA_OBJ.with(|m| m.borrow().clone());
         let aview_safe = aview_candidates(&funcs, &view, true);
         let aview_intent = aview_candidates(&funcs, &view, false);
         // Argument evidence (arg_ev) is NOT reset between rounds: the
@@ -40832,7 +44300,27 @@ fn main() {
                 if self_deadlock {
                     let first = (m.clone(), ret);
                     let saved = view[fi].ret;
-                    view[fi].ret = ret.or(Some(Ty::Dyn));
+                    // A validated final direct STATIC block can seed its
+                    // recursive factory without pretending its ABI is Dyn.
+                    // Check it in the already checked prefix environment;
+                    // no tail free name may refer to a detached local.
+                    let mut block_seed_error=None;
+                    let block_tail=matches!(f.stmts.last(),Some(Stmt::Ret(_,Some(Expr::BlockLit(..)))));
+                    let block_seed=if CURDIR_LINUX_NATIVE.with(|v|v.get()) && !MACRO_CONTEXT.with(|v|v.get()) {
+                        if let Some(Stmt::Ret(line,Some(e @ Expr::BlockLit(id,_,_))))=f.stmts.last() {
+                            let mut probe_env=env.clone();
+                            match type_expr(e,&mut probe_env,&mut view,*line) {
+                                Ok(t @ Ty::Block(..)) if PERSISTENT_INTEGER_BLOCKS.with(|v|v.borrow().contains(id))=>Some(t),
+                                Err(e)=>{block_seed_error=Some(format!("recursive STATIC block factory tail validation: {}",e));None},
+                                _=>{block_seed_error=Some("recursive STATIC block factory tail has no canonical integer STATIC capture".to_owned());None},
+                            }
+                        }else{None}
+                    }else{
+                        if block_tail {block_seed_error=Some("recursive STATIC block factory requires ordinary Linux without threads or macros".to_owned());}
+                        None
+                    };
+                    if block_seed.is_some(){PERSISTENT_BLOCK_RETURNS.with(|v|{v.borrow_mut().insert(f.name.clone());});}
+                    view[fi].ret = ret.or(block_seed).or(Some(Ty::Dyn));
                     let mut env2: Vec<Local> = Vec::new();
                     for (i, p) in f.params.iter().enumerate() {
                         env2.push(Local { name: p.clone(), ty: ptys[i], moved: false, ro: false, byref: brp.contains(&i) });
@@ -40847,7 +44335,9 @@ fn main() {
                         env = env2;
                     } else {
                         view[fi].ret = saved;
-                        res = Err(first.0);
+                        res = Err(if let Some(reason)=block_seed_error {reason}
+                            else if block_seed.is_some() {format!("recursive STATIC block factory body is incompatible with its validated tail: {}",res2.unwrap_err())}
+                            else {first.0});
                         ret = first.1;
                     }
                 }
@@ -40887,6 +44377,7 @@ fn main() {
         // (monotone false -> true), so a late caller in this round is
         // not lost by an early copy.
         let converged = cur.len() == before.len()
+            && DATA_OBJ.with(|m| *m.borrow() == dobj_before)
             && cur.iter().zip(before.iter()).all(|(c, b)| c.name == b.name && c.params == b.params && c.ret == b.ret && c.inferred == b.inferred)
             && view.iter().zip(before.iter()).all(|(v, b)| v.name == b.name && v.borrowed == b.borrowed && v.arr_moved == b.arr_moved && v.aview == b.aview
                 // New float-argument evidence recorded THIS round feeds
@@ -40903,6 +44394,24 @@ fn main() {
                 if v.borrowed != b.borrowed || v.arr_moved != b.arr_moved || v.aview != b.aview {
                     eprintln!("infer round {}: {} flags borrowed {:?} -> {:?} arr_moved {:?} -> {:?} aview {:?} -> {:?}", round, v.name, b.borrowed, v.borrowed, b.arr_moved, v.arr_moved, b.aview, v.aview);
                 }
+            }
+        }
+        if converged && DATA_OBJ.with(|m| !m.borrow().is_empty()) {
+            // Object-valued DATA uses a non-atomic reference count: sharing such a
+            // slot across threads would be a silent miscompile. Any thread or
+            // mutex call in the program is a named rejection (declared limit).
+            let mut thr = false;
+            for f in funcs.iter() {
+                visit_stmts_ref(&f.stmts, &mut |_| {}, &mut |e: &Expr| {
+                    if let Expr::Call(id, _) = e {
+                        let l = id.to_ascii_lowercase();
+                        if l.starts_with("hb_thread") || l.starts_with("hb_mutex") { thr = true; }
+                    }
+                });
+            }
+            if thr {
+                eprintln!("error: object-valued DATA together with threads (hb_threadStart / hb_mutex*) is not in this increment: the object reference count is not atomic, so the program is rejected instead of compiled with a possible data race");
+                process::exit(1);
             }
         }
         if converged {
@@ -40926,8 +44435,31 @@ fn main() {
                 // when g's own body failed with a different error: report
                 // that real error instead of the masked symptom.
                 if m.contains("never returns a value") {
-                    if let Some((g, real)) = fn_errs.iter().find(|(g, e)| m.contains(&format!("`{}`", g)) && !e.contains("never returns a value")) {
+                    // Follow the chain of symptoms to the first real error (C11: a synthesized
+                    // default New sits between the caller and the Init that actually failed).
+                    let mut text = m.clone();
+                    let mut hops = 0;
+                    let mut found: Option<(String, String)> = None;
+                    while hops < 6 {
+                        hops += 1;
+                        match fn_errs.iter().find(|(g, e)| text.contains(&format!("`{}`", g)) && *e != text && !text.contains(e.as_str())) {
+                            Some((g, e)) if !e.contains("never returns a value") => { found = Some((g.clone(), e.clone())); break; }
+                            Some((_, e)) => { text = e.clone(); }
+                            None => break,
+                        }
+                    }
+                    if let Some((g, real)) = found {
                         m = format!("{} (in function `{}`; callers only see a never-returns-a-value symptom)", real, g);
+                    }
+                }
+                {
+                    let named: Vec<String> = SYNTH_NEW.with(|x| x.borrow().iter().cloned().collect());
+                    if let Some(nn) = named.iter().find(|x| m.contains(&format!("`{}`", x))) {
+                        if m.contains(" takes ") {
+                            m = format!("{} [`{}` is the default New of a class that has an Init and takes Init's parameters: Harbour ignores extra arguments, this increment rejects them; declared limit, see tests/classes/README.md (C11)]", m, nn);
+                        } else {
+                        m = format!("{} [`{}` is the default New of a class that has an Init: it forwards its own arguments to Init, which this increment cannot always type; declared limit, see tests/classes/README.md (C11). Workaround: pass a literal for each parameter at some call, or write your own METHOD New CONSTRUCTOR]", m, nn);
+                        }
                     }
                 }
                 eprintln!("error: {}", m);
@@ -40938,6 +44470,45 @@ fn main() {
                 c.borrowed = v.borrowed.clone();
                 c.arr_moved = v.arr_moved.clone();
                 c.aview = v.aview.clone();
+            }
+            // Virtual dispatch: a send whose static receiver class is R reaches R's method for the
+            // message or any override declared in a descendant of R, through one slot. Those methods
+            // must agree on each parameter's representation and on the return representation, or the
+            // program is a named rejection (oracle min1 / g6: an integer and a string override reached
+            // by one forwarding method compiled and failed at run time). Overrides no send can reach
+            // (receiver statically a leaf, or unrelated classes) are not compared.
+            {
+                let all_sites: Vec<(String, u32, bool)> = SEND_SITES.with(|ss| ss.borrow().iter().cloned().collect());
+                let mut sites: Vec<(String, u32)> = all_sites.iter().map(|(m, r, _)| (m.clone(), *r)).collect();
+                sites.dedup();
+                for (msg, r) in sites {
+                    let value_used = all_sites.iter().any(|(m, rr, u)| *m == msg && *rr == r && *u);
+                    let mut reach: Vec<String> = Vec::new();
+                    if let Some((_, f)) = method_lookup(r, &msg) { reach.push(f); }
+                    let ncls = CLASSES.with(|c| c.borrow().len() as u32);
+                    for q in 0..ncls {
+                        if q != r && class_is_a(q, r) {
+                            let own = CLASSES.with(|c| { let t = c.borrow(); t[q as usize].slots.iter().find(|(n, _)| *n == msg).map(|(_, f)| f.clone()) });
+                            if let Some(f) = own { if !reach.contains(&f) { reach.push(f); } }
+                        }
+                    }
+                    if reach.len() < 2 { continue; }
+                    let idxs: Vec<usize> = reach.iter().filter_map(|f| cur.iter().position(|sg| sg.name == *f)).collect();
+                    let maxp = idxs.iter().map(|&i| cur[i].params.len()).max().unwrap_or(0);
+                    for p in 1..maxp {
+                        let tys: std::collections::BTreeSet<String> = idxs.iter().filter(|&&i| p < cur[i].params.len()).map(|&i| ty_name(cur[i].params[p].clone()).to_string()).collect();
+                        if tys.len() > 1 {
+                            eprintln!("error: overrides of message `{}` declare incompatible representations for parameter {} ({}) and a send on class `{}` can reach them through one virtual slot (Harbour accepts it; named rejection, oracle min1)", msg, p, tys.iter().cloned().collect::<Vec<_>>().join(" vs "), CLASSES.with(|c| c.borrow()[r as usize].name.clone()));
+                            process::exit(1);
+                        }
+                    }
+                    if !value_used { continue; }
+                    let rets: std::collections::BTreeSet<String> = idxs.iter().map(|&i| match &cur[i].ret { Some(t) => ty_name(t.clone()).to_string(), None => "none".to_string() }).collect();
+                    if rets.len() > 1 {
+                        eprintln!("error: overrides of message `{}` return incompatible representations ({}) and a send on class `{}` can reach them through one virtual slot (Harbour accepts it; named rejection)", msg, rets.iter().cloned().collect::<Vec<_>>().join(" vs "), CLASSES.with(|c| c.borrow()[r as usize].name.clone()));
+                        process::exit(1);
+                    }
+                }
             }
             sigs = cur;
             break;
@@ -40950,6 +44521,33 @@ fn main() {
             v.ret = c.ret;
             v.inferred = c.inferred;
         }
+    }
+    if let Err(m) = fd1_final_check() { eprintln!("error: {}", m); process::exit(1); }
+    if funcs.iter().any(|f|f.stmts.iter().any(|st|matches!(st,Stmt::Static(_,_,Expr::Float(..)|Expr::FloatV(..))))) && (THREADS.with(|v|v.get()) || MACRO_CONTEXT.with(|v|v.get()) || STR_DYN.with(|v|v.get())) {eprintln!("error: module STATIC float lifecycle guard excludes threads/macros");process::exit(1);}
+    if ERRORLEVEL_USED.with(|v|v.get()) && (THREADS.with(|v|v.get()) || MACRO_CONTEXT.with(|v|v.get()) || STR_DYN.with(|v|v.get())) {eprintln!("error: ErrorLevel lifecycle guard excludes threads and macros");process::exit(1);}
+    EXIT_QUIT_ROUTE.with(|v|v.set(funcs.iter().any(|f|f.init || f.name.ends_with("$exit")) && QUIT_USED.with(|q|q.get())));
+    if EXIT_QUIT_ROUTE.with(|v|v.get()) && (THREADS.with(|v|v.get()) || MACRO_CONTEXT.with(|v|v.get()) || STR_DYN.with(|v|v.get())) {
+        eprintln!("error: startup QUIT lifecycle guard requires ordinary Linux without threads/macros");process::exit(1);
+    }
+    if funcs.iter().any(|f|f.name.ends_with("$exit")) {
+        if THREADS.with(|v|v.get()) || MACRO_CONTEXT.with(|v|v.get()) {
+            eprintln!("error: EXIT hook lifecycle guard excludes threads and macros in this increment");process::exit(1);
+        }
+        let mut exceptional=false;
+        for f in &funcs {visit_stmts_ref(&f.stmts,&mut |st| {if matches!(st,Stmt::Break(..)|Stmt::Try(..)){exceptional=true;}},&mut |_|{});}
+        if exceptional {
+            eprintln!("error: EXIT hook error guard excludes BREAK/TRY until exceptional teardown is integrated");process::exit(1);
+        }
+    }
+    if VARIADIC_HEADERS.with(|v|!v.borrow().is_empty()) && (THREADS.with(|v|v.get()) || MACRO_CONTEXT.with(|v|v.get()) || STR_DYN.with(|v|v.get())) {
+        eprintln!("error: variadic header lifecycle guard excludes threads and macros in this increment");process::exit(1);
+    }
+    // Thread use is discovered during inference, after parser guards.
+    // Reject before code generation: INIT persistent storage has no measured
+    // thread/TLS lifetime contract in this increment.
+    if THREADS.with(|v|v.get()) && funcs.iter().any(|f|f.init && f.stmts.iter().any(|st|matches!(st,Stmt::Static(..)))) {
+        eprintln!("error: INIT STATIC thread guard: persistent hook storage is measured only without threads");
+        process::exit(1);
     }
     // Borrowed-parameter escape post-pass (see borrow_stmts_ok).
     for f in &funcs {
@@ -41026,7 +44624,14 @@ fn main() {
                     fs::write(format!("{}.runtime.s",pos[1]), llvm_darwin::intel()).unwrap();
                     return;
                 }
+                // Sidecar-only console profile. Do not enable native frontend
+                // admissions or change the Windows/Darwin experimental routes.
+                LLVM_CONSOLE_SIDECAR.with(|v|v.set(target==Target::Linux && !THREADS.with(|t|t.get())));
                 let mut rt = emit_asm(&[], &[], &[], target, false);
+                LLVM_CONSOLE_SIDECAR.with(|v|v.set(false));
+                if target==Target::Linux && !THREADS.with(|t|t.get()) {
+                    rt.push_str("\n.text\n.globl rt_console_begin\nrt_console_begin:\n    movq $1, hbc_console_mode(%rip)\n    ret\n.globl rt_console_end\nrt_console_end:\n    sub $8, %rsp\n    call hbc_gtstd_finish\n    add $8, %rsp\n    movq $0, hbc_console_mode(%rip)\n    ret\n");
+                }
                 rt = rt.replace("call hbc_fn_main", "call ll_main");
                 rt.push_str("\n.globl hbc_trace_top\n");
                 // Same hbc_aclone_alloc stub the main path appends (VAS never
@@ -41084,6 +44689,21 @@ hbc_aclone_alloc:
     if target==Target::Linux && !macho && !THREADS.with(|v|v.get()) {
         out=gtstd_terminal_boundaries(out);
     }
+    // Normal-return EXIT is not exceptional unwind. Make any explicit
+    // failing Linux termination visible, including late runtime producers.
+    // The guard preserves every register and does not run user callbacks.
+    if funcs.iter().any(|f|f.name.ends_with("$exit")) {
+        let mut checked=String::new();
+        for line in out.lines() {
+            if line.trim()=="syscall" {checked.push_str("    lea -128(%rsp), %rsp\n    call hbc_exit_fatal_notice\n    lea 128(%rsp), %rsp\n");}
+            checked.push_str(line);checked.push('\n');
+        }
+        let msg=b"EXIT hooks skipped: fatal runtime termination (normal-return-only)\n";
+        checked.push_str("\n.data\n.align 8\nhbc_exit_hooks_completed: .quad 0\n.text\nhbc_exit_fatal_notice:\n    .byte 156 # pushfq\n    cmp $60, %eax\n    jne .Lexitnotice_done\n    test %edi, %edi\n    jz .Lexitnotice_done\n    cmpq $0, hbc_exit_hooks_completed(%rip)\n    jne .Lexitnotice_done\n    push %rax\n    push %rdi\n    push %rsi\n    push %rdx\n    push %rcx\n    push %r11\n    mov $1, %eax\n    mov $2, %edi\n    lea .Lexitnotice_msg(%rip), %rsi\n");
+        checked.push_str(&format!("    mov ${}, %edx\n    syscall\n",msg.len()));
+        checked.push_str("    pop %r11\n    pop %rcx\n    pop %rdx\n    pop %rsi\n    pop %rdi\n    pop %rax\n.Lexitnotice_done:\n    .byte 157 # popfq\n    ret\n.section .rodata\n.Lexitnotice_msg:\n    .byte ");
+        checked.push_str(&msg.iter().map(|b|b.to_string()).collect::<Vec<_>>().join(","));checked.push_str("\n.text\n");out=checked;
+    }
     // Drop runtime helpers the program never reaches (src/prune.rs).
     let out = if no_prune { out } else { prune::prune(&out) };
     // Local rewrites of the stack-machine output (src/peep.rs).
@@ -41113,6 +44733,8 @@ hbc_aclone_alloc:
     }
 
     if macho_arm64 {
+        // The DBF runtime blob is Linux-only (raw syscalls, rep stos): same named rejection as Mach-O Intel instead of an untranslated-instruction error.
+        if out.contains("hrdbf_app_") { eprintln!("error: Mach-O ARM64: DBF programs are not supported on this target (the DBF runtime is Linux-only)"); process::exit(1); }
         let ext = if externs.is_empty() { None } else { Some(ext_dylib.clone().unwrap_or_else(|| "@executable_path/libhbext.dylib".to_string())) };
         let bytes = hasm::arm64::assemble_macho_arm64_ext(&out, ext.as_deref()).unwrap_or_else(|e| {eprintln!("error: Mach-O ARM64: {}",e);process::exit(1);});
         fs::write(pos[1],bytes).unwrap_or_else(|e| {eprintln!("cannot write {}: {}",pos[1],e);process::exit(2);});
@@ -41123,6 +44745,8 @@ hbc_aclone_alloc:
     if macho {
         let ext = if externs.is_empty() { None } else { Some(ext_dylib.clone().unwrap_or_else(|| "@executable_path/libhbext.dylib".to_string())) };
         let plan = dyld.as_ref().unwrap();
+        // D8: the direct ELF assembler now encodes the DBF runtime blob, but that blob is Linux-only (raw syscalls); never emit it as Mach-O.
+        if out.contains("hrdbf_app_") { eprintln!("error: Mach-O Intel: DBF programs are not supported on this target (the DBF runtime is Linux-only)"); process::exit(1); }
         let bytes = hasm::assemble(&out).and_then(|elf| hmacho::from_elf_dyld(&elf, plan, ext.as_deref())).unwrap_or_else(|e| {eprintln!("error: Mach-O Intel: {}",e);process::exit(1);});
         fs::write(pos[1],bytes).unwrap_or_else(|e| {eprintln!("cannot write {}: {}",pos[1],e);process::exit(2);});
         #[cfg(unix)] {use std::os::unix::fs::PermissionsExt; let _=fs::set_permissions(pos[1],fs::Permissions::from_mode(0o755));}
@@ -44160,4 +47784,53 @@ mod dyn_for_context_tests {
   assert!(!dyn_for_reads_only(&[Stmt::While(1,Expr::Log(true),vec![Stmt::If(2,Expr::Log(true),vec![write],vec![])])],&end,"n"));
   assert!(!dyn_for_reads_only(&[],&Expr::Set("n".into(),Box::new(end)),"n"));
  }
+}
+
+// Own Linux helper, fitted to external hb_MilliSeconds observations.
+// Absolute UTC milliseconds with civil-day epoch offset, independent of TZ.
+// No monotonic-clock claim. The public no-argument profile is checked above.
+const MILLISECONDS_LINUX: &str = r#"
+    .text
+hbc_milliseconds:
+    sub $24, %rsp
+    xor %edi, %edi
+    mov %rsp, %rsi
+    mov $228, %eax
+    syscall
+    test %rax, %rax
+    jnz .Lmilliseconds_fail
+    mov (%rsp), %r8
+    imul $1000, %r8
+    mov 8(%rsp), %rax
+    xor %edx, %edx
+    mov $1000000, %ecx
+    div %rcx
+    add %r8, %rax
+    movabs $210866803200000, %rcx
+    add %rcx, %rax
+    xor %edx, %edx
+    add $24, %rsp
+    ret
+.Lmilliseconds_fail:
+    xor %eax, %eax
+    xor %edx, %edx
+    add $24, %rsp
+    ret
+"#;
+
+#[cfg(test)]
+mod object_data_blob_tests {
+    use super::*;
+    #[test]
+    fn object_slot_release_patch_applies_to_every_blob() {
+        for (name, blob) in [("linux", HROBJ_BLOB), ("linux-mt", HROBJ_BLOB_MT), ("windows", HROBJ_BLOB_WIN), ("windows-mt", HROBJ_BLOB_MT_WIN)] {
+            let p = hrobj_blob_object_slots(blob);
+            assert!(p.len() > blob.replace("\r\n", "\n").len(), "{}: patch did not grow the blob", name);
+            // a CRLF checkout (Windows, core.autocrlf=true) must give the identical patched text
+            let crlf = blob.replace("\r\n", "\n").replace('\n', "\r\n");
+            assert_eq!(hrobj_blob_object_slots(&crlf), p, "{}: CRLF input", name);
+            assert_eq!(p.matches(".Lhrobj_objfree:").count(), 1, "{}", name);
+            assert_eq!(p.matches("\tcmpq\t$13, 16(%rax)\n\tje\t.Lhrobj_objfree\n").count(), 1, "{}", name);
+        }
+    }
 }

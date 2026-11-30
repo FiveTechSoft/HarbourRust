@@ -1,4 +1,5 @@
 
-We are running and now an error will raiseType error: NIL used as a number
+We are running and now an error will raise
+Type error: NIL used as a number
 Callstack:
   at main (tests/t1030_original_errsys_failure.prg:13)

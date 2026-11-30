@@ -1,0 +1,3 @@
+--stderr--
+hbc: DBF SELECT outside the 8 supported workareas
+--rc 1

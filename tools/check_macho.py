@@ -115,7 +115,10 @@ def main():
                     row['independent_macholib_pass'] = True
                 row['classification'] = 'emitted-structure-only-not-executed'
             else:
-                row['classification'] = ('expected-language-rejection' if kind == 'neg' and spec.encode() in p.stderr
+                # posneg rejects like neg on non-Linux targets; its substring
+                # is the row's last field (after rc and linux.out).
+                wsub = spec.split(' ', 2)[2] if kind == 'posneg' and len(spec.split(' ', 2)) == 3 else spec
+                row['classification'] = ('expected-language-rejection' if kind in ('neg', 'posneg') and wsub.encode() in p.stderr
                                          else 'rejection-not-counted-as-pass')
             rows.append(row)
             with checkpoint.open('a') as sink:

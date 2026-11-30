@@ -1,0 +1,81 @@
+Harbour (pinned oracle, hbmk2 -gtstd) captures behind the scope model. Violations are runtime errors in Harbour;
+hbc proves them at compile time (receiver class is static) and rejects by name. Legal accesses compile unchanged.
+Rules measured: HIDDEN = only methods of the declaring class (not subclasses, also on other objects of that class);
+PROTECTED = declaring class and descendants; READONLY (VAR x ... READONLY) = reads anywhere, writes only from the
+declaring class and descendants. Messages: BASE/41 hidden, BASE/42 protected (also used for READONLY writes, member _A).
+scopes_ok          all legal uses -> `30 1 4 5 11` / `57 20 6 51 11 40`, hbc equal
+hid_out            o:hid from Main            -> BASE/41 Scope violation (hidden): P:HID
+hid_out_set        o:hid := 3 from Main       -> BASE/41 Scope violation (hidden): P:_HID
+pro_out            o:pro from Main            -> BASE/42 Scope violation (protected): P:PRO
+hid_sub            ::hid in a subclass method -> BASE/41 Scope violation (hidden): Q:HID
+hid_meth_sub       ::Hm() (HIDDEN method) in a subclass method -> BASE/41 Scope violation (hidden): Q:HM
+ro_out             r:a := 9 from Main         -> BASE/42 Scope violation (protected): R:_A
+ro_func            o:a := 3 in a plain function -> BASE/42 ... R:_A
+hid_func           o:hid in a plain function  -> BASE/41 ... P:HID
+redecl             subclass Q redeclares `hid` of P (HIDDEN): q:GetHid() 2 (P's slot) but q:A() 99 (Q's slot): two cells; hbc rejects redeclaration of a scoped member
+Not modelled (named rejection): scope word without a colon, scopes on CLASS VAR, `VAR a, b READONLY`, scope clauses on single members.
+
+Added for pkgSC1b (C2 review of SC1). Harbour results (R has READONLY a, HIDDEN h, PROTECTED p):
+w_compound      r:a += 1 from Main               -> BASE/42 Scope violation (protected): R:_A
+w_incr          r:a++                            -> BASE/42 R:_A
+w_incr_expr     x := r:a++                       -> BASE/42 R:_A
+w_block_set     Eval( {|| r:a := 9 } )           -> BASE/42 R:_A
+w_if_expr       IF ( r:a := 3 ) > 0              -> BASE/42 R:_A
+w_paren_set     x := ( r:h := 5 )                -> BASE/41 Scope violation (hidden): R:_H
+h_compound      r:h += 1 / r:h++ / x := r:h / Eval({|| r:h := 9 }) -> BASE/41 R:H or R:_H
+                (also r:p := 4, Eval({|| r:p }) -> BASE/42 R:_P / R:P). hbc rejects all of these: by the scope rule, or by an existing, unrelated limit
+                (`++` on a member, assignment inside a block or parentheses): never compiled.
+order_func_*    FUNCTION reading o:h of a HIDDEN member, defined before or after the class and its methods -> BASE/41 (hbc: both orders rejected)
+ro_as_numeric   VAR x AS NUMERIC READONLY       -> t:x := 9 is BASE/42 T:_X, t:x stays 0 (hbc rejects the declaration by name)
+ro_readonly_init VAR x READONLY INIT 5          -> BASE/42 T:_X, t:x stays 5 (hbc rejects the line)
+ro_list         VAR x, y READONLY               -> BASE/42 T:_X (hbc rejects)
+                `VAR x INIT 5 RO`, `VAR x READONLY`, `DATA x INIT 5 READONLY`, `VAR x INIT Foo() READONLY` are accepted and READONLY is applied; `VAR x INIT n READONLY`, `INIT {1} READONLY` are rejected: READONLY is never dropped silently.
+ro_inherited    class Q INHERIT R, q:a := 5 from Main -> BASE/42 Q:_A, q:a stays 1 (hbc rejects: the check follows the parent chain)
+super_hidden    ::Super:Hm() on a HIDDEN parent method from the subclass -> BASE/41 (this was a false accept in SC1, fixed: the super dispatch now starts at the lexical owner's parent)
+super_protected ::Super:Pm() + ::Pm() on a PROTECTED parent method -> `14`, hbc equal
+prot_other_obj  PROTECTED member read in a subclass method on an object of the PARENT class (q:Peek( p )) -> `3` (allowed by Harbour; the scope model allows it too; hbc rejects this program for an existing parameter-typing limit, `class p has no member peek`)
+two_classes     one FUNCTION reading o:h with a class where h is HIDDEN and a class where it is exported: `2` then BASE/41 for the hidden class (hbc rejects: dynamic message, receiver class ambiguous)
+
+# 2nd round (SC1c): oracle captures, hbmk2 -gtstd, rc/err text
+## g2
+
+                Error BASE/41  Scope violation (hidden): C:HM
+
+                                    Quit
+## g3
+
+                Error BASE/41  Scope violation (hidden): C:HM
+
+                                    Quit
+## g4
+
+                Error BASE/41  Scope violation (hidden): C:HM
+
+                                    Quit
+## g6
+
+               Error BASE/1003  Variable does not exist: SUPER
+
+                                Quit    Retry
+## g5
+         6## g8
+         6
+# 3rd round (SC1d): oracle captures (hbmk2 -gtstd), first lines, control chars stripped
+## h1 anc_ro_stmt: `::A:ro := 5` statement from a subclass, LEGAL in Harbour (ro becomes 5); hbc rejects by an existing limit (statement `::A:x := v`)
+         5
+## h2 anc_hid_stmt: `::A:hid := 1` from a subclass, BASE/41 on _HID
+               Error BASE/41  Scope violation (hidden): B:_HID
+                                    Quit
+## h3 anc_hid_read: `::A:hid` read from a subclass, BASE/41 on HID
+                Error BASE/41  Scope violation (hidden): B:HID
+                                     Quit
+## h4 unrelated_x: `::X:Hm()` with X unrelated, BASE/1004 message not found B:X
+                   Error BASE/1004  Message not found: B:X
+                                    Quit
+## h5 anc_own_class: `::A:Hm()` and `::A:hid` inside A itself, LEGAL (prints 13); hbc rejects by an existing limit (own-class qualifier)
+        13
+## h6 super_hidden_ooc: `::Super:Hm()` on a HIDDEN parent method in an out-of-class METHOD, BASE/41
+                Error BASE/41  Scope violation (hidden): B:HM
+                                    Quit
+## h7 super_outofclass: `::Super:Go()` in METHOD Other() CLASS B called on a C object: 100 2
+       100          2

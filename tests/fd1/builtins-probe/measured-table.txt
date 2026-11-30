@@ -1,0 +1,84 @@
+aadd  N 1
+abs  N 7
+aclone  A
+adel  A
+aeval  A
+ains  A
+alltrim  C
+array  A
+asc  N 65
+ascan  N 1
+asize  A
+at  N 2
+atail  N 3
+chr  C
+cmonth  C
+date  D
+day  N 30
+dow  N 2
+dtos  C
+empty  L
+eval  N 1
+exp  N 1.00
+hb_ascan  N 1
+hb_bchar  C
+hb_bcode  N 65
+hb_bitand  N 3
+hb_bitnot  N -8
+hb_bitor  N 7
+hb_bitshift  N 14
+hb_bittest  L
+hb_bitxor  N 4
+hb_cdpselect  C
+hb_datetime  T
+hb_hash  H
+hb_hget  N 2
+hb_hhaskey  L
+hb_hset  H
+hb_milliseconds  N 212662833616645
+hb_ntos  C
+hb_random  N 0.62
+hb_randomint  N 2
+hb_secondscpu  N 0.00
+hb_tstostr  C
+hb_valtostr  C
+iif  N 1
+int  N 7
+left  C
+len  N 1
+log  N 0.00
+lower  C
+ltrim  C
+max  N 7
+min  N 3
+mod  N 1.00
+month  N 11
+outerr a U
+outstd a U
+padc  C
+padl  C
+padr  C
+qout  a U
+qqout a U
+replicate  C
+right  C
+round  N 7
+rtrim  C
+seconds  N 37216.78
+secs  N 36000
+space  C
+sqrt  N 2.00
+stod  D
+str  C
+strtran  C
+substr  C
+t  7
+th  P L 100
+time  C
+transform  C
+trim  C
+type  C
+upper  C
+val  N 7
+valtype  C
+year  N 2026

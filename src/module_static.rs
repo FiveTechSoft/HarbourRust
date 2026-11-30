@@ -8,10 +8,14 @@ thread_local! {
     static ALIASES: RefCell<HashMap<(String, String), usize>> = RefCell::new(HashMap::new());
     static KINDS: RefCell<HashMap<(String, String), Ty>> = RefCell::new(HashMap::new());
     static OBJECTS: RefCell<HashMap<usize, u32>> = RefCell::new(HashMap::new());
+    static INTEGER_SLOTS: RefCell<HashSet<(String,String)>> = RefCell::new(HashSet::new());
     static EMITTED: RefCell<HashSet<String>> = RefCell::new(HashSet::new());
 }
 
 pub fn reset() {
+    INTEGER_SLOTS.with(|v|v.borrow_mut().clear());
+    crate::PERSISTENT_INTEGER_BLOCKS.with(|v|v.borrow_mut().clear());
+    crate::PERSISTENT_BLOCK_RETURNS.with(|v|v.borrow_mut().clear());
     OBJECTS.with(|v| v.borrow_mut().clear());
     ALIASES.with(|v| v.borrow_mut().clear());
     KINDS.with(|v| v.borrow_mut().clear());
@@ -36,7 +40,7 @@ pub fn discover_objects(funcs: &[Func], methods: &[crate::MethodDef], classes: &
                 *found=Some(ci);
             },
             Stmt::If(_,_,a,b)=>{scan(a,name,classes,found)?;scan(b,name,classes,found)?;},
-            Stmt::While(_,_,b)|Stmt::For(_,_,_,_,_,b)|Stmt::ForEach(_,_,_,b)=>scan(b,name,classes,found)?,
+            Stmt::While(_,_,b)|Stmt::For(_,_,_,_,_,b)|Stmt::ForEach(_,_,_,b, _)|Stmt::ForEachMulti(_,_,_,b,_)=>scan(b,name,classes,found)?,
             Stmt::Try(_,b,c,f)=>{scan(b,name,classes,found)?;if let Some((_,b))=c{scan(b,name,classes,found)?;}if let Some(b)=f{scan(b,name,classes,found)?;}},
             Stmt::Switch(_,_,arms,other)=>{for(_,_,b)in arms{scan(b,name,classes,found)?;}if let Some((_,b))=other{scan(b,name,classes,found)?;}},
             _=>{}
@@ -63,6 +67,14 @@ pub fn storage(owner: &str, name: &str) -> String {
         Some(index) => format!("hbc_module_i64_{}", index),
         None => format!("hbc_static_{}_{}_{}", owner.len(), owner, name),
     })
+}
+
+// Only literal-integer process storage, never an ordinary local or parameter.
+pub fn integer_slot(owner:&str,name:&str)->bool {
+    INTEGER_SLOTS.with(|v|v.borrow().contains(&(owner.to_owned(),name.to_owned())))
+}
+pub fn current_integer_slot(name:&str)->bool {
+    crate::CUR_FN.with(|v|integer_slot(&v.borrow(),name))
 }
 
 pub fn kind(owner: &str, name: &str) -> Option<Ty> {
@@ -136,7 +148,7 @@ fn declaration(ss: &[Stmt], name: &str, nested: bool) -> Result<bool, String> {
             Stmt::CatchBind(line, id) if id == name =>
                 return Err(format!("line {}: module STATIC catch binding shadow is not in this increment", line)),
             Stmt::If(_, _, a, b) => { shadow |= declaration(a, name, true)?; shadow |= declaration(b, name, true)?; }
-            Stmt::While(_, _, b) | Stmt::For(_, _, _, _, _, b) | Stmt::ForEach(_, _, _, b) => shadow |= declaration(b, name, true)?,
+            Stmt::While(_, _, b) | Stmt::For(_, _, _, _, _, b) | Stmt::ForEach(_, _, _, b, _) | Stmt::ForEachMulti(_, _, _, b, _) => shadow |= declaration(b, name, true)?,
             Stmt::Try(line, b, c, f) => {
                 shadow |= declaration(b, name, true)?;
                 if let Some((id, body)) = c {
@@ -163,8 +175,10 @@ fn check_counters(ss: &[Stmt], name: &str) -> Result<(), String> {
         match st {
             Stmt::For(line, id, ..) | Stmt::ForEach(line, id, ..) if id == name =>
                 return Err(format!("line {}: STATIC loop counters require persistent counter lowering and are not in this increment", line)),
+            Stmt::ForEachMulti(line, vs, ..) if vs.iter().any(|id| id == name) =>
+                return Err(format!("line {}: STATIC loop counters require persistent counter lowering and are not in this increment", line)),
             Stmt::If(_, _, a, b) => { check_counters(a, name)?; check_counters(b, name)?; }
-            Stmt::While(_, _, b) | Stmt::For(_, _, _, _, _, b) | Stmt::ForEach(_, _, _, b) => check_counters(b, name)?,
+            Stmt::While(_, _, b) | Stmt::For(_, _, _, _, _, b) | Stmt::ForEach(_, _, _, b, _) | Stmt::ForEachMulti(_, _, _, b, _) => check_counters(b, name)?,
             Stmt::Try(_, b, c, f) => {
                 check_counters(b, name)?;
                 if let Some((_, body)) = c { check_counters(body, name)?; }
@@ -202,7 +216,7 @@ fn check_payload_uses(f: &Func, name: &str, ty: Ty) -> Result<(), String> {
             Expr::Index3(_,a,b,c)=>may_mutate(a)||may_mutate(b)||may_mutate(c),
             Expr::Index4(_,a,b,c,d)=>may_mutate(a)||may_mutate(b)||may_mutate(c)||may_mutate(d),
             // Leaves and borrows: no sub-expression, no effect of their own.
-            Expr::FloatV(..)|Expr::Float(..)|Expr::Int(_)|Expr::Str(_)|Expr::Var(_)|Expr::ByRef(_)|Expr::FuncRef(_)|Expr::DArrNew|Expr::SelfObj|Expr::SelfGet(_)|Expr::Nil|Expr::Log(_)=>false,
+            Expr::FloatV(..)|Expr::Float(..)|Expr::Int(_)|Expr::Str(_)|Expr::Var(_)|Expr::ByRef(_)|Expr::RefEval(_)|Expr::FuncRef(_)|Expr::DArrNew|Expr::SelfObj|Expr::SelfGet(_)|Expr::Nil|Expr::Log(_)=>false,
         }
     }
     // Pure integer formatting in a persistent-string concat cannot call
@@ -212,7 +226,7 @@ fn check_payload_uses(f: &Func, name: &str, ty: Ty) -> Result<(), String> {
         match e {
             Expr::Var(_)|Expr::Str(_)|Expr::Int(_)=>true,
             Expr::Bin(op,a,b) if *op=='+' => format_concat(a,name)&&format_concat(b,name),
-            Expr::Call(id,aa) if crate::is_builtin(id,"hb_ntos") => matches!(aa.as_slice(),[Expr::Var(v)]if v!=name)||matches!(aa.as_slice(),[Expr::Int(_)]),
+            Expr::Call(id,aa) if crate::is_builtin(id,"hb_ntos") || crate::is_builtin(id,"str") => matches!(aa.as_slice(),[Expr::Var(v)]if v!=name)||matches!(aa.as_slice(),[Expr::Int(_)]),
             _=>false,
         }
     }
@@ -240,7 +254,7 @@ fn check_payload_uses(f: &Func, name: &str, ty: Ty) -> Result<(), String> {
             Expr::Set(_,e) | Expr::LNot(e) => expr(e,name,ty),
             Expr::Inc(..) => true, // ++/-- on another variable holds no borrow of this slot
             Expr::Send(o,_,es) => !(matches!(ty,Ty::Obj(_)) && crate::expr_mentions(o,name) && es.iter().any(may_mutate)) && !(ty == Ty::StrOwn && crate::expr_mentions(e,name)) && expr(o,name,ty)&&es.iter().all(|e|expr(e,name,ty)),
-            Expr::Var(_) | Expr::ByRef(_) => true,
+            Expr::Var(_) | Expr::ByRef(_) | Expr::RefEval(_) => true,
             // Compound/multi-level forms with no lexical mention of the slot
             // are admitted; a mutating call hidden in their index or right
             // side is caught by the may_mutate scan at statement level.
@@ -257,7 +271,8 @@ fn check_payload_uses(f: &Func, name: &str, ty: Ty) -> Result<(), String> {
             Stmt::While(_,e,b)=>expr(e,name,ty)&&walk(b,name,ty),
             Stmt::Try(_,b,c,f)=>walk(b,name,ty)&&c.as_ref().map_or(true,|(_,b)|walk(b,name,ty))&&f.as_ref().map_or(true,|b|walk(b,name,ty)),
             Stmt::For(_,_,a,b,c,body)=>expr(a,name,ty)&&expr(b,name,ty)&&expr(c,name,ty)&&walk(body,name,ty),
-            Stmt::ForEach(_,_,e,body)=>expr(e,name,ty)&&walk(body,name,ty),
+            Stmt::ForEach(_,_,e,body, _)=>expr(e,name,ty)&&walk(body,name,ty),
+            Stmt::ForEachMulti(_,_,cs,body, _)=>cs.iter().all(|e| expr(e,name,ty))&&walk(body,name,ty),
             Stmt::Switch(_,e,arms,other)=>expr(e,name,ty)&&arms.iter().all(|(_,_,b)|walk(b,name,ty))&&other.as_ref().map_or(true,|(_,b)|walk(b,name,ty)),
             Stmt::SendSet(_,o,_,e) if matches!(ty,Ty::Obj(_)) => expr(o,name,ty) && expr(e,name,ty) && !(crate::expr_mentions(o,name) && may_mutate(e)),
             Stmt::Static(..)|Stmt::Ret(_,None)|Stmt::Exit(_)|Stmt::Loop(_)=>true,
@@ -290,7 +305,7 @@ fn check_array_uses(f: &Func, name: &str) -> Result<(), String> {
             Expr::Index4(id, a, b, c, d) => id != name && expr(a, name) && expr(b, name) && expr(c, name) && expr(d, name),
             // No whole-array value (Harbour aliases, hbc would copy) and
             // no @ borrow of the module array, on any route.
-            Expr::Var(v) | Expr::ByRef(v) => v != name,
+            Expr::Var(v) | Expr::ByRef(v) | Expr::RefEval(v) => v != name,
             Expr::Set(v, e) => v != name && expr(e, name),
             Expr::Inc(v, ..) => v != name,
             Expr::IdxCompound(v, i, _, r) => v != name && expr(i, name) && expr(r, name),
@@ -324,7 +339,8 @@ fn check_array_uses(f: &Func, name: &str) -> Result<(), String> {
             Stmt::While(_, e, b) => expr(e, name) && walk(b, name),
             Stmt::Try(_, b, c, f) => walk(b, name) && c.as_ref().map_or(true, |(_, b)| walk(b, name)) && f.as_ref().map_or(true, |b| walk(b, name)),
             Stmt::For(_, _, a, b, c, body) => expr(a, name) && expr(b, name) && expr(c,name) && walk(body, name),
-            Stmt::ForEach(_, _, e, body) => expr(e, name) && walk(body, name),
+            Stmt::ForEach(_, _, e, body, _) => expr(e, name) && walk(body, name),
+            Stmt::ForEachMulti(_, _, cs, body, _) => cs.iter().all(|e| expr(e, name)) && walk(body, name),
             Stmt::Switch(_, e, arms, other) => expr(e, name) && arms.iter().all(|(_, _, b)| walk(b, name)) && other.as_ref().map_or(true, |(_, b)| walk(b, name)),
             Stmt::Static(..) | Stmt::Ret(_, None) | Stmt::Exit(_) | Stmt::Loop(_) => true,
             _ => !crate::stmt_mentions(s, name),
@@ -360,7 +376,7 @@ fn check_shared_array_uses(f: &Func, name: &str) -> Result<(), String> {
             // an operand of compare/arithmetic/logic or as an IF/WHILE/
             // FOR EACH condition is a whole-array value use, unmeasured
             // against Harbour here: rejected at the composite arms.
-            Expr::Var(_) => true,
+            Expr::Var(_) | Expr::RefEval(_) => true,
             Expr::ByRef(v) => v != name,
             Expr::Set(v, e) => v != name && expr(e, name),
             Expr::Inc(v, ..) => v != name,
@@ -402,7 +418,8 @@ fn check_shared_array_uses(f: &Func, name: &str) -> Result<(), String> {
             Stmt::While(_, e, b) => !matches!(e, Expr::Var(v) if v == name) && expr(e, name) && walk(b, name),
             Stmt::Try(_, b, c, f) => walk(b, name) && c.as_ref().map_or(true, |(_, b)| walk(b, name)) && f.as_ref().map_or(true, |b| walk(b, name)),
             Stmt::For(_, _, a, b, c, body) => expr(a, name) && expr(b, name) && expr(c,name) && walk(body, name),
-            Stmt::ForEach(_, _, e, body) => !matches!(e, Expr::Var(v) if v == name) && expr(e, name) && walk(body, name),
+            Stmt::ForEach(_, _, e, body, _) => !matches!(e, Expr::Var(v) if v == name) && expr(e, name) && walk(body, name),
+            Stmt::ForEachMulti(_, _, cs, body, _) => !cs.iter().any(|e| matches!(e, Expr::Var(v) if v == name)) && cs.iter().all(|e| expr(e, name)) && walk(body, name),
             Stmt::Switch(_, e, arms, other) => expr(e, name) && arms.iter().all(|(_, _, b)| walk(b, name)) && other.as_ref().map_or(true, |(_, b)| walk(b, name)),
             Stmt::Static(..) | Stmt::Ret(_, None) | Stmt::Exit(_) | Stmt::Loop(_) => true,
             _ => !crate::stmt_mentions(s, name),
@@ -415,6 +432,24 @@ fn check_shared_array_uses(f: &Func, name: &str) -> Result<(), String> {
 }
 
 pub fn bind(f: &mut Func, slots: &[(usize, String, Expr)]) -> Result<(), String> {
+    for st in &f.stmts {if let Stmt::Static(_,name,Expr::Int(_))=st {INTEGER_SLOTS.with(|v|v.borrow_mut().insert((f.name.clone(),name.clone())));}}
+    // Local string/array slots retain function-qualified process storage.
+    for st in &f.stmts {if let Stmt::Static(line,name,init)=st {
+        let ty=match init {Expr::Str(_)=>Some(Ty::StrOwn),Expr::Log(_)=>Some(Ty::Bool),Expr::Float(..)|Expr::FloatV(..)=>Some(Ty::F64),Expr::ArrLit(_)|Expr::DArrNew=>Some(Ty::Dyn),_=>None};
+        if let Some(ty)=ty {
+            if !crate::CURDIR_LINUX_NATIVE.with(|v|v.get()) || crate::MACRO_CONTEXT.with(|v|v.get()) {
+                return Err(format!("line {}: local STATIC strings/arrays/floats/logicals require ordinary Linux without threads/macros",line));
+            }
+            if matches!(ty,Ty::StrOwn|Ty::Bool) {check_counters(&f.stmts,name)?;check_payload_uses(f,name,ty)?;}
+            else if ty==Ty::F64 {
+                check_counters(&f.stmts,name)?;
+                let mutated=std::cell::Cell::new(false);
+                crate::visit_stmts_ref(&f.stmts,&mut |_|{},&mut |e|{if matches!(e,Expr::ByRef(id)|Expr::Inc(id,..)|Expr::Set(id,_)if id==name){mutated.set(true);}});
+                if mutated.get(){return Err(format!("line {}: local STATIC float `{}` supports float statement assignment only (inline assignment, increments and @ borrows deferred)",line,name));}
+            } else {check_shared_array_uses(f,name)?;}
+            KINDS.with(|v|v.borrow_mut().insert((f.name.clone(),name.clone()),ty));
+        }
+    }}
     let mut prefix = Vec::new();
     for (index, (line, name, init)) in slots.iter().enumerate() {
         if f.params.contains(name) || declaration(&f.stmts, name, false)? { continue; }
@@ -425,6 +460,7 @@ pub fn bind(f: &mut Func, slots: &[(usize, String, Expr)]) -> Result<(), String>
             Expr::Nil => Ty::RefDyn,
             Expr::Log(_) => Ty::Bool,
             Expr::Str(_) => Ty::StrOwn,
+            Expr::Float(..)|Expr::FloatV(..)=>Ty::F64,
             // S4 unify (doc: "every module STATIC array literal becomes a
             // dynamic shared-reference array"; flat literals included):
             // nested, mixed, flat or empty - all bind as Dyn {tag 16,
@@ -432,10 +468,16 @@ pub fn bind(f: &mut Func, slots: &[(usize, String, Expr)]) -> Result<(), String>
             Expr::ArrLit(_) | Expr::DArrNew => Ty::Dyn,
             _ => Ty::I64,
         }};
+        if ty==Ty::F64 {
+            let mutated=std::cell::Cell::new(false);
+            crate::visit_stmts_ref(&f.stmts,&mut |_| {},&mut |e|{if matches!(e,Expr::ByRef(id)|Expr::Inc(id,..)|Expr::Set(id,_)if id==name){mutated.set(true);}});
+            if mutated.get() {return Err(format!("line {}: module STATIC float `{}` supports float statement assignment only (inline assignment, increments and @ borrows deferred)",line,name));}
+        }
         if ty==Ty::RefDyn && !crate::CURDIR_LINUX_NATIVE.with(|v|v.get()){return Err(format!("line {}: module STATIC NIL scalars require ordinary Linux in this increment",line));}
         if matches!(ty,Ty::Bool|Ty::StrOwn|Ty::Obj(_)|Ty::RefDyn) {check_payload_uses(f,name,ty)?;}
         if matches!(ty,Ty::Arr(_)) {check_array_uses(f,name)?;}
         if ty == Ty::Dyn && matches!(init, Expr::ArrLit(_) | Expr::DArrNew) {check_shared_array_uses(f,name)?;}
+        if ty==Ty::I64 && matches!(init,Expr::Int(_)) {INTEGER_SLOTS.with(|v|v.borrow_mut().insert((f.name.clone(),name.clone())));}
         KINDS.with(|v| v.borrow_mut().insert((f.name.clone(), name.clone()), ty));
         prefix.push(Stmt::Static(*line, name.clone(), init.clone()));
     }

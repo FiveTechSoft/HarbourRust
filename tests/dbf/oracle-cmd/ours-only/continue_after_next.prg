@@ -1,0 +1,6 @@
+FUNCTION Main()
+   USE people NEW
+   LOCATE FOR qty > 1 NEXT 3
+   CONTINUE
+   ? 1
+RETURN NIL

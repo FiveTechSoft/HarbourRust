@@ -1,7 +1,7 @@
 // Own MIT runtime for the existing bounded LLVM scalar ABI on Darwin ARM64 and Intel.
 // No native-backend translation and no C/Harbour runtime dependencies.
-pub fn arm64() -> String { include_str!("llvm_darwin_arm64.s").into() }
-pub fn intel() -> String { include_str!("llvm_darwin_intel.s").into() }
+pub fn arm64() -> String { lf_str!("llvm_darwin_arm64.s").into() }
+pub fn intel() -> String { lf_str!("llvm_darwin_intel.s").into() }
 
 #[cfg(test)] mod tests {
     #[test] fn complete_intel_scalar_abi() {

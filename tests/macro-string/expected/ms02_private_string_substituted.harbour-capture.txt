@@ -1,0 +1,7 @@
+
+t1 A m
+t2 A m
+single A q
+cat U
+a&A
+a&b

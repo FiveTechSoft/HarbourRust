@@ -1,0 +1,1 @@
+COMPILE-FAIL error: line 7: LOCATE inside a block after a CONTINUE inside a block, with an earlier LOCATE in the same function, is not supported (CONTINUE would have to follow the LOCATE executed last)

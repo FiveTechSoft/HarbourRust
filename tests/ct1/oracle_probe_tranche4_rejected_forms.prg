@@ -1,0 +1,20 @@
+#require "hbct"
+function main()
+   sh("CharSub NIL", {|| CharSub(NIL, "a")})
+   sh("CharSub num key", {|| CharSub("abc", 1)})
+   sh("WordRem NIL s", {|| WordRem("ab", NIL)})
+   sh("WordRem NIL set", {|| WordRem(NIL, "abab")})
+   sh("WordOnly num", {|| WordOnly(1, "ab")})
+   sh("WordOne NIL", {|| WordOne(NIL)})
+   sh("WordOne NIL,s", {|| WordOne(NIL, "abab")})
+   sh("CharRepl NIL r", {|| CharRepl("a", "a", NIL)})
+   sh("CharRepl flag num", {|| CharRepl("ab", "abab", "ba", 1)})
+   sh("CharRepl flag NIL", {|| CharRepl("ab", "abab", "ba", NIL)})
+   sh("CharRepl 2 args", {|| CharRepl("a", "a")})
+   sh("WordRem 1 arg", {|| WordRem("a")})
+   sh("WordOne 3 args", {|| WordOne("a", "b", "c")})
+   return nil
+procedure sh(l, b)
+   local v := Eval(b)
+   ? l, ValType(v), iif(ValType(v)=="C", hb_StrToHex(v), "")
+   return
