@@ -9,7 +9,8 @@ LIMIT_KB = 16000
 ap = argparse.ArgumentParser(); ap.add_argument("--compiler", required=True)
 a = ap.parse_args()
 cases = [("p123_object_data_owner_discard_chain_ops_200000", "11800000"),
-         ("p127_fresh_receiver_data_read_no_leak_300000", "5400000          7     300000 ab")]
+         ("p127_fresh_receiver_data_read_no_leak_300000", "5400000          7     300000 ab"),
+         ("p148_init_new_loop_no_leak_300000", "2100000")]
 bad = 0
 for name, want in cases:
     src = Path(__file__).parent / "programs" / (name + ".prg")

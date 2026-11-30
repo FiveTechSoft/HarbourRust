@@ -39,11 +39,8 @@ neg23_keyword_class_as_data_name	error: line 2: class member line not in the sub
 neg24_keyword_if_as_method_name	error: line 2: class member line not in the subset (DATA / METHOD / ENDCLASS)
 p135_class_var_keyword_name	error: line 2: class member line not in the subset (DATA / METHOD / ENDCLASS)
 p136_access_assign_keyword_name	error: line 3: class member line not in the subset (DATA / METHOD / ENDCLASS)
-p137_method_init_not_called_by_new	error: line 4: class member line not in the subset (DATA / METHOD / ENDCLASS)
-p138_inherited_method_init	error: line 3: class member line not in the subset (DATA / METHOD / ENDCLASS)
-p139_method_init_inline	error: line 3: class member line not in the subset (DATA / METHOD / ENDCLASS)
+p139_method_init_inline	error: line 3: missing )
 p140_destructor_declaration	error: line 3: class member line not in the subset (DATA / METHOD / ENDCLASS)
-p141_user_new_constructor_and_init	error: line 4: class member line not in the subset (DATA / METHOD / ENDCLASS)
 p142_error_handler	error: line 4: class member line not in the subset (DATA / METHOD / ENDCLASS)
 p143_on_error	error: line 3: class member line not in the subset (DATA / METHOD / ENDCLASS)
 p144_init_exit_procedure	error: line 1: expected `function name(...)`
@@ -52,3 +49,8 @@ neg26_visibility_same_line_hidden_protected	error: line 2: class member line not
 neg27_visibility_same_line_export_var	error: line 2: class member line not in the subset (DATA / METHOD / ENDCLASS)
 neg28_method_destructor_spelling	error: line 3: class member line not in the subset (DATA / METHOD / ENDCLASS)
 neg29_onerror_name_without_handler	error: line 10: class `p` has no member `nothing`
+p149_super_init_forward_limit	error: line 17: `q__new` never returns a value; its result cannot be used in an expression in this PoC
+p150_new_extra_args_limit	error: line 9: `p__new` takes 2 argument(s), got 4
+p151_pcount_in_init_limit	error: PCount in a method is not in this increment
+p152_new_with_forwarded_param_limit	error: line 9: an object argument (argument 1) in a call to `p__new`, which has a parameter without type evidence, is outside the dynamic increment in this increment (the boundary screen for object values could not release its reference)
+p153_init_creates_object_limit	error: line 18: `p__new` never returns a value; its result cannot be used in an expression in this PoC

@@ -1176,7 +1176,7 @@ fn tokenize(line: &str, n: usize) -> Result<Vec<Tok>, String> {
                 let member_pos = match toks.last() {
                     Some(Tok::Colon) | Some(Tok::ColonColon) => !matches!(lw.as_str(), "class" | "nil"),
                     Some(Tok::KwData) if toks.len() == 1 => !matches!(lw.as_str(), "class" | "nil"),
-                    Some(Tok::KwMethod) if toks.len() == 1 => !matches!(lw.as_str(), "class" | "nil" | "if" | "init"),
+                    Some(Tok::KwMethod) if toks.len() == 1 => !matches!(lw.as_str(), "class" | "nil" | "if"),
                     Some(Tok::Ident(v)) if toks.len() == 1 && v == "var" => !matches!(lw.as_str(), "class" | "nil"),
                     _ => false,
                 };
@@ -5997,9 +5997,24 @@ fn build_class_table(decls: &[ClassDecl], methods: &[MethodDef]) -> Result<Vec<C
         // `ClassName__new` whose body is `return Self`; main() materializes
         // the Func. An explicit CONSTRUCTOR under another name stays the
         // typing constructor.
-        if !slots.iter().any(|(x, _)| x == "new") {
+        // C11: Harbour's default New calls Init with the same arguments (a user-defined New replaces
+        // the default one and Init is then NOT called; oracle probes a1/a2). A class whose chain has an
+        // Init gets its own synthesized New (static `Self:Init(...)`, so a child's override is honoured).
+        let new_pos = slots.iter().position(|(x, _)| x == "new");
+        let has_init = slots.iter().any(|(x, _)| x == "init");
+        let user_new = match new_pos {
+            Some(p) => methods.iter().any(|m| m.f.name.eq_ignore_ascii_case(&slots[p].1)),
+            None => false,
+        };
+        if new_pos.is_none() || (has_init && !user_new) {
             let fname = format!("{}__new", d.name);
-            slots.push(("new".to_string(), fname.clone()));
+            match new_pos {
+                Some(p) => {
+                    if ctor.as_deref() == Some(slots[p].1.as_str()) { ctor = Some(fname.clone()); }
+                    slots[p].1 = fname.clone();
+                }
+                None => slots.push(("new".to_string(), fname.clone())),
+            }
             if ctor.is_none() { ctor = Some(fname); }
         }
         let ndatas = own_start + datas.len() as u32;
@@ -6055,6 +6070,8 @@ thread_local! {
     static BYREF_PARAMS: std::cell::RefCell<std::collections::HashMap<String, Vec<usize>>> = std::cell::RefCell::new(std::collections::HashMap::new());
     // Parameters that already received the tagged slot for lack of evidence.
     static DEFAULT_DYN: std::cell::RefCell<std::collections::HashSet<(String,usize)>> = std::cell::RefCell::new(std::collections::HashSet::new());
+    // C11: synthesized default-New functions (they forward Self to Init; the receiver is not an escaping object argument).
+    static SYNTH_NEW: std::cell::RefCell<std::collections::HashSet<String>> = std::cell::RefCell::new(std::collections::HashSet::new());
     // Late phase: enabled only after the ordinary fixpoint converged with the
     // no-evidence parameter error. A program that compiles today is unchanged.
     static DEFAULT_ENABLED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
@@ -11084,7 +11101,7 @@ fn type_expr(e: &Expr, env: &mut [Local], sigs: &mut Vec<Sig>, n: usize) -> Resu
                     return Err(format!("line {}: retyped VAL parameter to a static integer parameter is not covered in this increment; use a Dyn receiver",n));
                 }
                 if !method_results::active() && method_valtype::parameter(id,i) {method_valtype::argument(id,a,ta,n)?;}
-                if dd_call && !((method_results::active()||timestamp::scalar_empty()) && i==0 && METHOD_CLASS.with(|m|m.borrow().contains_key(id))) && !method_results::position(id,i) && matches!(ta, Ty::Obj(_)) && !DEFAULT_DYN.with(|m| m.borrow().contains(&(sigs[si].name.clone(), i))) {
+                if dd_call && !(i==0 && matches!(a, Expr::SelfObj) && SYNTH_NEW.with(|m| m.borrow().contains(&CUR_FN.with(|c| c.borrow().clone())))) && !((method_results::active()||timestamp::scalar_empty()) && i==0 && METHOD_CLASS.with(|m|m.borrow().contains_key(id))) && !method_results::position(id,i) && matches!(ta, Ty::Obj(_)) && !DEFAULT_DYN.with(|m| m.borrow().contains(&(sigs[si].name.clone(), i))) {
                     return Err(format!("line {}: an object argument (argument {}) in a call to `{}`, which has a parameter without type evidence, is outside the dynamic increment in this increment (the boundary screen for object values could not release its reference)", n, i + 1, id));
                 }
                 if ta == Ty::AView && !sig_aview[i] {
@@ -43431,12 +43448,23 @@ fn main() {
                     && !prog.methods.iter().any(|m| m.f.name.eq_ignore_ascii_case(&fname))
                 {
                     mmap.insert(fname.clone(), ci as u32);
+                    let mut params = vec!["Self".to_string()];
+                    let mut stmts = Vec::new();
+                    if let Some((_, init_fn)) = info.slots.iter().find(|(x, _)| x == "init") {
+                        if let Some(im) = prog.methods.iter().find(|m| m.f.name.eq_ignore_ascii_case(init_fn)) {
+                            let args: Vec<Expr> = im.f.params.iter().map(|p| Expr::Var(p.clone())).collect();
+                            params.extend(im.f.params.iter().cloned());
+                            stmts.push(Stmt::SendStmt(0, Expr::Send(Box::new(Expr::SelfObj), "init".to_string(), args)));
+                        }
+                    }
+                    stmts.push(Stmt::Ret(0, Some(Expr::SelfObj)));
+                    SYNTH_NEW.with(|m| { m.borrow_mut().insert(fname.clone()); });
                     synth_new_funcs.push(Func {
                         init: false,
                         name: fname,
-                        params: vec!["Self".to_string()],
+                        params,
                         ret: None,
-                        stmts: vec![Stmt::Ret(0, Some(Expr::SelfObj))],
+                        stmts,
                         dyn_names: std::collections::HashSet::new(),
                     });
                 }

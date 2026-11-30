@@ -2,15 +2,15 @@
 """Runs gen.py's programs through hbc and compares with oracle.tsv (raw Harbour results,
 captured once with the real hbmk2; no Harbour is needed to re-run this).
 Pass: hbc output equals the recorded Harbour output, or hbc rejects by name when Harbour
-fails to compile (COMPILE-ERROR) or when the behavior is a declared limit (i_init, m_init: Harbour
-calls Init from :New(), hbc must reject, never compile it silently).
+fails to compile (COMPILE-ERROR) or when the behavior is a declared limit (none left since C11: Harbour
+calls Init from :New() and so does hbc).
 Usage: check.py --compiler ./hbc"""
 import argparse, subprocess, sys, tempfile
 from pathlib import Path
 ap = argparse.ArgumentParser(); ap.add_argument("--compiler", required=True); a = ap.parse_args()
 here = Path(__file__).parent
 exp = dict(l.rstrip("\n").split("\t", 1) for l in (here / "oracle.tsv").read_text().splitlines())
-REJECT_OK = {"i_init", "m_init"}
+REJECT_OK = set()
 bad = []; eq = rej = 0
 with tempfile.TemporaryDirectory() as d:
     d = Path(d)
