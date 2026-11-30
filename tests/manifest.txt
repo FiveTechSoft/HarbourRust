@@ -728,8 +728,8 @@ pos2 tests/t731_float_callarg_neg.prg tests/expectations/qout/t731_float_callarg
 pos2 tests/t732_float_frontier_neg.prg tests/t732_float_frontier.linux.out tests/t732_float_frontier.windows.out
 pos2 tests/t733_float_ret_neg.prg tests/expectations/qout/t733_float_ret_neg.linux.out tests/expectations/qout/t733_float_ret_neg.windows.out
 pos tests/t734_float_frontier2_neg.prg \n1234567890123457.0
-pos tests/t736_float_starzone_neg.prg \n99999999999999.98
-pos tests/t737_float_starzone2_neg.prg \n9999999999.999998
+pos tests/t736_float_starzone_neg.prg \n*****************
+pos tests/t737_float_starzone2_neg.prg \n*****************
 pos2 tests/t738_float_midband.prg tests/expectations/qout/t738_float_midband.linux.out tests/expectations/qout/t738_float_midband.windows.out
 pos2 tests/t735_float_carry10.prg tests/expectations/qout/t735_float_carry10.linux.out tests/expectations/qout/t735_float_carry10.windows.out
 pos2 tests/t739_float_carry16.prg tests/expectations/qout/t739_float_carry16.linux.out tests/expectations/qout/t739_float_carry16.windows.out

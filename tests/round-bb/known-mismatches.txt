@@ -24,7 +24,6 @@ C_0200	col4-17th-digit-noise
 C_0201	col4-17th-digit-noise
 C_0202	col4-17th-digit-noise
 C_0203	col4-17th-digit-noise
-F_0442	F-large-no-double-can-hold
 F_0471	F-large-no-double-can-hold
 F_0472	F-large-no-double-can-hold
 F_0474	F-large-no-double-can-hold
@@ -37,7 +36,6 @@ F_0481	F-large-no-double-can-hold
 F_0483	F-large-no-double-can-hold
 F_0484	F-large-no-double-can-hold
 F_0486	F-large-no-double-can-hold
-F_0487	F-large-no-double-can-hold
 F_0492	F-large-no-double-can-hold
 F_0497	F-large-no-double-can-hold
 F_0500	F-large-no-double-can-hold

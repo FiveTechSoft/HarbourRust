@@ -317,12 +317,6 @@ fn harbour_parse_f64(txt: &str) -> Option<f64> {
         return None;
     }
     let mut v = if fdbl { dval } else { lval as f64 };
-    if v >= 9007199254740992.0 {
-        // Clean-room Round increment (oracle F_0442 family): once the
-        // accumulated digits exceed 2^53 the f64 accumulation has already
-        // lost bits; use the correctly rounded standard parse instead.
-        return txt.parse::<f64>().ok();
-    }
     if dec > 0 {
         if dec >= P10.len() {
             // Clean-room Round increment: literals with more written

@@ -42,7 +42,7 @@ empty). The full `diff` of each run against the oracle columns under
 `pinned-diffs/<label>.diff` (empty file = no deviations): this pins the
 deviation ids, their content, their cardinality and their order, and a
 consistency gate requires `known-mismatches.txt` to document exactly the
-pinned ids. Result: 2173/2242 oracle lines match; the 69 differing lines
+pinned ids. Result: 2175/2242 oracle lines match; the 67 differing lines
 are listed in `known-mismatches.txt` with their family. Raw build/run
 logs are under `logs/` (`full.build.log`, `full.run.stdout`,
 `full.run.stderr`, `full.run.rc`, `full.diff.count`, `check.log`).
@@ -116,8 +116,12 @@ logs are under `logs/` (`full.build.log`, `full.run.stdout`,
   value (default 2; `SET FIXED` is irrelevant, O section). Literal
   `dec` = the written decimals; add/sub take `max`; `Val` takes the
   token's decimals and a length of `strlen - (dec+1 if dec>0)`.
-- Literal parse: accumulate-then-divide while the accumulator is below
-  2^53, a correctly-rounded parse beyond it (F_0442).
+- Literal parse: digits accumulate in an i64 (then in a double past the
+  i64 limit) and the total is divided ONCE by 10^decimals, at every
+  length (probed against the local oracle, tests/float-lit). An earlier
+  increment switched to a correctly-rounded parse beyond 2^53 (F_0442);
+  that was a silent miscompile of 27 of 185 literals of 16-19 digits and
+  was removed.
 
 ## Design decisions and rejected alternatives (provenance)
 
@@ -141,7 +145,7 @@ of clean-room separation or licence status. The load-bearing choices:
 | `Str` 3-arg rounding | double half-add perturbation (skipped when `|v|` is integral), then truncate at `d` | M_1226, M_1235, E_0320 | lift inside Str (`str3lift`): 1695, breaks hundreds of M rows |
 | Image digits | exact 16-significant-digit half-up image from the original value | C/F/M columns, hk301 family | 15-digit threshold (`halfth=15`): 2093 sim, +7 C col4 rows but trades N_2026/N_2015; NOT ported - the col4-noise fit was capped at one run and the trade was not worth the rows it moved |
 
-Nothing here is claimed to be the only model that fits. The 69 known
+Nothing here is claimed to be the only model that fits. The 67 known
 mismatches below are recorded deviations of THIS chosen model from the
 oracle on those rows, not proven impossibilities; a different model may
 fit some of them, and the sim data above shows the trades we measured.
@@ -328,7 +332,7 @@ pins are UNVERIFIED unless noted):
   or empty NIL `iif` condition keeps its static rejection (a Dyn
   condition reads its logical payload at runtime).
 
-## Known mismatches (69 rows, recorded deviations of the chosen model)
+## Known mismatches (67 rows, recorded deviations of the chosen model)
 
 `known-mismatches.txt` lists every differing id; `pinned-diffs/` carries
 the exact byte-level diffs the check enforces. The families:
@@ -338,11 +342,11 @@ the exact byte-level diffs the check enforces. The families:
   `...010` where the exact double image gives `...000`). The chosen
   exact-image model deviates here; the 15-digit-threshold variant above
   fits 7 more of these rows but trades N rows, so it was not adopted.
-- `F-large-no-double-can-hold` (29 rows): literal/integral values whose
+- `F-large-no-double-can-hold` (27 rows): literal/integral values whose
   exact decimal expansion no double can hold; the oracle's digits
   reflect Harbour's own decimal conversion of those values, which the
-  chosen double model does not reproduce bit-for-bit (e.g. F_0442,
-  F_0471, F_0472).
+  chosen double model does not reproduce bit-for-bit (e.g. F_0471,
+  F_0472, F_0481).
 - `last-ulp-high-dec` (H: 12, G: 2): rounding/display at 15-17 decimals
   where the oracle shows digits the chosen model produces differently
   (e.g. `Round(2/3,16)` col3 `0.666666666667`).
