@@ -49,14 +49,25 @@ Every Dyn kind that can reach the count path in an admitted program now has
 fresh oracle evidence, one small program per kind:
 
 - Integer (tags 0/9): the 54-call grid, byte-exact.
-- Float (tag 5): every float-source shape probed is the FD2c compile-time
-  rejection in hbc (dc_flt1 3.7, dc_flt2 -3.7, dc_fval Val("3.7"), dc_fhuge
-  2.0 ^ 60, dc_fpow 2.0 ^ 2000 i.e. +inf), so the float branch of the
-  runtime helper is unreachable in admitted programs. It is kept as defence
-  in depth with Harbour's measured truncation semantics: the oracle gives
-  "Hel"/"llo"/" ab" for 3.7, empty for -3.7, the whole string for 2.0 ^ 60
-  and empty for +inf. Exponent literals (1e19, 1.0e19) are rejected by
-  Harbour's own lexer, so they are not representable probes. A finite huge
+- Float (tag 5), DC1c: a declared gap, rejected at runtime. The helper no
+  longer converts a float payload; a float that arrives as the count stops
+  the program with an identifiable Limit message (naming the builtin) and
+  rc=1, after the caller's cleanup. Harbour truncates instead; NO parity is
+  claimed. The runtime guard is DEAD code by construction today: every
+  producer tried is stopped earlier. Compile-time: dc_flt1 (w := 3.7),
+  dc_flt2 (-3.7), dc_fval (Val("3.7")), dc_fhuge (2.0 ^ 60), dc_fpow
+  (2.0 ^ 2000 = +inf) are all the FD2c rejection, and the non-direct
+  producers dc_g_ret (function returning 3.7), dc_g_par (untyped parameter
+  called with 3.7) and dc_g_div (Dyn division a / b) are also compile-time
+  rejections, because the FD1_FLOATY source predicate fires on any of
+  `/`, `^`, `**`, `&`, `->`, a digit.digit or .digit token, or a
+  float-producing builtin name. The guard exists for any producer outside
+  that predicate; none is known. Evidence it is wired: dc_grid compiled to
+  assembly carries the guard (cmp $2 + hbc_panic_exit) at all 54 Dyn-count
+  sites, and the Limit route exits rc=1 (dc_panicrc). Oracle float
+  behaviour kept as information only: 3.7 truncates ("Hel"/"llo"/" ab"),
+  -3.7 empty, 2.0 ^ 60 whole string (Left/Right), +inf empty; exponent
+  literals 1e19/1.0e19 are rejected by Harbour's own lexer; a finite huge
   PadL width was deliberately not probed (exabyte-scale allocation risk).
 - NIL, string, logical (dc_nil_*, dc_str_*, dc_log_*) and array (dc_tarr_*):
   Left is the Harbour argument-error dialog (hbc: registered clean type
@@ -78,3 +89,21 @@ was already freed before the count evaluated; an owned Dyn count is
 released inside the helper before its flag is read; this arm installs no
 sequence landing pad, so nothing else is live. The three-plus-one error
 probes exit rc=1 with the registered message.
+
+## Exact pin list (suite total: 33 checks)
+
+Capture-exact (13): dc_grid (54-call integer grid), dc_l, dc_r, dc_p,
+dc_pf, dc_arr, dc_tarr_rp, dc_nil_r, dc_str_r, dc_log_r, dc_nil_p,
+dc_str_p, dc_log_p.
+Clean runtime errors (4): dc_nil_l, dc_str_l, dc_log_l, dc_tarr_l (rc=1,
+registered type error; Harbour shows its argument-error dialog).
+Compile-time rejection pins (14): dc_fd2c and the float producers dc_flt1,
+dc_flt2, dc_fval, dc_fpow, dc_fhuge, dc_g_ret, dc_g_div (FD2c message);
+dc_g_par, dc_tdate_l ("length is an integer"); dc_thash_l, dc_tblk_l
+("type mismatch in assignment"); dc_tobj_hbc (named object rejection);
+dc_dynsrc (Dyn source + Dyn count).
+Route checks (2): dc_panicrc (Limit route exits rc=1 with a Limit message)
+and the dc_grid assembly guard-presence check.
+Not executed: dc_nil_l/dc_str_l/dc_log_l/dc_tarr_l oracle sides are
+argument-error dialogs (partial rc=124 captures in the package, labelled
+observations, never expectations).
