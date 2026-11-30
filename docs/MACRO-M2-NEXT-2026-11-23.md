@@ -24,9 +24,10 @@ target, not only the Windows target eeb71d24 verified. A same-source
 probe (`Chr(32)`/`Chr(65)`/`Asc("A")`/`Asc("")`, `--target=linux` and
 `--target=windows`) emits the 4 call sites and the `hbc_chr`/`hbc_asc`
 frames under both targets, and the 2026-11-24 manifest gate at 98a17da8
-stays at 1916 PASS / 22 known-mismatch / 0 FAIL on PE with the Linux
-`neg` check failing only the 7 stale rows (all documented in
-docs/BATTERY.md). This is emission-level evidence only: the Chr/Asc ELF
+stays at 1924 PASS / 35 known-mismatch / 0 FAIL on PE (2026-11-28) with
+the Linux `neg` check at 625 rows / 0 failures after the 2026-11-28
+conversion of the nine stale rows (all documented in docs/BATTERY.md).
+This is emission-level evidence only: the Chr/Asc ELF
 binary cannot be executed on this aarch64 host (no x86-64 runtime, no
 Wine), and the Linux manifest battery + the Wine-oracle fatal/limits/abi
 runners remain the publication owner's gates. The Chr/Asc gate stays open

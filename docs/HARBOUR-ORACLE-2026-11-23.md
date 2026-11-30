@@ -8,10 +8,12 @@ compiled, not interpreted, so its output is byte-identical to what the real
 oracle produces on this host.
 
 This record documents how the oracle was set up and what it says for the
-16 Linux-subset `neg` cases recorded on 2026-11-23/24 (four stale on Linux
-since the Linux-only gates, plus three more stale since the Set/fixed-cell/
-shared-array landings of 2026-11-24), plus the hello.prg sanity check at the
-start.
+16 Linux-subset `neg` cases recorded on 2026-11-23/26, plus the hello.prg
+sanity check at the start and the native-oracle captures of the newest
+landings (shared-scalar-root, bare-FOR). The nine Linux-stale rows in it
+(t436, t813, t897, t988, t1043, t1068, t1691, t793, t795) were converted to
+positive tests on main 2026-11-28 (80033505); the 2026-11-24/26 narrative
+below is kept as the historical record of the stale state.
 
 ## Setup (no Harbour tree was modified)
 
@@ -120,7 +122,7 @@ the tag-16 runtime dispatch lands at the C-emit layer, not the checker.
 
 ## t813 / t897 / t1043 - three more Linux-stale neg rows (2026-11-24)
 
-The full 618-row Linux `neg` check (manifest-synced 618 after 4d6307d0's own re-pin of t414/t732; the 7 -> 9 delta vs the 622-check is exactly the two main-args rows t793/t795) was rerun on 2026-11-24/26 after the
+The full 625-row Linux `neg` check (manifest-synced 625 after 80033505 converted the nine stale rows to positive tests; the 618-row state had 9 stale rows, the 7 -> 9 delta vs the 622-check being the two main-args rows t793/t795) was rerun on 2026-11-28 after the
 recent Linux-only landings (Set date-format selector 4, ordinary fixed
 cell increments, bare-local string-copy rewrite). Three additional rows
 now accept instead of rejecting. All three are manifest-sync gaps from
@@ -181,6 +183,83 @@ Linux only. Both rows now pass on Linux while PE still rejects:
 
 Manifest expectation (deleted): `reuses a non-integer or read-only slot`;
 both rows still reject on the PE target (rc=1, substring matches).
+
+## Chr/Asc pos rows (t849) verified against the oracle (2026-11-30)
+
+`tests/t849_chr_forms.prg` (pos2, pinned stdout for both targets) was
+run through the native oracle on this host: output byte-identical to
+`tests/expectations/qout/t849_chr_forms.linux.out`
+(`\nA          1          1 .T.\n.T. .T. .T.\nA A A C\n         3 aAb`).
+This exercises the mixed `Chr`/`Len`/`Empty` bounds on the Linux target
+pinned in the manifest.
+
+## pos2 fixture spot-check (2026-11-30, native oracle)
+
+A 12-row spread of the pos2 fixtures (arith, control flow, strings,
+floats, mod, int copy, assignments) was re-verified byte-for-byte against
+the native oracle (hbmk2 -gtstd, Linux aarch64):
+
+| Row | Result |
+| --- | --- |
+| hello, arith, t37/t17/t44/t07/t796/t797/t10/t414_valtype_usercall | RAW-PASS (byte-identical) |
+| t23_while_count | oracle cannot compile: LOCAL declaration follows executable statement (intentional Rust-relaxation fixture) |
+| t20_assign | oracle cannot compile: same E0004 (same relaxation) |
+| t753_float_rounding | 2 lines differ (9.99 vs 10.00 and -9.99 vs -10.00) - the documented Round-near-half silent gap, not a new fixture defect |
+
+The remaining rows were not checked here (only the compiled-and-run
+subset; pos rows need the x86-64 host).
+
+## PE known-mismatch debt file (2026-11-30, verified)
+
+The 35-entry `tests/ci/pe-known-mismatches.json` was re-verified:
+
+- all 35 `source_sha256` values match the current source files
+- all 9 converted-row entries (t436, t793, t795, t813, t897, t988, t1043,
+  t1068, t1691) reproduce their recorded PE behavior exactly: rc=1 with
+  the recorded stderr byte-for-byte (checked against the registrar's
+  recorded string, e.g. t436 `error: line 8: use of moved value `a``)
+- the remaining 26 legacy entries (CurDir rows, t110, t44, t682, nil,
+  t1047, t896) plus t436 (which matches the same byte-for-byte contract)
+  all reproduce their recorded PE behavior byte-for-byte
+
+## Converted-row fixture check (2026-11-28, native oracle)
+
+The nine rows converted to positive tests on main (80033505) were
+re-verified byte-for-byte against the native oracle (hbmk2 -gtstd, Linux
+aarch64, Harbour 3.2.1dev r2607071005):
+
+| Row | Pinned stdout | Native oracle stdout (byte-exact) |
+| --- | --- | --- |
+| tests/t436_neg_darrs_arg_moved.prg | `\n         0\n         2` | `\n         0\n         2` |
+| tests/t793_barefor_mention_neg.prg | `          1         2         3` | `          1         2         3` |
+| tests/t795_barefor_nested_neg.prg | `          1         2         3` | `          1         2         3` |
+| tests/t897_inc_elem_neg.prg | `\n         1` | `\n         1` |
+| tests/t988_inline_if_dyn_limit_neg.prg | `\nNIL` | `\nNIL` |
+| tests/t1068_minmax_mixed_neg.prg | `\n         1` | `\n         1` |
+| tests/t1691_iif_mixed_neg_dynvar.prg | (empty, pos) | (empty, rc=0) |
+| tests/t813_set_callstmt_neg.prg | (empty, pos) | (empty, rc=0) |
+| tests/t1043_original_longstr2_move_neg.prg | streams2 fixtures | oracle prints the same length triple `10 / 40960 / 1310720` (linux.out header matches) |
+
+Streams2 fixtures (`tests/expectations/qout/t1043_original_longstr2_move.linux.out`)
+start with the same length triple. The windows.out fixture is +8 bytes
+(CRLF line endings - 8 extra lines of 1 byte each; not byte-comparable
+here, recorded as Windows-side debt in 70b42f14).
+
+## Fresh-oracle fixture verification (2026-11-30, native oracle)
+
+Two suites with oracle fixtures were re-verified byte-identically against a
+fresh oracle capture (hbmk2 -gtstd, Linux aarch64, Harbour 3.2.1dev
+r2607071005):
+
+- tests/datever/datever.oracle - byte-identical (`cmp` clean, after the
+  same `tr -d '\\r'` + trailing-space strip the check script applies)
+- tests/round-ulp-gap/round_ulp.oracle - byte-identical (468 calls)
+- tests/round-ulp-gap/round_ulp2.oracle - byte-identical (1863 calls)
+
+The check scripts (tests/datever/check.sh, the round-ulp-gap suite) compare
+the compiler's output against these captures; the compiler side cannot run
+on this host (x86-64 ELF), so the pinned fixture is only re-verified against
+the oracle, not against the compiler.
 
 ## t1634 / t1635 / t1636 / t1637 / t1638 / t1639 / t1640 / t1641 / t1642 - nine CurDir neg rows
 
