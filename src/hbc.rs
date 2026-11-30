@@ -27500,7 +27500,7 @@ fn bigmul_guard_f(prod: &str, ops: &[&str], fac: &[&str], trap: &str) -> String 
         else { g.push_str(&format!("    cvtsi2sdq {f}, %xmm{i}\n", f = f, i = i)); }
     }
     g.push_str("    mulsd %xmm1, %xmm0\n");
-    g.push_str(&format!("    movabs $0x43e0000000000000, %r9\n    movq %r9, %xmm1\n    ucomisd %xmm1, %xmm0\n    jae {t}\n    movabs $0xc3e0000000000000, %r9\n    movq %r9, %xmm1\n    ucomisd %xmm0, %xmm1\n    jae {t}\n    cvttsd2si %xmm0, {p}\n", t = trap, p = prod));
+    g.push_str(&format!("    movabs $0x43e0000000000000, %r9\n    movq %r9, %xmm1\n    ucomisd %xmm1, %xmm0\n    jae {t}\n    movabs $0xc3e0000000000000, %r9\n    movq %r9, %xmm1\n    ucomisd %xmm0, %xmm1\n    ja {t}\n    cvttsd2si %xmm0, {p}\n", t = trap, p = prod));
     g.push_str(&format!(".Lbmok{k}:\n", k = k));
     g
 }
