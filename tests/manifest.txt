@@ -2003,3 +2003,7 @@ neg tests/tct2_neg_charlist_type.prg CharList requires a typed string or a NIL l
 neg tests/tct2_neg_charlist_arity.prg CharList requires exactly one typed string
 neg tests/tct2_neg_charnolist.prg CharNoList/CharSList are not modelled
 neg tests/tct2_neg_charslist.prg CharNoList/CharSList are not modelled
+neg tests/tct3_neg_string_type.prg NumToken strings must be typed strings or NIL literals
+neg tests/tct3_neg_delims_type.prg NumToken strings must be typed strings or NIL literals
+neg tests/tct3_neg_skip_type.prg NumToken skip width requires a typed integer
+neg tests/tct3_neg_arity.prg NumToken takes one to three arguments
