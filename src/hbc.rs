@@ -1623,7 +1623,10 @@ impl P {
                     self.pos += 1;
                 }
             }
-            if let Some(dn) = dyn_name { args.insert(0, dn); }
+            if let Some(dn) = dyn_name {
+                if matches!(self.peek(), Some(Tok::Assign)) { return Err(macro_m1::limit(self.n, "dynamic-send assignment (`obj:&name := v`) requires the later evaluator")); }
+                args.insert(0, dn);
+            }
             e = if matches!(&e, Expr::SelfGet(n) if n.eq_ignore_ascii_case("super")) {
                 Expr::Send(Box::new(Expr::SelfObj), format!("@super/{}", name), args)
             } else { Expr::Send(Box::new(e), name, args) };

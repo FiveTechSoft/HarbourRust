@@ -13,6 +13,7 @@ no_candidate has no method taking 3 argument
 missing_arg has no method taking 0 argument
 mixed_types return different types
 nonstring_name must be a string
+assign dynamic-send assignment
 LIST
 for f in not_found_runtime not_found_recover; do
   $H $D/rej/$f.prg $T/s >/dev/null 2>&1 || { echo "FAIL stop $f (compile)"; fail=1; continue; }
