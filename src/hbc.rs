@@ -44341,6 +44341,8 @@ hbc_aclone_alloc:
     }
 
     if macho_arm64 {
+        // The DBF runtime blob is Linux-only (raw syscalls, rep stos): same named rejection as Mach-O Intel instead of an untranslated-instruction error.
+        if out.contains("hrdbf_app_") { eprintln!("error: Mach-O ARM64: DBF programs are not supported on this target (the DBF runtime is Linux-only)"); process::exit(1); }
         let ext = if externs.is_empty() { None } else { Some(ext_dylib.clone().unwrap_or_else(|| "@executable_path/libhbext.dylib".to_string())) };
         let bytes = hasm::arm64::assemble_macho_arm64_ext(&out, ext.as_deref()).unwrap_or_else(|e| {eprintln!("error: Mach-O ARM64: {}",e);process::exit(1);});
         fs::write(pos[1],bytes).unwrap_or_else(|e| {eprintln!("cannot write {}: {}",pos[1],e);process::exit(2);});

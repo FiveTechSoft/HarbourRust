@@ -48,7 +48,12 @@ CONVERTED_LINUX_REJ = {p:d for p,d in [
  ('tests/t1068_minmax_mixed_neg.prg','`min` needs matching integer, float or logical arguments'),
  ('tests/t1691_iif_mixed_neg_dynvar.prg','`iif` branches must share a scalar type'),
 ]}
-EXPECTED_REJ = dict(DYN_INC_REJ, **DYNAMIC_STEP_REJ, **MODULE_NIL_REJ, **SCALAR_EMPTY_REJ, **CONVERTED_LINUX_REJ)
+# The four DBF acceptance tests use the DBF runtime blob, which is Linux-only
+# (raw syscalls, rep stos): both Mach-O targets reject them with the same
+# named diagnostic (pkgMac1; Intel since D8, ARM64 used to fail with an
+# untranslated-instruction error). Native DBF on macOS is a separate feature.
+DBF_REJ = {'dbf/test%d' % t: 'DBF programs are not supported on this target (the DBF runtime is Linux-only)' for t in (4, 5, 6, 7)}
+EXPECTED_REJ = dict(DYN_INC_REJ, **DYNAMIC_STEP_REJ, **MODULE_NIL_REJ, **SCALAR_EMPTY_REJ, **CONVERTED_LINUX_REJ, **DBF_REJ)
 # The idlesleep rows print identical bytes whether nanosleep really
 # slept or the lowering silently no-ops (wrong number, ENOSYS), so each
 # positive-sleep row also carries a wall-clock floor on the native run
@@ -67,7 +72,7 @@ IDLESLEEP_WINDOWS = {
 
 def configure_target(target):
     global TARGET, EXPECTED_REJ
-    EXPECTED_REJ = {} if target == 'linux' else dict(DYN_INC_REJ, **DYNAMIC_STEP_REJ, **MODULE_NIL_REJ, **SCALAR_EMPTY_REJ, **CONVERTED_LINUX_REJ)
+    EXPECTED_REJ = {} if target == 'linux' else dict(DYN_INC_REJ, **DYNAMIC_STEP_REJ, **MODULE_NIL_REJ, **SCALAR_EMPTY_REJ, **CONVERTED_LINUX_REJ, **DBF_REJ)
     TARGET = '--target=' + target
 
 FILE_POSITIVES = 6
@@ -258,7 +263,8 @@ def dbf_suite(hbc, d):
         exe = work / 'probe'
         c = subprocess.run([hbc, str(src / ('test%d.prg' % t)), str(exe), TARGET], capture_output=True)
         if c.returncode:
-            res.append(('REJ', 'dbf/test%d' % t, c.stderr.decode('latin-1').strip()[-200:])); continue
+            st, msg = classify_compile_failure('dbf/test%d' % t, c.returncode, c.stderr.decode('latin-1'))
+            res.append((st, 'dbf/test%d' % t, msg)); continue
         import datetime
         pre_date = datetime.datetime.now(datetime.timezone.utc).date()
         r = subprocess.run([str(exe)], cwd=work, capture_output=True, stdin=subprocess.DEVNULL, timeout=60)
