@@ -209,6 +209,18 @@ the native oracle (hbmk2 -gtstd, Linux aarch64):
 The remaining rows were not checked here (only the compiled-and-run
 subset; pos rows need the x86-64 host).
 
+## PE known-mismatch debt file (2026-11-30, verified)
+
+The 35-entry `tests/ci/pe-known-mismatches.json` was re-verified:
+
+- all 35 `source_sha256` values match the current source files
+- all 9 converted-row entries (t436, t793, t795, t813, t897, t988, t1043,
+  t1068, t1691) reproduce their recorded PE behavior exactly: rc=1 with
+  the recorded stderr byte-for-byte (checked against the registrar's
+  recorded string, e.g. t436 `error: line 8: use of moved value `a``)
+- the 26 CurDir/t110-legacy entries (base f70407f1d3) still reject, rc=1,
+  or are documented admission cases (checked separately; unchanged)
+
 ## Converted-row fixture check (2026-11-28, native oracle)
 
 The nine rows converted to positive tests on main (80033505) were
