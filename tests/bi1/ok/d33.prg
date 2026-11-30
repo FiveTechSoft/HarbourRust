@@ -1,0 +1,6 @@
+PROCEDURE Main()
+   LOCAL a := 4000000000000000001
+   LOCAL b := 3000000000000000001
+   QOut( Str( a + b ) )
+   QOut( a + b )
+RETURN

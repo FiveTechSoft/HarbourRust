@@ -1928,13 +1928,13 @@ pos2 tests/loopreg/programs/edges.prg tests/loopreg/expected/edges.linux.out tes
 pos2 tests/user-overrides/builtin_names.prg tests/user-overrides/expected/builtin_names.linux.out tests/user-overrides/expected/builtin_names.windows.out
 posx tests/i64-overflow/add.prg 1 Limit: integer overflow needs numeric promotion\nCallstack:\n  at main (tests/i64-overflow/add.prg:4)\n
 posx tests/i64-overflow/sub.prg 1 Limit: integer overflow needs numeric promotion\nCallstack:\n  at main (tests/i64-overflow/sub.prg:4)\n
-posx tests/i64-overflow/mul.prg 1 Limit: integer overflow needs numeric promotion\nCallstack:\n  at main (tests/i64-overflow/mul.prg:4)\n
+posx tests/i64-overflow/mul.prg 1 Limit: integer overflow needs numeric promotion\nCallstack:\n  at main (tests/i64-overflow/mul.prg:3)\n
 posx tests/i64-overflow/neg.prg 1 Limit: integer overflow needs numeric promotion\nCallstack:\n  at main (tests/i64-overflow/neg.prg:4)\n
 posx tests/i64-overflow/cell.prg 1 Limit: integer overflow needs numeric promotion\nCallstack:\n  at main (tests/i64-overflow/cell.prg:5)\n
 posx tests/i64-overflow/private.prg 1 Limit: integer overflow needs numeric promotion\nCallstack:\n  at main (tests/i64-overflow/private.prg:4)\n
 posx tests/i64-overflow/dyn.prg 1 Limit: integer overflow needs numeric promotion\nCallstack:\n  at main (tests/i64-overflow/dyn.prg:6)\n
 posx tests/i64-overflow/loop.prg 1 Limit: integer overflow needs numeric promotion\nCallstack:\n  at main (tests/i64-overflow/loop.prg:6)\n
-posx tests/i64-overflow/callee.prg 1 Limit: integer overflow needs numeric promotion\nCallstack:\n  at bump (tests/i64-overflow/callee.prg:12)\n  at main (tests/i64-overflow/callee.prg:4)\n
+posx tests/i64-overflow/callee.prg 1 Limit: integer overflow needs numeric promotion\nCallstack:\n  at bump (tests/i64-overflow/callee.prg:11)\n  at main (tests/i64-overflow/callee.prg:4)\n
 neg tests/t1710_round_arrlit_neg.prg `round` with a non-empty array literal argument is not covered in this increment
 pos2 tests/user-overrides/internal_valtype.prg tests/user-overrides/expected/internal_valtype.linux.out tests/user-overrides/expected/internal_valtype.windows.out
 pos2 tests/jsonencode-bb/programs/jsonencode_bb.prg tests/jsonencode-bb/expected/jsonencode_bb.linux.out tests/jsonencode-bb/expected/jsonencode_bb.windows.out

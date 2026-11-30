@@ -75,6 +75,7 @@ thread_local! {
     static EXIT_QUIT_ROUTE: std::cell::Cell<bool> = std::cell::Cell::new(false);
     static ERRORLEVEL_USED: std::cell::Cell<bool> = std::cell::Cell::new(false);
     static EXIT_LLVM_MODE: std::cell::Cell<bool> = std::cell::Cell::new(false);
+    static STR_ORIGIN_USED: std::cell::Cell<bool> = const {std::cell::Cell::new(false)};
     static QUIT_USED: std::cell::Cell<bool> = const {std::cell::Cell::new(false)};
     // main's parameters read the command-line arguments (hbc_main_arg).
     static MAIN_ARGS_USED: std::cell::Cell<bool> = const {std::cell::Cell::new(false)};
@@ -5018,6 +5019,7 @@ fn parse(src: &str) -> Result<Prog, String> {
     DIRMAKE_USED.with(|v|v.set(false));
     INKEY_USED.with(|v|v.set(false));
     QUIT_USED.with(|v|v.set(false));
+    STR_ORIGIN_USED.with(|v|v.set(false));
     MAIN_ARGS_USED.with(|v|v.set(false));
     MAIN_DELIVERS.with(|v|v.set(false));
     MAIN_PCOUNT_ARGS.with(|v|v.set(false));
@@ -20162,7 +20164,9 @@ fn cg_expr_inner(e: &Expr, env: &[CgLocal], sigs: &[Sig], strs: &mut Vec<String>
                 Ty::Dyn => { cg_cstr_dyn(&args[0],env,sigs,strs,out,target); }
                 _ => {
                     cg_expr(&args[0],env,sigs,strs,out,target);
-                    out.push_str("    mov %rax, %rdi\n    xor %esi, %esi\n    call hbc_str_int_field\n");
+                    out.push_str("    mov %rax, %rdi\n");
+                    out.push_str(&str_origin_asm(&args[0]));
+                    out.push_str("    call hbc_str_int_field\n");
                 }
             }
         }
@@ -20183,7 +20187,12 @@ fn cg_expr_inner(e: &Expr, env: &[CgLocal], sigs: &[Sig], strs: &mut Vec<String>
                     cg_expr(&args[1],env,sigs,strs,out,target);
                     out.push_str("    mov %rax, %rsi\n    mov (%rsp), %rdi\n    add $16, %rsp\n");
                 } else {
-                    out.push_str("    xor %esi, %esi\n");
+                    // BI1: the default width of Str(n) depends on the value's origin in Harbour: a literal
+                    // keeps its written width (max(10, digits+1)), an arithmetic result gets 10 when
+                    // -999999999 <= n <= 9999999999 and 20 otherwise (oracle tests/bi1). A direct arithmetic
+                    // argument is emulated; a variable/call has an unknown origin: loud stop outside
+                    // +-999999999 (where every origin gives width 10).
+                    out.push_str(&str_origin_asm(&args[0]));
                 }
                 out.push_str("    call hbc_str_int_field\n");
             }
@@ -23590,13 +23599,14 @@ fn cg_expr_inner(e: &Expr, env: &[CgLocal], sigs: &[Sig], strs: &mut Vec<String>
             match op {
                 '+' => out.push_str("    add %rcx, %rax\n"),
                 '-' => out.push_str("    sub %rcx, %rax\n"),
-                '*' => out.push_str("    imul %rcx, %rax\n"),
+                '*' => out.push_str("    mov %rax, %r8\n    imul %rcx, %rax\n"),
                 _ => unreachable!("checked"),
             }
             // The cell keeps its old value when the result does not fit.
             if CHECKED_I64.with(|c| c.get()) {
                 out.push_str(&ovf_jump());
             }
+            if *op == '*' { let t = ovf_label(); out.push_str(&bigmul_guard("%rax", &["%rcx", "%r8"], &t)); }
             out.push_str("    mov %rax, -8(%r11,%r10,8)\n    jmp 82f\n81:\n    call hbc_bound_error\n82:\n");
         }
         Expr::Index(id, ie) => {
@@ -24049,6 +24059,7 @@ fn cg_expr_inner(e: &Expr, env: &[CgLocal], sigs: &[Sig], strs: &mut Vec<String>
                 if expr_ty(a, env, sigs) == Ty::Dyn {
                     out.push_str("    call hbc_dyn_to_i64\n");
                 }
+                if *op == '*' { out.push_str("    mov %rax, %r8\n"); }
                 match op {
                     '+' => out.push_str(&format!("    add ${}, %rax\n", imm)),
                     '-' => out.push_str(&format!("    sub ${}, %rax\n", imm)),
@@ -24058,6 +24069,7 @@ fn cg_expr_inner(e: &Expr, env: &[CgLocal], sigs: &[Sig], strs: &mut Vec<String>
                 if CHECKED_I64.with(|c| c.get()) {
                     out.push_str(&ovf_jump());
                 }
+                if *op == '*' { let t = ovf_label(); out.push_str(&bigmul_guard("%rax", &["%r8"], &t)); }
                 return;
             }
             cg_expr(a, env, sigs, strs, out, target);
@@ -24083,12 +24095,13 @@ fn cg_expr_inner(e: &Expr, env: &[CgLocal], sigs: &[Sig], strs: &mut Vec<String>
                         out.push_str("    sub %rax, %rcx\n");
                         out.push_str("    mov %rcx, %rax\n");
                     }
-                    '*' => out.push_str("    imul %rcx, %rax\n"),
+                    '*' => out.push_str("    mov %rax, %r8\n    imul %rcx, %rax\n"),
                     _ => unreachable!("checked"),
                 }
                 if CHECKED_I64.with(|c| c.get()) {
                     out.push_str(&ovf_jump());
                 }
+                if *op == '*' { let t = ovf_label(); out.push_str(&bigmul_guard("%rax", &["%rcx", "%r8"], &t)); }
                 return;
             }
             // Keep the lhs in a full 16-byte slot on both targets so any
@@ -24111,7 +24124,7 @@ fn cg_expr_inner(e: &Expr, env: &[CgLocal], sigs: &[Sig], strs: &mut Vec<String>
                     out.push_str("    sub %rax, %rcx\n");
                     out.push_str("    mov %rcx, %rax\n");
                 }
-                '*' => out.push_str("    imul %rcx, %rax\n"),
+                '*' => out.push_str("    mov %rax, %r8\n    imul %rcx, %rax\n"),
                 '/' => {
                     out.push_str("    mov %rax, %r10\n");
                     out.push_str("    mov %rcx, %rax\n");
@@ -24123,6 +24136,7 @@ fn cg_expr_inner(e: &Expr, env: &[CgLocal], sigs: &[Sig], strs: &mut Vec<String>
             if matches!(op, '+' | '-' | '*') && CHECKED_I64.with(|c|c.get()) {
                 out.push_str(&ovf_jump());
             }
+            if *op == '*' { let t = ovf_label(); out.push_str(&bigmul_guard("%rax", &["%rcx", "%r8"], &t)); }
         }
     }
 }
@@ -24258,7 +24272,8 @@ fn cg_str_dyn(args:&[Expr],env:&[CgLocal],sigs:&[Sig],strs:&mut Vec<String>,out:
     out.push_str(&format!("    cmpq $0, hbc_seq_depth(%rip)\n    jne .Lsdynthr{k}\n    call hbc_str_dyn_fail\n.Lsdynthr{k}:\n    add $64, %rsp\n    jmp hbc_type_error\n.Lsdynok{k}:\n"));
     out.push_str(&format!("    mov (%rsp), %rax\n    and $255, %eax\n    cmp $5, %eax\n    je .Lsdynfloat{}\n",k));
     if args.len()!=3{
-        out.push_str(&format!("    mov 8(%rsp), %rdi\n    mov 32(%rsp), %rsi\n    call hbc_str_int_field\n    jmp .Lsdyndone{}\n",k));
+        STR_ORIGIN_USED.with(|v| v.set(true));
+        out.push_str(&format!("    mov 8(%rsp), %rdi\n    mov 32(%rsp), %rsi\n    test %rsi, %rsi\n    jnz .Lsdyw{k}\n    lea 999999999(%rdi), %r9\n    cmp $1999999998, %r9\n    ja hbc_str_origin_limit\n.Lsdyw{k}:\n    call hbc_str_int_field\n    jmp .Lsdyndone{k}\n",k=k));
     }else{
         out.push_str(&format!("    cvtsi2sdq 8(%rsp), %xmm0\n    mov $655360, %edi\n    jmp .Lsdynrender{}\n",k));
     }
@@ -24304,7 +24319,8 @@ fn cg_cstr_dyn(a:&Expr,env:&[CgLocal],sigs:&[Sig],strs:&mut Vec<String>,out:&mut
     out.push_str(&format!("    sub $64, %rsp\n    mov %rax, (%rsp)\n    mov %rdx, 8(%rsp)\n    mov (%rsp), %rax\n    and $255, %eax\n    je .Lcsi{k}\n    cmp $9, %eax\n    je .Lcsi{k}\n    cmp $5, %eax\n    je .Lcsf{k}\n    cmp $2, %eax\n    je .Lcss{k}\n    cmp $4, %eax\n    je .Lcss{k}\n"));
     if owned{cg_dyn_stack_release(out,0,false);}
     out.push_str(&format!("    add $64, %rsp\n    jmp hbc_type_error\n"));
-    out.push_str(&format!(".Lcsi{k}:\n    mov 8(%rsp), %rdi\n    xor %esi, %esi\n"));
+    STR_ORIGIN_USED.with(|v| v.set(true));
+    out.push_str(&format!(".Lcsi{k}:\n    mov 8(%rsp), %rdi\n    lea 999999999(%rdi), %r9\n    cmp $1999999998, %r9\n    ja hbc_str_origin_limit\n    xor %esi, %esi\n"));
     if owned{cg_dyn_stack_release(out,0,false);}
     out.push_str(&format!("    call hbc_str_int_field\n    jmp .Lcsd{k}\n"));
     // Float branch: unpack reads the heap payload FIRST; the owned snapshot
@@ -25716,8 +25732,9 @@ fn cg_dyn_dyn_mul(op:char,a:&Expr,b:&Expr,env:&[CgLocal],sigs:&[Sig],strs:&mut V
     cg_mul_snapshot(a,env,sigs,strs,out,target);
     out.push_str(&format!("    sub $64, %rsp\n    mov %rax, (%rsp)\n    mov %rdx, 8(%rsp)\n    movq $1, 16(%rsp)\n    movq $0, 24(%rsp)\n    movq $0, 48(%rsp)\n    cmpq $0, hbc_seq_depth(%rip)\n    je .Lcseval{k}\n    lea .Lcscatch{k}(%rip), %rdi\n    call hbc_seq_push\n    movq $1, 48(%rsp)\n.Lcseval{k}:\n"));
     cg_mul_snapshot(b,env,sigs,strs,out,target);
+    let (bmg, bml) = if op == '*' { (bigmul_guard("%rdx", &["8(%rsp)", "24(%rsp)"], &format!(".Lcsbm{}", k)), format!(".Lcsbm{}:\n    add $64, %rsp\n    jmp hbc_static_overflow\n", k)) } else { (String::new(), String::new()) };
     let (ovf, ovfl) = if CHECKED_I64.with(|c| c.get()) { (format!("    jo .Lcsovf{}\n", k), format!(".Lcsovf{}:\n    add $64, %rsp\n    jmp hbc_static_overflow\n", k)) } else { (String::new(), String::new()) };
-    out.push_str(&format!("    mov %rax, 16(%rsp)\n    mov %rdx, 24(%rsp)\n    cmpq $0, 48(%rsp)\n    je .Lcscheck{k}\n    call hbc_seq_pop\n.Lcscheck{k}:\n    @HBC_TAG_KIND@cmpq $0, (%rsp)@HBC_TAG_END@\n    je .Lcsi1{k}\n    @HBC_TAG_KIND@cmpq $9, (%rsp)@HBC_TAG_END@\n    jne .Lcsmix{k}\n.Lcsi1{k}:\n    @HBC_TAG_KIND@cmpq $0, 16(%rsp)@HBC_TAG_END@\n    je .Lcsi2{k}\n    @HBC_TAG_KIND@cmpq $9, 16(%rsp)@HBC_TAG_END@\n    jne .Lcsmix{k}\n.Lcsi2{k}:\n    mov 8(%rsp), %rdx\n    {iop} 24(%rsp), %rdx\n{ovf}    xor %eax, %eax\n    add $64, %rsp\n    jmp .Lcsend{k}\n{ovfl}.Lcsmix{k}:\n    mov (%rsp), %rdi\n    mov 8(%rsp), %rsi\n    mov 16(%rsp), %rdx\n    mov 24(%rsp), %rcx\n    call {hf}\n    cmp $-1, %rax\n    je .Lcserror{k}\n    mov %rax, 32(%rsp)\n    mov %rdx, 40(%rsp)\n"));
+    out.push_str(&format!("    mov %rax, 16(%rsp)\n    mov %rdx, 24(%rsp)\n    cmpq $0, 48(%rsp)\n    je .Lcscheck{k}\n    call hbc_seq_pop\n.Lcscheck{k}:\n    @HBC_TAG_KIND@cmpq $0, (%rsp)@HBC_TAG_END@\n    je .Lcsi1{k}\n    @HBC_TAG_KIND@cmpq $9, (%rsp)@HBC_TAG_END@\n    jne .Lcsmix{k}\n.Lcsi1{k}:\n    @HBC_TAG_KIND@cmpq $0, 16(%rsp)@HBC_TAG_END@\n    je .Lcsi2{k}\n    @HBC_TAG_KIND@cmpq $9, 16(%rsp)@HBC_TAG_END@\n    jne .Lcsmix{k}\n.Lcsi2{k}:\n    mov 8(%rsp), %rdx\n    {iop} 24(%rsp), %rdx\n{ovf}{bmg}    xor %eax, %eax\n    add $64, %rsp\n    jmp .Lcsend{k}\n{ovfl}{bml}.Lcsmix{k}:\n    mov (%rsp), %rdi\n    mov 8(%rsp), %rsi\n    mov 16(%rsp), %rdx\n    mov 24(%rsp), %rcx\n    call {hf}\n    cmp $-1, %rax\n    je .Lcserror{k}\n    mov %rax, 32(%rsp)\n    mov %rdx, 40(%rsp)\n"));
     cg_concat_drop(out,0);cg_concat_drop(out,16);
     out.push_str(&format!("    mov 32(%rsp), %rax\n    mov 40(%rsp), %rdx\n    add $64, %rsp\n    jmp .Lcsend{k}\n.Lcserror{k}:\n"));
     cg_concat_drop(out,0);cg_concat_drop(out,16);
@@ -27345,6 +27362,33 @@ fn stmt_may_raise_or_call(s: &Stmt, env: &[CgLocal], sigs: &[Sig]) -> bool {
 // The jump an overflowing fixed-i64 operation takes. In a statement that
 // wrote its trace it goes straight to the handler; in one that skipped it
 // (overflow being its only way to stop) it goes to the statement's stub.
+// BI1: Harbour multiplies two int32-range operands exactly in 64 bits, but computes the product as a double
+// as soon as one operand is outside int32 (oracle tests/bi1). Equal to an exact i64 while |product| <= 2^53; above
+// that the oracle value is rounded. This guard (after the imul) stops loudly when an operand is outside int32
+// and |product| > 2^53. `prod` holds the product, `ops` the two operand locations (register or memory), `trap`
+// the label of the loud stop. Only %r9 is used as scratch.
+fn bigmul_guard(prod: &str, ops: &[&str], trap: &str) -> String {
+    let k = fresh_lbl();
+    let mut g = format!("    mov {p}, %r9\n    test %r9, %r9\n    jns .Lbma{k}\n    neg %r9\n.Lbma{k}:\n    test %r9, %r9\n    jz .Lbmok{k}\n    dec %r9\n    shr $53, %r9\n    jz .Lbmok{k}\n", p = prod, k = k);
+    for o in ops { g.push_str(&format!("    mov {o}, %r9\n    sar $31, %r9\n    add $1, %r9\n    cmp $1, %r9\n    ja {t}\n", o = o, t = trap)); }
+    g.push_str(&format!(".Lbmok{k}:\n", k = k));
+    g
+}
+// BI1: asm that sets the default-width mode of hbc_str_int_field for an integer argument already in %rdi
+// (leaves %rsi = 0, or -2 for a direct arithmetic argument). Unknown origin: loud stop outside +-999999999.
+fn str_origin_asm(arg: &Expr) -> String {
+    match arg {
+        Expr::Int(_) => "    xor %esi, %esi\n".to_string(),
+        Expr::Bin(..) => "    mov $-2, %rsi\n".to_string(),
+        _ => {
+            STR_ORIGIN_USED.with(|v| v.set(true));
+            "    lea 999999999(%rdi), %r9\n    cmp $1999999998, %r9\n    ja hbc_str_origin_limit\n    xor %esi, %esi\n".to_string()
+        }
+    }
+}
+fn ovf_label() -> String {
+    ovf_jump().trim().strip_prefix("jo ").unwrap_or("hbc_static_overflow").to_string()
+}
 fn ovf_jump() -> String {
     OVF_SITES.with(|v| match v.borrow_mut().last_mut() {
         Some(Some((_, _, lbl))) => {
@@ -34834,6 +34878,18 @@ hbc_str_int_field:
     lea -56(%rbp), %rsi
     call hbc_itoa_buf
     mov %rdx, %rbx
+    cmp $-2, %r13
+    jne .Lsif_notarith
+    mov $10, %eax
+    mov $9999999999, %rcx
+    cmp %rcx, %r12
+    jg .Lsif_arith20
+    cmp $-999999999, %r12
+    jge .Lsif_have
+.Lsif_arith20:
+    mov $20, %eax
+    jmp .Lsif_have
+.Lsif_notarith:
     test %r13, %r13
     jg .Lsif_explicit
     test %r12, %r12
@@ -36696,6 +36752,11 @@ hbc_obj_drop_pending:
             }
             out.push_str(F64_HELPER);
             out.push_str(IDLESLEEP_WIN);
+            if STR_ORIGIN_USED.with(|v| v.get()) {
+                let m = "Limit: Str() width of an integer of unknown origin outside +-999999999\n";
+                let bytes: Vec<String> = m.bytes().map(|b| b.to_string()).collect();
+                out.push_str(&format!("\nhbc_str_origin_limit:\n    push %rbp\n    mov %rsp, %rbp\n    and $-16, %rsp\n    sub $48, %rsp\n    lea .Lstrorigmsg(%rip), %rax\n    mov ${}, %edx\n    call hbc_print_str\n    mov $1, %ecx\n    call ExitProcess\n.Lstrorigmsg:\n    .byte {}\n", m.len(), bytes.join(",")));
+            }
             out.push_str(CTOR_HELPERS);
             out.push_str(ARRAY3_HELPER);
             out.push_str(&hash_helpers());
@@ -39313,6 +39374,11 @@ hbc_free_lists: .skip 10240
     out.push_str(&hash_helpers());
     out.push_str(F64_HELPER);
     out.push_str(IDLESLEEP_LINUX);
+    if STR_ORIGIN_USED.with(|v| v.get()) {
+        let m = "Limit: Str() width of an integer of unknown origin outside +-999999999\n";
+        let bytes: Vec<String> = m.bytes().map(|b| b.to_string()).collect();
+        out.push_str(&format!("\nhbc_str_origin_limit:\n    lea .Lstrorigmsg(%rip), %rsi\n    mov ${}, %edx\n    mov $1, %eax\n    mov $1, %edi\n    syscall\n    mov $60, %eax\n    mov $1, %edi\n    syscall\n.Lstrorigmsg:\n    .byte {}\n", m.len(), bytes.join(",")));
+    }
     out.push_str("\n    .section .rodata\n");
     emit_strings(&mut out, &strs);
     emit_f64_consts(&mut out);
