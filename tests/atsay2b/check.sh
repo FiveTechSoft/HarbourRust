@@ -5,8 +5,8 @@
 # known/: declared mismatch asserted byte-exact: a row that ends exactly at column 80 as the program's last output
 #   gets one extra trailing newline here (runtime QOut wrap); the oracle capture is kept.
 # neg/: literal rows above 23 and negative literal rows/columns are compile-time rejections (messages pinned in .msg).
-# run/: forms the emulation refuses at run time with a stderr message and a quit (no oracle expectation): control
-#   characters in @ SAY / ? / ?? text, rows outside 0..23, negative columns. The message is pinned.
+# run/: forms refused at run time with a pinned message (no oracle expectation): control characters in text, rows outside 0..23,
+#   negative columns (stderr message then quit, exit code 0), integers wider than +-999999999 (existing Str() Limit failure, rc 1).
 H=$(realpath ${1:-./hbc}); D=$(pwd)/tests/atsay2b; T=$(mktemp -d); fail=0
 cd $D
 for f in *.prg; do
@@ -26,10 +26,15 @@ for f in neg/*.prg; do
 done
 for f in run/*.prg; do
   n=${f%.prg}
-  $H $f $T/x >/dev/null 2>&1 && $T/x </dev/null >/dev/null 2>$T/err
-  case $n in run/ctl_*) want='a control character in @ SAY / ? / ?? text is not modelled';; *) want='row outside 0..23 or negative column is not modelled';; esac
-  grep -qF "hbc @ SAY emulation: $want" $T/err && echo "PASS $n refused at run time with the pinned message" || { echo "FAIL $n"; fail=1; }
-  rm -f $T/x $T/err
+  $H $f $T/x >/dev/null 2>&1 && $T/x </dev/null >$T/out 2>$T/err
+  rc=$?
+  case $n in
+    run/ctl_*) want='hbc @ SAY emulation: a control character in @ SAY / ? / ?? text is not modelled';;
+    run/big_*) want='Limit: Str() width of an integer of unknown origin outside';;
+    *) want='hbc @ SAY emulation: row outside 0..23 or negative column is not modelled';;
+  esac
+  cat $T/out $T/err | grep -qF -- "$want" && echo "PASS $n refused at run time with the pinned message (rc $rc)" || { echo "FAIL $n"; fail=1; }
+  rm -f $T/x $T/err $T/out
 done
 rm -rf $T
 [ $fail -eq 0 ] && echo "ALL GREEN" || { echo "SOME FAILED"; exit 1; }

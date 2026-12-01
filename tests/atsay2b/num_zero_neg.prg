@@ -1,0 +1,5 @@
+PROCEDURE Main()
+@ 1,0 SAY 0
+@ 2,0 SAY -0.5
+? 1.5, 2000000
+RETURN
