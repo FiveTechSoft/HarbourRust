@@ -8739,16 +8739,12 @@ fn type_expr(e: &Expr, env: &mut [Local], sigs: &mut Vec<Sig>, n: usize) -> Resu
                     // workarea adapter).
                     if args.len()>1 || (args.len()==1 && type_expr(&args[0],env,sigs,n)?!=Ty::I64) {return Err(format!("line {}: dbCommit takes an optional integer workarea argument",n));}
                 } else if id=="dbsetfound" {
-                    if DBF_WINDOWS.with(|v|v.get()) {return Err(format!("line {}: LOCATE needs the D7 runtime, which the Windows DBF blob does not contain yet (regenerate it with the dbf-blobs workflow)",n));}
                     if args.len()!=1 || !matches!(type_expr(&args[0],env,sigs,n)?,Ty::Bool) {return Err(format!("line {}: internal dbSetFound expects a logical",n));}
                 } else if id=="dbaliasexpr" {
-                    if DBF_WINDOWS.with(|v|v.get()) {return Err(format!("line {}: alias->(expr) needs the D6a runtime, which the Windows DBF blob does not contain yet (regenerate it with the dbf-blobs workflow)",n));}
                     if args.len()!=2 || !matches!(&args[0],Expr::Str(_)) {return Err(format!("line {}: internal alias->(expr) expects an alias and an expression",n));}
                     type_expr(&args[1],env,sigs,n)?;
                 } else if matches!(id.as_str(),"dbselect"|"dbselectalias"|"dbselectfn"|"dbaliasfn"|"dbusedfn"|"dbcloseall") {
-                    // D6a (oracle probes d6_*): work-area table in the Linux runtime blob. The Windows blob predates it
-                    // (it needs the dbf-blobs workflow), so these forms are a named rejection there.
-                    if DBF_WINDOWS.with(|v|v.get()) {return Err(format!("line {}: work-area selection (SELECT/Select()/Alias()/Used()) needs the D6a runtime, which the Windows DBF blob does not contain yet (regenerate it with the dbf-blobs workflow)",n));}
+                    // D6a: work-area table in the Linux and Windows runtime blobs.
                     match id.as_str() {
                         "dbselect" => if args.len()!=1 || !matches!(type_expr(&args[0],env,sigs,n)?,Ty::I64) {return Err(format!("line {}: SELECT expects an integer area number, an alias name or a parenthesized integer expression",n));},
                         "dbselectalias" => if args.len()!=1 || !matches!(&args[0],Expr::Str(_)) {return Err(format!("line {}: internal SELECT alias expects a literal alias",n));},
@@ -19546,12 +19542,10 @@ fn cg_expr_inner(e: &Expr, env: &[CgLocal], sigs: &[Sig], strs: &mut Vec<String>
         Expr::Call(id,args) if dbf_result(id).is_some() => {
             match id.as_str() {
                 "dbusearea" if !hb_rdd() => {
-                    if !DBF_WINDOWS.with(|v|v.get()) {
-                        if let Expr::Str(al)=&args[3] {
-                            // D6a: the literal alias reaches the runtime work-area slot (Windows blob: compile-time only, as before).
-                            let it=strs.len();strs.push(al.to_ascii_uppercase());
-                            out.push_str(&format!("    lea .Lstr{}(%rip), %rdi\n    mov ${}, %esi\n    call hrdbf_app_alias_stage\n", it, al.len()));
-                        }
+                    if let Expr::Str(al)=&args[3] {
+                        // D6a: the literal alias reaches the runtime work-area slot.
+                        let it=strs.len();strs.push(al.to_ascii_uppercase());
+                        out.push_str(&format!("    lea .Lstr{}(%rip), %rdi\n    mov ${}, %esi\n    call hrdbf_app_alias_stage\n", it, al.len()));
                     }
                     cg_value(&args[2],env,sigs,strs,out,target);
                     out.push_str("    sub $16, %rsp\n    mov %rax, (%rsp)\n    mov %rax, %rdi\n    mov %rdx, %rsi\n");
