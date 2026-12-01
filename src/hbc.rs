@@ -26199,6 +26199,11 @@ fn object_dyn_slots(stmts: &[Stmt]) -> std::collections::HashSet<(String, usize)
     fn block(stmts: &[Stmt], scopes: &mut Vec<Vec<(String, usize)>>, seen: &mut std::collections::HashMap<(String, usize), Vec<u32>>, body: &[Stmt]) {
         let _ = stmts; scopes.push(Vec::new()); walk(body, scopes, seen); scopes.pop();
     }
+    // DYNSEND2c: bindings are keyed by (name, declaration line). If two
+    // declarations of one name ever carry the same line (no known producer:
+    // the preprocessor gives each expanded statement its own line; not
+    // proven impossible), the key is ambiguous, so both fall back to the
+    // published static behaviour (never widened) instead of being merged.
     fn walk(stmts: &[Stmt], scopes: &mut Vec<Vec<(String, usize)>>, seen: &mut std::collections::HashMap<(String, usize), Vec<u32>>) {
         for s in stmts {
             match s {
@@ -26233,7 +26238,9 @@ fn object_dyn_slots(stmts: &[Stmt]) -> std::collections::HashSet<(String, usize)
     }
     let mut seen = std::collections::HashMap::new();
     walk(stmts, &mut vec![Vec::new()], &mut seen);
-    seen.into_iter().filter(|(_, v)| v.iter().any(|&a| v.iter().any(|&b| a != b && !class_is_a(a, b) && !class_is_a(b, a)))).map(|(k, _)| k).collect()
+    let mut decls: std::collections::HashMap<(String, usize), usize> = std::collections::HashMap::new();
+    visit_stmts_ref(stmts, &mut |st| if let Stmt::Local(n, id, _) = st { *decls.entry((id.clone(), *n)).or_default() += 1; }, &mut |_| {});
+    seen.into_iter().filter(|(k, _)| decls.get(k).copied().unwrap_or(0) <= 1).filter(|(_, v)| v.iter().any(|&a| v.iter().any(|&b| a != b && !class_is_a(a, b) && !class_is_a(b, a)))).map(|(k, _)| k).collect()
 }
 
 // DYNSEND2b: a name registered for dynamic dispatch hijacks a send only
@@ -49000,5 +49007,69 @@ mod object_data_blob_tests {
             assert_eq!(p.matches(".Lhrobj_objfree:").count(), 1, "{}", name);
             assert_eq!(p.matches("\tcmpq\t$13, 16(%rax)\n\tje\t.Lhrobj_objfree\n").count(), 1, "{}", name);
         }
+    }
+}
+
+#[cfg(test)]
+mod object_dyn_slots_tests {
+    use super::*;
+    fn cls(name: &str) -> ClassInfo {
+        ClassInfo { name: name.into(), parent: None, own_start: 0, ndatas: 0, datas: vec![], slots: vec![], virtuals: vec![], inline_methods: std::collections::HashSet::new(), ctor: None, inits: vec![] }
+    }
+    fn newo(c: &str) -> Expr { Expr::Send(Box::new(Expr::Call(c.into(), vec![])), "new".into(), vec![]) }
+    fn asg(n: usize, c: &str) -> Stmt { Stmt::Assign(n, "o".into(), newo(c)) }
+    fn setup() { CLASSES.with(|c| { let mut v = c.borrow_mut(); v.clear(); v.push(cls("Dog")); v.push(cls("Cat")); }); }
+    // DYNSEND2c (C2 item 1): every Stmt variant that owns a body is walked.
+    // A Dog assignment before the construct and a Cat assignment inside its
+    // body must charge the SAME binding, so it widens (key = decl line 1).
+    #[test]
+    fn every_body_variant_is_walked() {
+        setup();
+        let decl = || Stmt::Local(1, "o".into(), Expr::Nil);
+        let t = || Expr::Log(true);
+        let wrappers: Vec<(&str, Stmt)> = vec![
+            ("if-then", Stmt::If(2, t(), vec![asg(3, "Cat")], vec![])),
+            ("if-else", Stmt::If(2, t(), vec![], vec![asg(3, "Cat")])),
+            ("while", Stmt::While(2, t(), vec![asg(3, "Cat")])),
+            ("for", Stmt::For(2, "i".into(), Expr::Int("1".into()), Expr::Int("2".into()), Expr::Int("1".into()), vec![asg(3, "Cat")])),
+            ("foreach", Stmt::ForEach(2, "x".into(), Expr::Nil, vec![asg(3, "Cat")], false)),
+            ("foreachmulti", Stmt::ForEachMulti(2, vec!["x".into()], vec![Expr::Nil], vec![asg(3, "Cat")], false)),
+            ("switch-arm", Stmt::Switch(2, Expr::Nil, vec![(3, CaseLit::Int("1".into()), vec![asg(3, "Cat")])], None)),
+            ("switch-otherwise", Stmt::Switch(2, Expr::Nil, vec![], Some((3, vec![asg(3, "Cat")])))),
+            ("try-body", Stmt::Try(2, vec![asg(3, "Cat")], None, None)),
+            ("try-catch", Stmt::Try(2, vec![], Some((None, vec![asg(3, "Cat")])), None)),
+            ("try-finally", Stmt::Try(2, vec![], None, Some(vec![asg(3, "Cat")]))),
+        ];
+        for (name, w) in wrappers {
+            let got = object_dyn_slots(&[decl(), asg(2, "Dog"), w]);
+            assert!(got.contains(&("o".to_string(), 1)), "{} body is not walked", name);
+        }
+    }
+    // Nested blocks: the inner assignment reaches the OUTER binding (innermost declared binding wins).
+    #[test]
+    fn nested_body_assignment_charges_outer_binding() {
+        setup();
+        let inner = Stmt::If(3, Expr::Log(true), vec![Stmt::While(4, Expr::Log(true), vec![asg(5, "Cat")])], vec![]);
+        let got = object_dyn_slots(&[Stmt::Local(1, "o".into(), newo("Dog")), inner]);
+        assert!(got.contains(&("o".to_string(), 1)));
+    }
+    // Sibling bindings of one name never merge.
+    #[test]
+    fn sibling_bindings_do_not_merge() {
+        setup();
+        let a = Stmt::If(2, Expr::Log(true), vec![Stmt::Local(3, "o".into(), newo("Dog"))], vec![]);
+        let b = Stmt::If(5, Expr::Log(true), vec![Stmt::Local(6, "o".into(), newo("Cat"))], vec![]);
+        assert!(object_dyn_slots(&[a, b]).is_empty());
+    }
+    // Two declarations of one name on one line: ambiguous key, both stay static (never widened).
+    #[test]
+    fn same_name_same_line_collision_is_not_widened() {
+        setup();
+        let a = Stmt::If(2, Expr::Log(true), vec![Stmt::Local(3, "o".into(), newo("Dog")), asg(3, "Cat")], vec![]);
+        let b = Stmt::If(2, Expr::Log(true), vec![Stmt::Local(3, "o".into(), newo("Cat"))], vec![]);
+        assert!(object_dyn_slots(&[a, b]).is_empty());
+        // control: without the collision the same binding widens
+        let c = Stmt::If(2, Expr::Log(true), vec![Stmt::Local(3, "o".into(), newo("Dog")), asg(4, "Cat")], vec![]);
+        assert!(object_dyn_slots(&[c]).contains(&("o".to_string(), 3)));
     }
 }

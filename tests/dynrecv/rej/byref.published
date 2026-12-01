@@ -1,0 +1,1 @@
+error: line 18: type mismatch in assignment to `o` (a `cat` is not a `dog`)

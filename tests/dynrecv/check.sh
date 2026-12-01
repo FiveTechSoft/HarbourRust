@@ -6,7 +6,9 @@
 # compiler (block-scoped static dispatch is existing behaviour this front must not regress, C2 item 1) and mixed's is
 # constructed from that capture plus the oracle-captured dy_local semantics (widened scope dispatches dynamically,
 # sibling scope of the same name stays static and keeps member reads). Kept limits are named compile rejections, each
-# with an oracle capture of the oracle's own (accepting) behaviour. dynrecv_loop also measures peak RSS (C2 item 3).
+# with an oracle capture of the oracle's own (accepting) behaviour. rej/nest, nest2, byref, byref2 are block-LOCAL shapes the
+# oracle itself rejects (E0004), so they carry .published captures (the published compiler's message) instead; the
+# scope tests prove widening never leaks into a sibling or enclosing binding and never miscompiles. dynrecv_loop also measures peak RSS (C2 item 3).
 H=${1:-./hbc}; D=tests/dynrecv; T=$(mktemp -d); fail=0
 for f in $D/dynrecv_*.prg; do p=$(basename $f .prg)
   $H $f $T/c >/dev/null 2>&1 && timeout 10 $T/c </dev/null 2>&1 | sed 's/[ \t]*$//' > $T/c.out; cmp -s $T/c.out $D/$p.oracle && echo "PASS $p == expected capture" || { echo "FAIL $p"; fail=1; }
@@ -21,6 +23,12 @@ member on a Dyn value
 args B1 dynamic message arguments require
 retv B1 Dyn arithmetic/comparison is outside scope
 virt B1 Dyn arithmetic/comparison is outside scope
+foreach B1 mixed-method programs do not yet combine with
+switch B1 mixed-method programs do not yet combine with
+nest duplicate local
+nest2 duplicate local
+byref B1 mixed-method programs do not yet combine with
+byref2 B1 mixed-method programs do not yet combine with
 LIST
 # retain/free of the Dyn slot under reassignment: 300000 fresh objects must not grow peak RSS (C2 item 3)
 $H $D/dynrecv_loop.prg $T/l >/dev/null 2>&1
