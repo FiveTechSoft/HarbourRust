@@ -1369,7 +1369,7 @@ pos2 tests/t1373_return_nil_parens.prg tests/expectations/qout/t1373_return_nil_
 pos2 tests/t1374_pragma_es0.prg tests/expectations/qout/t1374_pragma_es0.linux.out tests/expectations/qout/t1374_pragma_es0.windows.out
 neg tests/t1375_set_float_rhs_neg.prg inline `:=` in an expression supports integer/logical values only
 neg tests/t1376_set_undeclared_neg.prg assignment to undeclared variable `z`
-neg tests/t1377_pragma_other_neg.prg #pragma `-b-` is not in this PoC
+neg tests/t1377_pragma_other_neg.prg #pragma `-b+` is not in this PoC
 neg tests/t1378_seq_dyn_call_neg.prg parenthesized comma expressions support
 neg tests/t1379_set_byref_neg.prg inline `:=` through a by-reference parameter is not in this increment
 pos2 tests/t711_dyn_bool_reassign.prg tests/expectations/qout/t711_dyn_bool_reassign.linux.out tests/expectations/qout/t711_dyn_bool_reassign.windows.out

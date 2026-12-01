@@ -2194,7 +2194,13 @@ pub fn process(path: &str, pp: &mut Pp, out: &mut String, depth: usize) -> Resul
                 if emitting && (a.eq_ignore_ascii_case("begindump") || a.eq_ignore_ascii_case("enddump")) {
                     return Err(format!("line {}: #pragma {} (embedded C) is not supported: hbc has no C stage; put the C in a separate file compiled with a C compiler and link it through the Extend bridge (docs/EXTEND-BRIDGE.md)", line, a));
                 }
-                let inert = a.len() > 3 && a.starts_with("-es") && a[3..].bytes().all(|b| b.is_ascii_digit());
+                // PRAGMA1: `-b-` (debug info off) and `linenumber=on` (the default) are inert for output
+                // (oracle probes pg1/pg2: ProcLine and every printed byte equal; case-insensitive, spaces around
+                // `=` accepted, any position in the file). `-b+`, `linenumber=off` (ProcLine becomes 0) and the
+                // rest stay named rejections.
+                let norm: String = a.chars().filter(|c| !c.is_whitespace()).collect::<String>().to_ascii_lowercase();
+                let inert = (a.len() > 3 && a.starts_with("-es") && a[3..].bytes().all(|b| b.is_ascii_digit()))
+                    || norm == "-b-" || norm == "linenumber=on";
                 if emitting && !inert {
                     return Err(format!("line {}: #pragma `{}` is not in this PoC (only the inert warning-severity switch -es<N> is accepted)", line, a));
                 }
