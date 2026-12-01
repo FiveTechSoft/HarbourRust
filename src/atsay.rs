@@ -203,25 +203,26 @@ pub fn desugar(lines: Vec<(usize, Vec<Tok>)>) -> Result<Vec<(usize, Vec<Tok>)>, 
     for (_, t) in lines.iter() {
         for w in t.windows(2) {
             if let (a, Tok::Ident(nm)) = (&w[0], &w[1]) {
-                if *a == Tok::KwFunction || is_word(a, "procedure") { user_fn.push(nm.to_ascii_lowercase()); }
+                if *a == Tok::KwFunction || *a == Tok::KwMethod || is_word(a, "procedure") { user_fn.push(nm.to_ascii_lowercase()); }
             }
         }
     }
-    let cursor_fn = |t: &Tok, nx: Option<&Tok>| -> Option<&'static str> {
+    let cursor_fn = |pv: Option<&Tok>, t: &Tok, nx: Option<&Tok>| -> Option<&'static str> {
         if nx != Some(&Tok::LParen) { return None; }
+        if matches!(pv, Some(Tok::Colon) | Some(Tok::ColonColon) | Some(Tok::KwFunction) | Some(Tok::KwMethod)) || pv.map_or(false, |p| is_word(p, "procedure")) { return None; }
         for (n, h) in CURSOR_FNS.iter() {
             if is_word(t, n) && !user_fn.iter().any(|u| u == n) { return Some(*h); }
         }
         None
     };
-    let uses_fn = lines.iter().any(|(_, t)| t.windows(2).any(|w| cursor_fn(&w[0], Some(&w[1])).is_some()));
+    let uses_fn = lines.iter().any(|(_, t)| t.iter().enumerate().any(|(i, x)| cursor_fn(if i > 0 { t.get(i - 1) } else { None }, x, t.get(i + 1)).is_some()));
     let uses = uses_fn || lines.iter().any(|(_, t)| t.first() == Some(&Tok::At) && lower_say(t).is_some());
     if !uses { return Ok(lines); }
     for (n, t) in lines.iter() {
         let out_line = t.first() == Some(&Tok::At) || t.first().map_or(false, |f| matches!(f, Tok::Question | Tok::QuestionQ));
         if !out_line { continue; }
         for w in t.windows(3) {
-            if is_word(&w[0], "chr") && w[1] == Tok::LParen {
+            if is_word(&w[0], "chr") && w[1] == Tok::LParen && !prev_is_lparen(t, &w[0]) {
                 if let Tok::Int(v) = &w[2] { if v.parse::<i64>().map_or(false, |k| k < 32) {
                     return Err(format!("line {}: a literal Chr() control character (below 32) in @ SAY / ? / ?? text is not modelled by the gtstd screen emulation", n));
                 } }
@@ -231,7 +232,8 @@ pub fn desugar(lines: Vec<(usize, Vec<Tok>)>) -> Result<Vec<(usize, Vec<Tok>)>, 
     let lines: Vec<(usize, Vec<Tok>)> = lines.into_iter().map(|(n, mut t)| {
         for i in 0..t.len() {
             let nx = t.get(i + 1).cloned();
-            if let Some(h) = cursor_fn(&t[i], nx.as_ref()) { t[i] = Tok::Ident(h.into()); }
+            let pv = if i > 0 { Some(t[i - 1].clone()) } else { None };
+            if let Some(h) = cursor_fn(pv.as_ref(), &t[i], nx.as_ref()) { t[i] = Tok::Ident(h.into()); }
         }
         (n, t)
     }).collect();
@@ -368,4 +370,10 @@ fn literal_range(t: &[Tok]) -> Option<&'static str> {
     if let [Tok::Minus, Tok::Int(_)] = row { return Some("a negative literal row"); }
     if let [Tok::Minus, Tok::Int(_)] = col { return Some("a negative literal column"); }
     None
+}
+
+// Chr(<literal below 32>) that is the direct argument of another call (Asc(Chr(0)), Len(Chr(7))) is not output text: no compile-time rejection.
+fn prev_is_lparen(t: &[Tok], at: &Tok) -> bool {
+    let i = t.iter().position(|x| std::ptr::eq(x, at)).unwrap_or(0);
+    i > 0 && t[i - 1] == Tok::LParen
 }
