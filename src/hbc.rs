@@ -5238,6 +5238,15 @@ fn parse(src: &str) -> Result<Prog, String> {
             i += 1;
             continue;
         }
+        // ANNOUNCE <name> (file scope): declares the module's own link-time name; it has no runtime effect
+        // (oracle probes: accepted before, between and after functions, repeated, same name as a function,
+        // case-insensitive, trailing // comment). Malformed forms (no name, a comma list, a non-identifier name)
+        // keep the generic rejection, as the oracle rejects them too. ANNOUNCE inside a procedure body is
+        // accepted by the oracle but not here (declared limit, test announce_in_proc).
+        if toks.len() == 2 && matches!(&toks[0], Tok::Ident(id) if id.eq_ignore_ascii_case("announce")) && matches!(&toks[1], Tok::Ident(_)) {
+            i += 1;
+            continue;
+        }
         if matches!(&toks[0], Tok::Ident(id) if id.eq_ignore_ascii_case("request")) {
             // REQUEST pulls a module (and its init code) into the link.
             // This subset has no module linking, so the only REQUEST that

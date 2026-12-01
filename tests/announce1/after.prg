@@ -1,0 +1,4 @@
+PROCEDURE Main()
+   ? "m"
+RETURN
+ANNOUNCE Foo
