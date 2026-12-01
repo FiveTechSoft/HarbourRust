@@ -4675,9 +4675,11 @@ fn parse_stmts(lines: &[(usize, Vec<Tok>)], i: &mut usize, out: &mut Vec<Stmt>, 
                     if args.len() < 2 || args.len() > 4 {
                         return Err(format!("line {}: `aeval` takes 2 to 4 arguments (array, block [, start [, count]])", n));
                     }
-                    let aname = if let Expr::Var(v) = &args[0] { v.clone() } else {
-                        return Err(format!("line {}: `aeval` expects an array variable as its first argument in this increment", n));
-                    };
+                    // AEVAL2: a non-variable first argument (array
+                    // literal, call result) is evaluated ONCE, first (argument
+                    // order), into a hidden local; a plain variable keeps the
+                    // original lowering unchanged.
+                    let (aname, hoist) = if let Expr::Var(v) = &args[0] { (v.clone(), false) } else { (format!("__aeval#a#{}", n), true) };
                     let sname = format!("__aeval#s#{}", n);
                     let srname = format!("__aeval#sr#{}", n);
                     let crname = format!("__aeval#cr#{}", n);
@@ -4714,6 +4716,7 @@ fn parse_stmts(lines: &[(usize, Vec<Tok>)], i: &mut usize, out: &mut Vec<Stmt>, 
                         Expr::Index(aname.clone(), Box::new(Expr::Var(iname.clone()))),
                         Expr::Var(iname.clone()),
                     ]))];
+                    if hoist { out.push(Stmt::Local(n, aname.clone(), args[0].clone())); }
                     out.push(Stmt::Local(n, bname.clone(), args[1].clone()));
                     if args.len() >= 3 {
                         out.push(Stmt::Local(n, srname.clone(), args[2].clone()));

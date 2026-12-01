@@ -1411,13 +1411,14 @@ pos2 tests/t1411_replicate_userfn_arg.prg tests/expectations/qout/t1411_replicat
 pos2 tests/t1412_aeval_basic.prg tests/expectations/qout/t1412_aeval_basic.linux.out tests/expectations/qout/t1412_aeval_basic.windows.out
 pos2 tests/t1413_aeval_bounds.prg tests/expectations/qout/t1413_aeval_bounds.linux.out tests/expectations/qout/t1413_aeval_bounds.windows.out
 neg tests/t1414_aeval_neg_onearg.prg `aeval` takes 2 to 4 arguments
-neg tests/t1415_aeval_neg_nonvar.prg `aeval` expects an array variable
+neg tests/t1415_aeval_neg_nonvar.prg codeblock arguments must be integers
 neg tests/t1416_aeval_neg_expr.prg unknown function `aeval`
 pos2 tests/t1417_aeval_single_eval.prg tests/expectations/qout/t1417_aeval_single_eval.linux.out tests/expectations/qout/t1417_aeval_single_eval.windows.out
 pos2 tests/t1418_aeval_args_even_when_empty.prg tests/expectations/qout/t1418_aeval_args_even_when_empty.linux.out tests/expectations/qout/t1418_aeval_args_even_when_empty.windows.out
 pos2 tests/t1419_aeval_end_overflow.prg tests/expectations/qout/t1419_aeval_end_overflow.linux.out tests/expectations/qout/t1419_aeval_end_overflow.windows.out
 pos2 tests/t1420_aeval_hygienic_temps.prg tests/expectations/qout/t1420_aeval_hygienic_temps.linux.out tests/expectations/qout/t1420_aeval_hygienic_temps.windows.out
 neg tests/t1421_aeval_neg_zeroarg.prg `aeval` takes 2 to 4 arguments
+pos2 tests/t1422_aeval_literal_array.prg tests/expectations/qout/t1422_aeval_literal_array.linux.out tests/expectations/qout/t1422_aeval_literal_array.windows.out
 pos2 tests/t1422_mixed_dyn_cells.prg tests/expectations/qout/t1422_mixed_dyn_cells.linux.out tests/expectations/qout/t1422_mixed_dyn_cells.windows.out
 pos2 tests/t1423_mixed_dyn_arith.prg tests/expectations/qout/t1423_mixed_dyn_arith.linux.out tests/expectations/qout/t1423_mixed_dyn_arith.windows.out
 neg tests/t1424_mixed_cell_store_neg.prg storing a cell of the mixed array
