@@ -5421,7 +5421,7 @@ fn parse(src: &str) -> Result<Prog, String> {
                     check_ident(&name, ln)?;
                     let lname = name.to_lowercase();
                     if decl.datas.iter().any(|(d, _)| d.eq_ignore_ascii_case(&name)) {
-                        return Err(format!("line {}: `{} {}` collides with a DATA of the same name (Harbour behaviour not probed; named rejection)", ln, word, name));
+                        return Err(format!("line {}: `{} {}` collides with a DATA of the same name (the oracle build accepts the redeclaration, probe sgb6; named rejection)", ln, word, name));
                     }
                     let routed = match (&via_method, &inline_body) {
                         (Some(m), None) => m.to_lowercase(),
@@ -6476,7 +6476,7 @@ fn build_class_table(decls: &[ClassDecl], methods: &[MethodDef]) -> Result<Vec<C
                     cur = table[pi as usize].parent;
                 }
                 if clash {
-                    return Err(format!("class `{}`: virtual member `{}` collides with a DATA of the same name (Harbour behaviour not probed; named rejection)", d.name, vn));
+                    return Err(format!("class `{}`: virtual member `{}` collides with a DATA of the same name (the oracle build accepts the redeclaration, probe sgb6; named rejection)", d.name, vn));
                 }
             }
             for (routed, via_kw) in [g, s].into_iter().flatten() {

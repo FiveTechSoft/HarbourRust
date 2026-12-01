@@ -6,7 +6,7 @@
 set -o pipefail
 H=${1:-./hbc}; D=tests/setget; T=$(mktemp -d); fail=0
 trap 'rm -rf "$T"' EXIT
-for p in sg_acc sg_asg sg_pair sg_inh sg_meth2 sg_self sg_two sg_multi sg_def; do
+for p in sg_acc sg_asg sg_pair sg_inh sg_meth2 sg_self sg_two sg_multi sg_def sgb3; do
   rm -f "$T/c" "$T/c.out"
   if "$H" "$D/$p.prg" "$T/c" >"$T/build.log" 2>&1 && timeout 10 "$T/c" </dev/null >"$T/raw" 2>&1 && sed 's/[ \t]*$//' "$T/raw" >"$T/c.out" && cmp -s "$T/c.out" "$D/$p.oracle"; then
     echo "PASS $p == oracle capture"
@@ -20,7 +20,11 @@ for spec in \
   "sg_selfrw|covered LIMIT (FD1)" \
   "sg_comp|covered LIMIT (FD1)" \
   "sg_str|must be a string" \
-  "sg_apar|with parameters is outside this increment"; do
+  "sg_apar|with parameters is outside this increment" \
+  "sgb2|from here raises a Harbour scope violation at run time (BASE/41" \
+  "sgb4|trailing tokens after expression" \
+  "sgb5p|which has a parameter without type evidence" \
+  "sgb6|collides with a DATA of the same name (the oracle build accepts"; do
   p=${spec%%|*}; needle=${spec#*|}
   rm -f "$T/c"
   "$H" "$D/$p.prg" "$T/c" >"$T/reject.log" 2>&1; rc=$?

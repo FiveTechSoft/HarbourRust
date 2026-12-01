@@ -45,3 +45,41 @@ source was read for this family.
 ## Run
 
     bash tests/setget/check.sh ./hbc
+
+## SETGET1b (review complement)
+
+Answers to the six review items, each with its probe:
+
+1. Dyn receiver (unknown class) with a virtual member: not measured here;
+   the DYNSEND front owns dynamic receivers. Probing found no admitted
+   shape that constructs a Dyn slot holding an object (probe sgb1: the
+   `iif` screen requires both branches to share a scalar type and rejects
+   Obj-vs-Obj before any member access).
+2. HIDDEN virtual: hbc already rejects at compile time with the existing
+   named scope message (probe sgb2, "from here raises a Harbour scope
+   violation at run time (BASE/41"); the oracle build compiles and raises
+   the BASE/41 dialog at run time (headless observation, rc=124).
+   PROTECTED: not measured.
+3. Child class redeclaring only the ACCESS side of a pair: compiles and
+   matches the oracle capture exactly (probe sgb3, output 105): the child
+   getter overrides, the parent setter is inherited.
+4. Assignment value of a virtual write (`x := o:v := 5`): the oracle
+   build accepts it; hbc rejects at parse time with "trailing tokens
+   after expression" (probe sgb4). Loud, not silent; the message is
+   generic, not dedicated to this shape.
+5. SETGET_SEND (thread_local): the probed scenario (setter with a typed
+   parameter, RHS call passing an object as argument 1, probe sgb5p) is
+   still rejected by the object-boundary screen (the New-forwarding
+   variant). A control build with the SETGET_SEND exemption removed shows
+   sg_selfrw is the only suite probe that consumes the exemption; the
+   synthetic self-send consumes the flag it set itself. No tested
+   user-level call shape reaches the boundary screen at argument 1 during
+   a virtual-write RHS, so no leaked-consumption producer is known;
+   unreachability of a leak is not proven.
+6. Wording: `sg_ro`/`sg_wo` are compile-time rejections where Harbour
+   compiles and fails at run time (declared limit, not parity). The
+   DATA-name collision and ACCESS/ASSIGN form rejections other than
+   `sg_apar` are declared gaps; the collision message now names its
+   oracle probe (sgb6: Harbour compiles and prints 2, the ACCESS route
+   shadows the DATA on read). The 518-program asm zero-DIFF control does
+   not exercise ACCESS/ASSIGN; it only bounds unrelated edits.
