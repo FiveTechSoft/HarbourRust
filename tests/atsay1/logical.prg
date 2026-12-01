@@ -1,0 +1,4 @@
+PROCEDURE Main()
+@ 1,0 SAY .T.
+@ 1,10 SAY .F.
+RETURN

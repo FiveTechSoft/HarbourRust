@@ -1,0 +1,6 @@
+PROCEDURE Main()
+LOCAL i
+FOR i := 0 TO 4
+@ i,i*3 SAY i
+NEXT
+RETURN

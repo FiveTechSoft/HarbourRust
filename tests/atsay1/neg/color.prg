@@ -1,0 +1,3 @@
+PROCEDURE Main()
+@ 1,1 SAY "a" COLOR "W/N"
+RETURN

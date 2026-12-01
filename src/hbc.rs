@@ -11,6 +11,7 @@ macro_rules! lf_str {
 }
 mod hbmk2;
 mod class_var;
+mod atsay;
 mod method_arrays;
 mod method_results;
 mod shared_local;
@@ -5214,6 +5215,7 @@ fn parse(src: &str) -> Result<Prog, String> {
 
     let mut module_slots: Vec<(usize, String, Expr)> = Vec::new();
     let mut funcs: Vec<Func> = Vec::new();
+    let lines = atsay::desugar(lines)?;
     let lines = class_var::desugar(lines)?;
     let mut classes: Vec<ClassDecl> = Vec::new();
     let mut methods: Vec<MethodDef> = Vec::new();

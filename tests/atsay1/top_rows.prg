@@ -1,0 +1,3 @@
+PROCEDURE Main()
+@ 22,0 SAY "row22"
+RETURN
