@@ -1,0 +1,12 @@
+#include "hbclass.ch"
+CREATE CLASS A
+   ACCESS v INLINE 1
+   ASSIGN v(x) INLINE NIL
+ENDCLASS
+CREATE CLASS B
+   ACCESS v INLINE 2
+   ASSIGN v(x) INLINE NIL
+ENDCLASS
+FUNCTION Main()
+   ? A():New():v, B():New():v
+RETURN NIL

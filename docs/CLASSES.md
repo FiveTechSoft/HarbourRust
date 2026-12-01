@@ -16,6 +16,14 @@ constructor answers a default `New()` returning the instance, like Harbour.
 An inherited constructor types as the receiver's class, so the
 `local d := Dog():New()` idiom works.
 
+`ACCESS`/`ASSIGN` virtual members are supported: a read routes to the
+getter message (default the member name), a write to the setter message
+(default `_` + name). INLINE forms generate the routed method
+(`ACCESS v INLINE e`, `ASSIGN v(x) INLINE e`); bare forms route to methods
+named after the member; `ACCESS v METHOD m` / `ASSIGN v METHOD m` route to
+a declared out-of-line method. Virtual members inherit and merge across the
+hierarchy like Harbour (tests/setget).
+
 ```harbour
 CREATE CLASS Animal
    DATA name INIT "?"
@@ -54,6 +62,19 @@ runtime blob clean under AddressSanitizer and UBSan.
 
 ## Declared limits (explicit compile-time rejections, never silent)
 
+- Writing an `ACCESS`-only virtual member raises BASE/1005 in Harbour and
+  reading an `ASSIGN`-only one raises BASE/1004; both are compile-time
+  named rejections here (oracles sg_ro/sg_wo).
+- An `ACCESS`/`ASSIGN` `METHOD m` route to a method declared INLINE in the
+  class fails the Harbour build at link time (no external symbol); a named
+  rejection here (oracle sg_meth).
+- A virtual member read feeding Dyn arithmetic (`o:v := o:v + 1` and
+  friends) hits the covered LIMIT (FD1) screen, like any Dyn arithmetic
+  outside a Dyn-aware consumer; Harbour runs it (oracles sg_chain,
+  sg_selfrw, sg_comp). An owned string value into a setter parameter
+  retained in a string-typed member follows the existing argument-boundary
+  rules for callee-retained string parameters; literal strings pass (oracle
+  sg_str).
 - `DATA` holds scalars only; object or array members are not yet supported
   (cycle management comes first).
 - Single inheritance only; Harbour's multiple inheritance is a named
