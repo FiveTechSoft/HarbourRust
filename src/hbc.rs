@@ -6149,6 +6149,7 @@ fn set_numeric(f: &Func) {
     // created before the FOR and called indirectly from its body.
     visit_stmts_ref(&f.stmts,&mut |_|{},&mut |e|if let Expr::BlockLit(..)=e{locals.retain(|v|!expr_mentions(e,v));});
     FOR_LOCAL_NAMES.with(|m|*m.borrow_mut()=locals);
+    OBJ_DYN_SLOTS.with(|s| *s.borrow_mut()=object_dyn_slots(&f.stmts));
     NUM_LOCALS.with(|s| *s.borrow_mut()=prescan_numeric(f));
     STATIC_DYN.with(|s|{
         let mut roots:std::collections::HashSet<String>=f.stmts.iter().filter_map(|s|if let Stmt::Static(_,id,Expr::Nil)=s {if !matches!(module_static::kind(&f.name,id),Some(Ty::Obj(_))){Some(id.clone())}else{None}}else{None}).collect();
@@ -6240,6 +6241,7 @@ thread_local! {
     // Both layout passes consult it so the slot is 8-byte kind-9 from
     // declaration, in lockstep with the checker's final types.
     static OBJ_NARROW: std::cell::RefCell<std::collections::HashMap<(String, String), u32>> = std::cell::RefCell::new(std::collections::HashMap::new());
+    static OBJ_DYN_SLOTS: std::cell::RefCell<std::collections::HashSet<String>> = std::cell::RefCell::new(std::collections::HashSet::new());
     // Virtual dispatch: while a Send arm emits its synthetic leading-Self
     // call, this holds the hierarchy-wide mtable slot; the internal-call
     // emission then loads the target from the RECEIVER's descriptor
@@ -14441,6 +14443,10 @@ fn check_stmts(stmts: &[Stmt], env: &mut Vec<Local>, sigs: &mut Vec<Sig>, ret: &
                     && bare_local_is_fresh_array(stmts,si,id) {Ty::DArr} else {t};
                 let t=if t==Ty::Dyn && matches!(e,Expr::Nil) && !byref_names.contains(id) && bare_local_is_tokens(stmts,si,id){Ty::DArrS}else{t};
                 let t=if t==Ty::Dyn&&matches!(e,Expr::Nil)&&!byref_names.contains(id)&&bare_local_is_nested_i64_array(stmts,si,id){Ty::DArr2}else{t};
+                // Front (b): a local pre-scanned as holding objects of
+                // unrelated classes keeps the tagged slot from the start
+                // (never by-ref); all its sends use Dyn dispatch.
+                let t = if matches!(t, Ty::Obj(_)) && !byref_names.contains(id) && OBJ_DYN_SLOTS.with(|s| s.borrow().contains(id)) { Ty::Dyn } else { t };
                 env.push(Local { name: id.clone(), ty: t, moved: false, ro: false, byref: false });
                 // Object narrowing handoff, recorded AT the narrowing
                 // (a declaration inside a loop body leaves the final env
@@ -16290,6 +16296,11 @@ fn check_stmts(stmts: &[Stmt], env: &mut Vec<Local>, sigs: &mut Vec<Sig>, ret: &
                     }
                 } else if env[idx].ty == Ty::Dyn && env[idx].byref && matches!(t, Ty::Obj(_)) && CUR_FN.with(|c| enum_protocol_method(&c.borrow())) {
                     return Err(format!("line {}: an object written into the enumerator variable `{}` of an object `for each` protocol method is not in this increment (the by-ref store has no object form; strings, integers, floats and logicals work)", n, id));
+                } else if env[idx].ty == Ty::Dyn && matches!(t, Ty::Obj(_)) && !env[idx].byref && OBJ_DYN_SLOTS.with(|s| s.borrow().contains(id)) {
+                    // Front (b): the slot was pre-scanned as holding
+                    // objects of unrelated classes; it STAYS the tagged
+                    // union and the store shares the reference (same
+                    // shape as an object argument in a Dyn parameter).
                 } else if env[idx].ty == Ty::Dyn && matches!(t, Ty::Obj(_)) {
                     // Harbour idiom `local o; o := TClass()`: the Dyn
                     // local NARROWS to an object slot (8-byte casilla).
@@ -26158,6 +26169,32 @@ fn byref_names_in(stmts: &[Stmt]) -> std::collections::HashSet<String> {
 // owned from the declaration on, exactly like the `local c := ""`
 // accumulator. Syntactic, shared by the checker and the layout so both
 // pick the same slot kind.
+// Front (b) DYNSEND2: a bare local assigned FRESH objects of two
+// unrelated classes (direct X():New(...) shapes only) keeps the Dyn
+// tagged slot instead of narrowing to the first class; its sends then
+// route via the existing Dyn receiver machinery. Aliases, calls and
+// field stores do not count: the slot narrows as before and the named
+// mismatch rejection stays for them.
+fn object_dyn_slots(stmts: &[Stmt]) -> std::collections::HashSet<String> {
+    fn fresh_obj_class(e: &Expr) -> Option<u32> {
+        match e {
+            Expr::Seq(es) => es.last().and_then(fresh_obj_class),
+            Expr::Send(recv, name, _) if name.eq_ignore_ascii_case("new") => match &**recv {
+                Expr::Call(cls, _) | Expr::Var(cls) => class_find(cls),
+                _ => None,
+            },
+            _ => None,
+        }
+    }
+    let mut seen: std::collections::HashMap<String, Vec<u32>> = std::collections::HashMap::new();
+    visit_stmts_ref(stmts, &mut |s| match s {
+        Stmt::Assign(_, id, e) | Stmt::Local(_, id, e) => {
+            if let Some(ci) = fresh_obj_class(e) { seen.entry(id.clone()).or_default().push(ci); }
+        }
+        _ => {}
+    }, &mut |_| {});
+    seen.into_iter().filter(|(_, v)| v.iter().any(|&a| v.iter().any(|&b| a != b && !class_is_a(a, b) && !class_is_a(b, a)))).map(|(k, _)| k).collect()
+}
 fn concat_assigned_in(stmts: &[Stmt]) -> std::collections::HashSet<String> {
     fn owned_assign(e: &Expr) -> bool {
         match e {
@@ -26639,6 +26676,10 @@ fn layout_locals(stmts: &[Stmt], env: &mut Vec<CgLocal>, sigs: &[Sig], frame: &m
                 if t==Ty::Dyn && matches!(e,Expr::Nil) && !byref_names.contains(id) && bare_local_is_fresh_array(stmts,si,id) {t=Ty::DArr;}
                 if t==Ty::Dyn && matches!(e,Expr::Nil) && !byref_names.contains(id) && bare_local_is_tokens(stmts,si,id){t=Ty::DArrS;}
                 if t==Ty::Dyn&&matches!(e,Expr::Nil)&&!byref_names.contains(id)&&bare_local_is_nested_i64_array(stmts,si,id){t=Ty::DArr2;}
+                // Front (b) DYNSEND2: in lockstep with the checker, a
+                // pre-scanned unrelated-classes local keeps the tagged
+                // 16-byte slot (the handoff below has no entry for it).
+                if matches!(t, Ty::Obj(_)) && !byref_names.contains(id) && OBJ_DYN_SLOTS.with(|s| s.borrow().contains(id)) { t = Ty::Dyn; }
                 // Object narrowing handoff (see OBJ_NARROW): the slot is
                 // the 8-byte object casilla the checker settled on.
                 if let Some(ci) = OBJ_NARROW.with(|m| m.borrow().get(&(CUR_FN.with(|c| c.borrow().clone()), id.clone())).copied()) { t = Ty::Obj(ci); }
@@ -28773,6 +28814,10 @@ fn cg_stmts(stmts: &[Stmt], env: &mut Vec<CgLocal>, frame: &mut usize, sigs: &[S
                 if bare_tokens {t=Ty::DArrS;}
                 let bare_nested=t==Ty::Dyn&&matches!(e,Expr::Nil)&&!byref_names.contains(id)&&bare_local_is_nested_i64_array(stmts,si,id);
                 if bare_nested{t=Ty::DArr2;}
+                // Front (b) DYNSEND2: same KEEP_DYN widening as the
+                // checker and layout_locals (pre-scanned unrelated
+                // classes; never by-ref).
+                if matches!(t, Ty::Obj(_)) && !byref_names.contains(id) && OBJ_DYN_SLOTS.with(|s| s.borrow().contains(id)) { t = Ty::Dyn; }
                 // Same object-narrowing handoff as layout_locals.
                 if let Some(ci) = OBJ_NARROW.with(|m| m.borrow().get(&(CUR_FN.with(|c| c.borrow().clone()), id.clone())).copied()) { t = Ty::Obj(ci); }
                 *frame += size_of(t);
@@ -28860,6 +28905,13 @@ fn cg_stmts(stmts: &[Stmt], env: &mut Vec<CgLocal>, frame: &mut usize, sigs: &[S
                         cg_value(e, env, sigs, strs, out, target);
                         if module_static::string_value(e) { out.push_str("    mov %rax, %rdi\n    mov %rdx, %rsi\n    call hbc_strcpy\n"); }
                         if arena_stmt { CG_ARENA_ROOT.with(|c| c.set(false)); }
+                        // Front (b) DYNSEND2: object initializer of a widened
+                        // slot becomes a tag-13 pair (same shape as the
+                        // Assign arm): retain unless fresh.
+                        if t == Ty::Dyn && matches!(expr_ty(e, env, sigs), Ty::Obj(_)) {
+                            if !obj_fresh(e, env, sigs) { out.push_str("    push %rax\n    sub $8, %rsp\n    mov %rax, %rdi\n    call hrobj_retain\n    add $8, %rsp\n    pop %rax\n"); }
+                            out.push_str("    mov %rax, %rdx\n    mov $13, %eax\n");
+                        }
                         if i64_init {
                             cg_i64_tagged(out);
                         }
@@ -30371,7 +30423,7 @@ fn cg_stmts(stmts: &[Stmt], env: &mut Vec<CgLocal>, frame: &mut usize, sigs: &[S
                     } else {
                         out.push_str("    sub $16, %rsp\n    mov %rax, (%rsp)\n    mov %rax, %rdi\n    call hrobj_retain\n");
                     }
-                    out.push_str("    mov (%rsp), %rdx\n    movq $13, (%rsp)\n");
+                    out.push_str("    mov (%rsp), %rdx\n    mov %rdx, 8(%rsp)\n    movq $13, (%rsp)\n");
                     cg_dyn_free_old(out, off);
                     out.push_str(&format!("    mov (%rsp), %rax\n    mov 8(%rsp), %rdx\n    add $16, %rsp\n    mov %rax, -{}(%rbp)\n    mov %rdx, -{}(%rbp)\n", off, off - 8));
                     continue;

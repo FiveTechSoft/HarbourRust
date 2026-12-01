@@ -11,7 +11,8 @@ pub fn init(ff:&[Func]){
  PARAMS.with(|v|v.borrow_mut().clear());POS.with(|v|v.borrow_mut().clear());
  if !DECIMAL_LOCAL_PROFILE.with(|v|v.get())||MACRO_CONTEXT.with(|v|v.get())||EXTERNS.with(|v|!v.borrow().is_empty())||module_static::has_objects(){return;}
  for f in ff {if METHOD_CLASS.with(|v|v.borrow().contains_key(&f.name)){continue;}
- visit_stmts_ref(&f.stmts,&mut |_|{},&mut |e|{if let Expr::Send(o,n,_)=e{if let Expr::Var(p)=o.as_ref(){if f.params.contains(p)&&receiver_pin_class(n).is_err(){PARAMS.with(|v|{v.borrow_mut().insert((f.name.clone(),p.clone()));});POS.with(|v|{v.borrow_mut().insert((f.name.clone(),f.params.iter().position(|x|x==p).unwrap()));});}}}});}
+ let keep=object_dyn_slots(&f.stmts);
+ visit_stmts_ref(&f.stmts,&mut |_|{},&mut |e|{if let Expr::Send(o,n,_)=e{if let Expr::Var(p)=o.as_ref(){if f.params.contains(p)&&receiver_pin_class(n).is_err(){PARAMS.with(|v|{v.borrow_mut().insert((f.name.clone(),p.clone()));});POS.with(|v|{v.borrow_mut().insert((f.name.clone(),f.params.iter().position(|x|x==p).unwrap()));});}else if keep.contains(p)&&receiver_pin_class(n).is_err(){PARAMS.with(|v|{v.borrow_mut().insert((f.name.clone(),p.clone()));});}}}});}
 }
 pub fn send(e:&Expr)->bool{matches!(e,Expr::Send(o,_,_) if matches!(o.as_ref(),Expr::Var(p) if parameter(&CUR_FN.with(|v|v.borrow().clone()),p)))}
 pub fn check(e:&Expr,env:&mut [Local],sigs:&mut Vec<Sig>,line:usize)->Result<Ty,String>{
