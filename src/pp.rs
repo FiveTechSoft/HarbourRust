@@ -2203,8 +2203,29 @@ pub fn process(path: &str, pp: &mut Pp, out: &mut String, depth: usize) -> Resul
                 let inert = (a.len() > 3 && a.starts_with("-es") && a[3..].bytes().all(|b| b.is_ascii_digit()))
                     || norm == "-b-"
                     || a.split_once('=').map_or(false, |(l, r)| l.trim().eq_ignore_ascii_case("linenumber") && r.trim().eq_ignore_ascii_case("on"));
-                if emitting && !inert {
-                    return Err(format!("line {}: #pragma `{}` is not in this PoC (accepted inert pragmas: -es<N>, -b-, linenumber=on)", line, a));
+                // PRAGMA2: further switches measured inert on the oracle (probe dirs pg3/pg4: compile rc 0 and
+                // every printed byte equal to a build without the pragma, apart from the one-line ProcLine shift of the
+                // pragma itself; any position; names and `on`/`off` case-insensitive). Exactly the tested shapes:
+                // -w0..-w3, -v-, -a-, -z- (inner spaces accepted by the oracle: `- v -`, `-w 1`, `-z -`),
+                // DYNAMICMEMVAR/DEBUGINFO/TRACEPRAGMAS/PREPROCESSING = on|off, EXITSEVERITY and TEXTHIDDEN = 0..10,
+                // RECURSELEVEL = 1..1000 (0 is an oracle error), WARNINGLEVEL = 0..3 (4 is an oracle error).
+                // ESCAPEDSTRINGS=off is inert; ESCAPEDSTRINGS=on changes string escapes and stays a named rejection,
+                // as do `-l-` and `linenumber=off` (ProcLine 0) and every untested value.
+                let kv_inert = a.split_once('=').map_or(false, |(l, r)| {
+                    let (l, r) = (l.trim().to_ascii_lowercase(), r.trim().to_ascii_lowercase());
+                    let num = |lo: u32, hi: u32| r.len() <= 4 && !r.is_empty() && r.bytes().all(|b| b.is_ascii_digit()) && r.parse::<u32>().map_or(false, |n| n >= lo && n <= hi);
+                    match l.as_str() {
+                        "dynamicmemvar" | "debuginfo" | "tracepragmas" | "preprocessing" => r == "on" || r == "off",
+                        "escapedstrings" => r == "off",
+                        "exitseverity" | "texthidden" => num(0, 10),
+                        "recurselevel" => num(1, 1000),
+                        "warninglevel" => num(0, 3),
+                        _ => false,
+                    }
+                });
+                let sw_inert = matches!(norm.as_str(), "-w0" | "-w1" | "-w2" | "-w3" | "-v-" | "-a-" | "-z-");
+                if emitting && !inert && !kv_inert && !sw_inert {
+                    return Err(format!("line {}: #pragma `{}` is not in this PoC (accepted inert pragmas: -es<N>, -b-, linenumber=on, -w0..-w3, -v-, -a-, -z-, DYNAMICMEMVAR/DEBUGINFO/TRACEPRAGMAS/PREPROCESSING=on|off, EXITSEVERITY/TEXTHIDDEN=0..10, RECURSELEVEL=1..1000, WARNINGLEVEL=0..3, ESCAPEDSTRINGS=off)", line, a));
                 }
             }
             "REQUIRE" => {}
