@@ -13,7 +13,7 @@
 // 0..23 or negative cols (array-bound failure, no oracle expectation).
 use crate::Tok;
 
-const CURSOR_FNS: [(&str, &str); 6] = [("row", "hbc_at_row"), ("col", "hbc_at_col"), ("maxrow", "hbc_at_maxrow"), ("maxcol", "hbc_at_maxcol"), ("setpos", "hbc_at_setpos"), ("devpos", "hbc_at_setpos")];
+const CURSOR_FNS: [(&str, &str); 11] = [("devout", "hbc_at_devout"), ("dispout", "hbc_at_devout"), ("dispoutat", "hbc_at_dispoutat"), ("prow", "hbc_at_prow"), ("pcol", "hbc_at_pcol"), ("row", "hbc_at_row"), ("col", "hbc_at_col"), ("maxrow", "hbc_at_maxrow"), ("maxcol", "hbc_at_maxcol"), ("setpos", "hbc_at_setpos"), ("devpos", "hbc_at_setpos")];
 
 fn is_word(t: &Tok, w: &str) -> bool { matches!(t, Tok::Ident(x) if x.eq_ignore_ascii_case(w)) }
 
@@ -39,6 +39,9 @@ FUNCTION hbc_at_setpos( r, c )
    RETURN NIL
 FUNCTION hbc_at_fm( v )
    LOCAL t := ValType( v )
+   IF t == "U"
+      RETURN "NIL"
+   ENDIF
    IF t == "N"
       RETURN Str( v )
    ENDIF
@@ -163,6 +166,24 @@ FUNCTION hbc_at_say( r, c, s )
    hbc_at_put( r, c, s )
    hbc_at_lrow := r
    hbc_at_lcol := c + k
+   IF hbc_at_lcol > 80
+      hbc_at_lcol := 80
+   ENDIF
+   RETURN NIL
+FUNCTION hbc_at_prow()
+   RETURN 0
+FUNCTION hbc_at_pcol()
+   RETURN 0
+FUNCTION hbc_at_devout( v )
+   LOCAL s := hbc_at_fm( v )
+   IF hbc_at_lcol >= 80
+      hbc_at_chk( s + "" )
+      RETURN NIL
+   ENDIF
+   hbc_at_say( hbc_at_lrow, hbc_at_lcol, s )
+   RETURN NIL
+FUNCTION hbc_at_dispoutat( r, c, v )
+   hbc_at_say( r, c, hbc_at_fm( v ) )
    RETURN NIL
 FUNCTION hbc_at_q( nl, s )
    LOCAL line, k := 0, n := 0, first := "", rest := ""
@@ -226,6 +247,29 @@ pub fn desugar(lines: Vec<(usize, Vec<Tok>)>) -> Result<Vec<(usize, Vec<Tok>)>, 
                 if let Tok::Int(v) = &w[2] { if v.parse::<i64>().map_or(false, |k| k < 32) {
                     return Err(format!("line {}: a literal Chr() control character (below 32) in @ SAY / ? / ?? text is not modelled by the gtstd screen emulation", n));
                 } }
+            }
+        }
+    }
+    // Arity of the new output calls is checked here: the oracle prints nothing for a missing value, a COLOR argument is not modelled.
+    for (n, t) in lines.iter() {
+        for i in 0..t.len() {
+            let nx = t.get(i + 1);
+            let pv = if i > 0 { t.get(i - 1) } else { None };
+            let Some(h) = cursor_fn(pv, &t[i], nx) else { continue };
+            let want = match h { "hbc_at_devout" => 1, "hbc_at_dispoutat" => 3, _ => continue };
+            let (mut depth, mut commas, mut empty) = (0i32, 0usize, true);
+            for x in &t[i + 1..] {
+                match x {
+                    Tok::LParen | Tok::LBrace | Tok::LBracket => { depth += 1; if depth > 1 { empty = false; } }
+                    Tok::RParen | Tok::RBrace | Tok::RBracket => { depth -= 1; if depth == 0 { break; } }
+                    Tok::Comma if depth == 1 => { commas += 1; empty = false; }
+                    _ => { if depth >= 1 { empty = false; } }
+                }
+            }
+            let argc = if empty { 0 } else { commas + 1 };
+            if argc != want {
+                let name = if let Tok::Ident(x) = &t[i] { x.clone() } else { String::new() };
+                return Err(format!("line {}: `{}` with {} argument(s) is not modelled: the screen emulation takes exactly {} (the oracle prints nothing for a missing value; COLOR arguments are not modelled)", n, name, argc, want));
             }
         }
     }
