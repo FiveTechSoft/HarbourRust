@@ -13,6 +13,8 @@
 // 0..23 or negative cols (array-bound failure, no oracle expectation).
 use crate::Tok;
 
+const CURSOR_FNS: [(&str, &str); 6] = [("row", "hbc_at_row"), ("col", "hbc_at_col"), ("maxrow", "hbc_at_maxrow"), ("maxcol", "hbc_at_maxcol"), ("setpos", "hbc_at_setpos"), ("devpos", "hbc_at_setpos")];
+
 fn is_word(t: &Tok, w: &str) -> bool { matches!(t, Tok::Ident(x) if x.eq_ignore_ascii_case(w)) }
 
 const PRELUDE: &str = r#"STATIC hbc_at_buf := { "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "" }
@@ -20,6 +22,21 @@ STATIC hbc_at_orow := 0
 STATIC hbc_at_ocol := 0
 STATIC hbc_at_lrow := 0
 STATIC hbc_at_lcol := 0
+FUNCTION hbc_at_row()
+   RETURN hbc_at_lrow
+FUNCTION hbc_at_col()
+   RETURN hbc_at_lcol
+FUNCTION hbc_at_maxrow()
+   RETURN 23
+FUNCTION hbc_at_maxcol()
+   RETURN 79
+FUNCTION hbc_at_setpos( r, c )
+   IF r < 0 .OR. r > 23 .OR. c < 0 .OR. c > 79
+      hbc_at_fail( "SetPos/DevPos outside 0..23 x 0..79 is not modelled" )
+   ENDIF
+   hbc_at_lrow := r
+   hbc_at_lcol := c
+   RETURN NIL
 FUNCTION hbc_at_fm( v )
    LOCAL t := ValType( v )
    IF t == "N"
@@ -182,8 +199,42 @@ FUNCTION hbc_at_q( nl, s )
 "#;
 
 pub fn desugar(lines: Vec<(usize, Vec<Tok>)>) -> Result<Vec<(usize, Vec<Tok>)>, String> {
-    let uses = lines.iter().any(|(_, t)| t.first() == Some(&Tok::At) && lower_say(t).is_some());
+    let mut user_fn: Vec<String> = Vec::new();
+    for (_, t) in lines.iter() {
+        for w in t.windows(2) {
+            if let (a, Tok::Ident(nm)) = (&w[0], &w[1]) {
+                if *a == Tok::KwFunction || is_word(a, "procedure") { user_fn.push(nm.to_ascii_lowercase()); }
+            }
+        }
+    }
+    let cursor_fn = |t: &Tok, nx: Option<&Tok>| -> Option<&'static str> {
+        if nx != Some(&Tok::LParen) { return None; }
+        for (n, h) in CURSOR_FNS.iter() {
+            if is_word(t, n) && !user_fn.iter().any(|u| u == n) { return Some(*h); }
+        }
+        None
+    };
+    let uses_fn = lines.iter().any(|(_, t)| t.windows(2).any(|w| cursor_fn(&w[0], Some(&w[1])).is_some()));
+    let uses = uses_fn || lines.iter().any(|(_, t)| t.first() == Some(&Tok::At) && lower_say(t).is_some());
     if !uses { return Ok(lines); }
+    for (n, t) in lines.iter() {
+        let out_line = t.first() == Some(&Tok::At) || t.first().map_or(false, |f| matches!(f, Tok::Question | Tok::QuestionQ));
+        if !out_line { continue; }
+        for w in t.windows(3) {
+            if is_word(&w[0], "chr") && w[1] == Tok::LParen {
+                if let Tok::Int(v) = &w[2] { if v.parse::<i64>().map_or(false, |k| k < 32) {
+                    return Err(format!("line {}: a literal Chr() control character (below 32) in @ SAY / ? / ?? text is not modelled by the gtstd screen emulation", n));
+                } }
+            }
+        }
+    }
+    let lines: Vec<(usize, Vec<Tok>)> = lines.into_iter().map(|(n, mut t)| {
+        for i in 0..t.len() {
+            let nx = t.get(i + 1).cloned();
+            if let Some(h) = cursor_fn(&t[i], nx.as_ref()) { t[i] = Tok::Ident(h.into()); }
+        }
+        (n, t)
+    }).collect();
     let mut out: Vec<(usize, Vec<Tok>)> = Vec::with_capacity(lines.len());
     let mut first = 0usize;
     let mut out_line: Option<usize> = None;

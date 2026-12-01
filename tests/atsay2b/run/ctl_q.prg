@@ -1,4 +1,5 @@
 PROCEDURE Main()
-? "a"+Chr(10)+"b"
+LOCAL n := Len( "abcdefghij" )
+? "a" + Chr( n ) + "b"
 @ 1,0 SAY "z"
 RETURN
