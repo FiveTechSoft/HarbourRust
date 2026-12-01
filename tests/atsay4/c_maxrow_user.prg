@@ -1,0 +1,9 @@
+PROCEDURE Main()
+   ? MaxRow(), MaxCol()
+RETURN
+
+FUNCTION MaxRow()
+RETURN 99
+
+STATIC FUNCTION MaxCol()
+RETURN 77

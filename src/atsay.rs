@@ -226,8 +226,17 @@ pub fn desugar(lines: Vec<(usize, Vec<Tok>)>) -> Result<Vec<(usize, Vec<Tok>)>, 
             if let (a, Tok::Ident(nm)) = (&w[0], &w[1]) {
                 if *a == Tok::KwFunction || is_word(a, "procedure") { user_fn.push(nm.to_ascii_lowercase()); }
                 if *a == Tok::KwFunction || is_word(a, "procedure") {
-                    if let Some((c, _)) = CURSOR_FNS.iter().find(|(c, _)| nm.eq_ignore_ascii_case(c)) {
-                        return Err(format!("line {}: a user FUNCTION/PROCEDURE named `{}` redefines a predefined Harbour function (the oracle stops with E0008 Redefinition of predefined function); not accepted (a METHOD of that name is fine)", n, c.to_ascii_uppercase()));
+                    let init_exit = t.iter().position(|x| std::ptr::eq(x, &w[0])).map_or(false, |i| i > 0 && (is_word(&t[i - 1], "init") || is_word(&t[i - 1], "exit") || t[i - 1] == Tok::KwInit || t[i - 1] == Tok::KwExit));
+                    let is = |names: &[&str]| names.iter().any(|c| nm.eq_ignore_ascii_case(c));
+                    let up = nm.to_ascii_uppercase();
+                    if is(&["prow", "pcol", "row", "col", "setpos", "devpos", "devout", "dispout", "dispoutat"]) && init_exit {
+                        return Err(format!("line {}: an INIT/EXIT PROCEDURE named `{}` is not modelled (the oracle accepts it, hbc does not reproduce its handling)", n, up));
+                    }
+                    if is(&["prow", "pcol", "row", "col", "setpos", "devpos"]) {
+                        return Err(format!("line {}: a user FUNCTION/PROCEDURE (also STATIC) named `{}` redefines a predefined Harbour function (the oracle stops with E0008 Redefinition of predefined function); not accepted (a METHOD of that name is fine)", n, up));
+                    }
+                    if is(&["devout", "dispout", "dispoutat"]) {
+                        return Err(format!("line {}: a user FUNCTION/PROCEDURE named `{}` is not accepted: the oracle fails at link time with multiple definition of HB_FUN_{} (a METHOD of that name is fine)", n, up, up));
                     }
                 }
             }
@@ -235,7 +244,7 @@ pub fn desugar(lines: Vec<(usize, Vec<Tok>)>) -> Result<Vec<(usize, Vec<Tok>)>, 
     }
     let cursor_fn = |pv: Option<&Tok>, t: &Tok, nx: Option<&Tok>| -> Option<&'static str> {
         if nx != Some(&Tok::LParen) { return None; }
-        if matches!(pv, Some(Tok::Colon) | Some(Tok::ColonColon) | Some(Tok::KwFunction) | Some(Tok::KwMethod)) || pv.map_or(false, |p| is_word(p, "procedure")) { return None; }
+        if matches!(pv, Some(Tok::Colon) | Some(Tok::ColonColon) | Some(Tok::KwFunction) | Some(Tok::KwMethod)) || pv.map_or(false, |p| is_word(p, "procedure") || is_word(p, "access") || is_word(p, "assign") || is_word(p, "message")) { return None; }
         for (n, h) in CURSOR_FNS.iter() {
             if is_word(t, n) && !user_fn.iter().any(|u| u == n) { return Some(*h); }
         }

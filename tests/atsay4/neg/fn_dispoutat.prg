@@ -1,0 +1,6 @@
+PROCEDURE Main()
+   ? 1
+RETURN
+
+FUNCTION dispoutat()
+RETURN 1

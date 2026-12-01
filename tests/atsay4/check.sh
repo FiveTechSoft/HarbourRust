@@ -11,12 +11,13 @@ for f in *.prg; do
   [ "$(cat $T/x.out 2>/dev/null)" = "$(cat $n.oracle)" ] && echo "PASS $n == oracle capture" || { echo "FAIL $n"; fail=1; }
 done
 for f in neg/*.prg; do
-  $H $f $T/x >$T/c.log 2>&1 && { echo "FAIL $f accepted"; fail=1; } || { grep -qF -- "$(cat ${f%.prg}.msg)" $T/c.log && echo "PASS $f rejected (rc != 0) with the pinned message" || { echo "FAIL $f message"; fail=1; }; }
+  $H $f $T/x >$T/c.log 2>&1; crc=$?
+  [ "$crc" = "$(cat ${f%.prg}.rc)" ] && [ $crc -ne 0 ] && grep -qF -- "$(cat ${f%.prg}.msg)" $T/c.log && echo "PASS $f rejected with compile rc=$crc (pinned in .rc) and the pinned message" || { echo "FAIL $f (rc=$crc, expected $(cat ${f%.prg}.rc))"; fail=1; }
 done
 for f in rt/*.prg; do
   rc=255; : > $T/x.out; rm -f $T/x
   $H $f $T/x >/dev/null 2>&1 && { timeout 20 $T/x </dev/null > $T/x.out 2>&1; rc=$?; }
-  grep -qF -- "$(cat ${f%.prg}.msg)" $T/x.out && echo "PASS $f declared limit, loud refusal with the pinned message (rc=$rc; the ATSAY runtime refusals exit 0 as in ATSAY2b, text on stdout)" || { echo "FAIL $f (rc=$rc)"; fail=1; }
+  [ "$rc" = "$(cat ${f%.prg}.rc)" ] && grep -qF -- "$(cat ${f%.prg}.msg)" $T/x.out && echo "PASS $f declared limit, loud refusal with the pinned message and run rc=$rc (pinned in .rc; ATSAY runtime refusals exit 0 as in ATSAY2b, Str() width exits 1)" || { echo "FAIL $f (rc=$rc)"; fail=1; }
 done
 rm -rf $T
 [ $fail -eq 0 ] && echo "ALL GREEN" || { echo "SOME FAILED"; exit 1; }

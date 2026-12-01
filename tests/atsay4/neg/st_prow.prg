@@ -1,0 +1,6 @@
+PROCEDURE Main()
+   ? 1
+RETURN
+
+STATIC FUNCTION prow()
+RETURN 1

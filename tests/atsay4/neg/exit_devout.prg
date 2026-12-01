@@ -1,0 +1,6 @@
+PROCEDURE Main()
+   ? 1
+RETURN
+
+EXIT PROCEDURE devout()
+RETURN 1

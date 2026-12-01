@@ -1,0 +1,6 @@
+PROCEDURE Main()
+   ? 1
+RETURN
+
+PROCEDURE setpos()
+RETURN 1

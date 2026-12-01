@@ -1,0 +1,6 @@
+PROCEDURE Main()
+   ? 1
+RETURN
+
+INIT PROCEDURE row()
+RETURN 1
