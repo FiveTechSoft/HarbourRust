@@ -1,0 +1,5 @@
+PROCEDURE Main()
+   ? Row()
+RETURN
+FUNCTION DevPos()
+RETURN 42

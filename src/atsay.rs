@@ -221,10 +221,15 @@ FUNCTION hbc_at_q( nl, s )
 
 pub fn desugar(lines: Vec<(usize, Vec<Tok>)>) -> Result<Vec<(usize, Vec<Tok>)>, String> {
     let mut user_fn: Vec<String> = Vec::new();
-    for (_, t) in lines.iter() {
+    for (n, t) in lines.iter() {
         for w in t.windows(2) {
             if let (a, Tok::Ident(nm)) = (&w[0], &w[1]) {
-                if *a == Tok::KwFunction || *a == Tok::KwMethod || is_word(a, "procedure") { user_fn.push(nm.to_ascii_lowercase()); }
+                if *a == Tok::KwFunction || is_word(a, "procedure") { user_fn.push(nm.to_ascii_lowercase()); }
+                if *a == Tok::KwFunction || is_word(a, "procedure") {
+                    if let Some((c, _)) = CURSOR_FNS.iter().find(|(c, _)| nm.eq_ignore_ascii_case(c)) {
+                        return Err(format!("line {}: a user FUNCTION/PROCEDURE named `{}` redefines a predefined Harbour function (the oracle stops with E0008 Redefinition of predefined function); not accepted (a METHOD of that name is fine)", n, c.to_ascii_uppercase()));
+                    }
+                }
             }
         }
     }

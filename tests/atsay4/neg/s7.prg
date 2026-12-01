@@ -1,0 +1,5 @@
+PROCEDURE Main()
+   ? Col()
+RETURN
+FUNCTION Col()
+RETURN 42
