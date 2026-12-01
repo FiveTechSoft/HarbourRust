@@ -4,6 +4,9 @@
 # Positive: parenthesized variable equals the oracle capture (the literal forms are manifest t1422).
 # Every other form is a NAMED compile rejection; each rej/*.oracle is the oracle's own (accepting) capture, so a rejection here
 # is a declared gap, not an oracle rejection. rej/call is the manifest t1415 program: its message is pinned here with the capture.
+# rej/*.rc records the oracle's hbmk2 compile rc and the probe's run rc (timeout 5, stdin /dev/null). For string, nil, sum, int,
+# datascalar and litidx the oracle COMPILES (hbmk2_rc=0) and the program then hangs headless (run_rc=124): a runtime error
+# dialog, a labelled observation and not an expectation; their empty .oracle is that timeout, NOT 'compiles and prints nothing'.
 # Known wording limit: rej/string reports the hidden local's internal name in the message (rejected either way).
 H=${1:-./hbc}; D=tests/aeval2; T=$(mktemp -d); fail=0
 p=ae_paren
