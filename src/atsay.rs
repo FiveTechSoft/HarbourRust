@@ -236,7 +236,7 @@ pub fn desugar(lines: Vec<(usize, Vec<Tok>)>) -> Result<Vec<(usize, Vec<Tok>)>, 
                         return Err(format!("line {}: a user FUNCTION/PROCEDURE (also STATIC) named `{}` redefines a predefined Harbour function (the oracle stops with E0008 Redefinition of predefined function); not accepted (a METHOD of that name is fine)", n, up));
                     }
                     if is(&["devout", "dispout", "dispoutat"]) {
-                        return Err(format!("line {}: a user FUNCTION/PROCEDURE named `{}` is not accepted: the oracle fails at link time with multiple definition of HB_FUN_{} (a METHOD of that name is fine)", n, up, up));
+                        return Err(format!("line {}: a user FUNCTION/PROCEDURE named `{}` is not accepted: non-STATIC, the oracle fails at link time with multiple definition of HB_FUN_{}; STATIC links but then @ SAY / DevOut calls reach the user's function (oracle probe sd), which is not modelled (a METHOD of that name is fine)", n, up, up));
                     }
                 }
             }
