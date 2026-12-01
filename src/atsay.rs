@@ -59,8 +59,57 @@ FUNCTION hbc_at_nl( n )
       ?? Chr( 10 )
    NEXT
    RETURN NIL
+FUNCTION hbc_at_fail( m )
+   OutErr( "hbc @ SAY emulation: " + m + Chr( 10 ) )
+   QUIT
+   RETURN NIL
+FUNCTION hbc_at_chk( s )
+   LOCAL i
+   FOR i := 1 TO Len( s )
+      IF Asc( SubStr( s, i, 1 ) ) < 32
+         hbc_at_fail( "a control character in @ SAY / ? / ?? text is not modelled" )
+      ENDIF
+   NEXT
+   RETURN NIL
+FUNCTION hbc_at_adv()
+   LOCAL line
+   hbc_at_lrow := hbc_at_lrow + 1
+   IF hbc_at_lrow > 23
+@@SCROLL@@
+      hbc_at_buf[ 24 ] := ""
+      hbc_at_lrow := 23
+   ENDIF
+   RETURN NIL
+FUNCTION hbc_at_wr( s )
+   LOCAL room := 0, kk := 0, rest := ""
+   IF s == ""
+      RETURN NIL
+   ENDIF
+   IF hbc_at_lcol >= 80
+      hbc_at_adv()
+      hbc_at_lcol := 0
+   ENDIF
+   DO WHILE Len( s ) > 0
+      room := 80 - hbc_at_lcol
+      kk := room
+      IF Len( s ) < room
+         kk := Len( s )
+      ENDIF
+      rest := s + ""
+      hbc_at_put( hbc_at_lrow, hbc_at_lcol, Left( s, room ) )
+      s := SubStr( rest, room + 1 )
+      hbc_at_lcol := hbc_at_lcol + kk
+      IF hbc_at_lcol >= 80
+         hbc_at_adv()
+         hbc_at_lcol := 0
+      ENDIF
+   ENDDO
+   RETURN NIL
 FUNCTION hbc_at_put( r, c, s )
    LOCAL line, k
+   IF r < 0 .OR. r > 23 .OR. c < 0
+      hbc_at_fail( "row outside 0..23 or negative column is not modelled" )
+   ENDIF
    IF c >= 80
       RETURN NIL
    ENDIF
@@ -93,36 +142,41 @@ FUNCTION hbc_at_put( r, c, s )
    RETURN NIL
 FUNCTION hbc_at_say( r, c, s )
    LOCAL k := Len( s )
+   hbc_at_chk( s + "" )
    hbc_at_put( r, c, s )
    hbc_at_lrow := r
    hbc_at_lcol := c + k
    RETURN NIL
 FUNCTION hbc_at_q( nl, s )
-   LOCAL line, k := Len( s )
+   LOCAL line, k := 0, n := 0, first := "", rest := ""
+   hbc_at_chk( s + "" )
    IF nl == 0
-      hbc_at_put( hbc_at_lrow, hbc_at_lcol, s )
-      hbc_at_lcol := hbc_at_lcol + k
+      hbc_at_wr( s )
    ELSE
-      hbc_at_lrow := hbc_at_lrow + 1
-      IF hbc_at_lrow > 23
-@@SCROLL@@
-         hbc_at_buf[ 24 ] := ""
-         hbc_at_lrow := 23
-      ENDIF
-      s := Left( s, 80 )
-      k := Len( s )
+      hbc_at_adv()
+      hbc_at_lcol := 0
+      rest := s + ""
+      first := Left( s, 80 )
+      rest := SubStr( rest, 81 )
+      k := Len( first )
       line := hbc_at_buf[ hbc_at_lrow + 1 ]
       IF Len( line ) < k
-         line := s
+         line := first + ""
       ELSE
-         line := s + SubStr( line, k + 1 )
+         line := first + SubStr( line, k + 1 )
       ENDIF
       hbc_at_buf[ hbc_at_lrow + 1 ] := line
-      hbc_at_nl( 1 )
+      IF hbc_at_lrow > hbc_at_orow
+         n := hbc_at_lrow - hbc_at_orow
+      ELSE
+         n := 1
+      ENDIF
+      hbc_at_nl( n )
       ?? line
       hbc_at_orow := hbc_at_lrow
       hbc_at_ocol := Len( line )
       hbc_at_lcol := k
+      hbc_at_wr( rest )
    ENDIF
    RETURN NIL
 "#;
@@ -136,6 +190,9 @@ pub fn desugar(lines: Vec<(usize, Vec<Tok>)>) -> Result<Vec<(usize, Vec<Tok>)>, 
     for (n, toks) in lines {
         if toks.first() == Some(&Tok::At) {
             if let Some(low) = lower_say(&toks) {
+                if let Some(m) = literal_range(&toks) {
+                    return Err(format!("line {}: {} is outside the modelled screen (rows 0..23, columns >= 0); the oracle prints nothing for row 24 and no expectation exists beyond it", n, m));
+                }
                 if first == 0 { first = n; }
                 out.push((n, low));
                 continue;
@@ -239,4 +296,25 @@ fn lower_q(t: &[Tok]) -> Option<Vec<Tok>> {
     }
     o.push(Tok::RParen);
     Some(o)
+}
+
+// A literal row above 23, a negative literal row or a negative literal column is a compile-time rejection.
+fn literal_range(t: &[Tok]) -> Option<&'static str> {
+    let c = t.iter().position(|x| *x == Tok::Comma)?;
+    let row = &t[1..c];
+    let mut d = 0i32;
+    let mut s = None;
+    for (i, x) in t.iter().enumerate().skip(c + 1) {
+        match x {
+            Tok::LParen | Tok::LBrace | Tok::LBracket => d += 1,
+            Tok::RParen | Tok::RBrace | Tok::RBracket => d -= 1,
+            _ if d == 0 && is_word(x, "say") => { s = Some(i); break; }
+            _ => {}
+        }
+    }
+    let col = &t[c + 1..s?];
+    if let [Tok::Int(v)] = row { if v.parse::<i64>().map_or(false, |n| n > 23) { return Some("a literal row above 23"); } }
+    if let [Tok::Minus, Tok::Int(_)] = row { return Some("a negative literal row"); }
+    if let [Tok::Minus, Tok::Int(_)] = col { return Some("a negative literal column"); }
+    None
 }

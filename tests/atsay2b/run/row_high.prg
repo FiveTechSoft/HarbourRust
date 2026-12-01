@@ -1,0 +1,4 @@
+PROCEDURE Main()
+LOCAL r := 30
+@ r,0 SAY "z"
+RETURN

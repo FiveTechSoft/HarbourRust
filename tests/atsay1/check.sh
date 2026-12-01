@@ -14,7 +14,7 @@ for f in *.prg; do
   rm -f $T/x $T/x.out
 done
 for f in neg/*.prg; do
-  $H $f $T/x >$T/c.log 2>&1 && { echo "FAIL $f accepted"; fail=1; } || { grep -q '^error:' $T/c.log && echo "PASS $f rejected" || { echo "FAIL $f message"; fail=1; }; }
+  $H $f $T/x >$T/c.log 2>&1 && { echo "FAIL $f accepted"; fail=1; } || { grep -qF -- "$(cat ${f%.prg}.msg)" $T/c.log && echo "PASS $f rejected with the pinned message" || { echo "FAIL $f message"; fail=1; }; }
 done
 for f in known/*.prg; do
   n=${f%.prg}
