@@ -2196,13 +2196,15 @@ pub fn process(path: &str, pp: &mut Pp, out: &mut String, depth: usize) -> Resul
                 }
                 // PRAGMA1: `-b-` (debug info off) and `linenumber=on` (the default) are inert for output
                 // (oracle probes pg1/pg2: ProcLine and every printed byte equal; case-insensitive, spaces around
-                // `=` accepted, any position in the file). `-b+`, `linenumber=off` (ProcLine becomes 0) and the
+                // `=` accepted, any position in the file; spaces inside `- b -` are accepted by the oracle, spaces
+                // inside the word `line number` are rejected by it, so only the `-b-` form ignores inner spaces). `-b+`, `linenumber=off` (ProcLine becomes 0) and the
                 // rest stay named rejections.
                 let norm: String = a.chars().filter(|c| !c.is_whitespace()).collect::<String>().to_ascii_lowercase();
                 let inert = (a.len() > 3 && a.starts_with("-es") && a[3..].bytes().all(|b| b.is_ascii_digit()))
-                    || norm == "-b-" || norm == "linenumber=on";
+                    || norm == "-b-"
+                    || a.split_once('=').map_or(false, |(l, r)| l.trim().eq_ignore_ascii_case("linenumber") && r.trim().eq_ignore_ascii_case("on"));
                 if emitting && !inert {
-                    return Err(format!("line {}: #pragma `{}` is not in this PoC (only the inert warning-severity switch -es<N> is accepted)", line, a));
+                    return Err(format!("line {}: #pragma `{}` is not in this PoC (accepted inert pragmas: -es<N>, -b-, linenumber=on)", line, a));
                 }
             }
             "REQUIRE" => {}
