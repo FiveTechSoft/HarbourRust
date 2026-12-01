@@ -1,0 +1,4 @@
+PROCEDURE Main()
+? -7, 100000
+@ 5,0 SAY "t"
+RETURN

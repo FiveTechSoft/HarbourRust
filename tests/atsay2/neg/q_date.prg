@@ -1,0 +1,4 @@
+PROCEDURE Main()
+@ 1,1 SAY "a"
+? SToD("20260101")
+RETURN

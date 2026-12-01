@@ -1,0 +1,4 @@
+PROCEDURE Main()
+? 3.5, "k"
+@ 1,20 SAY 2.25
+RETURN

@@ -1,0 +1,7 @@
+PROCEDURE Main()
+LOCAL i
+FOR i := 1 TO 30
+? i
+NEXT
+@ 2,0 SAY "x"
+RETURN

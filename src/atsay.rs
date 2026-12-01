@@ -18,6 +18,8 @@ fn is_word(t: &Tok, w: &str) -> bool { matches!(t, Tok::Ident(x) if x.eq_ignore_
 const PRELUDE: &str = r#"STATIC hbc_at_buf := { "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "" }
 STATIC hbc_at_orow := 0
 STATIC hbc_at_ocol := 0
+STATIC hbc_at_lrow := 0
+STATIC hbc_at_lcol := 0
 FUNCTION hbc_at_fm( v )
    LOCAL t := ValType( v )
    IF t == "N"
@@ -33,8 +35,32 @@ FUNCTION hbc_at_fm( v )
       RETURN iif( v, "", "" )
    ENDIF
    RETURN hb_CStr( v )
-FUNCTION hbc_at_say( r, c, s )
-   LOCAL line, i, k
+FUNCTION hbc_at_qf( v )
+   LOCAL t := ValType( v )
+   IF t == "N"
+      RETURN Str( v )
+   ENDIF
+   IF t == "L"
+      IF v
+         RETURN ".T."
+      ENDIF
+      RETURN ".F."
+   ENDIF
+   IF t == "?"
+      RETURN iif( v, "", "" )
+   ENDIF
+   RETURN hb_CStr( v )
+FUNCTION hbc_at_nl( n )
+   LOCAL i
+   IF hbc_at_ocol >= 80
+      n := n - 1
+   ENDIF
+   FOR i := 1 TO n
+      ?? Chr( 10 )
+   NEXT
+   RETURN NIL
+FUNCTION hbc_at_put( r, c, s )
+   LOCAL line, k
    IF c >= 80
       RETURN NIL
    ENDIF
@@ -56,33 +82,67 @@ FUNCTION hbc_at_say( r, c, s )
       RETURN NIL
    ELSE
       IF r > hbc_at_orow
-         k := r - hbc_at_orow
+         hbc_at_nl( r - hbc_at_orow )
       ELSE
-         k := 1
+         hbc_at_nl( 1 )
       ENDIF
-      IF hbc_at_ocol >= 80
-         k := k - 1
-      ENDIF
-      FOR i := 1 TO k
-         ?? Chr( 10 )
-      NEXT
       ?? hbc_at_buf[ r + 1 ]
       hbc_at_orow := r
       hbc_at_ocol := Len( hbc_at_buf[ r + 1 ] )
    ENDIF
    RETURN NIL
+FUNCTION hbc_at_say( r, c, s )
+   LOCAL k := Len( s )
+   hbc_at_put( r, c, s )
+   hbc_at_lrow := r
+   hbc_at_lcol := c + k
+   RETURN NIL
+FUNCTION hbc_at_q( nl, s )
+   LOCAL line, k := Len( s )
+   IF nl == 0
+      hbc_at_put( hbc_at_lrow, hbc_at_lcol, s )
+      hbc_at_lcol := hbc_at_lcol + k
+   ELSE
+      hbc_at_lrow := hbc_at_lrow + 1
+      IF hbc_at_lrow > 23
+@@SCROLL@@
+         hbc_at_buf[ 24 ] := ""
+         hbc_at_lrow := 23
+      ENDIF
+      s := Left( s, 80 )
+      k := Len( s )
+      line := hbc_at_buf[ hbc_at_lrow + 1 ]
+      IF Len( line ) < k
+         line := s
+      ELSE
+         line := s + SubStr( line, k + 1 )
+      ENDIF
+      hbc_at_buf[ hbc_at_lrow + 1 ] := line
+      hbc_at_nl( 1 )
+      ?? line
+      hbc_at_orow := hbc_at_lrow
+      hbc_at_ocol := Len( line )
+      hbc_at_lcol := k
+   ENDIF
+   RETURN NIL
 "#;
 
 pub fn desugar(lines: Vec<(usize, Vec<Tok>)>) -> Result<Vec<(usize, Vec<Tok>)>, String> {
+    let uses = lines.iter().any(|(_, t)| t.first() == Some(&Tok::At) && lower_say(t).is_some());
+    if !uses { return Ok(lines); }
     let mut out: Vec<(usize, Vec<Tok>)> = Vec::with_capacity(lines.len());
-    let mut used = false;
     let mut first = 0usize;
     let mut out_line: Option<usize> = None;
     for (n, toks) in lines {
         if toks.first() == Some(&Tok::At) {
             if let Some(low) = lower_say(&toks) {
-                if !used { first = n; }
-                used = true;
+                if first == 0 { first = n; }
+                out.push((n, low));
+                continue;
+            }
+        }
+        if matches!(toks.first(), Some(Tok::Question) | Some(Tok::QuestionQ)) {
+            if let Some(low) = lower_q(&toks) {
                 out.push((n, low));
                 continue;
             }
@@ -93,16 +153,17 @@ pub fn desugar(lines: Vec<(usize, Vec<Tok>)>) -> Result<Vec<(usize, Vec<Tok>)>, 
         }
         out.push((n, toks));
     }
-    if !used { return Ok(out); }
     if let Some(m) = out_line {
-        return Err(format!("line {}: `?`/`??`/QOut/OutStd output mixed with `@ r,c SAY` (first @ SAY at line {}) is not in this increment: gtstd keeps one logical cursor shared by both and only @ SAY alone is modelled", m, first));
+        return Err(format!("line {}: this output form mixed with `@ r,c SAY` (first @ SAY at line {}) is not in this increment: only `? items` and `?? items` (comma-separated, non-empty for ??) share the gtstd cursor with @ SAY; QOut/QQOut/OutStd/OutErr calls, `?` inside a compound line and a bare `??` keep their rejection", m, first));
     }
     let mut head: Vec<(usize, Vec<Tok>)> = Vec::new();
-    for (k, raw) in PRELUDE.lines().enumerate() {
+    let scroll: String = (1..24).map(|i| format!("         line := hbc_at_buf[ {} ]\n         hbc_at_buf[ {} ] := line\n", i + 1, i)).collect();
+    let prelude = PRELUDE.replace("@@SCROLL@@\n", &scroll);
+    for (k, raw) in prelude.lines().enumerate() {
         let n = 900000 + k;
         let t = crate::tokenize(raw, n)?;
         if t.is_empty() { continue; }
-        if k < 3 { head.push((n, t)); } else { out.push((n, t)); }
+        if k < 5 { head.push((n, t)); } else { out.push((n, t)); }
     }
     head.extend(out);
     let out = head;
@@ -142,6 +203,40 @@ fn lower_say(t: &[Tok]) -> Option<Vec<Tok>> {
     o.push(Tok::LParen);
     o.extend_from_slice(&t[s + 1..]);
     o.push(Tok::RParen);
+    o.push(Tok::RParen);
+    Some(o)
+}
+
+// `? a, b` -> hbc_at_q(1, qf(a) + " " + qf(b)); `??` likewise with 0; a bare `?` prints an empty line. A bare
+// `??` and any malformed item list keep the rejection.
+fn lower_q(t: &[Tok]) -> Option<Vec<Tok>> {
+    let nl = t[0] == Tok::Question;
+    let mut items: Vec<&[Tok]> = Vec::new();
+    let mut depth = 0i32;
+    let mut start = 1usize;
+    for (i, x) in t.iter().enumerate().skip(1) {
+        match x {
+            Tok::LParen | Tok::LBrace | Tok::LBracket => depth += 1,
+            Tok::RParen | Tok::RBrace | Tok::RBracket => depth -= 1,
+            Tok::Question | Tok::QuestionQ | Tok::At => return None,
+            Tok::Comma if depth == 0 => { items.push(&t[start..i]); start = i + 1; }
+            _ => {}
+        }
+    }
+    if t.len() > 1 { items.push(&t[start..]); }
+    if depth != 0 || items.iter().any(|it| it.is_empty()) { return None; }
+    if items.is_empty() && !nl { return None; }
+    let mut o = vec![Tok::Ident("hbc_at_q".into()), Tok::LParen, Tok::Int(if nl { "1" } else { "0" }.into()), Tok::Comma];
+    if items.is_empty() {
+        o.push(Tok::Str(String::new()));
+    }
+    for (k, it) in items.iter().enumerate() {
+        if k > 0 { o.push(Tok::Plus); o.push(Tok::Str(" ".into())); o.push(Tok::Plus); }
+        o.push(Tok::Ident("hbc_at_qf".into()));
+        o.push(Tok::LParen);
+        o.extend_from_slice(it);
+        o.push(Tok::RParen);
+    }
     o.push(Tok::RParen);
     Some(o)
 }
