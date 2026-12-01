@@ -6165,6 +6165,7 @@ struct Local {
     moved: bool,
     ro: bool, // read-only: the `for` loop variable cannot be assigned
     byref: bool, // a parameter some caller passes as `@p`: borrowed from its owner, never moved out
+    kd: bool, // front (b): this binding was pre-scanned as holding objects of unrelated classes; it keeps the tagged (Dyn) slot
 }
 
 // ---------------------------------------------------------------------------
@@ -6241,7 +6242,7 @@ thread_local! {
     // Both layout passes consult it so the slot is 8-byte kind-9 from
     // declaration, in lockstep with the checker's final types.
     static OBJ_NARROW: std::cell::RefCell<std::collections::HashMap<(String, String), u32>> = std::cell::RefCell::new(std::collections::HashMap::new());
-    static OBJ_DYN_SLOTS: std::cell::RefCell<std::collections::HashSet<String>> = std::cell::RefCell::new(std::collections::HashSet::new());
+    static OBJ_DYN_SLOTS: std::cell::RefCell<std::collections::HashSet<(String, usize)>> = std::cell::RefCell::new(std::collections::HashSet::new());
     // Virtual dispatch: while a Send arm emits its synthetic leading-Self
     // call, this holds the hierarchy-wide mtable slot; the internal-call
     // emission then loads the target from the RECEIVER's descriptor
@@ -9602,7 +9603,7 @@ fn type_expr(e: &Expr, env: &mut [Local], sigs: &mut Vec<Sig>, n: usize) -> Resu
                 } else { None };
                 match &args[0] {
                     Expr::Call(id,aa) if shared_local::active()&&is_builtin(id,"atail")&&matches!(aa.as_slice(),[Expr::Var(v)]if shared_local::current(v))=>{},
-                    Expr::Send(..) if method_results::send(&args[0]) => {} ,
+                    Expr::Send(..) if method_results::send(&args[0]) && dyn_live_ck(&args[0], env) => {} ,
                     Expr::Send(o,_,aa) if timestamp::scalar_empty() && aa.is_empty() && matches!(o.as_ref(),Expr::Var(_)) && type_expr(&args[0],env,sigs,n)?==Ty::Dyn => {},
                     // S13: ValType(x:__enumbase()) on an array enumerator
                     // (hk_ebase: "A"). The send itself is checked by the
@@ -12875,7 +12876,7 @@ fn type_expr(e: &Expr, env: &mut [Local], sigs: &mut Vec<Sig>, n: usize) -> Resu
                 }
             }
 
-            if method_results::send(e){return method_results::check(e,env,sigs,n);}
+            if method_results::send(e) && dyn_live_ck(e, env){return method_results::check(e,env,sigs,n);}
             let rt = type_expr(recv, env, sigs, n)?;
             if method_results::active() && !method_arrays::active() && !args.iter().all(|a|matches!(a,Expr::Int(_)|Expr::Log(_)|Expr::Str(_)|Expr::Nil|Expr::Var(_))){return Err(format!("line {}: B1 typed message arguments must be plain variables or literals",n));}
             let ci = match rt {
@@ -13086,9 +13087,9 @@ fn check_block_body(id: usize, params: &[String], body: &[Expr], env: &[Local], 
         }
     }
     BLOCK_PARAM_TYS.with(|m| m.borrow_mut().insert(id, (0..params.len()).map(|i| pty(i)).collect()));
-    let mut benv: Vec<Local> = params.iter().enumerate().map(|(i, p)| Local { name: p.clone(), ty: pty(i), moved: false, ro: false, byref: false }).collect();
+    let mut benv: Vec<Local> = params.iter().enumerate().map(|(i, p)| Local { name: p.clone(), ty: pty(i), moved: false, ro: false, byref: false, kd: false }).collect();
     for (cname, cty) in &caps {
-        benv.push(Local { name: cname.clone(), ty: *cty, moved: false, ro: !static_only, byref: false });
+        benv.push(Local { name: cname.clone(), ty: *cty, moved: false, ro: !static_only, byref: false, kd: false });
     }
     for (i, e) in body.iter().enumerate() {
         let t = type_expr(e, &mut benv, sigs, n)?;
@@ -14366,14 +14367,14 @@ fn check_stmts(stmts: &[Stmt], env: &mut Vec<Local>, sigs: &mut Vec<Sig>, ret: &
                 if matches!(s, Stmt::Static(..)) {
                     if let Some(t @ (Ty::F64 | Ty::Bool | Ty::StrOwn | Ty::Obj(_))) = module_static::current(id) {
                         if env.iter().any(|v| v.name == *id) { return Err(format!("line {}: duplicate local `{}`", n, id)); }
-                        env.push(Local { name:id.clone(), ty:t, moved:false, ro:false, byref:t == Ty::StrOwn });
+                        env.push(Local { name:id.clone(), ty:t, moved:false, ro:false, byref:t == Ty::StrOwn, kd: false });
                         continue;
                     }
                     // S4: a module dynamic array binds as a genuine Dyn
                     // local (16-byte casilla {tag 16, object pointer}).
                     if is_sarr(id) {
                         if env.iter().any(|v| v.name == *id) { return Err(format!("line {}: duplicate local `{}`", n, id)); }
-                        env.push(Local { name:id.clone(), ty:Ty::Dyn, moved:false, ro:false, byref:false });
+                        env.push(Local { name:id.clone(), ty:Ty::Dyn, moved:false, ro:false, byref:false, kd: false });
                         continue;
                     }
                 }
@@ -14446,8 +14447,9 @@ fn check_stmts(stmts: &[Stmt], env: &mut Vec<Local>, sigs: &mut Vec<Sig>, ret: &
                 // Front (b): a local pre-scanned as holding objects of
                 // unrelated classes keeps the tagged slot from the start
                 // (never by-ref); all its sends use Dyn dispatch.
-                let t = if matches!(t, Ty::Obj(_)) && !byref_names.contains(id) && OBJ_DYN_SLOTS.with(|s| s.borrow().contains(id)) { Ty::Dyn } else { t };
-                env.push(Local { name: id.clone(), ty: t, moved: false, ro: false, byref: false });
+                let kd = matches!(s, Stmt::Local(..)) && !byref_names.contains(id) && OBJ_DYN_SLOTS.with(|s| s.borrow().contains(&(id.clone(), *n)));
+                let t = if matches!(t, Ty::Obj(_)) && kd { Ty::Dyn } else { t };
+                env.push(Local { name: id.clone(), ty: t, moved: false, ro: false, byref: false, kd });
                 // Object narrowing handoff, recorded AT the narrowing
                 // (a declaration inside a loop body leaves the final env
                 // before codegen layout consults OBJ_NARROW).
@@ -14710,7 +14712,7 @@ fn check_stmts(stmts: &[Stmt], env: &mut Vec<Local>, sigs: &mut Vec<Sig>, ret: &
                     true
                 } else { false };
                 if !reuse {
-                    env.push(Local { name: var.clone(), ty: Ty::I64, moved: false, ro: true, byref: false });
+                    env.push(Local { name: var.clone(), ty: Ty::I64, moved: false, ro: true, byref: false, kd: false });
                 }
                 let outer = env.len();
                 let pre: Vec<bool> = env.iter().map(|v| v.moved).collect();
@@ -15213,7 +15215,7 @@ fn check_stmts(stmts: &[Stmt], env: &mut Vec<Local>, sigs: &mut Vec<Sig>, ret: &
                             // Auto-declared, scoped to the CATCH body (the
                             // compatibility-header `<-oErr->` declaration, branch-scoped
                             // like every local declared inside a block).
-                            env.push(Local { name: v.clone(), ty: Ty::Dyn, moved: false, ro: false, byref: false });
+                            env.push(Local { name: v.clone(), ty: Ty::Dyn, moved: false, ro: false, byref: false, kd: false });
                         }
                     }
                     check_stmts(cbody, env, sigs, ret, ctxs, dyn_names, byref_names, mixed_finally_line)?;
@@ -16159,7 +16161,7 @@ fn check_stmts(stmts: &[Stmt], env: &mut Vec<Local>, sigs: &mut Vec<Sig>, ret: &
                 // BASE/1003 at runtime (oracle mm6).
                 MACRO_CONTEXT.with(|c|c.set(true));
                 if let Some(old)=env.iter().find(|v|v.name==*id){if old.ty!=Ty::Dyn{return Err(format!("line {}: LOCAL/MEMVAR same-name direct access is outside this stage",n));}}
-                else {env.push(Local{name:id.clone(),ty:Ty::Dyn,moved:false,ro:false,byref:false});}
+                else {env.push(Local{name:id.clone(),ty:Ty::Dyn,moved:false,ro:false,byref:false,kd:false});}
             }
             Stmt::MemvarDecl(n,_,id) | Stmt::MemvarSet(n,_,id,_) => {
                 if let Stmt::MemvarSet(_,_,_,e)=s {
@@ -16168,7 +16170,7 @@ fn check_stmts(stmts: &[Stmt], env: &mut Vec<Local>, sigs: &mut Vec<Sig>, ret: &
                     apply_moves(e,env,sigs,false);
                 }
                 if let Some(old)=env.iter().find(|v|v.name==*id){if old.ty!=Ty::Dyn{return Err(format!("line {}: LOCAL/MEMVAR same-name direct access is outside this stage",n));}}
-                else {env.push(Local{name:id.clone(),ty:Ty::Dyn,moved:false,ro:false,byref:false});}
+                else {env.push(Local{name:id.clone(),ty:Ty::Dyn,moved:false,ro:false,byref:false,kd:false});}
             }
             Stmt::Assign(n, id, e) => {
                 if env.iter().rev().find(|v| v.name == *id).map_or(false, |v| v.ty == Ty::Dyn) { allow_mixed_iif(e); }
@@ -16296,7 +16298,7 @@ fn check_stmts(stmts: &[Stmt], env: &mut Vec<Local>, sigs: &mut Vec<Sig>, ret: &
                     }
                 } else if env[idx].ty == Ty::Dyn && env[idx].byref && matches!(t, Ty::Obj(_)) && CUR_FN.with(|c| enum_protocol_method(&c.borrow())) {
                     return Err(format!("line {}: an object written into the enumerator variable `{}` of an object `for each` protocol method is not in this increment (the by-ref store has no object form; strings, integers, floats and logicals work)", n, id));
-                } else if env[idx].ty == Ty::Dyn && matches!(t, Ty::Obj(_)) && !env[idx].byref && OBJ_DYN_SLOTS.with(|s| s.borrow().contains(id)) {
+                } else if env[idx].ty == Ty::Dyn && matches!(t, Ty::Obj(_)) && !env[idx].byref && env[idx].kd {
                     // Front (b): the slot was pre-scanned as holding
                     // objects of unrelated classes; it STAYS the tagged
                     // union and the store shares the reference (same
@@ -16831,7 +16833,7 @@ impl<'a> EscPass<'a> {
         if !self.scratch.iter().any(|v| v.name == id) {
             let ci = OBJ_NARROW.with(|m| m.borrow().get(&(CUR_FN.with(|c| c.borrow().clone()), id.to_string())).copied());
             let ty = ci.map(Ty::Obj).unwrap_or(Ty::StrOwn);
-            self.scratch.push(Local { name: id.to_string(), ty, moved: false, ro: false, byref: false });
+            self.scratch.push(Local { name: id.to_string(), ty, moved: false, ro: false, byref: false, kd: false });
         }
     }
     // Variables the checker's apply_moves can move, run on the scratch env
@@ -17229,7 +17231,7 @@ fn escape_analysis(
         set_numeric(f);
         let mut env: Vec<Local> = Vec::new();
         for (i, p) in f.params.iter().enumerate() {
-            env.push(Local { name: p.clone(), ty: ptys.get(i).copied().unwrap_or(Ty::Dyn), moved: false, ro: false, byref: brp.contains(&i) });
+            env.push(Local { name: p.clone(), ty: ptys.get(i).copied().unwrap_or(Ty::Dyn), moved: false, ro: false, byref: brp.contains(&i), kd: false });
         }
         let mut sv: Vec<Sig> = sigs.to_vec();
         let mut ret = None;
@@ -19748,7 +19750,7 @@ fn cg_expr_inner(e: &Expr, env: &[CgLocal], sigs: &[Sig], strs: &mut Vec<String>
                 out.push_str(&format!("    mov (%rsp), %rax\n    mov 8(%rsp), %rdx\n    add $16, %rsp\n    mov %rax, -{}(%rbp)\n    mov %rdx, -{}(%rbp)\n", off, off - 8));
                 return;
             }
-            if method_results::send(e){method_results::emit(e,env,sigs,strs,out,target);return;}
+            if method_results::send(e) && dyn_live_cg(e, env){method_results::emit(e,env,sigs,strs,out,target);return;}
             let ci = match expr_ty(recv, env, sigs) { Ty::Obj(ci) => ci, _ => unreachable!("checked") };
             let lname = name.to_lowercase();
             if let Some((slot, fname)) = method_lookup(ci, &lname) {
@@ -20471,7 +20473,7 @@ fn cg_expr_inner(e: &Expr, env: &[CgLocal], sigs: &[Sig], strs: &mut Vec<String>
                     out.push_str("    mov %rax, %r10\n");
                     vt_classify_scalar(strs,out);
                 }
-                Expr::Send(..) if method_results::send(&args[0]) || (timestamp::scalar_empty()&&expr_ty(&args[0],env,sigs)==Ty::Dyn)=>{
+                Expr::Send(..) if (method_results::send(&args[0]) && dyn_live_cg(&args[0], env)) || (timestamp::scalar_empty()&&expr_ty(&args[0],env,sigs)==Ty::Dyn)=>{
                     cg_value(&args[0],env,sigs,strs,out,target);
                     out.push_str("    sub $32, %rsp\n    mov %rax, (%rsp)\n    mov %rdx, 8(%rsp)\n    mov %rax, %r10\n");
                     vt_classify_scalar(strs,out);out.push_str("    mov %rax, 16(%rsp)\n    mov %rdx, 24(%rsp)\n");cg_concat_drop(out,0);out.push_str("    mov 16(%rsp), %rax\n    mov 24(%rsp), %rdx\n    add $32, %rsp\n");
@@ -25891,7 +25893,7 @@ fn expr_ty(e: &Expr, env: &[CgLocal], sigs: &[Sig]) -> Ty {
             if name.eq_ignore_ascii_case("__enumbase") && matches!(recv.as_ref(),Expr::Var(id) if ENUM_VALUE_EMIT.with(|v|v.borrow().iter().any(|(n,_,_,_)|n==id))) && expr_ty(recv,env,sigs)==Ty::Dyn {return Ty::Dyn;}
             if name.eq_ignore_ascii_case("__enumvalue") && matches!(recv.as_ref(),Expr::Var(id) if ENUM_OBJ_EMIT.with(|v|v.borrow().iter().any(|(n,_,_,_,_,_,_)|n==id))) && expr_ty(recv,env,sigs)==Ty::Dyn {return Ty::Dyn;}
 
-            if method_results::send(e){return Ty::Dyn;}
+            if method_results::send(e) && dyn_live_cg(e, env){return Ty::Dyn;}
             if let Ty::Obj(ci) = expr_ty(recv, env, sigs) {
                 let lname = name.to_lowercase();
                 if let Some((_, fname)) = method_lookup(ci, &lname) {
@@ -26175,7 +26177,15 @@ fn byref_names_in(stmts: &[Stmt]) -> std::collections::HashSet<String> {
 // route via the existing Dyn receiver machinery. Aliases, calls and
 // field stores do not count: the slot narrows as before and the named
 // mismatch rejection stays for them.
-fn object_dyn_slots(stmts: &[Stmt]) -> std::collections::HashSet<String> {
+// Scope-aware (C2/DYNSEND2b): each Stmt::Local opens a binding in the
+// current block, and an assignment charges its class to the INNERMOST
+// binding of that name - the same resolution the checker's env does. A
+// binding widens only when ITS OWN classes include two classes unrelated
+// by class_is_a in either direction; sibling bindings that reuse the name
+// in another block keep their own (possibly static object) slot. Bindings
+// are keyed by (name, declaration line): two declarations never share a
+// source line.
+fn object_dyn_slots(stmts: &[Stmt]) -> std::collections::HashSet<(String, usize)> {
     fn fresh_obj_class(e: &Expr) -> Option<u32> {
         match e {
             Expr::Seq(es) => es.last().and_then(fresh_obj_class),
@@ -26186,14 +26196,54 @@ fn object_dyn_slots(stmts: &[Stmt]) -> std::collections::HashSet<String> {
             _ => None,
         }
     }
-    let mut seen: std::collections::HashMap<String, Vec<u32>> = std::collections::HashMap::new();
-    visit_stmts_ref(stmts, &mut |s| match s {
-        Stmt::Assign(_, id, e) | Stmt::Local(_, id, e) => {
-            if let Some(ci) = fresh_obj_class(e) { seen.entry(id.clone()).or_default().push(ci); }
+    fn block(stmts: &[Stmt], scopes: &mut Vec<Vec<(String, usize)>>, seen: &mut std::collections::HashMap<(String, usize), Vec<u32>>, body: &[Stmt]) {
+        let _ = stmts; scopes.push(Vec::new()); walk(body, scopes, seen); scopes.pop();
+    }
+    fn walk(stmts: &[Stmt], scopes: &mut Vec<Vec<(String, usize)>>, seen: &mut std::collections::HashMap<(String, usize), Vec<u32>>) {
+        for s in stmts {
+            match s {
+                Stmt::Local(n, id, e) => {
+                    if let Some(ci) = fresh_obj_class(e) { seen.entry((id.clone(), *n)).or_default().push(ci); }
+                    scopes.last_mut().expect("function scope").push((id.clone(), *n));
+                }
+                Stmt::Assign(_, id, e) => {
+                    if let Some(ci) = fresh_obj_class(e) {
+                        for sc in scopes.iter().rev() {
+                            if let Some((_, dl)) = sc.iter().rev().find(|(nm, _)| nm == id) {
+                                seen.entry((id.clone(), *dl)).or_default().push(ci);
+                                break;
+                            }
+                        }
+                    }
+                }
+                Stmt::If(_, _, t, el) => { block(stmts, scopes, seen, t); block(stmts, scopes, seen, el); }
+                Stmt::While(_, _, b) | Stmt::For(_, _, _, _, _, b) | Stmt::ForEach(_, _, _, b, _) | Stmt::ForEachMulti(_, _, _, b, _) => block(stmts, scopes, seen, b),
+                Stmt::Switch(_, _, arms, otherwise) => {
+                    for (_, _, b) in arms { block(stmts, scopes, seen, b); }
+                    if let Some((_, ob)) = otherwise { block(stmts, scopes, seen, ob); }
+                }
+                Stmt::Try(_, b, c, f) => {
+                    block(stmts, scopes, seen, b);
+                    if let Some((_, cb)) = c { block(stmts, scopes, seen, cb); }
+                    if let Some(fb) = f { block(stmts, scopes, seen, fb); }
+                }
+                _ => {}
+            }
         }
-        _ => {}
-    }, &mut |_| {});
+    }
+    let mut seen = std::collections::HashMap::new();
+    walk(stmts, &mut vec![Vec::new()], &mut seen);
     seen.into_iter().filter(|(_, v)| v.iter().any(|&a| v.iter().any(|&b| a != b && !class_is_a(a, b) && !class_is_a(b, a)))).map(|(k, _)| k).collect()
+}
+
+// DYNSEND2b: a name registered for dynamic dispatch hijacks a send only
+// when the INNERMOST binding of that name is the tagged slot; a same-named
+// binding of a sibling or inner scope keeps its static dispatch.
+fn dyn_live_ck(e: &Expr, env: &[Local]) -> bool {
+    matches!(e, Expr::Send(o, _, _) if matches!(o.as_ref(), Expr::Var(p) if env.iter().rev().find(|v| v.name == *p).is_some_and(|v| v.ty == Ty::Dyn)))
+}
+fn dyn_live_cg(e: &Expr, env: &[CgLocal]) -> bool {
+    matches!(e, Expr::Send(o, _, _) if matches!(o.as_ref(), Expr::Var(p) if env.iter().rev().find(|v| v.name == *p).is_some_and(|v| v.ty == Ty::Dyn)))
 }
 fn concat_assigned_in(stmts: &[Stmt]) -> std::collections::HashSet<String> {
     fn owned_assign(e: &Expr) -> bool {
@@ -26657,7 +26707,7 @@ fn layout_locals(stmts: &[Stmt], env: &mut Vec<CgLocal>, sigs: &[Sig], frame: &m
                 };
                 env.push(CgLocal { name: id.clone(), ty, off: *frame });
             }
-            Stmt::Local(_, id, e) => {
+            Stmt::Local(dl, id, e) => {
                 let mut t = expr_ty(e, env, sigs);
                 if mixed_local(id) && matches!(t,Ty::I64|Ty::F64|Ty::NumLocal) { t=Ty::NumLocal; }
                 // Same prescan widening as cg_stmts (probe n2): an i64
@@ -26679,7 +26729,7 @@ fn layout_locals(stmts: &[Stmt], env: &mut Vec<CgLocal>, sigs: &[Sig], frame: &m
                 // Front (b) DYNSEND2: in lockstep with the checker, a
                 // pre-scanned unrelated-classes local keeps the tagged
                 // 16-byte slot (the handoff below has no entry for it).
-                if matches!(t, Ty::Obj(_)) && !byref_names.contains(id) && OBJ_DYN_SLOTS.with(|s| s.borrow().contains(id)) { t = Ty::Dyn; }
+                if matches!(t, Ty::Obj(_)) && !byref_names.contains(id) && OBJ_DYN_SLOTS.with(|s| s.borrow().contains(&(id.clone(), *dl))) { t = Ty::Dyn; }
                 // Object narrowing handoff (see OBJ_NARROW): the slot is
                 // the 8-byte object casilla the checker settled on.
                 if let Some(ci) = OBJ_NARROW.with(|m| m.borrow().get(&(CUR_FN.with(|c| c.borrow().clone()), id.clone())).copied()) { t = Ty::Obj(ci); }
@@ -28783,7 +28833,7 @@ fn cg_stmts(stmts: &[Stmt], env: &mut Vec<CgLocal>, frame: &mut usize, sigs: &[S
                 };
                 env.push(CgLocal { name: id.clone(), ty, off });
             }
-            Stmt::Local(_, id, e) => {
+            Stmt::Local(dl, id, e) => {
                 let mut t = expr_ty(e, env, sigs);
                 if mixed_local(id) && matches!(t,Ty::I64|Ty::F64|Ty::NumLocal) { t=Ty::NumLocal; }
                 // Prescan widening (probe n2): an i64 initializer whose
@@ -28817,7 +28867,7 @@ fn cg_stmts(stmts: &[Stmt], env: &mut Vec<CgLocal>, frame: &mut usize, sigs: &[S
                 // Front (b) DYNSEND2: same KEEP_DYN widening as the
                 // checker and layout_locals (pre-scanned unrelated
                 // classes; never by-ref).
-                if matches!(t, Ty::Obj(_)) && !byref_names.contains(id) && OBJ_DYN_SLOTS.with(|s| s.borrow().contains(id)) { t = Ty::Dyn; }
+                if matches!(t, Ty::Obj(_)) && !byref_names.contains(id) && OBJ_DYN_SLOTS.with(|s| s.borrow().contains(&(id.clone(), *dl))) { t = Ty::Dyn; }
                 // Same object-narrowing handoff as layout_locals.
                 if let Some(ci) = OBJ_NARROW.with(|m| m.borrow().get(&(CUR_FN.with(|c| c.borrow().clone()), id.clone())).copied()) { t = Ty::Obj(ci); }
                 *frame += size_of(t);
@@ -45390,7 +45440,7 @@ fn main() {
             // mid-round errors elsewhere).
             let mut env: Vec<Local> = Vec::new();
             for (i, p) in f.params.iter().enumerate() {
-                env.push(Local { name: p.clone(), ty: ptys[i], moved: false, ro: false, byref: brp.contains(&i) });
+                env.push(Local { name: p.clone(), ty: ptys[i], moved: false, ro: false, byref: brp.contains(&i), kd: false });
             }
             let mut ret = None;
             let mut top_ctxs: Vec<ChkCtx> = Vec::new();
@@ -45426,7 +45476,7 @@ fn main() {
                     view[fi].ret = ret.or(block_seed).or(Some(Ty::Dyn));
                     let mut env2: Vec<Local> = Vec::new();
                     for (i, p) in f.params.iter().enumerate() {
-                        env2.push(Local { name: p.clone(), ty: ptys[i], moved: false, ro: false, byref: brp.contains(&i) });
+                        env2.push(Local { name: p.clone(), ty: ptys[i], moved: false, ro: false, byref: brp.contains(&i), kd: false });
                     }
                     let mut ret2 = None;
                     let mut top_ctxs2: Vec<ChkCtx> = Vec::new();
@@ -48489,7 +48539,7 @@ mod nullable_method_string_tests {
         assert!(nil_method_arg_nothrow(&Expr::Call("space".into(), vec![
             Expr::Bin('*', Box::new(Expr::Int("2".into())), Box::new(Expr::Int("3".into())))
         ]),&[]));
-        let env = vec![Local{name:"s".into(),ty:Ty::StrOwn,moved:false,ro:false,byref:false}];
+        let env = vec![Local{name:"s".into(),ty:Ty::StrOwn,moved:false,ro:false,byref:false,kd:false}];
         assert!(nil_method_arg_nothrow(&Expr::Call("lower".into(), vec![Expr::Var("s".into())]),&env));
     }
     #[test]
@@ -48511,7 +48561,7 @@ mod nullable_method_dyn_leaf_tests {
     use super::*;
     #[test]
     fn every_nested_dyn_leaf_is_rejected() {
-        let env=vec![Local{name:"d".into(),ty:Ty::Dyn,moved:false,ro:false,byref:false}];
+        let env=vec![Local{name:"d".into(),ty:Ty::Dyn,moved:false,ro:false,byref:false,kd:false}];
         for e in [
             Expr::Var("d".into()),
             Expr::Call("left".into(),vec![Expr::Str("abc".into()),Expr::Var("d".into())]),
@@ -48543,7 +48593,7 @@ mod dyn_string_concat_tests {
     #[test]
     fn static_string_anchor_returns_owned_in_either_order() {
         for ty in [Ty::Str,Ty::StrOwn] {
-            let mut env=vec![Local{name:"d".into(),ty:Ty::Dyn,moved:false,ro:false,byref:false},Local{name:"s".into(),ty,moved:false,ro:false,byref:false}];
+            let mut env=vec![Local{name:"d".into(),ty:Ty::Dyn,moved:false,ro:false,byref:false,kd:false},Local{name:"s".into(),ty,moved:false,ro:false,byref:false,kd:false}];
             for (a,b) in [("d","s"),("s","d")] {
                 let e=Expr::Bin('+',Box::new(Expr::Var(a.into())),Box::new(Expr::Var(b.into())));
                 assert_eq!(type_expr(&e,&mut env,&mut vec![],1).unwrap(),Ty::StrOwn);
@@ -48552,7 +48602,7 @@ mod dyn_string_concat_tests {
     }
     #[test]
     fn dyn_dyn_keeps_existing_numeric_type() {
-        let mut env=vec![Local{name:"d".into(),ty:Ty::Dyn,moved:false,ro:false,byref:false}];
+        let mut env=vec![Local{name:"d".into(),ty:Ty::Dyn,moved:false,ro:false,byref:false,kd:false}];
         let e=Expr::Bin('+',Box::new(Expr::Var("d".into())),Box::new(Expr::Var("d".into())));
         assert_eq!(type_expr(&e,&mut env,&mut vec![],1).unwrap(),Ty::I64);
     }
@@ -48571,7 +48621,7 @@ mod dyn_string_concat_tests {
 mod dyn_concat_boundary_tests {
  use super::*;
  #[test] fn nested_dyn_producer_is_visible_at_extend_boundary(){
-  let env=vec![Local{name:"d".into(),ty:Ty::Dyn,moved:false,ro:false,byref:false}];
+  let env=vec![Local{name:"d".into(),ty:Ty::Dyn,moved:false,ro:false,byref:false,kd:false}];
   let concat=Expr::Bin('+',Box::new(Expr::Var("d".into())),Box::new(Expr::Str("!".into())));
   assert!(has_dyn_string_concat(&concat,&env,&[]));
   assert!(has_dyn_string_concat(&Expr::Call("upper".into(),vec![concat]),&env,&[]));
@@ -48691,7 +48741,7 @@ mod seq_owned_tests {
     }
     #[test]
     fn final_owned_variable_is_copied_not_moved() {
-        let mut env=vec![Local{name:"s".into(),ty:Ty::StrOwn,moved:false,ro:false,byref:false}];
+        let mut env=vec![Local{name:"s".into(),ty:Ty::StrOwn,moved:false,ro:false,byref:false,kd:false}];
         apply_moves(&Expr::Seq(vec![Expr::Int("1".into()),Expr::Var("s".into())]),&mut env,&[],true);
         assert!(!env[0].moved);
     }

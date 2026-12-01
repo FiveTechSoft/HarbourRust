@@ -6,20 +6,28 @@ pub fn parameter(f:&str,p:&str)->bool{PARAMS.with(|v|v.borrow().contains(&(f.to_
 thread_local!{static POS:std::cell::RefCell<HashSet<(String,usize)>>=std::cell::RefCell::new(HashSet::new());}
 pub fn position(f:&str,i:usize)->bool{POS.with(|v|v.borrow().contains(&(f.to_string(),i)))}
 pub fn active()->bool{if method_arrays::active(){return true;}PARAMS.with(|v|!v.borrow().is_empty())}
+// DYNSEND2b: is `name` a DATA member of any class (own or inherited)?
+fn data_member_anywhere(name:&str)->bool{let ln=name.to_lowercase();let n=CLASSES.with(|v|v.borrow().len());(0..n as u32).any(|ci|data_lookup(ci,&ln).is_some())}
 pub fn choices(name:&str)->Vec<(u32,String)>{let n=CLASSES.with(|v|v.borrow().len());(0..n as u32).filter_map(|ci|method_lookup(ci,&name.to_lowercase()).map(|(_,f)|(ci,f))).collect()}
 pub fn init(ff:&[Func]){
  PARAMS.with(|v|v.borrow_mut().clear());POS.with(|v|v.borrow_mut().clear());
  if !DECIMAL_LOCAL_PROFILE.with(|v|v.get())||MACRO_CONTEXT.with(|v|v.get())||EXTERNS.with(|v|!v.borrow().is_empty())||module_static::has_objects(){return;}
  for f in ff {if METHOD_CLASS.with(|v|v.borrow().contains_key(&f.name)){continue;}
  let keep=object_dyn_slots(&f.stmts);
- visit_stmts_ref(&f.stmts,&mut |_|{},&mut |e|{if let Expr::Send(o,n,_)=e{if let Expr::Var(p)=o.as_ref(){if f.params.contains(p)&&receiver_pin_class(n).is_err(){PARAMS.with(|v|{v.borrow_mut().insert((f.name.clone(),p.clone()));});POS.with(|v|{v.borrow_mut().insert((f.name.clone(),f.params.iter().position(|x|x==p).unwrap()));});}else if keep.contains(p)&&receiver_pin_class(n).is_err(){PARAMS.with(|v|{v.borrow_mut().insert((f.name.clone(),p.clone()));});}}}});}
+ visit_stmts_ref(&f.stmts,&mut |_|{},&mut |e|{if let Expr::Send(o,n,_)=e{if let Expr::Var(p)=o.as_ref(){if f.params.contains(p)&&receiver_pin_class(n).is_err(){PARAMS.with(|v|{v.borrow_mut().insert((f.name.clone(),p.clone()));});POS.with(|v|{v.borrow_mut().insert((f.name.clone(),f.params.iter().position(|x|x==p).unwrap()));});}else if keep.iter().any(|(nm,_)| nm==p)&&receiver_pin_class(n).is_err(){PARAMS.with(|v|{v.borrow_mut().insert((f.name.clone(),p.clone()));});}}}});}
 }
 pub fn send(e:&Expr)->bool{matches!(e,Expr::Send(o,_,_) if matches!(o.as_ref(),Expr::Var(p) if parameter(&CUR_FN.with(|v|v.borrow().clone()),p)))}
 pub fn check(e:&Expr,env:&mut [Local],sigs:&mut Vec<Sig>,line:usize)->Result<Ty,String>{
  let Expr::Send(o,n,args)=e else{unreachable!()};let Expr::Var(p)=o.as_ref() else{unreachable!()};
- if !matches!(env.iter().find(|v|v.name==*p),Some(v) if v.ty==Ty::Dyn&&!v.moved){return Err(format!("line {}: dynamic method receiver is not live",line));}
+ if !matches!(env.iter().rev().find(|v|v.name==*p),Some(v) if v.ty==Ty::Dyn&&!v.moved){return Err(format!("line {}: dynamic method receiver is not live",line));}
  for a in args{if !plain_arg(a){return Err(format!("line {}: B1 dynamic message arguments must be plain variables or literals; compute expressions first",line));}let t=type_expr(a,env,sigs,line)?;if !matches!(t,Ty::I64|Ty::Bool|Ty::Date){return Err(format!("line {}: B1 dynamic message arguments require integer/logical/date values",line));}}
- let cc=choices(n);if cc.is_empty(){return Err(format!("line {}: dynamic message has no method",line));}
+ let cc=choices(n);if cc.is_empty(){
+  // DYNSEND2b: a name no hierarchy owns as a METHOD is a member read on a
+  // receiver whose class is unknown; that is the declared Dyn member-read
+  // limit, not a missing method.
+  if data_member_anywhere(n) && env.iter().rev().find(|v|v.name==*p).is_some_and(|v|v.kd) { return Err(format!("line {}: `:{}` on a Dyn value (its class is not known at compile time) is not in this increment",line,n)); }
+  return Err(format!("line {}: dynamic message has no method",line));
+ }
  for(ci,f)in cc{let mut local=env.to_vec();local.iter_mut().find(|v|v.name==*p).unwrap().ty=Ty::Obj(ci);let mut aa=vec![Expr::Var(p.clone())];aa.extend(args.iter().cloned());let t=type_expr(&Expr::Call(f,aa),&mut local,sigs,line)?;
  if !matches!(t,Ty::I64|Ty::Bool|Ty::Date|Ty::Str|Ty::StrOwn|Ty::F64|Ty::Dyn|Ty::Obj(_)){return Err(format!("line {}: B1 method result is outside scalar/object scope",line));}}
  Ok(Ty::Dyn)
