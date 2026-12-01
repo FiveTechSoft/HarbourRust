@@ -6,7 +6,10 @@
 # Named rejections: ESCAPEDSTRINGS=on (the oracle accepts it and string escapes change), -l- and linenumber=off (the oracle
 # accepts them and ProcLine is 0), and values the oracle ITSELF rejects (-w4, bare -w, RECURSELEVEL=0, WARNINGLEVEL=4,
 # EXITSEVERITY=-1, DEBUGINFO=1, TRACEPRAGMAS=1; empty rej/*.oracle = no executable). Values outside the tested ranges are
-# rejected too (untested, not claimed). Only the shapes above were probed.
+# rejected too (untested, not claimed). Only the shapes above were probed. PRAGMA2b: leading zeros follow the oracle (value
+# semantics: EXITSEVERITY=0010, RECURSELEVEL=0001 accepted, RECURSELEVEL=00 / WARNINGLEVEL=004 rejected); upper-case -W1 -V- -A- captured;
+# pg_ranges captures every declared range point. The oracle accepts wider ranges (EXITSEVERITY 11/100, TEXTHIDDEN up to 1000,
+# RECURSELEVEL up to 10000 were probed) that stay rejected here: a narrower acceptance, never a false accept.
 H=$(realpath ${1:-./hbc}); D=$(pwd)/tests/pragma2; T=$(mktemp -d); fail=0
 for f in $D/pg_*.prg; do p=$(basename $f .prg)
   rm -f $T/c; ( cd $D && $H $(basename $f) $T/c >/dev/null 2>&1 ) && timeout 10 $T/c </dev/null 2>&1 | sed 's/[ \t]*$//' > $T/c.out
@@ -26,6 +29,9 @@ dbg_1 #pragma `DEBUGINFO=1` is not in this PoC
 tp_1 #pragma `TRACEPRAGMAS=1` is not in this PoC
 ln_dash #pragma `-l-` is not in this PoC
 ln_off2 #pragma `LINENUMBER=off` is not in this PoC
+rec00 #pragma `RECURSELEVEL=00` is not in this PoC
+wl004 #pragma `WARNINGLEVEL=004` is not in this PoC
+plus1 #pragma `EXITSEVERITY=+1` is not in this PoC
 LIST
 rm -rf $T
 [ $fail -eq 0 ] && echo "ALL GREEN" || { echo "SOME FAILED"; exit 1; }

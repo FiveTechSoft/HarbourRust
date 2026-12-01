@@ -2213,7 +2213,7 @@ pub fn process(path: &str, pp: &mut Pp, out: &mut String, depth: usize) -> Resul
                 // as do `-l-` and `linenumber=off` (ProcLine 0) and every untested value.
                 let kv_inert = a.split_once('=').map_or(false, |(l, r)| {
                     let (l, r) = (l.trim().to_ascii_lowercase(), r.trim().to_ascii_lowercase());
-                    let num = |lo: u32, hi: u32| r.len() <= 4 && !r.is_empty() && r.bytes().all(|b| b.is_ascii_digit()) && r.parse::<u32>().map_or(false, |n| n >= lo && n <= hi);
+                    let num = |lo: u32, hi: u32| r.len() <= 9 && !r.is_empty() && r.bytes().all(|b| b.is_ascii_digit()) && r.parse::<u32>().map_or(false, |n| n >= lo && n <= hi);
                     match l.as_str() {
                         "dynamicmemvar" | "debuginfo" | "tracepragmas" | "preprocessing" => r == "on" || r == "off",
                         "escapedstrings" => r == "off",
