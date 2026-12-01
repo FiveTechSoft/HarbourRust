@@ -18,8 +18,8 @@ for f in neg/*.prg; do
 done
 for f in known/*.prg; do
   n=${f%.prg}
-  $H $f $T/x >/dev/null 2>&1 && $T/x </dev/null 2>&1 | sed 's/[ \t]*$//' > $T/x.out
-  [ "$(cat $T/x.out)" = "$(cat $n.oracle)" ] && { echo "FAIL $n now equals the oracle (update the declared limit)"; fail=1; } || echo "PASS $n differs as declared"
+  $H $f $T/x >/dev/null 2>&1 && $T/x </dev/null > $T/x.out 2>&1
+  if cmp -s $T/x.out $n.declared && ! cmp -s $T/x.out $n.oracle; then echo "PASS $n differs from the oracle exactly as declared (one extra trailing newline)"; else echo "FAIL $n (declared mismatch changed)"; fail=1; fi
   rm -f $T/x $T/x.out
 done
 rm -rf $T
