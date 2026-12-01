@@ -150,6 +150,7 @@ fn declaration(ss: &[Stmt], name: &str, nested: bool) -> Result<bool, String> {
             Stmt::If(_, _, a, b) => { shadow |= declaration(a, name, true)?; shadow |= declaration(b, name, true)?; }
             Stmt::While(_, _, b) | Stmt::For(_, _, _, _, _, b) | Stmt::ForEach(_, _, _, b, _) | Stmt::ForEachMulti(_, _, _, b, _) => shadow |= declaration(b, name, true)?,
             Stmt::Try(line, b, c, f) => {
+                let line = &(*line & !(1usize << 40));
                 shadow |= declaration(b, name, true)?;
                 if let Some((id, body)) = c {
                     if id.as_deref() == Some(name) { return Err(format!("line {}: module STATIC catch binding shadow is not in this increment", line)); }

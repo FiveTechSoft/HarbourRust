@@ -1023,7 +1023,8 @@ fn stmt_line(s: &Stmt) -> usize {
         Stmt::AAddSub3(n,..) | Stmt::ASizeSub3(n,..) | Stmt::ASize(n,..) |
         Stmt::AIns(n,..) | Stmt::ADel(n,..) | Stmt::AFill(n,..) |
         Stmt::Exit(n) | Stmt::Loop(n) | Stmt::For(n,..) | Stmt::ForEach(n,..) | Stmt::ForEachMulti(n,..) | Stmt::Switch(n,..) => *n,
-        Stmt::Try(n,..) | Stmt::CatchBind(n,..) | Stmt::Break(n,..) => *n,
+        Stmt::Try(n,..) => *n & !PLAIN_SEQ,
+        Stmt::CatchBind(n,..) | Stmt::Break(n,..) => *n,
     }
 }
 
@@ -1468,6 +1469,7 @@ enum Stmt {
     ForEach(usize, String, Expr, Vec<Stmt>, bool), // line, var, collection (borrowed), body
     ForEachMulti(usize, Vec<String>, Vec<Expr>, Vec<Stmt>, bool), // line, vars, collections (borrowed), body: Harbour lockstep multi-enumeration (own probes m_*)
     Switch(usize, Expr, Vec<(usize, CaseLit, Vec<Stmt>)>, Option<(usize, Vec<Stmt>)>), // line, selector, case arms, otherwise
+    // The first field is the source line; PLAIN_SEQ (bit 40) marks a plain `BEGIN SEQUENCE` (no WITH): it catches Break() only.
     Try(usize, Vec<Stmt>, Option<(Option<String>, Vec<Stmt>)>, Option<Vec<Stmt>>), // TRY body, CATCH (var, body), FINALLY body (Harbour BEGIN SEQUENCE semantics)
     CatchBind(usize, String), // first statement of a CATCH body: bind the pending exception value into the catch variable (a Dyn slot)
     Break(usize, Expr),       // Break( value ): unwind to the nearest active TRY handler (Harbour Break())
@@ -3586,7 +3588,7 @@ fn parse_stmts(lines: &[(usize, Vec<Tok>)], i: &mut usize, out: &mut Vec<Stmt>, 
                     return Err(format!("line {}: `begin sequence` without `end`", n));
                 }
                 *i += 1;
-                out.push(Stmt::Try(n, body, catch, None));
+                out.push(Stmt::Try(if toks.len()==2 { n | PLAIN_SEQ } else { n }, body, catch, None));
             }
             Tok::Ident(id) if id.eq_ignore_ascii_case("try") && toks.len() == 1 => {
                 // TRY ... [CATCH [var]] ... [FINALLY] ... END - the
@@ -6034,7 +6036,7 @@ fn cg_sarr_store(id: &str, var_off: usize, ies: &[&Expr], e: &Expr, env: &[CgLoc
     // walk time index k sits at 16*(n-2-k)(%rsp), the value pair at
     // 16*(n-1)(%rsp) and the scratch pair at 16*(n-1)+16(%rsp).
     out.push_str("    sub $48, %rsp\n    mov %rax, (%rsp)\n    mov %rdx, 8(%rsp)\n");
-    if shared_local::active(){out.push_str("    movq $0, 32(%rsp)\n    cmpq $0, hbc_seq_depth(%rip)\n    je 87f\n    mov %rax, %rdi\n    mov %rdx, %rsi\n    call hbc_aux_push\n    movq $1, 32(%rsp)\n87:\n");}
+    if shared_local::active(){out.push_str("    movq $0, 32(%rsp)\n    cmpq $0, hbc_seq_edepth(%rip)\n    je 87f\n    mov %rax, %rdi\n    mov %rdx, %rsi\n    call hbc_aux_push\n    movq $1, 32(%rsp)\n87:\n");}
     let n = ies.len();
     for x in &ies[..n-1] {
         if expr_ty(x, env, sigs) == Ty::Dyn {
@@ -15214,6 +15216,7 @@ fn check_stmts(stmts: &[Stmt], env: &mut Vec<Local>, sigs: &mut Vec<Sig>, ret: &
                 falls = any_fall;
             }
             Stmt::Try(n, body, catch, finally) => {
+                let n = &(*n & !PLAIN_SEQ);
                 // TRY body runs under a sequence context (E0025 guards);
                 // CATCH and FINALLY bodies are ordinary scopes (oracle:
                 // `return` inside CATCH returns normally).
@@ -19274,7 +19277,7 @@ fn cg_i64_tagged(out: &mut String) {
 // hbc_at sees only the safe clipped slice and keeps its existing ABI.
 fn cg_hb_at(args:&[Expr],env:&[CgLocal],sigs:&[Sig],strs:&mut Vec<String>,out:&mut String,target:Target) {
     let guard=fresh_lbl();
-    out.push_str(&format!("    sub $80, %rsp\n    movq $0, (%rsp)\n    movq $0, 16(%rsp)\n    movq $0, 56(%rsp)\n    cmpq $0, hbc_seq_depth(%rip)\n    je .Lhbat_eval{guard}\n    lea .Lhbat_catch{guard}(%rip), %rdi\n    call hbc_seq_push\n    movq $1, 56(%rsp)\n.Lhbat_eval{guard}:\n"));
+    out.push_str(&format!("    sub $80, %rsp\n    movq $0, (%rsp)\n    movq $0, 16(%rsp)\n    movq $0, 56(%rsp)\n    cmpq $0, hbc_seq_edepth(%rip)\n    je .Lhbat_eval{guard}\n    lea .Lhbat_catch{guard}(%rip), %rdi\n    call hbc_seq_push\n    movq $1, 56(%rsp)\n.Lhbat_eval{guard}:\n"));
     for i in 0..2 {
         cg_value(&args[i],env,sigs,strs,out,target);
         if expr_ty(&args[i],env,sigs)==Ty::Dyn {
@@ -21105,7 +21108,7 @@ fn cg_expr_inner(e: &Expr, env: &[CgLocal], sigs: &[Sig], strs: &mut Vec<String>
                 else {out.push_str("    mov $-1, %rax\n    xor %edx, %edx\n");}
             } else {
                 let guard=fresh_lbl();
-                out.push_str(&format!("    sub $64, %rsp\n    movq $0, (%rsp)\n    movq $0, 16(%rsp)\n    movq $0, 40(%rsp)\n    cmpq $0, hbc_seq_depth(%rip)\n    je .Lflinkevaluate{guard}\n    lea .Lflinkcatch{guard}(%rip), %rdi\n    call hbc_seq_push\n    movq $1, 40(%rsp)\n.Lflinkevaluate{guard}:\n"));
+                out.push_str(&format!("    sub $64, %rsp\n    movq $0, (%rsp)\n    movq $0, 16(%rsp)\n    movq $0, 40(%rsp)\n    cmpq $0, hbc_seq_edepth(%rip)\n    je .Lflinkevaluate{guard}\n    lea .Lflinkcatch{guard}(%rip), %rdi\n    call hbc_seq_push\n    movq $1, 40(%rsp)\n.Lflinkevaluate{guard}:\n"));
                 for (i,a) in args.iter().enumerate() {
                     cg_value(a,env,sigs,strs,out,target);
                     out.push_str("    mov %rax, 32(%rsp)\n    mov %rax, %rdi\n    mov %rdx, %rsi\n    call hbc_flink_cstr\n");
@@ -21178,7 +21181,7 @@ fn cg_expr_inner(e: &Expr, env: &[CgLocal], sigs: &[Sig], strs: &mut Vec<String>
         Expr::Call(id,args) if is_builtin(id,"hb_sha1") || is_builtin(id,"hb_hmac_sha1") => {
             if THREADS.with(|v|v.get()){eprintln!("error: SHA1/HMAC does not support threads in this increment");process::exit(1);}
             let nstr=if is_builtin(id,"hb_sha1"){1}else{2};let guard=fresh_lbl();
-            out.push_str(&format!("    sub $128, %rsp\n    movq $0, (%rsp)\n    movq $0, 16(%rsp)\n    movq $0, 32(%rsp)\n    movq $0, 40(%rsp)\n    cmpq $0, hbc_seq_depth(%rip)\n    je .Lsha_eval{guard}\n    lea .Lsha_catch{guard}(%rip), %rdi\n    call hbc_seq_push\n    movq $1, 40(%rsp)\n.Lsha_eval{guard}:\n"));
+            out.push_str(&format!("    sub $128, %rsp\n    movq $0, (%rsp)\n    movq $0, 16(%rsp)\n    movq $0, 32(%rsp)\n    movq $0, 40(%rsp)\n    cmpq $0, hbc_seq_edepth(%rip)\n    je .Lsha_eval{guard}\n    lea .Lsha_catch{guard}(%rip), %rdi\n    call hbc_seq_push\n    movq $1, 40(%rsp)\n.Lsha_eval{guard}:\n"));
             for (i,a) in args[..nstr].iter().enumerate(){
                 cg_value(a,env,sigs,strs,out,target);
                 out.push_str("    mov %rax, 48(%rsp)\n    mov %rax, %rdi\n    mov %rdx, %rsi\n    call hbc_strcpy\n");
@@ -25080,7 +25083,7 @@ fn cg_str_dyn(args:&[Expr],env:&[CgLocal],sigs:&[Sig],strs:&mut Vec<String>,out:
     let pad=owned&&args.len()>1;
     out.push_str(&format!("    movq $0, 16(%rsp)\n    movq $0, 32(%rsp)\n    movq $0, 40(%rsp)\n"));
     if pad {
-        out.push_str(&format!("    cmpq $0, hbc_seq_depth(%rip)\n    je .Lsdev{k}\n    lea .Lsdynpad{k}(%rip), %rdi\n    call hbc_seq_push\n    movq $1, 16(%rsp)\n.Lsdev{k}:\n"));
+        out.push_str(&format!("    cmpq $0, hbc_seq_edepth(%rip)\n    je .Lsdev{k}\n    lea .Lsdynpad{k}(%rip), %rdi\n    call hbc_seq_push\n    movq $1, 16(%rsp)\n.Lsdev{k}:\n"));
     }
     for i in 1..args.len(){cg_expr(&args[i],env,sigs,strs,out,target);out.push_str(&format!("    mov %rax, {}(%rsp)\n",24+i*8));}
     if pad {
@@ -25088,7 +25091,7 @@ fn cg_str_dyn(args:&[Expr],env:&[CgLocal],sigs:&[Sig],strs:&mut Vec<String>,out:
     }
     out.push_str(&format!("    mov (%rsp), %rax\n    and $255, %eax\n    je .Lsdynok{k}\n    cmp $9, %eax\n    je .Lsdynok{k}\n    cmp $5, %eax\n    je .Lsdynok{k}\n"));
     if owned{cg_dyn_stack_release(out,0,false);}
-    out.push_str(&format!("    cmpq $0, hbc_seq_depth(%rip)\n    jne .Lsdynthr{k}\n    call hbc_str_dyn_fail\n.Lsdynthr{k}:\n    add $64, %rsp\n    jmp hbc_type_error\n.Lsdynok{k}:\n"));
+    out.push_str(&format!("    cmpq $0, hbc_seq_edepth(%rip)\n    jne .Lsdynthr{k}\n    call hbc_str_dyn_fail\n.Lsdynthr{k}:\n    add $64, %rsp\n    jmp hbc_type_error\n.Lsdynok{k}:\n"));
     out.push_str(&format!("    mov (%rsp), %rax\n    and $255, %eax\n    cmp $5, %eax\n    je .Lsdynfloat{}\n",k));
     if args.len()!=3{
         STR_ORIGIN_USED.with(|v| v.set(true));
@@ -26623,7 +26626,7 @@ fn cg_dyn_dyn_plus(a:&Expr,b:&Expr,env:&[CgLocal],sigs:&[Sig],strs:&mut Vec<Stri
     // Same two-snapshot frame and TRY landing pad as the Dyn+Str concat.
     // Result is a Dyn cell: rax=tag (4 owned string / 0 integer), rdx=payload.
     cg_concat_snapshot_ex(a,env,sigs,strs,out,target,true);
-    out.push_str(&format!("    sub $64, %rsp\n    mov %rax, (%rsp)\n    mov %rdx, 8(%rsp)\n    movq $1, 16(%rsp)\n    movq $0, 24(%rsp)\n    movq $0, 48(%rsp)\n    cmpq $0, hbc_seq_depth(%rip)\n    je .Lcseval{k}\n    lea .Lcscatch{k}(%rip), %rdi\n    call hbc_seq_push\n    movq $1, 48(%rsp)\n.Lcseval{k}:\n"));
+    out.push_str(&format!("    sub $64, %rsp\n    mov %rax, (%rsp)\n    mov %rdx, 8(%rsp)\n    movq $1, 16(%rsp)\n    movq $0, 24(%rsp)\n    movq $0, 48(%rsp)\n    cmpq $0, hbc_seq_edepth(%rip)\n    je .Lcseval{k}\n    lea .Lcscatch{k}(%rip), %rdi\n    call hbc_seq_push\n    movq $1, 48(%rsp)\n.Lcseval{k}:\n"));
     cg_concat_snapshot_ex(b,env,sigs,strs,out,target,true);
     out.push_str(&format!("    mov %rax, 16(%rsp)\n    mov %rdx, 24(%rsp)\n    cmpq $0, 48(%rsp)\n    je .Lcscheck{k}\n    call hbc_seq_pop\n.Lcscheck{k}:\n    @HBC_TAG_KIND@cmpq $4, (%rsp)@HBC_TAG_END@\n    jne .Lcsint{k}\n    @HBC_TAG_KIND@cmpq $4, 16(%rsp)@HBC_TAG_END@\n    jne .Lcserror{k}\n    mov 8(%rsp), %rdi\n    mov -8(%rdi), %rsi\n    mov 24(%rsp), %rdx\n    mov -8(%rdx), %rcx\n"));
     if arena_root {out.push_str("    movb $1, hbc_arena_ok(%rip)\n");}
@@ -26668,7 +26671,7 @@ fn cg_dyn_dyn_mul(op:char,a:&Expr,b:&Expr,env:&[CgLocal],sigs:&[Sig],strs:&mut V
     let k=fresh_lbl();
     let (iop,hf)=match op {'+'=>("add","hbc_dyn_addf"),'-'=>("sub","hbc_dyn_subf"),_=>("imul","hbc_dyn_mulf")};
     cg_mul_snapshot(a,env,sigs,strs,out,target);
-    out.push_str(&format!("    sub $64, %rsp\n    mov %rax, (%rsp)\n    mov %rdx, 8(%rsp)\n    movq $1, 16(%rsp)\n    movq $0, 24(%rsp)\n    movq $0, 48(%rsp)\n    cmpq $0, hbc_seq_depth(%rip)\n    je .Lcseval{k}\n    lea .Lcscatch{k}(%rip), %rdi\n    call hbc_seq_push\n    movq $1, 48(%rsp)\n.Lcseval{k}:\n"));
+    out.push_str(&format!("    sub $64, %rsp\n    mov %rax, (%rsp)\n    mov %rdx, 8(%rsp)\n    movq $1, 16(%rsp)\n    movq $0, 24(%rsp)\n    movq $0, 48(%rsp)\n    cmpq $0, hbc_seq_edepth(%rip)\n    je .Lcseval{k}\n    lea .Lcscatch{k}(%rip), %rdi\n    call hbc_seq_push\n    movq $1, 48(%rsp)\n.Lcseval{k}:\n"));
     cg_mul_snapshot(b,env,sigs,strs,out,target);
     let (bmg, bml) = if op == '*' { (bigmul_guard("%rdx", &["8(%rsp)", "24(%rsp)"], &format!(".Lcsbm{}", k)), format!(".Lcsbm{}:\n    add $64, %rsp\n    jmp hbc_static_overflow\n", k)) } else { (String::new(), String::new()) };
     let (ovf, ovfl) = if CHECKED_I64.with(|c| c.get()) { (format!("    jo .Lcsovf{}\n", k), format!(".Lcsovf{}:\n    add $64, %rsp\n    jmp hbc_static_overflow\n", k)) } else { (String::new(), String::new()) };
@@ -26687,7 +26690,7 @@ fn cg_string_dyn_concat(a:&Expr,b:&Expr,env:&[CgLocal],sigs:&[Sig],strs:&mut Vec
     // Stack: two owned {kind,payload} snapshots, result ptr/len, guard
     // flag, padding. No local or array borrow survives RHS evaluation.
     cg_concat_snapshot(a,env,sigs,strs,out,target);
-    out.push_str(&format!("    sub $64, %rsp\n    mov %rax, (%rsp)\n    mov %rdx, 8(%rsp)\n    movq $1, 16(%rsp)\n    movq $0, 24(%rsp)\n    movq $0, 48(%rsp)\n    cmpq $0, hbc_seq_depth(%rip)\n    je .Lcseval{k}\n    lea .Lcscatch{k}(%rip), %rdi\n    call hbc_seq_push\n    movq $1, 48(%rsp)\n.Lcseval{k}:\n"));
+    out.push_str(&format!("    sub $64, %rsp\n    mov %rax, (%rsp)\n    mov %rdx, 8(%rsp)\n    movq $1, 16(%rsp)\n    movq $0, 24(%rsp)\n    movq $0, 48(%rsp)\n    cmpq $0, hbc_seq_edepth(%rip)\n    je .Lcseval{k}\n    lea .Lcscatch{k}(%rip), %rdi\n    call hbc_seq_push\n    movq $1, 48(%rsp)\n.Lcseval{k}:\n"));
     // An internal landing pad exists only under an already active user
     // TRY. It releases the left snapshot when RHS raises/Breaks, then
     // propagates the unchanged pending exception. No new sequence stack
@@ -27073,7 +27076,7 @@ fn cg_cond_jump(cond: &Expr, env: &[CgLocal], sigs: &[Sig], strs: &mut Vec<Strin
             for (i,e) in [a.as_ref(),b.as_ref()].iter().enumerate() {
                 if owned(e) { out.push_str(&format!("    movq $0, -{}(%rbp)\n    movq $0, -{}(%rbp)\n", offs[i], offs[i]-8)); }
             }
-            out.push_str(&format!("    cmpq $0, hbc_seq_depth(%rip)\n    je .Lcpg{id}\n    lea .Lcpc{id}(%rip), %rdi\n    call hbc_seq_push\n    movq $1, -{guard}(%rbp)\n.Lcpg{id}:\n"));
+            out.push_str(&format!("    cmpq $0, hbc_seq_edepth(%rip)\n    je .Lcpg{id}\n    lea .Lcpc{id}(%rip), %rdi\n    call hbc_seq_push\n    movq $1, -{guard}(%rbp)\n.Lcpg{id}:\n"));
             for (i,e) in [a.as_ref(),b.as_ref()].iter().enumerate(){
                 let ty=expr_ty(e,env,sigs);let off=offs[i];
                 if ty==Ty::F64 {cg_f64_load(e,env,sigs,strs,out,target);out.push_str(&format!("    movsd %xmm0, -{}(%rbp)\n    mov %rdi, -{}(%rbp)\n",off,off-8));}
@@ -27716,7 +27719,7 @@ fn cg_print_items(es: &[Expr], inline: bool, raw: bool, stderr: bool, env: &[CgL
                 let pad = pad_n >= 2 && pad_kinds[..pad_n - 1].iter().any(|k| *k != 0);
                 let pad_k = if pad { fresh_lbl() } else { 0 };
                 if pad {
-                    out.push_str(&format!("    sub $16, %rsp\n    movq $0, (%rsp)\n    movq $0, 8(%rsp)\n    cmpq $0, hbc_seq_depth(%rip)\n    je .Lppev{k}\n    lea .Lppcatch{k}(%rip), %rdi\n    call hbc_seq_push\n    movq $1, 8(%rsp)\n.Lppev{k}:\n", k = pad_k));
+                    out.push_str(&format!("    sub $16, %rsp\n    movq $0, (%rsp)\n    movq $0, 8(%rsp)\n    cmpq $0, hbc_seq_edepth(%rip)\n    je .Lppev{k}\n    lea .Lppcatch{k}(%rip), %rdi\n    call hbc_seq_push\n    movq $1, 8(%rsp)\n.Lppev{k}:\n", k = pad_k));
                 }
                 for (item_idx, e) in es.iter().enumerate() {
                     if pad && item_idx > 0 {
@@ -29948,7 +29951,8 @@ fn cg_stmts(stmts: &[Stmt], env: &mut Vec<CgLocal>, frame: &mut usize, sigs: &[S
                 }
                 out.push_str(&format!(".Lfee_{}_{}:\n", fname, id));
             }
-            Stmt::Try(_, body, catch, finally) => {
+            Stmt::Try(tn, body, catch, finally) => {
+                let plain_seq = *tn & PLAIN_SEQ != 0;
                 // TRY/CATCH/FINALLY on a runtime sequence stack (Harbour
                 // BEGIN SEQUENCE semantics, oracle-measured): hbc_seq_push
                 // saves the frame context and the handler address; a runtime
@@ -29976,8 +29980,8 @@ fn cg_stmts(stmts: &[Stmt], env: &mut Vec<CgLocal>, frame: &mut usize, sigs: &[S
 ", fname, id));
                 }
                 out.push_str(&format!("    lea {}(%rip), %rdi
-    call hbc_seq_push
-", handler));
+    call {}
+", handler, if plain_seq { "hbc_seq_push_bo" } else { "hbc_seq_push" }));
                 if ENUM_OBJ_EMIT.with(|v| !v.borrow().is_empty()) { ENUM_OBJ_TRY.with(|c| c.set(c.get() + 1)); }
                 let mark = env.len();
                 cg_stmts(body, env, frame, sigs, strs, out, target, fname, label, flow, slots, dyn_names, byref_names);
@@ -30757,7 +30761,7 @@ fn cg_stmts(stmts: &[Stmt], env: &mut Vec<CgLocal>, frame: &mut usize, sigs: &[S
                     cg_data_value(e,env,sigs,strs,out,target);
                     shared_local::screen_value(out);
                     let k=fresh_lbl();
-                    if shared_local::active(){out.push_str(&format!("    sub $32, %rsp\n    mov %rax, (%rsp)\n    mov %rdx, 8(%rsp)\n    movq $0, 16(%rsp)\n    cmpq $0, hbc_seq_depth(%rip)\n    je .Lsaaguard{k}\n    mov %rax, %rdi\n    mov %rdx, %rsi\n    call hbc_aux_push\n    movq $1, 16(%rsp)\n.Lsaaguard{k}:\n"));}
+                    if shared_local::active(){out.push_str(&format!("    sub $32, %rsp\n    mov %rax, (%rsp)\n    mov %rdx, 8(%rsp)\n    movq $0, 16(%rsp)\n    cmpq $0, hbc_seq_edepth(%rip)\n    je .Lsaaguard{k}\n    mov %rax, %rdi\n    mov %rdx, %rsi\n    call hbc_aux_push\n    movq $1, 16(%rsp)\n.Lsaaguard{k}:\n"));}
                     cg_sarr_root(id, v.off, "%rdi", out);
                     if shared_local::active(){out.push_str("    mov (%rsp), %rax\n    mov 8(%rsp), %rdx\n");}
                     out.push_str("    call hbc_sarr_aadd\n");
@@ -31931,7 +31935,7 @@ fn cg_stmts(stmts: &[Stmt], env: &mut Vec<CgLocal>, frame: &mut usize, sigs: &[S
                         // TRY; hbc_seq_unwind drains the guard and releases
                         // the pair. An out-of-range index releases it on the
                         // error path before the bound error.
-                        out.push_str(&format!("    sub $64, %rsp\n    mov %rax, (%rsp)\n    mov %rdx, 8(%rsp)\n    movq $0, 16(%rsp)\n    cmpq $0, hbc_seq_depth(%rip)\n    je .Lwsg{}\n    mov (%rsp), %rdi\n    mov 8(%rsp), %rsi\n    call hbc_aux_push\n    movq $1, 16(%rsp)\n.Lwsg{}:\n", wk,wk));
+                        out.push_str(&format!("    sub $64, %rsp\n    mov %rax, (%rsp)\n    mov %rdx, 8(%rsp)\n    movq $0, 16(%rsp)\n    cmpq $0, hbc_seq_edepth(%rip)\n    je .Lwsg{}\n    mov (%rsp), %rdi\n    mov 8(%rsp), %rsi\n    call hbc_aux_push\n    movq $1, 16(%rsp)\n.Lwsg{}:\n", wk,wk));
                     } else {
                         out.push_str("    sub $16, %rsp\n    mov %rax, (%rsp)\n    mov %rdx, 8(%rsp)\n");
                     }
@@ -37110,7 +37114,7 @@ const FEDATAWB_HELPER_LINUX: &str = r"
 # hbc_fedatawb_error: container Dyn into a DEFAULT-enumerator DATA member
 # (structural backstop; every construction path is screened earlier).
 hbc_fedatawb_error:
-    cmpq $0, hbc_seq_depth(%rip)
+    cmpq $0, hbc_seq_edepth(%rip)
     jne .Lseqt_fedatawb
     lea .Lfedatawbmsg(%rip), %rsi
     mov $46, %edx
@@ -37128,7 +37132,7 @@ const FEDATAWB_HELPER_WINDOWS: &str = r"
 # hbc_fedatawb_error: container Dyn into a DEFAULT-enumerator DATA member
 # (structural backstop; see the Linux helper).
 hbc_fedatawb_error:
-    cmpq $0, hbc_seq_depth(%rip)
+    cmpq $0, hbc_seq_edepth(%rip)
     jne .Lseqt_fedatawb
     push %rbp
     mov %rsp, %rbp
@@ -38979,7 +38983,7 @@ hbc_dynxcmp_n:
 # modal error dialog here (probes a1/a2 hang even with stdin at EOF): a clean
 # exit is the registered failure-mode difference, same error condition.
 hbc_bound_error:
-    cmpq $0, hbc_seq_depth(%rip)
+    cmpq $0, hbc_seq_edepth(%rip)
     jne .Lseqt_bound
     lea .Lboundmsg(%rip), %rsi
     mov $26, %edx
@@ -38995,7 +38999,7 @@ hbc_bound_error:
 # nothing and the stale slot prints (probe hk294), so a clean exit 1 is the
 # registered failure-mode difference, same error condition.
 hbc_div0_error:
-    cmpq $0, hbc_seq_depth(%rip)
+    cmpq $0, hbc_seq_edepth(%rip)
     jne .Lseqt_div0
     lea .Ldiv0msg(%rip), %rsi
     mov $24, %edx
@@ -39177,7 +39181,7 @@ hbc_round:
 # an enclosing BEGIN SEQUENCE/TRY: clean exit 1 (Harbour opens a dialog;
 # registered failure-mode difference).
 hbc_round_arg_error:
-    cmpq $0, hbc_seq_depth(%rip)
+    cmpq $0, hbc_seq_edepth(%rip)
     jne .Lseqt_roundarg
     lea .Lroundargmsg(%rip), %rsi
     mov $15, %edx
@@ -39197,7 +39201,7 @@ hbc_round_arg_error:
 # C/D sections). Without an enclosing BEGIN SEQUENCE/TRY: clean exit 1
 # (Harbour opens a dialog; registered failure-mode difference).
 hbc_val_arg_error:
-    cmpq $0, hbc_seq_depth(%rip)
+    cmpq $0, hbc_seq_edepth(%rip)
     jne .Lseqt_valarg
     lea .Lroundargmsg(%rip), %rsi
     mov $15, %edx
@@ -39215,7 +39219,7 @@ hbc_val_arg_error:
 # statically non-string first argument. Harbour raises a recoverable
 # Argument error (oracle C_1600-C_1636, D_1641); see hbc_val_arg_error.
 hbc_atokens_arg_error:
-    cmpq $0, hbc_seq_depth(%rip)
+    cmpq $0, hbc_seq_edepth(%rip)
     jne .Lseqt_atokensarg
     lea .Lroundargmsg(%rip), %rsi
     mov $15, %edx
@@ -39234,7 +39238,7 @@ hbc_atokens_arg_error:
 # cannot capture it, so this PoC prints and exits 1 (registered failure
 # mode, same error condition).
 hbc_objnil_error:
-    cmpq $0, hbc_seq_depth(%rip)
+    cmpq $0, hbc_seq_edepth(%rip)
     jne .Lseqt_objnil
     lea .Lobjnilmsg(%rip), %rsi
     mov $21, %edx
@@ -39246,7 +39250,7 @@ hbc_objnil_error:
     syscall
 
 hbc_objdyn_error:
-    cmpq $0, hbc_seq_depth(%rip)
+    cmpq $0, hbc_seq_edepth(%rip)
     jne .Lseqt_objdyn
     lea .Lobjdymsg(%rip), %rsi
     mov $28, %edx
@@ -39259,7 +39263,7 @@ hbc_objdyn_error:
 
 
 hbc_divarg_error:
-    cmpq $0, hbc_seq_depth(%rip)
+    cmpq $0, hbc_seq_edepth(%rip)
     jne .Lseqt_divarg
     lea .Ldivargmsg(%rip), %rsi
     mov $18, %edx
@@ -39271,7 +39275,7 @@ hbc_divarg_error:
     syscall
 
 hbc_strarg_error:
-    cmpq $0, hbc_seq_depth(%rip)
+    cmpq $0, hbc_seq_edepth(%rip)
     jne .Lseqt_strarg
     lea .Lstrargmsg(%rip), %rsi
     mov $18, %edx
@@ -39283,7 +39287,7 @@ hbc_strarg_error:
     syscall
 
 hbc_type_error:
-    cmpq $0, hbc_seq_depth(%rip)
+    cmpq $0, hbc_seq_edepth(%rip)
     jne .Lseqt_type
     lea .Ltypemsg(%rip), %rsi
     mov $33, %edx
@@ -39522,7 +39526,7 @@ hbc_oom:
 
 # hbc_asize_neg: ASize with a negative size (noreturn)
 hbc_asize_neg:
-    cmpq $0, hbc_seq_depth(%rip)
+    cmpq $0, hbc_seq_edepth(%rip)
     jne .Lseqt_asize
     lea .Lasizenegmsg(%rip), %rsi
     mov $21, %edx
@@ -40237,10 +40241,20 @@ hbc_str_cache: .zero 128
 # 256 pending exceptions of 16 bytes. Registered limits: the stacks are
 # process-global (TRY inside hb_threadStart code is out of this
 # increment), and an unwound frame's owned temporaries leak (error paths).
+hbc_seq_push_bo:
+    movb $1, hbc_seq_nextbo(%rip)
 hbc_seq_push:
     mov hbc_seq_depth(%rip), %eax
     cmp $256, %eax
     jae hbc_seq_overflow
+    lea hbc_seq_bo(%rip), %r11
+    add %rax, %r11
+    cmpb $0, hbc_seq_nextbo(%rip)
+    setne (%r11)
+    jne .Lsp_nob
+    incq hbc_seq_edepth(%rip)
+.Lsp_nob:
+    movb $0, hbc_seq_nextbo(%rip)
     imul $80, %rax
     lea hbc_seq_pads(%rip), %r11
     add %rax, %r11
@@ -40262,6 +40276,16 @@ hbc_seq_push:
 
 hbc_seq_pop:
     decq hbc_seq_depth(%rip)
+    push %rax
+    push %r11
+    mov hbc_seq_depth(%rip), %eax
+    lea hbc_seq_bo(%rip), %r11
+    cmpb $0, (%r11,%rax)
+    jne .Lspop_bo
+    decq hbc_seq_edepth(%rip)
+.Lspop_bo:
+    pop %r11
+    pop %rax
     ret
 
 # --- ArrSet owned-value guard stack (separate from the 256 TRY pads) ---
@@ -40364,6 +40388,12 @@ hbc_seq_unwind:
     jz hbc_seq_uncaught
     dec %eax
     mov %eax, hbc_seq_depth(%rip)
+    mov hbc_seq_depth(%rip), %ecx
+    lea hbc_seq_bo(%rip), %rdx
+    cmpb $0, (%rdx,%rcx)
+    jne .Lsu_bo
+    decq hbc_seq_edepth(%rip)
+.Lsu_bo:
     imul $80, %rax
     lea hbc_seq_pads(%rip), %r11
     add %rax, %r11
@@ -40462,6 +40492,9 @@ hbc_seq_overflow:
     .bss
     .align 8
 hbc_seq_depth: .skip 8
+hbc_seq_edepth: .skip 8
+hbc_seq_nextbo: .skip 8
+hbc_seq_bo: .skip 256
 hbc_seq_exc_depth: .skip 8
 hbc_aux_depth: .skip 8
 hbc_seq_pads: .skip 20480
@@ -40800,12 +40833,14 @@ const SEQ_MACRO_UNWIND: &str = r"    mov 72(%r11), %rsi
 .Lsequm:
 ";
 
+const PLAIN_SEQ: usize = 1 << 40;
+
 fn finalize_trace(mut out: String, target: Target) -> String {
     if FRAME_UNWIND.with(|v|v.get()) {
         out=out.replace("    imul $80, %rax\n    lea hbc_seq_pads", "    imul $96, %rax\n    lea hbc_seq_pads")
             .replace("hbc_seq_pads: .skip 20480", "hbc_seq_pads: .skip 24576");
         out=out.replace("    incq hbc_seq_depth(%rip)\n    ret", "    mov hbc_frame_top(%rip), %rax\n    mov %rax, 80(%r11)\n    incq hbc_seq_depth(%rip)\n    ret");
-        out=out.replace("    dec %eax\n    mov %eax, hbc_seq_depth(%rip)\n    imul $96, %rax\n    lea hbc_seq_pads(%rip), %r11\n    add %rax, %r11\n    push %r11\n    push %r11\n    call hbc_aux_drain\n    pop %r11\n    pop %r11\n    mov 0(%r11), %rbx", "    dec %eax\n    imul $96, %rax\n    lea hbc_seq_pads(%rip), %r11\n    add %rax, %r11\n    mov hbc_frame_top(%rip), %rax\n    cmp 80(%r11), %rax\n    jne .Lfupropagate\n    decq hbc_seq_depth(%rip)\n    push %r11\n    push %r11\n    call hbc_aux_drain\n    pop %r11\n    pop %r11\n    mov 0(%r11), %rbx");
+        out=out.replace("    dec %eax\n    mov %eax, hbc_seq_depth(%rip)\n    mov hbc_seq_depth(%rip), %ecx\n    lea hbc_seq_bo(%rip), %rdx\n    cmpb $0, (%rdx,%rcx)\n    jne .Lsu_bo\n    decq hbc_seq_edepth(%rip)\n.Lsu_bo:\n    imul $96, %rax\n    lea hbc_seq_pads(%rip), %r11\n    add %rax, %r11\n    push %r11\n    push %r11\n    call hbc_aux_drain\n    pop %r11\n    pop %r11\n    mov 0(%r11), %rbx", "    dec %eax\n    imul $96, %rax\n    lea hbc_seq_pads(%rip), %r11\n    add %rax, %r11\n    mov hbc_frame_top(%rip), %rax\n    cmp 80(%r11), %rax\n    jne .Lfupropagate\n    decq hbc_seq_depth(%rip)\n    mov hbc_seq_depth(%rip), %ecx\n    lea hbc_seq_bo(%rip), %rdx\n    cmpb $0, (%rdx,%rcx)\n    jne .Lsu_bo\n    decq hbc_seq_edepth(%rip)\n.Lsu_bo:\n    push %r11\n    push %r11\n    call hbc_aux_drain\n    pop %r11\n    pop %r11\n    mov 0(%r11), %rbx");
         out.push_str("\n.text\n.Lfupropagate:\n    mov 0(%rax), %r11\n    mov %r11, hbc_frame_top(%rip)\n    mov 8(%rax), %rbp\n    mov 16(%rax), %rsp\n    jmp *24(%rax)\n.bss\n.align 8\nhbc_frame_top: .quad 0\n.text\n");
     }
     // Numeric output fields overflow to stars. Keep the owned Str() image
@@ -43259,7 +43294,7 @@ hbc_dynxcmp_n:
 # hbc_type_error: NIL used as a number at runtime. Reached via a JUMP from
 # hbc_dyn_to_i64, so force 16-byte alignment before calling out (noreturn).
 hbc_objnil_error:
-    cmpq $0, hbc_seq_depth(%rip)
+    cmpq $0, hbc_seq_edepth(%rip)
     jne .Lseqt_objnil
     push %rbp
     mov %rsp, %rbp
@@ -43272,7 +43307,7 @@ hbc_objnil_error:
     call ExitProcess
 
 hbc_objdyn_error:
-    cmpq $0, hbc_seq_depth(%rip)
+    cmpq $0, hbc_seq_edepth(%rip)
     jne .Lseqt_objdyn
     push %rbp
     mov %rsp, %rbp
@@ -43286,7 +43321,7 @@ hbc_objdyn_error:
 
 
 hbc_divarg_error:
-    cmpq $0, hbc_seq_depth(%rip)
+    cmpq $0, hbc_seq_edepth(%rip)
     jne .Lseqt_divarg
     push %rbp
     mov %rsp, %rbp
@@ -43299,7 +43334,7 @@ hbc_divarg_error:
     call ExitProcess
 
 hbc_strarg_error:
-    cmpq $0, hbc_seq_depth(%rip)
+    cmpq $0, hbc_seq_edepth(%rip)
     jne .Lseqt_strarg
     push %rbp
     mov %rsp, %rbp
@@ -43312,7 +43347,7 @@ hbc_strarg_error:
     call ExitProcess
 
 hbc_type_error:
-    cmpq $0, hbc_seq_depth(%rip)
+    cmpq $0, hbc_seq_edepth(%rip)
     jne .Lseqt_type
     push %rbp
     mov %rsp, %rbp
@@ -43327,7 +43362,7 @@ hbc_type_error:
 # hbc_bound_error: array index outside 1..=n at runtime (noreturn). Same
 # wording as the linux helper; exit code 1 via ExitProcess.
 hbc_bound_error:
-    cmpq $0, hbc_seq_depth(%rip)
+    cmpq $0, hbc_seq_edepth(%rip)
     jne .Lseqt_bound
     push %rbp
     mov %rsp, %rbp
@@ -43341,7 +43376,7 @@ hbc_bound_error:
 # hbc_div0_error: division by zero at runtime (noreturn). Same wording as
 # the linux helper; exit code 1 via ExitProcess.
 hbc_div0_error:
-    cmpq $0, hbc_seq_depth(%rip)
+    cmpq $0, hbc_seq_edepth(%rip)
     jne .Lseqt_div0
     push %rbp
     mov %rsp, %rbp
@@ -43525,7 +43560,7 @@ hbc_round_arg_error:
     push %rbp
     mov %rsp, %rbp
     sub $48, %rsp
-    cmpq $0, hbc_seq_depth(%rip)
+    cmpq $0, hbc_seq_edepth(%rip)
     jne .Lseqt_roundarg
     lea .Lroundargmsg(%rip), %rax
     mov $15, %edx
@@ -43543,7 +43578,7 @@ hbc_val_arg_error:
     push %rbp
     mov %rsp, %rbp
     sub $48, %rsp
-    cmpq $0, hbc_seq_depth(%rip)
+    cmpq $0, hbc_seq_edepth(%rip)
     jne .Lseqt_valarg
     lea .Lroundargmsg(%rip), %rax
     mov $15, %edx
@@ -43561,7 +43596,7 @@ hbc_atokens_arg_error:
     push %rbp
     mov %rsp, %rbp
     sub $48, %rsp
-    cmpq $0, hbc_seq_depth(%rip)
+    cmpq $0, hbc_seq_edepth(%rip)
     jne .Lseqt_atokensarg
     lea .Lroundargmsg(%rip), %rax
     mov $15, %edx
@@ -43643,7 +43678,7 @@ hbc_oom:
     call ExitProcess
 
 hbc_asize_neg:
-    cmpq $0, hbc_seq_depth(%rip)
+    cmpq $0, hbc_seq_edepth(%rip)
     jne .Lseqt_asize
     push %rbp
     mov %rsp, %rbp
@@ -44384,10 +44419,20 @@ hbc_str_cache: .zero 128
 # 256 pending exceptions of 16 bytes. Registered limits: the stacks are
 # process-global (TRY inside hb_threadStart code is out of this
 # increment), and an unwound frame's owned temporaries leak (error paths).
+hbc_seq_push_bo:
+    movb $1, hbc_seq_nextbo(%rip)
 hbc_seq_push:
     mov hbc_seq_depth(%rip), %eax
     cmp $256, %eax
     jae hbc_seq_overflow
+    lea hbc_seq_bo(%rip), %r11
+    add %rax, %r11
+    cmpb $0, hbc_seq_nextbo(%rip)
+    setne (%r11)
+    jne .Lsp_nob
+    incq hbc_seq_edepth(%rip)
+.Lsp_nob:
+    movb $0, hbc_seq_nextbo(%rip)
     imul $80, %rax
     lea hbc_seq_pads(%rip), %r11
     add %rax, %r11
@@ -44409,6 +44454,16 @@ hbc_seq_push:
 
 hbc_seq_pop:
     decq hbc_seq_depth(%rip)
+    push %rax
+    push %r11
+    mov hbc_seq_depth(%rip), %eax
+    lea hbc_seq_bo(%rip), %r11
+    cmpb $0, (%r11,%rax)
+    jne .Lspop_bo
+    decq hbc_seq_edepth(%rip)
+.Lspop_bo:
+    pop %r11
+    pop %rax
     ret
 
 # --- ArrSet owned-value guard stack (separate from the 256 TRY pads) ---
@@ -44511,6 +44566,12 @@ hbc_seq_unwind:
     jz hbc_seq_uncaught
     dec %eax
     mov %eax, hbc_seq_depth(%rip)
+    mov hbc_seq_depth(%rip), %ecx
+    lea hbc_seq_bo(%rip), %rdx
+    cmpb $0, (%rdx,%rcx)
+    jne .Lsu_bo
+    decq hbc_seq_edepth(%rip)
+.Lsu_bo:
     imul $80, %rax
     lea hbc_seq_pads(%rip), %r11
     add %rax, %r11
@@ -44604,6 +44665,9 @@ hbc_seq_overflow:
     .bss
     .align 8
 hbc_seq_depth: .skip 8
+hbc_seq_edepth: .skip 8
+hbc_seq_nextbo: .skip 8
+hbc_seq_bo: .skip 256
 hbc_seq_exc_depth: .skip 8
 hbc_aux_depth: .skip 8
 hbc_seq_pads: .skip 20480
@@ -48695,7 +48759,7 @@ fn cg_dyn_minmax(is_max:bool,a:&Expr,b:&Expr,env:&[CgLocal],sigs:&[Sig],strs:&mu
     let k=fresh_lbl();
     let (ji,jf)=if is_max {("jge","jae")} else {("jle","jbe")};
     cg_minmax_snapshot(a,env,sigs,strs,out,target);
-    out.push_str(&format!("    sub $80, %rsp\n    mov %rax, (%rsp)\n    mov %rdx, 8(%rsp)\n    movq $1, 16(%rsp)\n    movq $0, 24(%rsp)\n    movq $0, 48(%rsp)\n    cmpq $0, hbc_seq_depth(%rip)\n    je .Lmm_eval{k}\n    lea .Lmm_catch{k}(%rip), %rdi\n    call hbc_seq_push\n    movq $1, 48(%rsp)\n.Lmm_eval{k}:\n"));
+    out.push_str(&format!("    sub $80, %rsp\n    mov %rax, (%rsp)\n    mov %rdx, 8(%rsp)\n    movq $1, 16(%rsp)\n    movq $0, 24(%rsp)\n    movq $0, 48(%rsp)\n    cmpq $0, hbc_seq_edepth(%rip)\n    je .Lmm_eval{k}\n    lea .Lmm_catch{k}(%rip), %rdi\n    call hbc_seq_push\n    movq $1, 48(%rsp)\n.Lmm_eval{k}:\n"));
     cg_minmax_snapshot(b,env,sigs,strs,out,target);
     out.push_str(&format!("    mov %rax, 16(%rsp)\n    mov %rdx, 24(%rsp)\n    cmpq $0, 48(%rsp)\n    je .Lmm_chk{k}\n    call hbc_seq_pop\n.Lmm_chk{k}:\n    movq $0, 72(%rsp)\n"));
     for (tag,pay,dbl,bit,l) in [(0,8,56,1,"a"),(16,24,64,2,"b")] {
@@ -48790,7 +48854,7 @@ mod seq_owned_tests {
 fn cg_default_value(a:&Expr,b:&Expr,env:&[CgLocal],sigs:&[Sig],strs:&mut Vec<String>,out:&mut String,target:Target) {
     let k=fresh_lbl();
     cg_data_value(a,env,sigs,strs,out,target);
-    out.push_str(&format!("    sub $64, %rsp\n    mov %rax, (%rsp)\n    mov %rdx, 8(%rsp)\n    movq $1, 16(%rsp)\n    movq $0, 24(%rsp)\n    movq $0, 48(%rsp)\n    cmpq $0, hbc_seq_depth(%rip)\n    je .Ldf_eval{k}\n    lea .Ldf_catch{k}(%rip), %rdi\n    call hbc_seq_push\n    movq $1, 48(%rsp)\n.Ldf_eval{k}:\n"));
+    out.push_str(&format!("    sub $64, %rsp\n    mov %rax, (%rsp)\n    mov %rdx, 8(%rsp)\n    movq $1, 16(%rsp)\n    movq $0, 24(%rsp)\n    movq $0, 48(%rsp)\n    cmpq $0, hbc_seq_edepth(%rip)\n    je .Ldf_eval{k}\n    lea .Ldf_catch{k}(%rip), %rdi\n    call hbc_seq_push\n    movq $1, 48(%rsp)\n.Ldf_eval{k}:\n"));
     cg_data_value(b,env,sigs,strs,out,target);
     out.push_str(&format!("    mov %rax, 16(%rsp)\n    mov %rdx, 24(%rsp)\n    cmpq $0, 48(%rsp)\n    je .Ldf_check{k}\n    call hbc_seq_pop\n.Ldf_check{k}:\n"));
     for off in [0,16] {
@@ -48847,7 +48911,7 @@ fn cg_strformat(args:&[Expr],env:&[CgLocal],sigs:&[Sig],strs:&mut Vec<String>,ou
     let k=fresh_lbl();
     cg_value(&Expr::Str(parts[0].clone()),env,sigs,strs,out,target);
     out.push_str("    mov %rax, %rdi\n    mov %rdx, %rsi\n    call hbc_strcpy\n    sub $80, %rsp\n    mov %rax, (%rsp)\n    mov %rdx, 8(%rsp)\n");
-    out.push_str(&format!("    movq $0, 64(%rsp)\n    cmpq $0, hbc_seq_depth(%rip)\n    je .Lsf_eval{k}\n    lea .Lsf_catch{k}(%rip), %rdi\n    call hbc_seq_push\n    movq $1, 64(%rsp)\n.Lsf_eval{k}:\n"));
+    out.push_str(&format!("    movq $0, 64(%rsp)\n    cmpq $0, hbc_seq_edepth(%rip)\n    je .Lsf_eval{k}\n    lea .Lsf_catch{k}(%rip), %rdi\n    call hbc_seq_push\n    movq $1, 64(%rsp)\n.Lsf_eval{k}:\n"));
     // Inputs are checked leaves: no language call, mutation or capture.
     // An internal landing pad also covers resolver errors if present.
     // An enumKey getter owns its independent copy.
@@ -48884,7 +48948,7 @@ fn cg_dyn_string_unary(id:&str,e:&Expr,env:&[CgLocal],sigs:&[Sig],strs:&mut Vec<
 // sequence landing pad releases it when count evaluation throws.
 fn cg_dyn_string_slice(id:&str,a:&Expr,b:&Expr,env:&[CgLocal],sigs:&[Sig],strs:&mut Vec<String>,out:&mut String,target:Target) {
     let k=fresh_lbl();cg_data_value(a,env,sigs,strs,out,target);
-    out.push_str(&format!("    sub $64, %rsp\n    mov %rax, (%rsp)\n    mov %rdx, 8(%rsp)\n    movq $0, 48(%rsp)\n    cmpq $0, hbc_seq_depth(%rip)\n    je .Ldsl_eval{k}\n    lea .Ldsl_catch{k}(%rip), %rdi\n    call hbc_seq_push\n    movq $1, 48(%rsp)\n.Ldsl_eval{k}:\n"));
+    out.push_str(&format!("    sub $64, %rsp\n    mov %rax, (%rsp)\n    mov %rdx, 8(%rsp)\n    movq $0, 48(%rsp)\n    cmpq $0, hbc_seq_edepth(%rip)\n    je .Ldsl_eval{k}\n    lea .Ldsl_catch{k}(%rip), %rdi\n    call hbc_seq_push\n    movq $1, 48(%rsp)\n.Ldsl_eval{k}:\n"));
     cg_expr(b,env,sigs,strs,out,target);
     out.push_str(&format!("    mov %rax, 32(%rsp)\n    cmpq $0, 48(%rsp)\n    je .Ldsl_check{k}\n    call hbc_seq_pop\n.Ldsl_check{k}:\n    cmpb $4, (%rsp)\n    jne .Ldsl_limit{k}\n    mov 8(%rsp), %rdi\n    mov -8(%rdi), %rsi\n    mov 32(%rsp), %rdx\n"));
     out.push_str(if is_builtin(id,"left") {"    call hbc_left\n"}else{"    call hbc_right\n"});
@@ -48899,7 +48963,7 @@ fn cg_dyn_string_slice(id:&str,a:&Expr,b:&Expr,env:&[CgLocal],sigs:&[Sig],strs:&
 // A local sequence pad releases that source on either later-operand throw.
 fn cg_dyn_substr(args:&[Expr],env:&[CgLocal],sigs:&[Sig],strs:&mut Vec<String>,out:&mut String,target:Target) {
     let k=fresh_lbl();cg_data_value(&args[0],env,sigs,strs,out,target);
-    out.push_str(&format!("    sub $64, %rsp\n    mov %rax, (%rsp)\n    mov %rdx, 8(%rsp)\n    movq $0, 48(%rsp)\n    cmpq $0, hbc_seq_depth(%rip)\n    je .Ldss_eval{k}\n    lea .Ldss_catch{k}(%rip), %rdi\n    call hbc_seq_push\n    movq $1, 48(%rsp)\n.Ldss_eval{k}:\n"));
+    out.push_str(&format!("    sub $64, %rsp\n    mov %rax, (%rsp)\n    mov %rdx, 8(%rsp)\n    movq $0, 48(%rsp)\n    cmpq $0, hbc_seq_edepth(%rip)\n    je .Ldss_eval{k}\n    lea .Ldss_catch{k}(%rip), %rdi\n    call hbc_seq_push\n    movq $1, 48(%rsp)\n.Ldss_eval{k}:\n"));
     cg_expr(&args[1],env,sigs,strs,out,target);out.push_str("    mov %rax, 32(%rsp)\n");
     if args.len()==3 {cg_expr(&args[2],env,sigs,strs,out,target);} else {out.push_str("    movabs $9223372036854775807, %rax\n");}
     out.push_str(&format!("    mov %rax, 40(%rsp)\n    cmpq $0, 48(%rsp)\n    je .Ldss_check{k}\n    call hbc_seq_pop\n.Ldss_check{k}:\n    cmpb $4, (%rsp)\n    jne .Ldss_limit{k}\n    mov 8(%rsp), %rdi\n    mov -8(%rdi), %rsi\n    mov 32(%rsp), %rdx\n    mov 40(%rsp), %rcx\n    call hbc_substr\n    mov %rax, 16(%rsp)\n    mov %rdx, 24(%rsp)\n"));

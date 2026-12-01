@@ -33,7 +33,7 @@ hbc_sarr_unequal_guard:
     cmp $16, %rcx
     jne hbc_dyn_eq
 hbc_sarr_cmp_error:
-    cmpq $0, hbc_seq_depth(%rip)
+    cmpq $0, hbc_seq_edepth(%rip)
     jne .Lsaeq_throw
     cmp $2, %r9d
     je hbc_dynxeq_error
@@ -46,7 +46,7 @@ hbc_sarr_cmp_error:
 
 # r9d order selector follows hbc_dynxcmp (1=<,2=>,3=<=,4=>=).
 hbc_sarr_order_error:
-    cmpq $0, hbc_seq_depth(%rip)
+    cmpq $0, hbc_seq_edepth(%rip)
     jne .Lsaeq_throw
     cmp $1, %r9d
     je hbc_dyncmp_lt_error

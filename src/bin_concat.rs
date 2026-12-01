@@ -15,7 +15,7 @@ pub fn emit(a:&Expr,b:&Expr,env:&[CgLocal],sigs:&[Sig],strs:&mut Vec<String>,out
     // LHS is put under this expression-local pad before RHS evaluation.
     cg_value(a,env,sigs,strs,out,target);
     let k=fresh_lbl();
-    out.push_str(&format!("    sub $64, %rsp\n    mov %rax, (%rsp)\n    mov %rdx, 8(%rsp)\n    movq $0, 48(%rsp)\n    cmpq $0, hbc_seq_depth(%rip)\n    je .Lbinrhs{k}\n    lea .Lbincatch{k}(%rip), %rdi\n    call hbc_seq_push\n    movq $1, 48(%rsp)\n.Lbinrhs{k}:\n"));
+    out.push_str(&format!("    sub $64, %rsp\n    mov %rax, (%rsp)\n    mov %rdx, 8(%rsp)\n    movq $0, 48(%rsp)\n    cmpq $0, hbc_seq_edepth(%rip)\n    je .Lbinrhs{k}\n    lea .Lbincatch{k}(%rip), %rdi\n    call hbc_seq_push\n    movq $1, 48(%rsp)\n.Lbinrhs{k}:\n"));
     cg_value(b,env,sigs,strs,out,target);
     // hbc_seq_pop clobbers no value registers. Drop the pad immediately once
     // RHS completes: concat and frees below cannot throw a catchable error.

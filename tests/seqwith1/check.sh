@@ -6,9 +6,7 @@
 # rej/h_break (handler with side effect then Break), h_value (handler returns a substitute value), h_noerr (side-effect handler,
 # no error raised) and h_norecover are named rejections, the oracle accepts all of them; their .oracle holds its capture.
 # rej/w_norecover: `{|x| Break(x)}` without RECOVER stays the pre-existing named rejection.
-# NOT covered, declared (OBSERVATION, error-dialog derived): plain BEGIN SEQUENCE without WITH around a runtime error (1/0)
-# jumps to RECOVER here; the oracle with the default error handler prints 0 and continues (stdin /dev/null). Real Harbour
-# BEGIN SEQUENCE catches only Break(); hbc's TRY-style catch of runtime errors there is a separate divergence, not changed here.
+# (SEQRT1 now makes plain BEGIN SEQUENCE catch Break() only; see tests/seqrt1.)
 H=${1:-./hbc}; D=tests/seqwith1; T=$(mktemp -d); fail=0
 for f in $D/sq_*.prg; do p=$(basename $f .prg)
   rm -f $T/c; $H $f $T/c >/dev/null 2>&1 && timeout 10 $T/c </dev/null 2>&1 | sed 's/[ \t]*$//' > $T/c.out

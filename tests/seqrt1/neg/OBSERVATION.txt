@@ -1,0 +1,2 @@
+oracle (-gtstd, stdin /dev/null, timeout 5): rc=124, prints "start" then an error dialog box and hangs. OBSERVATION (dialog), not an expectation.
+ours: prints start, then "Bound error: array access" + Callstack (stdout in this build, existing behaviour), exit 1.
