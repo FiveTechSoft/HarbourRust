@@ -3532,6 +3532,22 @@ fn parse_stmts(lines: &[(usize, Vec<Tok>)], i: &mut usize, out: &mut Vec<Stmt>, 
                 // discarded - with RECOVER present it is inert (oracle spec usage);
                 // A bare no-RECOVER sequence consumes BREAK like an empty catch.
                 // WITH without RECOVER stays closed: its error-block semantics differ.
+                // SEQWITH1: the WITH block IS the error handler (oracle probes sw_a1/a2/a5: it runs with the error
+                // object; its return value is the substitute result when it does not Break). Only the handler
+                // `{|x| Break(x)}` is the TRY/CATCH machinery this arm lowers to (Harbour compiles TRY as
+                // BEGIN SEQUENCE WITH such a block); any other WITH block was silently dropped before this package
+                // (false accept), now a named rejection.
+                if toks.len() > 2 {
+                    let ok = toks.len() == 12 && toks[11] == Tok::RBrace
+                        && matches!(&toks[2], Tok::Ident(w) if w.eq_ignore_ascii_case("with"))
+                        && toks[3] == Tok::LBrace && toks[4] == Tok::Pipe
+                        && toks[6] == Tok::Pipe && matches!(&toks[7], Tok::Ident(b) if b.eq_ignore_ascii_case("break"))
+                        && toks[8] == Tok::LParen && toks[10] == Tok::RParen
+                        && matches!((&toks[5], &toks[9]), (Tok::Ident(a), Tok::Ident(b)) if a.eq_ignore_ascii_case(b));
+                    if !ok {
+                        return Err(format!("line {}: `begin sequence` WITH <block> other than {{|x| Break(x)}} is outside this increment (the block is the error handler: ErrorBlock semantics are a named limit)", n));
+                    }
+                }
                 *i += 1;
                 let mut body = Vec::new();
                 parse_stmts(lines, i, &mut body, depth + 1)?;
