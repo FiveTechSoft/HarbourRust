@@ -52,6 +52,7 @@ STATIC hbc_at_frc := 0
 STATIC hbc_at_sil := 0
 STATIC hbc_at_wrp := 0
 STATIC hbc_at_scr := 0
+STATIC hbc_at_pw := 0
 STATIC hbc_at_hk := 0
 STATIC hbc_at_mv := 0
 FUNCTION hbc_at_row()
@@ -256,6 +257,7 @@ FUNCTION hbc_at_put( r, c, s )
    RETURN NIL
 FUNCTION hbc_at_say( r, c, s )
    LOCAL k := Len( s )
+   hbc_at_pw := 0
    hbc_at_ovr := 0
    hbc_at_chk( s + "" )
    hbc_at_put( r, c, s )
@@ -266,6 +268,7 @@ FUNCTION hbc_at_say( r, c, s )
    ENDIF
    RETURN NIL
 FUNCTION hbc_at_pre( r, c )
+   hbc_at_pw := 0
    IF r < 0 .OR. r > 23 .OR. c < 0
       hbc_at_fail( "row outside 0..23 or negative column is not modelled" )
    ENDIF
@@ -320,8 +323,13 @@ FUNCTION hbc_at_q( nl, s )
    ENDIF
    hbc_at_hk := 0
    IF nl == 0
+      hbc_at_pw := 0
       hbc_at_wr( s )
    ELSE
+      IF hbc_at_pw == 1 .AND. hbc_at_lrow == 23 .AND. Len( s ) == 0
+         hbc_at_scr := 1
+      ENDIF
+      hbc_at_pw := 0
    IF hbc_at_lrow == 23 .AND. hbc_at_orow > 0 .AND. hbc_at_orow < 23 .AND. hbc_at_mv == 1
          hbc_at_scr := 1
       ENDIF
@@ -364,9 +372,15 @@ FUNCTION hbc_at_q( nl, s )
       hbc_at_adc := 0
       hbc_at_orow := hbc_at_lrow
       hbc_at_lcol := k
-      IF Len( rest ) > 0 .AND. hbc_at_lcol >= 80
+      IF hbc_at_lcol >= 80
+         IF hbc_at_lrow == 23 .AND. hbc_at_orow > 0
+            hbc_at_orow := hbc_at_orow - 1
+         ENDIF
          hbc_at_adv()
          hbc_at_lcol := 0
+         IF hbc_at_lrow == 23
+            hbc_at_pw := 1
+         ENDIF
       ENDIF
       hbc_at_wr( rest )
    ENDIF
