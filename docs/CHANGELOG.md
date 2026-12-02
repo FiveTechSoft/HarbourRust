@@ -108,3 +108,20 @@ Still rejected with the message "SET commands are not in this increment": `SET E
 #### Evidence and its limits
 
 The positives (`tests/setui1/u_v1` to `u_v7`) equal fresh Linux oracle captures of the program output. The no-op is verified only against headless stdout. In a real terminal, `DELIMITERS`, `INTENSITY`, `CURSOR`, `BELL` and `CONFIRM` would have a visible effect in classic Harbour; this compiler does not reproduce it. The author measured that 3 of 237 programs in the corpus advance past their first error with this change, and none is unblocked. Nothing here was run natively on Windows or macOS. This note did not pass C2 review.
+
+### `SetColor( cString )` as colour state on the stdout console (new; relaxes a published rejection)
+
+`SetColor( cString )` is accepted. It is state only: the console of this compiler writes no colour codes, as in the oracle's stdout console (oracle probe a6). The call lowers to a small function in the compiler's own subset (`src/setcolor.rs`, 196 lines; two added lines in `src/hbc.rs`). The string is a list of up to five entries (enhanced, standard, border, background, unselected). Each entry is normalized to `FG[+]/BG[*]`: a `+` anywhere in an entry is foreground intensity, a `*` anywhere is background blink, spaces are ignored, letters are upper-cased, `RB`, `GB` and `RG` become `BR`, `BG` and `GR`, and an empty foreground or background is `N`. An empty string resets the five slots to `W/N`, `N/W`, `N/N`, `N/N`, `N/W`. An empty or blank entry keeps the slot's value. Slot 5 takes the new slot 2 when entry 5 is empty and entry 2 is not. `SetColor()` and `SetColor( <non-string> )` return the current string and change nothing. The helper is added only to programs that call `SetColor`, so programs without a call have no run-time cost.
+
+Stops at run time with a pinned message (not at compile time): more than five entries, a second slash, a colour name outside `N B G BG R BR GR W`, a character other than `N B G R W`, and letters split by `+` or `*`. The oracle accepts several of these (more than five slots, `BGR`, `WB`, a double slash, `WW`, `BB`, `GG`, and garbage). This is a declared lack of parity.
+
+A user `FUNCTION` or `PROCEDURE` named `SetColor` (not `STATIC`) is a named compile rejection (`tests/setcolor1/neg`).
+
+#### Where this compiler is narrower than the oracle
+
+- `SetColor` is state only. A real terminal driver would emit colours; this compiler does not.
+- Only 2 of the 20 fixtures are byte-for-byte an oracle probe, and 35 of 64 literals in the package have no probe.
+- Not covered: `SET COLOR TO`, `ColorSelect`, `SetBlink`, the `COLOR` clause of `@ SAY`.
+- Not tested: `SetColor` with more than one argument, with a macro or an alias, and with threads.
+- The value measured by the package author: 12 rows (9 units) advance past their first error, none is unblocked. With the Windows console driver, only the rejection message changes.
+- Nothing here was run natively on Windows or macOS. This note did not pass C2 review.
