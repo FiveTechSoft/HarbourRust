@@ -153,8 +153,7 @@ FUNCTION hbc_at_wr( s )
       RETURN NIL
    ENDIF
    IF hbc_at_lcol >= 80
-      hbc_at_adv()
-      hbc_at_lcol := 0
+      hbc_at_lcol := 79
    ENDIF
    DO WHILE Len( s ) > 0
       room := 80 - hbc_at_lcol
@@ -284,6 +283,10 @@ FUNCTION hbc_at_q( nl, s )
       hbc_at_adc := 0
       hbc_at_orow := hbc_at_lrow
       hbc_at_lcol := k
+      IF Len( rest ) > 0 .AND. hbc_at_lcol >= 80
+         hbc_at_adv()
+         hbc_at_lcol := 0
+      ENDIF
       hbc_at_wr( rest )
    ENDIF
    RETURN NIL
@@ -593,7 +596,7 @@ pub fn desugar(lines: Vec<(usize, Vec<Tok>)>) -> Result<Vec<(usize, Vec<Tok>)>, 
     }
     // Program exit: the oracle ends the open cursor row with one newline per row the cursor sits below the
     // output row (probes b8, e11, f1-f3). Main's RETURNs call the flush (an EXIT PROCEDURE is not usable here).
-    if has_box_stmt || uses_fn {
+    if uses {
         let mut in_main = false;
         let mut o2: Vec<(usize, Vec<Tok>)> = Vec::with_capacity(out.len() + 4);
         for (n, t) in out.into_iter() {
