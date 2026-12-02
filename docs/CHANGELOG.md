@@ -62,6 +62,7 @@ Now accepted:
 - `Row()`, `Col()`, `MaxRow()`, `MaxCol()`, `SetPos()`, `DevPos()`, `DevOut()`, `DispOut()`, `DispOutAt()`, `PRow()`, `PCol()`. `SetPos` and `DevPos` beyond row 23 or column 79 clamp as the oracle does.
 - `@ r,c TO r2,c2 [DOUBLE]`, `@ r,c CLEAR TO r2,c2` and `@ r,c,r2,c2 BOX s`.
 - `RETURN <expr>` in Main is rewritten so the exit newline flush runs before the value is returned.
+- When a character wrap scrolls at the bottom row (`SAY` or `??` past row 23), the output-row mark drops by one, so the exit flush now emits the newline the oracle emits. The fixtures `tests/atsay5/p_u_*` (including `p_u_u6`, `p_u_u6c`, `p_u_w2`, `p_u_x7`) equal fresh oracle captures. Not covered: no fixture has a `?` with text longer than 80 characters that starts on row 23.
 
 `PICTURE` is lowered to `Transform(expr, p)` behind a guard. A template without a leading `@` goes to `Transform` unchecked. After an `@`, the flags up to the first space must be among `! R B C X ( L` for a character value. Any other flag stops the program at run time. A numeric value with an `S` flag and a logical value with any `PICTURE` also stop at run time. The published `Transform` differs from the oracle in those cases.
 
@@ -81,7 +82,7 @@ Named compile rejections (the message is pinned in the tests):
 
 Stops at run time. The message goes to stderr (through `OutErr`) and the program quits with exit code 0, so stdout is empty in the `tests/atsay5/rt` fixtures (`q_q25`, `q_q26`); no other fixture pins this, and output already written through `OutStd` would stay. There is no oracle expectation for these cases (`.msg` and `.prg` only, no capture): `SetPos` or `DevPos` with a negative row or column; a negative variable coordinate or a variable first row of 23 or more in `@ TO`, `@ BOX` and `@ CLEAR TO` (`tests/atsay5/rt/q_q25`, `q_q26`); `@ CLEAR TO` with a negative coordinate; `@ BOX` with a non-character string; a control character in dynamic text; a row outside 0..23 or a negative column in `@ SAY`. An integer item that is too wide (the only fixture is 12 digits, `tests/atsay4/rt/q7`) stops with a `Str()` limit failure and exit code 1; the oracle prints the number.
 
-Execution cost: a review reported about 2.4 times the oracle's run time for the box benchmark. This was not measured for this note.
+Execution cost: the package author measured about 2.4 times the oracle's run time for the box benchmark (94 ms against 39 ms) and about 1.4 times for `bsay3`. These figures come from the author's benchmark notes, not from a review, and were not reproduced in this tree.
 
 #### Known gaps, declared by the author, not pinned by a test in this tree
 
@@ -89,7 +90,6 @@ Execution cost: a review reported about 2.4 times the oracle's run time for the 
 - `achoice2` and `dbedit`: the only trace is the first-rejection scan in `experiments/original-by-one/20261031/first-rejection-scan-20261031-74e914b.txt`. There is no evidence of masking.
 - `FIELD` before `PROCEDURE` reports "duplicate function main". There is no evidence or investigation.
 - `BREAK` and runtime errors do not run the exit newline flush. There is no test.
-- A `??` after `@ 23,78 SAY "ABCD"`: the oracle ends the output with a newline and this compiler does not. This gap is not resolved in this chain.
 
 #### Evidence and its limits
 
