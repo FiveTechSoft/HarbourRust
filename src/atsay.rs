@@ -183,7 +183,7 @@ FUNCTION hbc_at_wr( s )
    ENDDO
    RETURN NIL
 FUNCTION hbc_at_put( r, c, s )
-   LOCAL line, k, chg, nbo
+   LOCAL line, k, chg, nbo, old := "", tl := ""
    IF r < 0 .OR. r > 23 .OR. c < 0
       hbc_at_fail( "row outside 0..23 or negative column is not modelled" )
    ENDIF
@@ -206,6 +206,7 @@ FUNCTION hbc_at_put( r, c, s )
       IF hbc_at_frc == 1 .OR. ( hbc_at_wrp == 1 .AND. .NOT. nbo .AND. Len( RTrim( s + "" ) ) == 0 )
          chg := .T.
       ENDIF
+      old := line + Space( Max( 0, hbc_at_ocol - Len( line ) ) )
       line := Left( line, c ) + s + SubStr( line, c + k + 1 )
       hbc_at_buf[ r + 1 ] := line
    ENDIF
@@ -219,21 +220,27 @@ FUNCTION hbc_at_put( r, c, s )
       RETURN NIL
    ENDIF
    IF r == hbc_at_orow .AND. c >= hbc_at_ocol
-      OutStd( Space( c - hbc_at_ocol ) )
-      OutStd( s )
-      hbc_at_ocol := c + k
+      IF Len( RTrim( s + "" ) ) > 0
+         OutStd( Space( c - hbc_at_ocol ) )
+         OutStd( RTrim( s + "" ) )
+         hbc_at_ocol := c + Len( RTrim( s + "" ) )
+      ENDIF
    ELSEIF r == hbc_at_orow .AND. k == 0
       RETURN NIL
+   ELSEIF r == hbc_at_orow .AND. c < hbc_at_ocol .AND. k > hbc_at_ocol - c .AND. SubStr( old, c + 1, hbc_at_ocol - c ) == Left( s, hbc_at_ocol - c ) .AND. Len( RTrim( SubStr( s, hbc_at_ocol - c + 1 ) ) ) > 0
+      tl := RTrim( SubStr( s, hbc_at_ocol - c + 1 ) )
+      OutStd( tl )
+      hbc_at_ocol := hbc_at_ocol + Len( tl )
    ELSE
       IF r > hbc_at_orow
          hbc_at_nl( r - hbc_at_orow )
       ELSE
          hbc_at_nl( 1 )
       ENDIF
-      OutStd( hbc_at_buf[ r + 1 ] )
+      OutStd( RTrim( hbc_at_buf[ r + 1 ] + "" ) )
       hbc_at_adc := 0
       hbc_at_orow := r
-      hbc_at_ocol := Len( hbc_at_buf[ r + 1 ] )
+      hbc_at_ocol := Len( RTrim( hbc_at_buf[ r + 1 ] + "" ) )
    ENDIF
    RETURN NIL
 FUNCTION hbc_at_say( r, c, s )
