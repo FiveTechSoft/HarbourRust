@@ -43,6 +43,7 @@ STATIC hbc_at_orow := 0
 STATIC hbc_at_ocol := 0
 STATIC hbc_at_lrow := 0
 STATIC hbc_at_lcol := 0
+STATIC hbc_at_gen := 0
 STATIC hbc_at_ovr := 0
 STATIC hbc_at_rr := 0
 STATIC hbc_at_rc := 0
@@ -50,8 +51,6 @@ STATIC hbc_at_adc := 0
 STATIC hbc_at_frc := 0
 STATIC hbc_at_sil := 0
 STATIC hbc_at_wrp := 0
-STATIC hbc_at_per := 0
-STATIC hbc_at_pec := 0
 STATIC hbc_at_scr := 0
 STATIC hbc_at_hk := 0
 STATIC hbc_at_mv := 0
@@ -249,24 +248,27 @@ FUNCTION hbc_at_say( r, c, s )
    ENDIF
    RETURN NIL
 FUNCTION hbc_at_pre( r, c )
-   hbc_at_per := r
-   hbc_at_pec := c
-   IF r >= 0 .AND. r <= 23 .AND. c >= 0 .AND. c <= 79
-      hbc_at_ovr := 0
-      hbc_at_lrow := Int( r )
-      hbc_at_lcol := Int( c )
-      RETURN Int( r ) * 100 + Int( c ) + 1
+   IF r < 0 .OR. r > 23 .OR. c < 0
+      hbc_at_fail( "row outside 0..23 or negative column is not modelled" )
    ENDIF
-   RETURN 0
+   hbc_at_gen := hbc_at_gen + 1
+   IF c > 79
+      RETURN hbc_at_gen * 100000 + Int( r ) * 1000 + Int( Min( c, 999 ) ) + 1
+   ENDIF
+   hbc_at_ovr := 0
+   hbc_at_lrow := Int( r )
+   hbc_at_lcol := Int( c )
+   RETURN hbc_at_gen * 100000 + Int( r ) * 1000 + Int( c ) + 1
 FUNCTION hbc_at_sayp( pk, s )
-   LOCAL rr := 0, cc := 0
-   IF Int( pk ) <= 0
-      hbc_at_say( hbc_at_per, hbc_at_pec, s + "" )
+   LOCAL rr := 0, cc := 0, gg := 0, mv := 0
+   gg := Int( Int( pk ) / 100000 )
+   rr := Int( ( Int( pk ) - gg * 100000 - 1 ) / 1000 )
+   cc := Int( pk ) - gg * 100000 - 1 - rr * 1000
+   IF cc > 79 .AND. gg == hbc_at_gen
+      hbc_at_say( rr, cc, s + "" )
       RETURN NIL
    ENDIF
-   rr := Int( ( Int( pk ) - 1 ) / 100 )
-   cc := Int( pk ) - 1 - rr * 100
-   IF hbc_at_lrow != rr .OR. hbc_at_lcol != cc
+   IF cc > 79 .OR. hbc_at_lrow != rr .OR. hbc_at_lcol != cc
       IF hbc_at_lcol >= 80
          hbc_at_chk( s + "" )
          RETURN NIL
