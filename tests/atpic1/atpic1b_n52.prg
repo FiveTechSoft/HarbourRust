@@ -1,0 +1,3 @@
+PROCEDURE Main()
+   @ 1, 2 SAY 0 PICTURE "@EX 9,999.99"
+RETURN

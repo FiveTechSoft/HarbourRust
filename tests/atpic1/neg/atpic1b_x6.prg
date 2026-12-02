@@ -1,0 +1,3 @@
+PROCEDURE Main()
+   @ 1, 2 SAY 0d20240315
+RETURN

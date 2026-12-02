@@ -1,0 +1,3 @@
+PROCEDURE Main()
+   @ 1, 2 SAY -3 PICTURE "@LZ 999"
+RETURN

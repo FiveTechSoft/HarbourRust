@@ -1,0 +1,3 @@
+PROCEDURE Main()
+   @ 1, 2 SAY -3 PICTURE "@EC 9,999.99"
+RETURN

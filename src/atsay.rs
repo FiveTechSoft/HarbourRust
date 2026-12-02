@@ -18,12 +18,23 @@ const CURSOR_FNS: [(&str, &str); 11] = [("devout", "hbc_at_devout"), ("dispout",
 fn is_word(t: &Tok, w: &str) -> bool { matches!(t, Tok::Ident(x) if x.eq_ignore_ascii_case(w)) }
 
 const PRELUDE_TP: &str = r#"FUNCTION hbc_at_tp( v, p )
-   LOCAL t := ValType( v )
+   LOCAL t := ValType( v ), fl := "", i := 0
    IF t == "L"
       hbc_at_fail( "@ SAY PICTURE with a logical value is not modelled" )
    ENDIF
-   IF t == "C" .AND. ( "@E" $ Upper( p ) .OR. "@Z" $ Upper( p ) )
-      hbc_at_fail( "@ SAY PICTURE with a character value and the @E or @Z flag is not modelled" )
+   IF t == "C" .AND. Left( p, 1 ) == "@"
+      fl := Upper( SubStr( p, 2, iif( At( " ", p ) > 0, At( " ", p ) - 2, Len( p ) ) ) )
+      FOR i := 1 TO Len( fl )
+         IF ! SubStr( fl, i, 1 ) $ "!RBCX(L"
+            hbc_at_fail( "@ SAY PICTURE with a character value and a flag other than ! R B C X ( L in the @ flag block is not modelled" )
+         ENDIF
+      NEXT
+   ENDIF
+   IF t == "N" .AND. Left( p, 1 ) == "@"
+      fl := Upper( SubStr( p, 2, iif( At( " ", p ) > 0, At( " ", p ) - 2, Len( p ) ) ) )
+      IF "S" $ fl
+         hbc_at_fail( "@ SAY PICTURE with a numeric value and an S flag in the @ flag block is not modelled" )
+      ENDIF
    ENDIF
    RETURN Transform( v, p )
 "#;

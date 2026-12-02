@@ -1,0 +1,3 @@
+PROCEDURE Main()
+   @ 1, 2 SAY 5 PICTURE 99
+RETURN

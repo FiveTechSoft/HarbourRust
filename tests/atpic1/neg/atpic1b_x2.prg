@@ -1,0 +1,3 @@
+PROCEDURE Main()
+   @ 1, 2 SAY NIL PICTURE "99"
+RETURN
