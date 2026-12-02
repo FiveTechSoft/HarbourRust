@@ -1,0 +1,3 @@
+PROCEDURE Main()
+   @ 1, 2 SAY .T. PICTURE "99999"
+RETURN

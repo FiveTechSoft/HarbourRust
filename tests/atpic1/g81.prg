@@ -1,0 +1,3 @@
+PROCEDURE Main()
+   @ 1, 2 SAY "abc" PICTURE "@( 999"
+RETURN

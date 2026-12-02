@@ -1,0 +1,3 @@
+PROCEDURE Main()
+   @ 1, 2 SAY 42 PICTURE "AAA"
+RETURN

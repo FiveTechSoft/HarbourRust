@@ -17,6 +17,16 @@ const CURSOR_FNS: [(&str, &str); 11] = [("devout", "hbc_at_devout"), ("dispout",
 
 fn is_word(t: &Tok, w: &str) -> bool { matches!(t, Tok::Ident(x) if x.eq_ignore_ascii_case(w)) }
 
+const PRELUDE_TP: &str = r#"FUNCTION hbc_at_tp( v, p )
+   LOCAL t := ValType( v )
+   IF t == "L"
+      hbc_at_fail( "@ SAY PICTURE with a logical value is not modelled" )
+   ENDIF
+   IF t == "C" .AND. ( "@E" $ Upper( p ) .OR. "@Z" $ Upper( p ) )
+      hbc_at_fail( "@ SAY PICTURE with a character value and the @E or @Z flag is not modelled" )
+   ENDIF
+   RETURN Transform( v, p )
+"#;
 const PRELUDE: &str = r#"STATIC hbc_at_buf := { "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "" }
 STATIC hbc_at_orow := 0
 STATIC hbc_at_ocol := 0
@@ -372,7 +382,11 @@ pub fn desugar(lines: Vec<(usize, Vec<Tok>)>) -> Result<Vec<(usize, Vec<Tok>)>, 
     }
     let mut head: Vec<(usize, Vec<Tok>)> = Vec::new();
     let scroll: String = (1..24).map(|i| format!("         line := hbc_at_buf[ {} ]\n         hbc_at_buf[ {} ] := line\n", i + 1, i)).collect();
-    let prelude = PRELUDE.replace("@@SCROLL@@\n", &scroll);
+    let mut prelude = PRELUDE.replace("@@SCROLL@@\n", &scroll);
+    if out.iter().any(|(_, t)| t.iter().any(|x| is_word(x, "hbc_at_tp"))) {
+        prelude.push('\n');
+        prelude.push_str(PRELUDE_TP);
+    }
     for (k, raw) in prelude.lines().enumerate() {
         let n = 900000 + k;
         let t = crate::tokenize(raw, n)?;
@@ -399,13 +413,34 @@ fn lower_say(t: &[Tok]) -> Option<Vec<Tok>> {
     }
     let (c, s) = (comma?, say?);
     if c < 2 || s < c + 2 || s + 1 >= t.len() { return None; }
+    // Tail after SAY: expr [PICTURE p] [COLOR "lit"] in either clause order. Other clauses stay rejections.
+    let tail = &t[s + 1..];
     let mut d = 0i32;
-    for x in &t[s + 1..] {
+    let mut marks: Vec<(usize, bool)> = Vec::new(); // (index, is_picture)
+    for (i, x) in tail.iter().enumerate() {
         match x {
             Tok::LParen | Tok::LBrace | Tok::LBracket => d += 1,
             Tok::RParen | Tok::RBrace | Tok::RBracket => d -= 1,
-            _ if d == 0 && ["picture", "pict", "color", "get", "valid", "when", "range", "font", "say"].iter().any(|w| is_word(x, w)) => return None,
+            _ if d == 0 && is_word(x, "picture") => marks.push((i, true)),
+            _ if d == 0 && is_word(x, "color") => marks.push((i, false)),
+            _ if d == 0 && ["pict", "get", "valid", "when", "range", "font", "say"].iter().any(|w| is_word(x, w)) => return None,
             _ => {}
+        }
+    }
+    let expr_end = marks.first().map(|m| m.0).unwrap_or(tail.len());
+    if expr_end == 0 { return None; }
+    let mut pic: Option<&[Tok]> = None;
+    let mut seen_color = false;
+    for (k, (i, is_pic)) in marks.iter().enumerate() {
+        let end = marks.get(k + 1).map(|m| m.0).unwrap_or(tail.len());
+        let body = &tail[i + 1..end];
+        if body.is_empty() { return None; }
+        if *is_pic {
+            if pic.is_some() { return None; }
+            pic = Some(body);
+        } else {
+            if seen_color || body.len() != 1 || !matches!(body[0], Tok::Str(_)) { return None; }
+            seen_color = true;
         }
     }
     let mut o = vec![Tok::Ident("hbc_at_say".into()), Tok::LParen];
@@ -415,7 +450,16 @@ fn lower_say(t: &[Tok]) -> Option<Vec<Tok>> {
     o.push(Tok::Comma);
     o.push(Tok::Ident("hbc_at_fm".into()));
     o.push(Tok::LParen);
-    o.extend_from_slice(&t[s + 1..]);
+    if let Some(p) = pic {
+        o.push(Tok::Ident("hbc_at_tp".into()));
+        o.push(Tok::LParen);
+        o.extend_from_slice(&tail[..expr_end]);
+        o.push(Tok::Comma);
+        o.extend_from_slice(p);
+        o.push(Tok::RParen);
+    } else {
+        o.extend_from_slice(&tail[..expr_end]);
+    }
     o.push(Tok::RParen);
     o.push(Tok::RParen);
     Some(o)

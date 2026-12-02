@@ -1,0 +1,3 @@
+PROCEDURE Main()
+   @ 2, 3 SAY 5 COLOR "R/W" PICTURE "99"
+RETURN

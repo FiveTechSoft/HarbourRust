@@ -2,7 +2,7 @@
 # usage: bash tests/atsay1/check.sh ./hbc   (from the repo root)
 # Comparison ignores trailing newlines (captures are stored with exactly one, so no blank line at EOF).
 # ATSAY1: `@ r,c SAY expr` on gtstd (strings, integers, floats, logicals) equals fresh oracle captures.
-# neg/: forms kept as named rejections (mixing with ?/??, PICTURE/COLOR clauses, date SAY, malformed).
+# neg/: forms kept as named rejections (mixing with ?/??, date SAY, malformed). (ATPIC1: the PICTURE and COLOR-literal forms moved to tests/atpic1 as oracle-equal positives.)
 # known/: declared mismatch, NOT asserted equal: a row that ends exactly at column 80 as the program's last
 # output gets one extra trailing newline here (the runtime QOut wrap); the oracle capture is kept for the record.
 H=$(realpath ${1:-./hbc}); D=$(pwd)/tests/atsay1; T=$(mktemp -d); fail=0

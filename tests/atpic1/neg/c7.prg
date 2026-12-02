@@ -1,0 +1,4 @@
+PROCEDURE Main()
+   LOCAL n := 6
+   @ 3, 0 SAY n * 2 PICTURE "999"
+RETURN

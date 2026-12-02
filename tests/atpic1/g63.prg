@@ -1,0 +1,3 @@
+PROCEDURE Main()
+   @ 1, 2 SAY 42 PICTURE "@E 9,999.99"
+RETURN
