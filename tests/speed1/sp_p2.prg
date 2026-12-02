@@ -1,0 +1,3 @@
+PROCEDURE Main()
+@ 2,0 SAY "ab" PICTURE "@!"
+RETURN

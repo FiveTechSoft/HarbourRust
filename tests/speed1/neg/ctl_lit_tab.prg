@@ -1,0 +1,3 @@
+PROCEDURE Main()
+@ 1,0 SAY "a	b"
+RETURN

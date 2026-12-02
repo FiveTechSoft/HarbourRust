@@ -1,0 +1,5 @@
+# tests/speed1
+
+The `@ SAY` prelude scanned every SAY text character by character for control characters (the emulation does not model them). Now the compiler skips the scan where it cannot fail: a SAY whose text is one string literal with no byte below 32 (`hbc_at_fml`), or a numeric value (`hbc_at_fm` sets the flag for a number: `Str()` output is digits, sign, point; DevOut and DispOutAt clear it). Every other text (variables, expressions, logicals, PICTURE results, DevOut, DispOutAt) is scanned as before. The scan moved to the top of `hbc_at_sayp`, so a bad text is still refused before any output of that SAY, with the same message.
+
+sp_*.prg (16 programs: integers, decimals, literals with spaces and `~`, columns 75/79/80, row 23, variables, logicals, SAY mixed with `?`/`??`, PICTURE, COLOR, DevOut/DispOutAt): each equals a fresh oracle capture, stripped (.oracle) and raw (.raw). neg/: a TAB inside a literal, `Chr(7)` in a variable and a bad literal after a good SAY still stop at run time with the pinned message. The code before this change passes all of them too: they pin behaviour, they do not unlock anything.

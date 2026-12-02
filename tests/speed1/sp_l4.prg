@@ -1,0 +1,3 @@
+PROCEDURE Main()
+@ 23,70 SAY "0123456789" ; @ 23,0 SAY "bottom"
+RETURN

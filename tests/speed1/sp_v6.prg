@@ -1,0 +1,3 @@
+PROCEDURE Main()
+@ 0,70 SAY 123456789 ; @ 0,0 SAY "left" ; @ 0,5 SAY "R"
+RETURN

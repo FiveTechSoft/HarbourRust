@@ -53,6 +53,7 @@ STATIC hbc_at_sil := 0
 STATIC hbc_at_wrp := 0
 STATIC hbc_at_scr := 0
 STATIC hbc_at_pw := 0
+STATIC hbc_at_nc := 0
 STATIC hbc_at_hk := 0
 STATIC hbc_at_mv := 0
 FUNCTION hbc_at_row()
@@ -88,12 +89,16 @@ FUNCTION hbc_at_setpos( r, c )
       hbc_at_hk := 1
    ENDIF
    RETURN NIL
+FUNCTION hbc_at_fml( v )
+   hbc_at_nc := 1
+   RETURN v + ""
 FUNCTION hbc_at_fm( v )
    LOCAL t := ValType( v )
    IF t == "U"
       RETURN "NIL"
    ENDIF
    IF t == "N"
+      hbc_at_nc := 1
       RETURN Str( v )
    ENDIF
    IF t == "L"
@@ -256,10 +261,13 @@ FUNCTION hbc_at_put( r, c, s )
    ENDIF
    RETURN NIL
 FUNCTION hbc_at_say( r, c, s )
+   hbc_at_chk( s + "" )
+   hbc_at_say2( r, c, s )
+   RETURN NIL
+FUNCTION hbc_at_say2( r, c, s )
    LOCAL k := Len( s )
    hbc_at_pw := 0
    hbc_at_ovr := 0
-   hbc_at_chk( s + "" )
    hbc_at_put( r, c, s )
    hbc_at_lrow := r
    hbc_at_lcol := c + k
@@ -281,23 +289,26 @@ FUNCTION hbc_at_pre( r, c )
    hbc_at_lcol := Int( c )
    RETURN hbc_at_gen * 100000 + Int( r ) * 1000 + Int( c ) + 1
 FUNCTION hbc_at_sayp( pk, s )
-   LOCAL rr := 0, cc := 0, gg := 0, mv := 0
+   LOCAL rr := 0, cc := 0, gg := 0, mv := 0, nc := hbc_at_nc
+   hbc_at_nc := 0
+   IF nc == 0
+      hbc_at_chk( s + "" )
+   ENDIF
    gg := Int( Int( pk ) / 100000 )
    rr := Int( ( Int( pk ) - gg * 100000 - 1 ) / 1000 )
    cc := Int( pk ) - gg * 100000 - 1 - rr * 1000
    IF cc > 79 .AND. gg == hbc_at_gen
-      hbc_at_say( rr, cc, s + "" )
+      hbc_at_say2( rr, cc, s + "" )
       RETURN NIL
    ENDIF
    IF cc > 79 .OR. hbc_at_lrow != rr .OR. hbc_at_lcol != cc
       IF hbc_at_lcol >= 80
-         hbc_at_chk( s + "" )
          RETURN NIL
       ENDIF
-      hbc_at_say( hbc_at_lrow, hbc_at_lcol, s + "" )
+      hbc_at_say2( hbc_at_lrow, hbc_at_lcol, s + "" )
       RETURN NIL
    ENDIF
-   hbc_at_say( rr, cc, s + "" )
+   hbc_at_say2( rr, cc, s + "" )
    RETURN NIL
 FUNCTION hbc_at_prow()
    RETURN 0
@@ -305,6 +316,7 @@ FUNCTION hbc_at_pcol()
    RETURN 0
 FUNCTION hbc_at_devout( v )
    LOCAL s := hbc_at_fm( v )
+   hbc_at_nc := 0
    IF hbc_at_lcol >= 80
       hbc_at_chk( s + "" )
       RETURN NIL
@@ -312,7 +324,9 @@ FUNCTION hbc_at_devout( v )
    hbc_at_say( hbc_at_lrow, hbc_at_lcol, s )
    RETURN NIL
 FUNCTION hbc_at_dispoutat( r, c, v )
-   hbc_at_say( r, c, hbc_at_fm( v ) )
+   LOCAL s := hbc_at_fm( v )
+   hbc_at_nc := 0
+   hbc_at_say( r, c, s )
    RETURN NIL
 FUNCTION hbc_at_q( nl, s )
    LOCAL line, k := 0, n := 0, first := "", rest := ""
@@ -951,7 +965,9 @@ fn lower_say(t: &[Tok]) -> Option<Vec<Tok>> {
     o.extend_from_slice(&t[c + 1..s]);
     o.push(Tok::RParen);
     o.push(Tok::Comma);
-    o.push(Tok::Ident("hbc_at_fm".into()));
+    // A literal string with no control character cannot fail the control-character check, and a numeric value formats to digits only: those skip the per-character scan.
+    let lit_ok = pic.is_none() && expr_end == 1 && matches!(&tail[0], Tok::Str(l) if l.bytes().all(|b| b >= 32));
+    o.push(Tok::Ident(if lit_ok { "hbc_at_fml" } else { "hbc_at_fm" }.into()));
     o.push(Tok::LParen);
     if let Some(p) = pic {
         o.push(Tok::Ident("hbc_at_tp".into()));
