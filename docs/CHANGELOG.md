@@ -98,3 +98,13 @@ Execution cost: the package author measured about 2.4 times the oracle's run tim
 #### Evidence and its limits
 
 All positives equal fresh Linux oracle captures; the rejections and run-time stops have no oracle expectation. Blank-start `??` after an `@ SAY` at column 79 or 80 is pinned by `p_k_u3` and `p_k_v12`. A randomized comparison harness was used during development; its programs and seeds are not in the repo. Net change in `src/hbc.rs` is 11 added lines. Nothing here was run natively on Windows or macOS. This note did not pass C2 review. The wording comes from test headers, `tests/atsay5/README.md`, and rejection messages in `src/atsay.rs`.
+
+### `SET` user-interface switches accepted as no-ops (new; relaxes a published rejection)
+
+`SET WRAP`, `SET SCOREBOARD`, `SET CONFIRM`, `SET DELIMITERS`, `SET BELL`, `SET INTENSITY`, `SET ESCAPE` and `SET CURSOR`, each followed by a literal `ON` or `OFF`, compile to nothing. The only readers of these switches (`Set()`, menus, GETs and cursor functions) are rejected by this compiler, and in the oracle they write nothing to the stdout stream.
+
+Still rejected with the message "SET commands are not in this increment": `SET EXACT`, `SET COLOR`, `SET MESSAGE`, `SET PRINTER`, `SET DEVICE`, `SET ... TO <n>` and any operand that is not a literal `ON` or `OFF` (a variable, a macro). Only two of these are pinned by a test: a variable operand (`tests/setui1/neg/u_n1`) and `SET CURSOR TO 1` (`u_n2`). The other rejections come from the existing code path and have no fixture.
+
+#### Evidence and its limits
+
+The positives (`tests/setui1/u_v1` to `u_v7`) equal fresh Linux oracle captures of the program output. The no-op is verified only against headless stdout. In a real terminal, `DELIMITERS`, `INTENSITY`, `CURSOR`, `BELL` and `CONFIRM` would have a visible effect in classic Harbour; this compiler does not reproduce it. The author measured that 3 of 237 programs in the corpus advance past their first error with this change, and none is unblocked. Nothing here was run natively on Windows or macOS. This note did not pass C2 review.
