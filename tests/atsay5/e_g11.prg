@@ -1,0 +1,3 @@
+PROCEDURE Main()
+   @ 22, 1 TO 25, 10
+RETURN

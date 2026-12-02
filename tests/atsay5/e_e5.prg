@@ -1,0 +1,4 @@
+PROCEDURE Main()
+   @ 1, 1 TO 3, 10
+   @ 5, 1 TO 7, 10
+RETURN

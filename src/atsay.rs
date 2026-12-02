@@ -267,21 +267,193 @@ FUNCTION hbc_at_q( nl, s )
       hbc_at_buf[ hbc_at_lrow + 1 ] := line
       IF hbc_at_lrow > hbc_at_orow
          n := hbc_at_lrow - hbc_at_orow
+      ELSEIF k == 0
+         n := 0
       ELSE
          n := 1
       ENDIF
-      IF hbc_at_adc > n
+      IF hbc_at_adc > n .AND. k > 0
          n := hbc_at_adc
       ENDIF
       n := n + hbc_at_scr
       hbc_at_scr := 0
       hbc_at_nl( n )
-      ?? line
+      IF k > 0
+         ?? line
+         hbc_at_ocol := Len( line )
+      ELSEIF n > 0
+         hbc_at_ocol := 0
+      ENDIF
       hbc_at_adc := 0
       hbc_at_orow := hbc_at_lrow
-      hbc_at_ocol := Len( line )
       hbc_at_lcol := k
       hbc_at_wr( rest )
+   ENDIF
+   RETURN NIL
+FUNCTION hbc_at_same( r, c, s )
+   LOCAL line := hbc_at_buf[ Int( r ) + 1 ] + "", ss := s + "", n := Len( ss ), cc := Int( c )
+   IF cc + n > 80
+      RETURN .F.
+   ENDIF
+   IF Len( line ) < cc + n
+      RETURN .F.
+   ENDIF
+   RETURN SubStr( line, cc + 1, n ) == ss
+FUNCTION hbc_at_brow( kind, l, r, ch, fl )
+   LOCAL s := "", i, rb := Min( r, 79 )
+   i := l
+   DO WHILE i <= rb
+      IF kind == 2
+         IF i == l
+            s := s + SubStr( ch, 8, 1 )
+         ELSEIF i == r
+            s := s + SubStr( ch, 4, 1 )
+         ELSE
+            s := s + fl
+         ENDIF
+      ELSEIF kind == 4
+         s := s + SubStr( ch, 2, 1 )
+      ELSEIF i == l
+         s := s + iif( kind == 1, SubStr( ch, 1, 1 ), SubStr( ch, 7, 1 ) )
+      ELSEIF i == r
+         s := s + iif( kind == 1, SubStr( ch, 3, 1 ), SubStr( ch, 5, 1 ) )
+      ELSE
+         s := s + iif( kind == 1, SubStr( ch, 2, 1 ), SubStr( ch, 6, 1 ) )
+      ENDIF
+      i := i + 1
+   ENDDO
+   RETURN s
+FUNCTION hbc_at_bput( r, c, s )
+   IF hbc_at_same( Int( r ), Int( c ), s + "" )
+      RETURN NIL
+   ENDIF
+   hbc_at_put( Int( r ), Int( c ), s + "" )
+   RETURN NIL
+FUNCTION hbc_at_bxd( r1, c1, r2, c2, ch, fl, dr )
+   LOCAL t, b, l, r, i, ir1, ic1, ir2, ic2
+   hbc_at_ovr := 0
+   IF r1 < 0 .OR. c1 < 0 .OR. r2 < 0 .OR. c2 < 0
+      hbc_at_fail( "@ TO / @ BOX with a negative coordinate is not modelled" )
+   ENDIF
+   IF r1 >= 23
+      hbc_at_fail( "@ TO / @ BOX with a first row of 23 or more leaves the cursor past the last screen row and the oracle scrolls; not modelled" )
+   ENDIF
+   ir1 := Int( r1 )
+   ic1 := Int( c1 )
+   ir2 := Int( r2 )
+   ic2 := Int( c2 )
+   t := Int( Min( ir1, ir2 ) )
+   b := Int( Max( ir1, ir2 ) )
+   l := Int( Min( ic1, ic2 ) )
+   r := Int( Max( ic1, ic2 ) )
+   IF dr == 1
+      IF t == b .AND. l == r
+         IF t <= 23
+            hbc_at_bput( Int( t ), Int( l ), SubStr( ch, 2, 1 ) + "" )
+         ENDIF
+      ELSEIF t == b
+         IF t <= 23
+            hbc_at_bput( Int( t ), Int( l ), hbc_at_brow( 4, Int( l ), Int( r ), ch + "", fl + "" ) )
+         ENDIF
+      ELSEIF l == r
+         i := t
+         DO WHILE i <= Min( b, 23 )
+            hbc_at_bput( Int( i ), Int( l ), SubStr( ch, 4, 1 ) + "" )
+            i := i + 1
+         ENDDO
+      ELSE
+         hbc_at_bput( Int( t ), Int( l ), hbc_at_brow( 1, Int( l ), Int( r ), ch + "", fl + "" ) )
+         i := t + 1
+         DO WHILE i <= Min( b - 1, 23 )
+            IF fl == ""
+               hbc_at_bput( Int( i ), Int( l ), SubStr( ch, 8, 1 ) + "" )
+               hbc_at_bput( Int( i ), Int( r ), SubStr( ch, 4, 1 ) + "" )
+            ELSE
+               hbc_at_bput( Int( i ), Int( l ), hbc_at_brow( 2, Int( l ), Int( r ), ch + "", fl + "" ) )
+            ENDIF
+            i := i + 1
+         ENDDO
+         IF b <= 23
+            hbc_at_bput( Int( b ), Int( l ), hbc_at_brow( 3, Int( l ), Int( r ), ch + "", fl + "" ) )
+         ENDIF
+      ENDIF
+   ENDIF
+   hbc_at_lrow := Int( ir1 ) + 1
+   hbc_at_lcol := Int( Min( ic1 + 1, 80 ) )
+   RETURN NIL
+FUNCTION hbc_at_box( r1, c1, r2, c2, sty )
+   LOCAL ch
+   IF sty == 2
+      ch := "" + Chr( 201 ) + Chr( 205 ) + Chr( 187 ) + Chr( 186 ) + Chr( 188 ) + Chr( 205 ) + Chr( 200 ) + Chr( 186 )
+   ELSE
+      ch := "" + Chr( 218 ) + Chr( 196 ) + Chr( 191 ) + Chr( 179 ) + Chr( 217 ) + Chr( 196 ) + Chr( 192 ) + Chr( 179 )
+   ENDIF
+   hbc_at_bxd( r1, c1, r2, c2, ch + "", "", 1 )
+   RETURN NIL
+FUNCTION hbc_at_boxstr( r1, c1, r2, c2, s )
+   LOCAL ch := "", i, p, fl := "", dr := 1
+   IF ValType( s ) != "C"
+      hbc_at_fail( "@ BOX with a non-character BOX string is not modelled" )
+   ENDIF
+   IF Len( s ) == 0
+      dr := 0
+   ELSE
+      FOR i := 1 TO 8
+         p := Int( i )
+         IF p > Len( s )
+            p := Int( Len( s ) )
+         ENDIF
+         ch := ch + SubStr( s, Int( p ), 1 )
+      NEXT
+      IF Len( s ) >= 9
+         fl := SubStr( s, 9, 1 )
+      ENDIF
+   ENDIF
+   hbc_at_bxd( r1, c1, r2, c2, ch + "", fl + "", dr )
+   RETURN NIL
+FUNCTION hbc_at_clear( r1, c1, r2, c2 )
+   LOCAL t, b, l, r, i, k, line, ir1, ic1, ir2, ic2
+   hbc_at_ovr := 0
+   IF r1 < 0 .OR. c1 < 0 .OR. r2 < 0 .OR. c2 < 0
+      hbc_at_fail( "@ CLEAR TO with a negative coordinate is not modelled" )
+   ENDIF
+   IF r1 > 23
+      hbc_at_fail( "@ CLEAR TO with a first row above 23 leaves the cursor off the screen; not modelled" )
+   ENDIF
+   ir1 := Int( r1 )
+   ic1 := Int( c1 )
+   ir2 := Int( r2 )
+   ic2 := Int( c2 )
+   t := Int( Min( ir1, ir2 ) )
+   b := Int( Max( ir1, ir2 ) )
+   l := Int( Min( ic1, ic2 ) )
+   r := Int( Max( ic1, ic2 ) )
+   i := Int( t )
+   DO WHILE i <= Int( Min( b, 23 ) )
+      line := hbc_at_buf[ i + 1 ]
+      k := Int( l )
+      DO WHILE k <= Int( Min( r, 79 ) )
+         IF k < Len( line )
+            line := Left( line, Int( k ) ) + " " + SubStr( line, Int( k ) + 2 )
+         ENDIF
+         k := k + 1
+      ENDDO
+      DO WHILE Len( line ) > 0 .AND. Right( line, 1 ) == " "
+         line := Left( line, Len( line ) - 1 )
+      ENDDO
+      hbc_at_buf[ i + 1 ] := line
+      i := i + 1
+   ENDDO
+   hbc_at_lrow := Int( ir1 )
+   hbc_at_lcol := Int( Min( ic1, 80 ) )
+   RETURN NIL
+FUNCTION hbc_at_xf()
+   LOCAL i := 1
+   IF hbc_at_ovr == 0 .AND. hbc_at_lrow > hbc_at_orow
+      DO WHILE i <= hbc_at_lrow - hbc_at_orow
+         ?? Chr( 10 )
+         i := i + 1
+      ENDDO
    ENDIF
    RETURN NIL
 "#;
@@ -318,8 +490,30 @@ pub fn desugar(lines: Vec<(usize, Vec<Tok>)>) -> Result<Vec<(usize, Vec<Tok>)>, 
         None
     };
     let uses_fn = lines.iter().any(|(_, t)| t.iter().enumerate().any(|(i, x)| cursor_fn(if i > 0 { t.get(i - 1) } else { None }, x, t.get(i + 1)).is_some()));
-    let uses = uses_fn || lines.iter().any(|(_, t)| t.first() == Some(&Tok::At) && lower_say(t).is_some());
+    let uses = uses_fn || lines.iter().any(|(_, t)| t.first() == Some(&Tok::At) && (lower_say(t).is_some() || !matches!(lower_box(0, t), Ok(None))));
     if !uses { return Ok(lines); }
+    // A `?` / `??` line with more than one item over box damage makes the oracle repaint
+    // the row once per QOut item (probes c1/c5): not modelled, a named rejection.
+    let has_box_stmt = lines.iter().any(|(_, t)| t.first() == Some(&Tok::At) && matches!(lower_box(0, t), Ok(Some(_))));
+    if has_box_stmt {
+        for (n, t) in lines.iter() {
+            if t.len() > 1 && matches!(t.first(), Some(Tok::Question) | Some(Tok::QuestionQ)) {
+                let mut d = 0i32;
+                let mut items = 1usize;
+                for x in &t[1..] {
+                    match x {
+                        Tok::LParen | Tok::LBrace | Tok::LBracket => d += 1,
+                        Tok::RParen | Tok::RBrace | Tok::RBracket => d -= 1,
+                        Tok::Comma if d == 0 => items += 1,
+                        _ => {}
+                    }
+                }
+                if items > 1 {
+                    return Err(format!("line {}: `?` / `??` with multiple items in a program with @ TO / @ BOX / @ CLEAR TO is not modelled (the oracle repaints a damaged row once per QOut item)", n));
+                }
+            }
+        }
+    }
     for (n, t) in lines.iter() {
         let out_line = t.first() == Some(&Tok::At) || t.first().map_or(false, |f| matches!(f, Tok::Question | Tok::QuestionQ));
         if !out_line { continue; }
@@ -375,6 +569,15 @@ pub fn desugar(lines: Vec<(usize, Vec<Tok>)>) -> Result<Vec<(usize, Vec<Tok>)>, 
                 out.push((n, low));
                 continue;
             }
+            match lower_box(n, &toks) {
+                Ok(Some(low)) => {
+                    if first == 0 { first = n; }
+                    out.push((n, low));
+                    continue;
+                }
+                Ok(None) => {}
+                Err(e) => return Err(e),
+            }
         }
         if matches!(toks.first(), Some(Tok::Question) | Some(Tok::QuestionQ)) {
             if let Some(low) = lower_q(&toks) {
@@ -390,6 +593,22 @@ pub fn desugar(lines: Vec<(usize, Vec<Tok>)>) -> Result<Vec<(usize, Vec<Tok>)>, 
     }
     if let Some(m) = out_line {
         return Err(format!("line {}: this output form mixed with `@ r,c SAY` (first @ SAY at line {}) is not in this increment: only `? items` and `?? items` (comma-separated, non-empty for ??) share the gtstd cursor with @ SAY; QOut/QQOut/OutStd/OutErr calls, `?` inside a compound line and a bare `??` keep their rejection", m, first));
+    }
+    // Program exit: the oracle ends the open cursor row with one newline per row the cursor sits below the
+    // output row (probes b8, e11, f1-f3). Main's RETURNs call the flush (an EXIT PROCEDURE is not usable here).
+    if has_box_stmt || uses_fn {
+        let mut in_main = false;
+        let mut o2: Vec<(usize, Vec<Tok>)> = Vec::with_capacity(out.len() + 4);
+        for (n, t) in out.into_iter() {
+            if t.first() == Some(&Tok::KwFunction) {
+                in_main = matches!(t.get(1), Some(Tok::Ident(x)) if x.eq_ignore_ascii_case("main"));
+            }
+            if in_main && t.first() == Some(&Tok::KwReturn) && t.len() == 1 {
+                o2.push((n, vec![Tok::Ident("hbc_at_xf".into()), Tok::LParen, Tok::RParen]));
+            }
+            o2.push((n, t));
+        }
+        out = o2;
     }
     let mut head: Vec<(usize, Vec<Tok>)> = Vec::new();
     let scroll: String = (1..24).map(|i| format!("         line := hbc_at_buf[ {} ]\n         hbc_at_buf[ {} ] := line\n", i + 1, i)).collect();
@@ -407,6 +626,96 @@ pub fn desugar(lines: Vec<(usize, Vec<Tok>)>) -> Result<Vec<(usize, Vec<Tok>)>, 
     head.extend(out);
     let out = head;
     Ok(out)
+}
+
+// `@ r, c TO r2, c2 [DOUBLE] [COLOR "lit"]`, `@ r, c CLEAR TO r2, c2 [COLOR "lit"]` and
+// `@ r, c, r2, c2 BOX s [COLOR "lit"]` on the gtstd console, lowered to the emulation
+// prelude (tests/atsay5 probes). `@ .. TO .. BOX s` is the oracle's E0030 syntax error:
+// a named rejection. Literal first-row >= 23 (the cursor lands past the last row and the
+// oracle scrolls) and negative literal coordinates are named compile-time rejections.
+fn lower_box(n: usize, t: &[Tok]) -> Result<Option<Vec<Tok>>, String> {
+    let mut depth = 0i32;
+    let mut commas: Vec<usize> = Vec::new();
+    let (mut to_p, mut clear_p, mut box_p, mut double_p, mut color_p) = (None, None, None, None, None);
+    for (i, x) in t.iter().enumerate().skip(1) {
+        match x {
+            Tok::LParen | Tok::LBrace | Tok::LBracket => depth += 1,
+            Tok::RParen | Tok::RBrace | Tok::RBracket => depth -= 1,
+            Tok::Comma if depth == 0 => commas.push(i),
+            Tok::KwTo if depth == 0 && to_p.is_none() => to_p = Some(i),
+            _ if depth == 0 && is_word(x, "clear") && clear_p.is_none() => clear_p = Some(i),
+            _ if depth == 0 && is_word(x, "box") && box_p.is_none() => box_p = Some(i),
+            _ if depth == 0 && is_word(x, "double") && double_p.is_none() => double_p = Some(i),
+            _ if depth == 0 && is_word(x, "color") && color_p.is_none() => color_p = Some(i),
+            _ => {}
+        }
+    }
+    if box_p.is_some() && to_p.is_some() {
+        return Err(format!("line {}: `@ ... TO ... BOX` is not accepted (the oracle stops with E0030 Syntax error at '@'); the BOX string form is `@ r, c, r2, c2 BOX s`", n));
+    }
+    let lit = |p: &[Tok]| -> Option<i64> { if let [Tok::Int(v)] = p { v.parse::<i64>().ok() } else { None } };
+    let neg = |p: &[Tok]| matches!(p, [Tok::Minus, Tok::Int(_)]);
+    let chk = |row: &[Tok], col: &[Tok], row2: &[Tok], col2: &[Tok], plus_one: bool| -> Result<(), String> {
+        if neg(row) || neg(col) || neg(row2) || neg(col2) {
+            return Err("a negative literal coordinate in @ TO / @ BOX / @ CLEAR TO is not modelled".into());
+        }
+        if let Some(v) = lit(row) {
+            if (plus_one && v >= 23) || (!plus_one && v > 23) {
+                return Err("a literal first row of 23 or more in @ TO / @ BOX leaves the cursor past the last screen row and the oracle scrolls; not modelled".into());
+            }
+        }
+        Ok(())
+    };
+    let tail_ok = |tail: &[Tok], allow_double: bool| -> bool {
+        let mut i = 0usize;
+        if allow_double && i < tail.len() && is_word(&tail[i], "double") { i += 1; }
+        if i < tail.len() && is_word(&tail[i], "color") {
+            return i + 2 == tail.len() && matches!(tail[i + 1], Tok::Str(_));
+        }
+        i == tail.len()
+    };
+    let call = |fname: &str, parts: &[&[Tok]], extra: &[Tok]| -> Vec<Tok> {
+        let mut o = vec![Tok::Ident(fname.into()), Tok::LParen];
+        for (k, p) in parts.iter().enumerate() {
+            if k > 0 { o.push(Tok::Comma); }
+            o.extend_from_slice(p);
+        }
+        o.extend_from_slice(extra);
+        o.push(Tok::RParen);
+        o
+    };
+    if let Some(bp) = box_p {
+        if commas.len() != 3 || commas[2] > bp { return Ok(None); }
+        let (c0, c1, c2) = (commas[0], commas[1], commas[2]);
+        let (row, col, row2, col2) = (&t[1..c0], &t[c0 + 1..c1], &t[c1 + 1..c2], &t[c2 + 1..bp]);
+        let send = color_p.unwrap_or(t.len());
+        let s = &t[bp + 1..send.min(t.len())];
+        if row.is_empty() || col.is_empty() || row2.is_empty() || col2.is_empty() || s.is_empty() { return Ok(None); }
+        if color_p.map_or(false, |cp| cp < bp) || !tail_ok(&t[send.min(t.len())..], false) { return Ok(None); }
+        if let Err(m) = chk(row, col, row2, col2, true) { return Err(format!("line {}: {}", n, m)); }
+        let mut extra = vec![Tok::Comma];
+        extra.extend_from_slice(s);
+        return Ok(Some(call("hbc_at_boxstr", &[row, col, row2, col2], &extra)));
+    }
+    if let Some(tp) = to_p {
+        let is_clear = clear_p.is_some();
+        if is_clear && clear_p != Some(tp.wrapping_sub(1)) { return Ok(None); }
+        let cstart = if is_clear { clear_p.unwrap() } else { tp };
+        if commas.len() != 2 || commas[0] > cstart || commas[1] < tp { return Ok(None); }
+        let (c0, c1) = (commas[0], commas[1]);
+        let send = [double_p, color_p].into_iter().flatten().min().unwrap_or(t.len());
+        if send < c1 { return Ok(None); }
+        let (row, col, row2, col2) = (&t[1..c0], &t[c0 + 1..cstart], &t[tp + 1..c1], &t[c1 + 1..send]);
+        if row.is_empty() || col.is_empty() || row2.is_empty() || col2.is_empty() { return Ok(None); }
+        if !tail_ok(&t[send..], !is_clear) { return Ok(None); }
+        if let Err(m) = chk(row, col, row2, col2, !is_clear) { return Err(format!("line {}: {}", n, m)); }
+        if is_clear {
+            return Ok(Some(call("hbc_at_clear", &[row, col, row2, col2], &[])));
+        }
+        let sty = if double_p.is_some() { "2" } else { "1" };
+        return Ok(Some(call("hbc_at_box", &[row, col, row2, col2], &[Tok::Comma, Tok::Int(sty.into())])));
+    }
+    Ok(None)
 }
 
 fn lower_say(t: &[Tok]) -> Option<Vec<Tok>> {

@@ -1,0 +1,3 @@
+PROCEDURE Main()
+   @ 1, 1, 3, 10 BOX "123456789"
+RETURN

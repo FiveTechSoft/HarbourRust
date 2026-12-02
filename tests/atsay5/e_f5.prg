@@ -1,0 +1,4 @@
+PROCEDURE Main()
+   ? "HELLO"
+   ? "WORLD"
+RETURN
