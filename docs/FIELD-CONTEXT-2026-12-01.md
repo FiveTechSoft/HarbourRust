@@ -134,9 +134,10 @@ run here; the stale blob makes the macro+DBF link fail with
 
 **Named limits of this change.**
 - The macro blob (`generated/hrmacro.s`) is STALE relative to the source
-  change (the repo has no CI for the macro blob). Until it is regenerated
-  with the pinned toolchain, macro+DBF programs cannot link. This is the one
-  required step before the feature works.
+  change. `.github/workflows/macro-blobs.yml` (added same-day) regenerates
+  it on the pinned toolchain; until it is run and its work branch is merged,
+  macro+DBF programs cannot link. This is the one required step before the
+  feature works.
 - Execution evidence (Linux/Windows) does not exist on this host (aarch64);
   the four captured scenarios must be differentialed on a native host.
 - Error-path scenarios (f05-f11) remain uncapturable here; no error-path
