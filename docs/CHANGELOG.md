@@ -35,20 +35,17 @@ Every `#pragma` not listed here is still rejected, and for those there is no ora
 
 ### `BEGIN SEQUENCE`: plain form catches `Break()` only; `WITH` accepts only `{|x| Break(x)}` (changes published behavior)
 
-Two changes in the sequence handling of `src/hbc.rs`:
+Two changes in the sequence handling. SEQRT1 touches `src/hbc.rs`, `src/bin_concat.rs`, `src/module_static.rs` and `src/shared_compare.s`. The Windows target changes only in the emitted code.
 
-- A plain `BEGIN SEQUENCE` (no `WITH`) used to jump to `RECOVER` on any runtime error. It now catches `Break()` only. A runtime error inside it follows the error-block contract: it is fatal (exit code 1, error text and call stack printed) unless an enclosing `BEGIN SEQUENCE WITH {|x| Break(x)}` or `TRY` is active. In that case `Break(x)` unwinds to the innermost sequence, plain or not.
-- `BEGIN SEQUENCE WITH <block>` with any block other than `{|x| Break(x)}` is now a named rejection. Before, the handler block was silently dropped.
+- A plain `BEGIN SEQUENCE` (no `WITH`) used to jump to `RECOVER` on any runtime error, including a zero divisor. It now catches `Break()` only. A runtime error inside it follows the error-block contract: it is fatal (exit code 1) unless an enclosing `BEGIN SEQUENCE WITH {|x| Break(x)}` or `TRY` is active. In that case `Break(x)` unwinds to the innermost sequence, plain or not. For `1/z` the fatal path is `hbc_div0_error` with no handler active.
+- `BEGIN SEQUENCE WITH <block>` with any block other than `{|x| Break(x)}` is now a named rejection. Before, the handler block was silently dropped. The accepted form takes any identifier, repeated in the call (`{|e| Break(e)}`), with free spacing (`tests/seqwith1/sq_spaced`). `WITH` without `RECOVER` was already rejected and still is (`rej/w_norecover`).
 
 #### Where this compiler is not equal to the oracle
 
-The oracle does not catch these runtime errors in a plain sequence either, but it does not match exit behavior here:
-
-- With the headless oracle build, an array index error (`a[5]`) inside a plain sequence opens an error dialog and hangs (exit code 124 under a timeout). This is recorded in `tests/seqrt1/neg/OBSERVATION.txt` and is an observation, not an expectation. This compiler exits 1.
+- With the headless oracle build, an array index error (`a[5]`) inside a plain sequence opens an error dialog and hangs (exit code 124 under a timeout). This is recorded in `tests/seqrt1/neg/OBSERVATION.txt` and is an observation, not an expectation. This compiler exits 1 and prints a "Bound error" message. The two fixtures that check this are `neg/err_index` and `neg/err_index_func`. They check the exit code, that `rec` is not printed, and the "Bound error" text. Other runtime errors are not checked by the tests.
 - The review reports the same dialog hang for `"a"+1`, `NIL:foo`, `Len(5)` and `Val(1)`. Only the array case has a record in the repo.
-- `1/z` (zero divisor) inside a sequence: the oracle prints 0 and continues. That is a separate declared divergence and is not covered by these tests.
-- `ErrorBlock()` and handlers other than `{|x| Break(x)}` stay rejected.
+- `1/z` inside a plain sequence: a comment in `tests/seqrt1/check.sh` says the oracle prints 0 and continues. There is no capture for that in the repo. This compiler is now fatal there. With `WITH {|e| Break(e)}`, `1/z` reaches `RECOVER` and matches the oracle (`tests/seqwith1/sq_zerodiv`).
 
 #### Evidence and its limits
 
-Positive cases (`tests/seqrt1/sq_*`) equal oracle captures; the error cases have no oracle expectation. There is no test for leaked temporaries under `Break` when only plain sequences are active. The depth bookkeeping for plain sequences (`hbc_seq_edepth` against the pad stack) is tested only by `sq_balance` and `sq_plain_ok`. Nothing here was run natively on Windows or macOS.
+Positive cases (`tests/seqrt1/sq_*`, `tests/seqwith1/sq_*`) equal oracle captures; the plain-sequence error cases have no oracle expectation. There is no test for leaked temporaries under `Break` when only plain sequences are active. The depth bookkeeping for plain sequences (`hbc_seq_edepth` against the pad stack) is tested only by `sq_balance` and `sq_plain_ok`. Nothing here was run natively on Windows or macOS.
