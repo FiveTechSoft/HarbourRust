@@ -575,7 +575,35 @@ static val evaluate(hrmacro_context*c,node*n,unsigned nesting){
  val a,b;hrm_cell cell;hrmv_status rc;
  if(n->kind==N_VALUE)return borrow(n->value);
  if(n->kind==N_LOOKUP){
-  c->lookups++;rc=hrmb_get_copy(&c->bridge,(const char*)n->name,n->len,&cell);if(rc!=HRMV_OK)return status_error(rc,n->name,n->len);
+  c->lookups++;
+  /* M3: a bare name resolves to an open DBF field before any MEMVAR.
+   * The field callback is optional (NULL in programs without DBF seams);
+   * a miss or unwired callback reports HRMV_UNDEFINED and the caller
+   * falls through to MEMVAR exactly as before. */
+  hrm_cell fcell={1,0};hrmv_status fstatus=hrmb_field_get(&c->bridge,(const char*)n->name,n->len,&fcell);
+  if(fstatus==HRMV_OK){
+   a=(val){0};
+   switch(fcell.tag&255u){
+   case 0:case 9:a.kind=V_INT;a.i=(int64_t)fcell.payload;break;
+   case 1:a.kind=V_NIL;break;
+   case 3:a=mklog(fcell.payload!=0);break;
+   case 4:a.kind=V_STR;a.s=(const unsigned char*)(uintptr_t)fcell.payload;a.n=((const uint64_t*)a.s)[-1];a.owned=1;break;
+   case 12:{
+    /* N field in macro text: integer-valued (zero decimals) passes through
+     * as an int; a decimal-valued field is a named rejection of this
+     * increment - it cannot roundtrip byte-faithfully through a DOUBLE
+     * cell today. The shim passes it through unchanged, so a full M3
+     * passthrough is one decoder change, not a redesign. */
+    unsigned fd=(unsigned)((fcell.tag>>8)&255u);
+    if(fd==0){a.kind=V_INT;a.i=(int64_t)fcell.payload;}
+    else return mkerr2("Error: macro text field value of type N with decimals is not supported in this increment (M3)",n->name,n->len);
+    break;}
+   case 11:return mkerr2("Error: macro text field value of type D (date) is not supported in this increment (M3)",n->name,n->len);
+   default:return status_error(HRMV_TYPE_UNSUPPORTED,n->name,n->len);
+   }return a;
+  }
+  if(fstatus!=HRMV_UNDEFINED)return status_error(fstatus,n->name,n->len);
+  rc=hrmb_get_copy(&c->bridge,(const char*)n->name,n->len,&cell);if(rc!=HRMV_OK)return status_error(rc,n->name,n->len);
   a=(val){0}; /* tag9 read from a binding is NEVER a source literal. */
   switch(cell.tag&255u){
   case 0:case 9:a.kind=V_INT;a.i=(int64_t)cell.payload;break;
@@ -686,6 +714,7 @@ extern hrmv_status hrm_export_string(void*,const unsigned char*,size_t,hrv_cell*
 extern hrmv_status hrm_export_float(void*,uint64_t,uint64_t,hrv_cell*);
 extern void hrm_builtin_fail(const unsigned char*,size_t,const unsigned char*,size_t) __attribute__((noreturn));
 static void program_fatal(void*u,const unsigned char*s,size_t n){(void)u;hrm_fail(s,n);}
+void hrmacro_enable_field(hrmacro_context*c,hrmb_field_fn fn){hrmb_set_field_get(&c->bridge,fn);}
 /* Root owns this object on its stack. No storage singleton exists. */
 void hrmacro_start(hrmacro_context*c){
  typedef char context_must_fit_root_slot[(sizeof(hrmacro_context)<=256)?1:-1];(void)sizeof(context_must_fit_root_slot);

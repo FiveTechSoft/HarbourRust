@@ -2,7 +2,7 @@
 
 Design only. No change to hrmacro, compiler, generated assembly, manifests or storage implementation.
 
-Status: proposed. Pinned at HEAD `3e2b1ec0` (2026-12-01); oracle measurements from the same host/date.
+Status: proposed + M3 source implementation committed 2026-12-01 (not yet linked: macro blob regen pending). Pinned at HEAD `3e2b1ec0` (2026-12-01); oracle measurements from the same host/date.
 
 ## Pinned evidence
 
@@ -93,6 +93,56 @@ Current `hbc` behavior for these scenarios: macro text bare names resolve throug
 2. **Alias lifecycle and workarea lifetime.** `alias->(expr)` select-evaluate-restore, field access vs non-selected areas (D6b), `CLOSE DATABASES`, and CLOSE/reopen behavior across areas are all unspecified here. Today: single-area adapter, named rejections for D6b on both targets.
 3. **Error contracts for the error paths.** BASE/1002 (alias state) and BASE/1003 (field / closed area) are the Harbour 3.2 contract; this project rejects some of these by name with a compiler error instead of the runtime error. No error-path byte-contract is captured on this host (see below); none may be implemented by guess.
 4. **Stale compiler gate — resolved 2026-12-01.** The Windows D6a rejection (see above) predated the blob regeneration; it was relaxed with the PE-gate emit-only evidence, not kept stale.
+
+## M3 implementation status (2026-12-01, source committed)
+
+The bounded first unit above is implemented at the source layer; the macro blob
+regeneration is the remaining step (see Named limits).
+
+**Source changes.** The option is wired only in DBF-used macro-mode programs:
+
+- `src/memvar_field_shims.s` (new): `hrm_field_get` - resolves a bare name via
+  `hrdbf_app_fieldpos` (ordinal) then `hrdbf_app_get` with `copy=hbc_strcpy`,
+  writes the cell {tag,payload} to `&out`, returns HRMV_OK(0) on hit,
+  HRMV_UNDEFINED(1) on a miss. Embedded only in DBF-used macro-mode programs
+  (it references the DBF runtime symbols, which are absent otherwise).
+- `src/hbc.rs`: `macro_helpers(target, dbf_used)` embeds the shim only when the
+  program uses DBF; `_start` (Linux + Windows) calls `hrmacro_enable_field`
+  after `hrmacro_start` when both macro context and DBF are present.
+- `src/hrmacro.c` `hrmacro_enable_field` wires the callback through the
+  bridge. The `N_LOOKUP` branch tries the field first: on HRMV_OK the cell is
+  decoded (0=int, 1=NIL, 3=logical, 4=string, 12=int when zero decimals);
+  on HRMV_UNDEFINED it falls through to MEMVAR exactly as before; on any other
+  status it raises the error named for the status. Explicit `M->` (MEMVAR only)
+  is unchanged.
+- `runtime/hrmembridge.h/.c`: `hrmb_field_fn` typedef, optional
+  `field_get` in `hrmb_context`, `hrmb_set_field_get`, `hrmb_field_get`.
+  Unwired (NULL) callback reports HRMV_UNDEFINED -> caller falls through.
+- Named rejection (fails closed, never a silent NIL): date fields (tag 11) and
+  decimal-valued numeric fields (tag 12 with decimals > 0) carry explicit
+  messages naming the field; both are declared gaps - a byte-faithful print of
+  a decimal/date must route through the DBF render path, which needs a raw
+  passthrough of the tag-12/11 cell rather than conversion through INT/DOUBLE.
+  See the design doc note at the top for the oracle evidence this follows.
+
+**Gates verified.** Cargo: 133/133. PE gate: `1957 PASS / 35 known-mismatch /
+0 FAIL`. ASM gate: macro-only and DBF-only programs are byte-identical to the
+pre-change compiler; the macro+DBF asm shows only the two new hunks (the
+`hrmacro_enable_field` call in `_start` and the embedded shim). `as` is not
+run here; the stale blob makes the macro+DBF link fail with
+`hrmacro_enable_field` undefined - the expected pre-blob-regen state.
+
+**Named limits of this change.**
+- The macro blob (`generated/hrmacro.s`) is STALE relative to the source
+  change (the repo has no CI for the macro blob). Until it is regenerated
+  with the pinned toolchain, macro+DBF programs cannot link. This is the one
+  required step before the feature works.
+- Execution evidence (Linux/Windows) does not exist on this host (aarch64);
+  the four captured scenarios must be differentialed on a native host.
+- Error-path scenarios (f05-f11) remain uncapturable here; no error-path
+  change was made or may land without Windows/CI evidence.
+- The ordinary codegen path (LOCAL wins, field-after) is unchanged; this
+  adds the field-first precedence ONLY in the macro-text evaluator.
 
 ## Bounded first unit (design only)
 

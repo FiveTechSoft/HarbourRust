@@ -20,6 +20,10 @@ typedef struct {
 } hrmacro_context;
 hrmv_status hrmacro_init(hrmacro_context*,hrmv_alloc_fn,hrmv_free_fn,void*,hrmb_string_fn,hrmb_float_fn,void*,hrmacro_fatal_fn,void*);
 void hrmacro_destroy(hrmacro_context*);
+/* Wires the optional field-resolution callback (DBF-used programs call this
+ * right after hrmacro_start). Absent the call, bare names never consult the
+ * field path. */
+void hrmacro_enable_field(hrmacro_context*,hrmb_field_fn);
 hrm_cell hrmacro_eval(hrmacro_context*,const unsigned char*,size_t);
 void hrmacro_start(hrmacro_context*);
 uint64_t hrmacro_enter(hrmacro_context*);

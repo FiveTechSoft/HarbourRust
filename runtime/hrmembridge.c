@@ -2,10 +2,11 @@
 #include "hrmembridge.h"
 #include "hrdyn.h"
 static int valid(const hrmb_context*c){return c&&c->string_copy&&c->float_new;}
+/* Field callback is optional: programs without DBF never wire it. */
 hrmv_status hrmb_init(hrmb_context*c,hrmv_alloc_fn a,hrmv_free_fn f,void*raw,hrmb_string_fn s,hrmb_float_fn d,void*compiler){
  hrmv_status rc;if(!c||!s||!d)return HRMV_BAD_ARGUMENT;
  rc=hrmv_init(&c->storage,a,f,raw);if(rc!=HRMV_OK)return rc;
- c->compiler_user=compiler;c->string_copy=s;c->float_new=d;return HRMV_OK;
+ c->compiler_user=compiler;c->string_copy=s;c->float_new=d;c->field_get=0;return HRMV_OK;
 }
 void hrmb_destroy(hrmb_context*c){if(c)hrmv_destroy(&c->storage);}
 hrmv_status hrmb_frame_enter(hrmb_context*c,uint64_t*m){return valid(c)?hrmv_frame_enter(&c->storage,m):HRMV_BAD_ARGUMENT;}
@@ -35,6 +36,13 @@ static hrmv_status legacy_float(hrv_cell v,uint64_t*bits,uint64_t*meta){
  width=10;
  if((v.payload>>63)?abs>UINT64_C(0x41cdcd64ff800000):abs>UINT64_C(0x4202a05f1ff80000))width=20;
  *bits=v.payload;*meta=((uint64_t)width<<16)|dec;return HRMV_OK;
+}
+void hrmb_set_field_get(hrmb_context*c,hrmb_field_fn fn){if(c)c->field_get=fn;}
+/* Optional callback: a miss or absence falls through to the MEMVAR path. */
+hrmv_status hrmb_field_get(hrmb_context*c,const char*n,size_t len,hrv_cell*out){
+ if(!valid(c)||!out)return HRMV_BAD_ARGUMENT;
+ if(!c->field_get)return HRMV_UNDEFINED;
+ return c->field_get(c->compiler_user,(const unsigned char*)n,len,out);
 }
 hrmv_status hrmb_get_copy(hrmb_context*c,const char*n,size_t len,hrv_cell*out){
  hrv_cell raw,result;hrmv_status rc;unsigned kind;

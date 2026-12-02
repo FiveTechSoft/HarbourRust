@@ -25162,10 +25162,16 @@ fn cg_str_f64(args: &[Expr], env: &[CgLocal], sigs: &[Sig], strs: &mut Vec<Strin
 // Macro M1 runtime: the generated SysV evaluator plus its hbc shims.
 // Every shim preserves the SysV callee-saved registers the C code relies
 // on before entering hbc's hand-written helpers.
-fn macro_helpers(target: Target) -> String {
+fn macro_helpers(target: Target, dbf_used: bool) -> String {
     let rodata = if target == Target::Windows { ".section .rdata,\"r\"" } else { ".section .rodata" };
     let mut h = String::from(MACRO_SHIMS);
     h.push_str(lf_str!("memvar_shims.s"));
+    if dbf_used {
+        // Field-first bare-name resolution: embedded only in DBF-used programs.
+        // The shim references the DBF runtime symbols, which are only present
+        // when the program uses DBF seams.
+        h.push_str(lf_str!("memvar_field_shims.s"));
+    }
     h.push_str(lf_str!("macro_call_shims.s"));
     h.push_str(match target {
         Target::Windows => MACRO_FAIL_WINDOWS,
@@ -37205,7 +37211,9 @@ fn emit_asm(funcs: &[Func], sigs: &[Sig], externs: &[String], target: Target, in
             out.push_str("    .text\n    .globl _start\n_start:\n");
             if MAIN_ARGS_USED.with(|v|v.get()) {out.push_str("    mov (%rsp), %rax\n    mov %rax, hbc_main_argc(%rip)\n    lea 8(%rsp), %rax\n    mov %rax, hbc_main_argv(%rip)\n");}
             if shared_local::active(){out.push_str("    mov %rsp, hbc_sarr_stack_top(%rip)\n");}
-            if MACRO_CONTEXT.with(|c|c.get()){out.push_str("    mov %rsp, %rbp\n    and $-16, %rsp\n    sub $256, %rsp\n    mov %rsp, %rdi\n    call hrmacro_start\n");}
+            if MACRO_CONTEXT.with(|c|c.get()){out.push_str("    mov %rsp, %rbp\n    and $-16, %rsp\n    sub $256, %rsp\n    mov %rsp, %rdi\n    call hrmacro_start\n");
+                if DBF_USED.with(|v|v.get()) {out.push_str("    mov %rsp, %rdi\n    lea hrm_field_get(%rip), %rsi\n    call hrmacro_enable_field\n");}
+            }
             if funcs.iter().any(|f| f.stmts.iter().any(|st| matches!(st, Stmt::Static(_,_,Expr::Str(_))))) { out.push_str("    call hbc_module_strings_init\n"); }
             if funcs_have_shared_arrays(funcs) { out.push_str("    call hbc_module_arrays_init\n"); }
             // QUIT from INIT skips remaining startup hooks and Main, but
@@ -37245,7 +37253,9 @@ fn emit_asm(funcs: &[Func], sigs: &[Sig], externs: &[String], target: Target, in
             // The Win64 loader does not guarantee one specific rsp % 16 at
             // the entry point; align explicitly instead of assuming.
             out.push_str("    and $-16, %rsp\n    sub $48, %rsp\n");
-            if MACRO_CONTEXT.with(|c|c.get()){out.push_str("    sub $256, %rsp\n    mov %rsp, %rdi\n    call hrmacro_start\n");}
+            if MACRO_CONTEXT.with(|c|c.get()){out.push_str("    sub $256, %rsp\n    mov %rsp, %rdi\n    call hrmacro_start\n");
+                if DBF_USED.with(|v|v.get()) {out.push_str("    mov %rsp, %rdi\n    lea hrm_field_get(%rip), %rsi\n    call hrmacro_enable_field\n");}
+            }
             if funcs.iter().any(|f| f.stmts.iter().any(|st| matches!(st, Stmt::Static(_,_,Expr::Str(_))))) { out.push_str("    call hbc_module_strings_init\n"); }
             if funcs_have_shared_arrays(funcs) { out.push_str("    call hbc_module_arrays_init\n"); }
             // Pinned oracle: INIT hooks run in reverse source order, once
@@ -40811,7 +40821,7 @@ fn finalize_trace(mut out: String, target: Target) -> String {
     out = out.replace("    # @SEQ_MACRO_MARK@\n", if macro_mode { SEQ_MACRO_MARK } else { "" })
         .replace("    # @SEQ_MACRO_UNWIND@\n", if macro_mode { SEQ_MACRO_UNWIND } else { "" });
     if macro_mode {
-        out.push_str(&macro_helpers(target));
+        out.push_str(&macro_helpers(target, DBF_USED.with(|v| v.get())));
     }
     // New helpers must be present before timestamp/date dependency closure.
     if timestamp::active()&&out.contains("hbc_asort_flat_shared:") {
