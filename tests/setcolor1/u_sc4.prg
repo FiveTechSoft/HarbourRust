@@ -1,0 +1,11 @@
+PROCEDURE Main()
+   LOCAL o := SetColor( NIL )
+   ? ValType( o ), SetColor()
+   SetColor( "W/B" )
+   o := SetColor( 5 )
+   ? ValType( o ), o, SetColor()
+   o := SetColor( .T. )
+   ? o, SetColor()
+   SetColor( 7 )
+   ? SetColor()
+RETURN

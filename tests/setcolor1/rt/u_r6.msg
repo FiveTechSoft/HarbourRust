@@ -1,0 +1,1 @@
+letters split by + or *
