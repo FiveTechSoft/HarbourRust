@@ -196,7 +196,7 @@ FUNCTION hbc_at_put( r, c, s )
       IF Len( line ) < c
          line := line + Space( c - Len( line ) )
       ENDIF
-      IF nbo .OR. Len( RTrim( s + "" ) ) == 0
+      IF hbc_at_frc == 0 .AND. ( nbo .OR. Len( RTrim( s + "" ) ) == 0 )
          chg := .NOT. ( RTrim( SubStr( line + "", Int( c ) + 1, Int( k ) ) ) == RTrim( s + "" ) )
       ENDIF
       IF hbc_at_frc == 1 .OR. ( hbc_at_wrp == 1 .AND. .NOT. nbo .AND. Len( RTrim( s + "" ) ) == 0 )
@@ -325,29 +325,35 @@ FUNCTION hbc_at_same( r, c, s )
    ENDIF
    RETURN SubStr( line, cc + 1, n ) == ss
 FUNCTION hbc_at_brow( kind, l, r, ch, fl )
-   LOCAL s := "", i, rb := Min( r, 79 )
-   i := l
-   DO WHILE i <= rb
-      IF kind == 2
-         IF i == l
-            s := s + SubStr( ch, 8, 1 )
-         ELSEIF i == r
-            s := s + SubStr( ch, 4, 1 )
-         ELSE
-            s := s + fl
-         ENDIF
-      ELSEIF kind == 4
-         s := s + SubStr( ch, 2, 1 )
-      ELSEIF i == l
-         s := s + iif( kind == 1, SubStr( ch, 1, 1 ), SubStr( ch, 7, 1 ) )
-      ELSEIF i == r
-         s := s + iif( kind == 1, SubStr( ch, 3, 1 ), SubStr( ch, 5, 1 ) )
-      ELSE
-         s := s + iif( kind == 1, SubStr( ch, 2, 1 ), SubStr( ch, 6, 1 ) )
-      ENDIF
-      i := i + 1
-   ENDDO
-   RETURN s
+   LOCAL a := "", m := "", z := "", n, rb := Min( r, 79 )
+   n := Int( rb - l + 1 )
+   IF n <= 0
+      RETURN ""
+   ENDIF
+   IF kind == 4
+      m := m + SubStr( ch, 2, 1 )
+      RETURN Replicate( m + "", Int( n ) )
+   ENDIF
+   IF kind == 2
+      a := a + SubStr( ch, 8, 1 )
+      m := m + fl
+      z := z + SubStr( ch, 4, 1 )
+   ELSEIF kind == 1
+      a := a + SubStr( ch, 1, 1 )
+      m := m + SubStr( ch, 2, 1 )
+      z := z + SubStr( ch, 3, 1 )
+   ELSE
+      a := a + SubStr( ch, 7, 1 )
+      m := m + SubStr( ch, 6, 1 )
+      z := z + SubStr( ch, 5, 1 )
+   ENDIF
+   IF n == 1
+      RETURN a + ""
+   ENDIF
+   IF r <= rb
+      RETURN a + "" + Replicate( m + "", Int( n - 2 ) ) + z
+   ENDIF
+   RETURN a + "" + Replicate( m + "", Int( n - 1 ) )
 FUNCTION hbc_at_bput( r, c, s )
    IF hbc_at_same( Int( r ), Int( c ), s + "" )
       RETURN NIL
