@@ -1,0 +1,3 @@
+# tests/opt1
+
+OPT1 is a speed change in the SAY prelude (src/atsay.rs): the RTrim of the written text and of the row is computed once per write and skipped when the last character is not a blank, and the old row is copied only when the write starts before the output column. These 13 programs (o_y1..o_y8, o_z1..o_z5) are corner cases of the output-column model from FUZZ68 (unchanged prefix with blank or non-blank tail, blank-only writes, clipped writes at column 79). Each equals its o_*.oracle, a fresh oracle capture with trailing blanks stripped (check.sh also strips trailing newlines). They were equal on the base before the change; they guard that the cached version behaves the same.
