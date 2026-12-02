@@ -4,7 +4,7 @@
 # Comparison against fresh oracle captures after trailing-whitespace strip.
 # neg/: a literal Chr() below 32 in @ SAY / ? / ?? text is a compile-time rejection (message pinned in .msg).
 # (ATSAY4b: collide/ and neg/objrow_say moved to tests/atsay4: a user FUNCTION named like a cursor call is now rejected as the oracle does; a METHOD of that name no longer blocks Row()/Col() and the case equals the oracle.)
-# run/: SetPos/DevPos outside 0..23 x 0..79 is refused at run time (stderr message, exit code 0; no oracle expectation).
+# run/: SetPos/DevPos with a negative row or column is refused at run time (stderr message, exit code 0; CURSOR1 moved the out-of-range-high cases to tests/cursor1 as oracle-equal positives).
 H=$(realpath ${1:-./hbc}); D=$(pwd)/tests/atsay3; T=$(mktemp -d); fail=0
 cd $D
 for f in *.prg; do
@@ -18,7 +18,7 @@ for f in neg/*.prg; do
 done
 for f in run/*.prg; do
   $H $f $T/x >/dev/null 2>&1 && $T/x </dev/null >$T/out 2>&1
-  grep -qF -- 'hbc @ SAY emulation: SetPos/DevPos outside 0..23 x 0..79 is not modelled' $T/out && echo "PASS $f refused at run time" || { echo "FAIL $f"; fail=1; }
+  grep -qF -- 'hbc @ SAY emulation: SetPos/DevPos with a negative row or column is not modelled' $T/out && echo "PASS $f refused at run time" || { echo "FAIL $f"; fail=1; }
   rm -f $T/x $T/out
 done
 rm -rf $T

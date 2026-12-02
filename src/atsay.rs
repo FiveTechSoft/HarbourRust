@@ -22,20 +22,45 @@ STATIC hbc_at_orow := 0
 STATIC hbc_at_ocol := 0
 STATIC hbc_at_lrow := 0
 STATIC hbc_at_lcol := 0
+STATIC hbc_at_ovr := 0
+STATIC hbc_at_rr := 0
+STATIC hbc_at_rc := 0
+STATIC hbc_at_adc := 0
+STATIC hbc_at_scr := 0
+STATIC hbc_at_hk := 0
+STATIC hbc_at_mv := 0
 FUNCTION hbc_at_row()
+   IF hbc_at_ovr == 1
+      RETURN hbc_at_rr
+   ENDIF
    RETURN hbc_at_lrow
 FUNCTION hbc_at_col()
+   IF hbc_at_ovr == 1
+      RETURN hbc_at_rc
+   ENDIF
    RETURN hbc_at_lcol
 FUNCTION hbc_at_maxrow()
    RETURN 23
 FUNCTION hbc_at_maxcol()
    RETURN 79
 FUNCTION hbc_at_setpos( r, c )
-   IF r < 0 .OR. r > 23 .OR. c < 0 .OR. c > 79
-      hbc_at_fail( "SetPos/DevPos outside 0..23 x 0..79 is not modelled" )
+   IF r < 0 .OR. c < 0
+      hbc_at_fail( "SetPos/DevPos with a negative row or column is not modelled" )
    ENDIF
-   hbc_at_lrow := r
-   hbc_at_lcol := c
+   hbc_at_ovr := 0
+   IF r > 23 .OR. c > 79
+      hbc_at_ovr := 1
+      hbc_at_rr := r
+      hbc_at_rc := c
+   ENDIF
+   hbc_at_adc := 0
+   hbc_at_lrow := Min( r, 23 )
+   hbc_at_lcol := Min( c, 79 )
+   hbc_at_hk := 0
+   hbc_at_mv := 1
+   IF hbc_at_lrow == 23 .AND. hbc_at_lcol == 79
+      hbc_at_hk := 1
+   ENDIF
    RETURN NIL
 FUNCTION hbc_at_fm( v )
    LOCAL t := ValType( v )
@@ -93,6 +118,7 @@ FUNCTION hbc_at_chk( s )
    RETURN NIL
 FUNCTION hbc_at_adv()
    LOCAL line
+   hbc_at_adc := hbc_at_adc + 1
    hbc_at_lrow := hbc_at_lrow + 1
    IF hbc_at_lrow > 23
 @@SCROLL@@
@@ -102,6 +128,9 @@ FUNCTION hbc_at_adv()
    RETURN NIL
 FUNCTION hbc_at_wr( s )
    LOCAL room := 0, kk := 0, rest := ""
+   hbc_at_ovr := 0
+   hbc_at_hk := 0
+   hbc_at_mv := 0
    IF s == ""
       RETURN NIL
    ENDIF
@@ -156,12 +185,14 @@ FUNCTION hbc_at_put( r, c, s )
          hbc_at_nl( 1 )
       ENDIF
       ?? hbc_at_buf[ r + 1 ]
+      hbc_at_adc := 0
       hbc_at_orow := r
       hbc_at_ocol := Len( hbc_at_buf[ r + 1 ] )
    ENDIF
    RETURN NIL
 FUNCTION hbc_at_say( r, c, s )
    LOCAL k := Len( s )
+   hbc_at_ovr := 0
    hbc_at_chk( s + "" )
    hbc_at_put( r, c, s )
    hbc_at_lrow := r
@@ -187,10 +218,19 @@ FUNCTION hbc_at_dispoutat( r, c, v )
    RETURN NIL
 FUNCTION hbc_at_q( nl, s )
    LOCAL line, k := 0, n := 0, first := "", rest := ""
+   hbc_at_ovr := 0
    hbc_at_chk( s + "" )
+   IF nl == 0 .AND. hbc_at_hk == 1 .AND. hbc_at_orow == 0
+      hbc_at_lrow := 22
+   ENDIF
+   hbc_at_hk := 0
    IF nl == 0
       hbc_at_wr( s )
    ELSE
+   IF hbc_at_lrow == 23 .AND. hbc_at_orow > 0 .AND. hbc_at_orow < 23 .AND. hbc_at_mv == 1
+         hbc_at_scr := 1
+      ENDIF
+      hbc_at_mv := 0
       hbc_at_adv()
       hbc_at_lcol := 0
       rest := s + ""
@@ -209,8 +249,14 @@ FUNCTION hbc_at_q( nl, s )
       ELSE
          n := 1
       ENDIF
+      IF hbc_at_adc > n
+         n := hbc_at_adc
+      ENDIF
+      n := n + hbc_at_scr
+      hbc_at_scr := 0
       hbc_at_nl( n )
       ?? line
+      hbc_at_adc := 0
       hbc_at_orow := hbc_at_lrow
       hbc_at_ocol := Len( line )
       hbc_at_lcol := k
@@ -331,7 +377,7 @@ pub fn desugar(lines: Vec<(usize, Vec<Tok>)>) -> Result<Vec<(usize, Vec<Tok>)>, 
         let n = 900000 + k;
         let t = crate::tokenize(raw, n)?;
         if t.is_empty() { continue; }
-        if k < 5 { head.push((n, t)); } else { out.push((n, t)); }
+        if raw.starts_with("STATIC ") { head.push((n, t)); } else { out.push((n, t)); }
     }
     head.extend(out);
     let out = head;

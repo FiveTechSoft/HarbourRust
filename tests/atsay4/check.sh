@@ -2,7 +2,7 @@
 # usage: bash tests/atsay4/check.sh ./hbc   (from the repo root)
 # ATSAY4: DevOut, DispOut, DispOutAt, PRow, PCol on the shared gtstd cursor (same model as @ SAY), plus the Col() clamp at 80 after text that crosses col 80.
 # Every positive equals a FRESH oracle capture. neg/: arities the oracle prints nothing for (or COLOR arguments) and a date argument stay named compile rejections.
-# rt/: DECLARED LIMITS (message pinned per .msg): DevPos/SetPos outside 0..23 x 0..79 (oracle does not clip: prints the column and wraps, s1/s2 captured), and a 12-digit integer item (Str() width limit shared with ? and @ SAY since ATSAY2b): loud runtime stop, rc != 0, oracle prints the number.
+# rt/: DECLARED LIMIT (message pinned per .msg): a 12-digit integer item (Str() width limit shared with ? and @ SAY since ATSAY2b): loud runtime stop, rc != 0, oracle prints the number.
 H=$(realpath ${1:-./hbc}); D=$(pwd)/tests/atsay4; T=$(mktemp -d); fail=0
 cd $D
 for f in *.prg; do
