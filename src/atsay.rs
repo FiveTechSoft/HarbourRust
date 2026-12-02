@@ -47,6 +47,8 @@ STATIC hbc_at_ovr := 0
 STATIC hbc_at_rr := 0
 STATIC hbc_at_rc := 0
 STATIC hbc_at_adc := 0
+STATIC hbc_at_frc := 0
+STATIC hbc_at_sil := 0
 STATIC hbc_at_scr := 0
 STATIC hbc_at_hk := 0
 STATIC hbc_at_mv := 0
@@ -172,7 +174,7 @@ FUNCTION hbc_at_wr( s )
    ENDDO
    RETURN NIL
 FUNCTION hbc_at_put( r, c, s )
-   LOCAL line, k
+   LOCAL line, k, chg
    IF r < 0 .OR. r > 23 .OR. c < 0
       hbc_at_fail( "row outside 0..23 or negative column is not modelled" )
    ENDIF
@@ -181,19 +183,29 @@ FUNCTION hbc_at_put( r, c, s )
    ENDIF
    s := Left( s, 80 - c )
    k := Len( s )
+   chg := .T.
    IF k > 0
       line := hbc_at_buf[ r + 1 ]
       IF Len( line ) < c
          line := line + Space( c - Len( line ) )
       ENDIF
+      chg := .NOT. ( RTrim( SubStr( line + "", Int( c ) + 1, Int( k ) ) ) == RTrim( s + "" ) )
+      IF hbc_at_frc == 1
+         chg := .T.
+      ENDIF
       line := Left( line, c ) + s + SubStr( line, c + k + 1 )
       hbc_at_buf[ r + 1 ] := line
+   ENDIF
+   IF hbc_at_sil == 1
+      RETURN NIL
    ENDIF
    IF r == hbc_at_orow .AND. c >= hbc_at_ocol
       OutStd( Space( c - hbc_at_ocol ) )
       OutStd( s )
       hbc_at_ocol := c + k
    ELSEIF r == hbc_at_orow .AND. k == 0
+      RETURN NIL
+   ELSEIF r <= hbc_at_orow .AND. ( .NOT. chg .OR. Len( RTrim( hbc_at_buf[ r + 1 ] + "" ) ) == 0 )
       RETURN NIL
    ELSE
       IF r > hbc_at_orow
@@ -329,6 +341,32 @@ FUNCTION hbc_at_bput( r, c, s )
    ENDIF
    hbc_at_put( Int( r ), Int( c ), s + "" )
    RETURN NIL
+FUNCTION hbc_at_bpair( r, cl, sl, cr, sr )
+   LOCAL chl, chr
+   IF cr >= 80
+      hbc_at_bput( r, cl, sl + "" )
+      RETURN NIL
+   ENDIF
+   chl := .NOT. hbc_at_same( Int( r ), Int( cl ), sl + "" )
+   chr := .NOT. hbc_at_same( Int( r ), Int( cr ), sr + "" )
+   IF chr
+      hbc_at_sil := 1
+      hbc_at_put( Int( r ), Int( cr ), sr + "" )
+      hbc_at_sil := 0
+   ENDIF
+   IF chl
+      hbc_at_put( Int( r ), Int( cl ), sl + "" )
+      IF chr .AND. .NOT. ( hbc_at_orow == r .AND. hbc_at_ocol > cr )
+         hbc_at_frc := 1
+         hbc_at_put( Int( r ), Int( cr ), sr + "" )
+         hbc_at_frc := 0
+      ENDIF
+   ELSEIF chr
+      hbc_at_frc := 1
+      hbc_at_put( Int( r ), Int( cr ), sr + "" )
+      hbc_at_frc := 0
+   ENDIF
+   RETURN NIL
 FUNCTION hbc_at_bxd( r1, c1, r2, c2, ch, fl, dr )
    LOCAL t, b, l, r, i, ir1, ic1, ir2, ic2
    hbc_at_ovr := 0
@@ -366,8 +404,7 @@ FUNCTION hbc_at_bxd( r1, c1, r2, c2, ch, fl, dr )
          i := t + 1
          DO WHILE i <= Min( b - 1, 23 )
             IF fl == ""
-               hbc_at_bput( Int( i ), Int( l ), SubStr( ch, 8, 1 ) + "" )
-               hbc_at_bput( Int( i ), Int( r ), SubStr( ch, 4, 1 ) + "" )
+               hbc_at_bpair( Int( i ), Int( l ), SubStr( ch, 8, 1 ) + "", Int( r ), SubStr( ch, 4, 1 ) + "" )
             ELSE
                hbc_at_bput( Int( i ), Int( l ), hbc_at_brow( 2, Int( l ), Int( r ), ch + "", fl + "" ) )
             ENDIF
