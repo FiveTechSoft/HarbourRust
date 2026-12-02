@@ -4,6 +4,10 @@ Short notes on changes that alter published behavior. The tests have no README. 
 
 ## Unreleased
 
+### FOR constant-limit hoist (speed, no behavior change)
+
+`src/loopreg.rs` (`hoist_limit`) moves the build of an integer constant limit of a FOR loop in front of the loop head, so it is no longer redone on every iteration. The head keeps the counter load, the compare and the jump; the generated programs print the same output. Measured (whole-process min of 15 runs, 3 interleaved rounds, base = main with PERF1, table in the package logs/perf_table.txt): 3M-iteration sum 4.08 to 3.66 ms (-10%), 1M calls 5.46 to 5.17 ms (-5%), 100k x 16 array passes 6.35 to 4.89 ms (-23%), lowest of the 3 rounds for each. Runtime cost: none. Fixtures in `tests/forhoist1`.
+
 ### `#pragma`: more switches accepted as inert (relaxes published rejections)
 
 Before this change, every `#pragma` other than `-es<N>` was a named rejection. The preprocessor (`src/pp.rs`) now also accepts the following as inert, meaning the generated program is unchanged and only the pragma line itself counts as a source line:

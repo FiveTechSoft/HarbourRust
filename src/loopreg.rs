@@ -306,8 +306,85 @@ fn promote(lines: &[String], h: usize, e: usize, outside_refs: &HashSet<String>,
     Some(out)
 }
 
+// FOR constant-limit hoist (runs before the promotion). The head of a FOR with
+// a constant limit rebuilds the limit on every iteration:
+//   .Lforc_X: mov $IMM,%rax / mov $K,%edx / mov %rax,S / mov V,%rax / cmp S,%rax / jg exit
+// S is a private frame slot of the loop. When S is accessed nowhere else in
+// the loop, its address is never taken in the function, and nothing outside
+// the loop jumps to the head or into the loop, the two instructions that
+// build and store the limit move in front of the head label; the head keeps
+// `mov $K,%edx`, the load of V and the compare, so rax, rdx, the flags and
+// the value of S are the same at every point that can observe them.
+fn hoist_limit(lines: &mut Vec<String>) {
+    let heads: Vec<String> = lines.iter().filter(|l| l.starts_with(".Lforc_") && is_label(l)).cloned().collect();
+    for head in heads {
+        let h = match lines.iter().position(|l| *l == head) { Some(h) => h, None => continue };
+        if h + 6 >= lines.len() { continue; }
+        let end = match head_end(&head) { Some(x) => x, None => continue };
+        let e = match (h + 1..lines.len()).find(|&k| lines[k] == end) { Some(e) => e, None => continue };
+        if e < h + 7 { continue; }
+        let p: Vec<Option<Ins>> = (1..=6).map(|k| parse(&lines[h + k])).collect();
+        let g = |k: usize| p[k].as_ref();
+        let (i0, i1, i2, i3, i4, i5) = match (g(0), g(1), g(2), g(3), g(4), g(5)) {
+            (Some(a), Some(b), Some(c), Some(d), Some(e), Some(f)) => (a, b, c, d, e, f),
+            _ => continue,
+        };
+        let imm_ok = i0.m == "mov" && i0.ops.len() == 2 && i0.ops[1] == "%rax"
+            && i0.ops[0].strip_prefix('$').and_then(|v| v.parse::<i32>().ok()).is_some();
+        let edx_ok = i1.m == "mov" && i1.ops.len() == 2 && i1.ops[1] == "%edx" && is_imm(&i1.ops[0]);
+        let sl = if i2.m == "mov" && i2.ops.len() == 2 && i2.ops[0] == "%rax" { slot_of(&i2.ops[1]) } else { None };
+        let s = match sl { Some(s) if s < 0 && s % 8 == 0 => s, _ => continue };
+        let sop = i2.ops[1].clone();
+        let ld_ok = i3.m == "mov" && i3.ops.len() == 2 && i3.ops[1] == "%rax" && !i3.ops[0].contains(&sop) && i3.ops[0] != "%rax"
+            && (reg64(&i3.ops[0]) || slot_of(&i3.ops[0]).is_some());
+        let cmp_ok = i4.m == "cmp" && i4.ops.len() == 2 && i4.ops[0] == sop && i4.ops[1] == "%rax";
+        let jg_ok = i5.m == "jg" && i5.ops.len() == 1;
+        if !(imm_ok && edx_ok && ld_ok && cmp_ok && jg_ok) { continue; }
+        // S: no other access in the loop, address never taken in the function
+        let mut ok = true;
+        for k in h + 7..e {
+            let l = &lines[k];
+            if l.trim().is_empty() || is_label(l) { continue; }
+            match parse(l) {
+                None => { ok = false; break; }
+                Some(i) => {
+                    for o in &i.ops {
+                        if let Some((_, base, _)) = mem(o) {
+                            if base == "rbp" {
+                                match slot_of(o) { Some(d) => { if d > s - 8 && d < s + 8 { ok = false; } } None => ok = false }
+                            }
+                        }
+                    }
+                }
+            }
+            if !ok { break; }
+        }
+        if !ok { continue; }
+        let (fs, fe) = func_range(lines, h);
+        let taken = lines[fs..fe].iter().filter_map(|l| parse(l)).any(|i| i.m == "lea" && i.ops.first().and_then(|o| slot_of(o)).map_or(false, |d| d > s - 8 && d < s + 8));
+        if taken { continue; }
+        // nothing outside jumps to the head or into the loop
+        let mut inside: HashSet<String> = HashSet::new();
+        for l in &lines[h..e] { if is_label(l) { inside.insert(l.trim_end_matches(':').to_string()); } }
+        let mut out_ref = false;
+        for (k, l) in lines.iter().enumerate() {
+            if (h..e).contains(&k) || is_label(l) { continue; }
+            if symbols(l).any(|t| inside.contains(t)) { out_ref = true; break; }
+        }
+        if out_ref { continue; }
+        let a = lines[h + 1].clone();
+        let b = lines[h + 3].clone();
+        lines.splice(h + 1..h + 2, std::iter::empty());
+        // after the first removal the store sits at h + 2
+        lines.remove(h + 2);
+        lines.insert(h, b);
+        lines.insert(h, a);
+    }
+}
+
 pub fn loopreg(asm: &str) -> String {
     let mut lines: Vec<String> = asm.split('\n').map(|s| s.to_string()).collect();
+    hoist_limit(&mut lines);
     let heads: Vec<String> = lines.iter().filter(|l| is_label(l) && head_end(l).is_some()).cloned().collect();
     let mut uid = 0;
     // innermost first: a later head never encloses an earlier one
@@ -406,5 +483,63 @@ mod tests {
     fn label_referenced_from_outside_is_left_alone() {
         let s = LOOP.replace("    ret\n", "    jmp .Lforn_f_0\n");
         assert_eq!(loopreg(&s), s);
+    }
+
+    const HOIST: &str = "f:
+    mov %rax, -16(%rbp)
+.Lforc_f_0:
+    mov $3000000, %rax
+    mov $1, %edx
+    mov %rax, -56(%rbp)
+    mov -16(%rbp), %rax
+    cmp -56(%rbp), %rax
+    jg .Lfore_f_0
+    mov -32(%rbp), %rax
+    add -16(%rbp), %rax
+    mov %rax, -32(%rbp)
+.Lforn_f_0:
+    mov -16(%rbp), %rax
+    add $1, %rax
+    mov %rax, -16(%rbp)
+    jmp .Lforc_f_0
+.Lfore_f_0:
+    ret
+";
+
+    #[test]
+    fn constant_limit_is_built_before_the_head() {
+        let mut v: Vec<String> = HOIST.split('\n').map(|x| x.to_string()).collect();
+        hoist_limit(&mut v);
+        let o = v.join("\n");
+        assert!(o.contains("    mov $3000000, %rax\n    mov %rax, -56(%rbp)\n.Lforc_f_0:\n    mov $1, %edx\n    mov -16(%rbp), %rax\n    cmp -56(%rbp), %rax\n    jg .Lfore_f_0\n"), "{}", o);
+        assert_eq!(o.matches("-56(%rbp)").count(), 2, "{}", o);
+    }
+
+    #[test]
+    fn limit_slot_used_elsewhere_or_taken_is_not_hoisted() {
+        for s in [HOIST.replace("    add -16(%rbp), %rax\n", "    add -56(%rbp), %rax\n"),
+                  HOIST.replace("    ret\n", "    lea -56(%rbp), %rax\n    ret\n"),
+                  HOIST.replace("    ret\n", "    jmp .Lforn_f_0\n")] {
+            let mut v: Vec<String> = s.split('\n').map(|x| x.to_string()).collect();
+            hoist_limit(&mut v);
+            assert_eq!(v.join("\n"), s);
+        }
+    }
+
+    #[test]
+    fn hoisted_limit_slot_is_promoted_read_only() {
+        let o = loopreg(HOIST);
+        assert!(o.contains("    mov %rax, -56(%rbp)\n    mov -16(%rbp), %r8\n"), "{}", o);
+        assert!(!o.contains("%r10, -56(%rbp)") && !o.contains("%rsi, -56(%rbp)"), "{}", o);
+    }
+
+    #[test]
+    fn counter_in_rax_or_outside_jump_to_head_is_not_hoisted() {
+        for s in [HOIST.replace("    mov -16(%rbp), %rax\n    cmp -56", "    mov %rax, %rax\n    cmp -56"),
+                  HOIST.replace("    ret\n", "    jmp .Lforc_f_0\n")] {
+            let mut v: Vec<String> = s.split('\n').map(|x| x.to_string()).collect();
+            hoist_limit(&mut v);
+            assert_eq!(v.join("\n"), s);
+        }
     }
 }
