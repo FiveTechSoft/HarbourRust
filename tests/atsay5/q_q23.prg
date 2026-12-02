@@ -1,0 +1,4 @@
+PROCEDURE Main()
+   LOCAL r := 5
+   @ r,2 TO 7,12 DOUBLE
+RETURN

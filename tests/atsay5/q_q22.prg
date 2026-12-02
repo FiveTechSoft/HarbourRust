@@ -1,0 +1,4 @@
+PROCEDURE Main()
+   LOCAL s := "ABCDEFGHI"
+   @ 1,1,4,6 BOX s
+RETURN

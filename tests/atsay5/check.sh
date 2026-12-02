@@ -14,5 +14,10 @@ for f in neg/*.prg; do
   $H $f $T/x >$T/c.log 2>&1; crc=$?
   [ "$crc" = "$(cat ${f%.prg}.rc)" ] && [ $crc -ne 0 ] && grep -qF -- "$(cat ${f%.prg}.msg)" $T/c.log && echo "PASS $f rejected with compile rc=$crc (pinned in .rc) and the pinned message" || { echo "FAIL $f (rc=$crc)"; fail=1; }
 done
+# rt/: compile OK, the run stops at the emulation's own run-time rejection (stderr message pinned, stdout empty, rc 0 as QUIT leaves it; the oracle draws or scrolls).
+for f in rt/*.prg; do
+  rm -f $T/x; $H $f $T/x >/dev/null 2>&1 && { timeout 20 $T/x </dev/null >$T/r.out 2>$T/r.err; rrc=$?; }
+  [ ! -s $T/r.out ] && [ "$rrc" = 0 ] && grep -qF -- "$(cat ${f%.prg}.msg)" $T/r.err && echo "PASS $f stops at run time with the pinned stderr message, empty stdout, rc 0" || { echo "FAIL $f"; fail=1; }
+done
 rm -rf $T
 [ $fail -eq 0 ] && echo "ALL GREEN" || { echo "SOME FAILED"; exit 1; }

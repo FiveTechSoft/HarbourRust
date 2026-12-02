@@ -1,5 +1,3 @@
 PROCEDURE Main()
-   @ 1,1 TO 3,5
-   ?
-   ?
+   @ 3,3 TO 8,3
 RETURN
