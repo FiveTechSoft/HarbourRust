@@ -4103,6 +4103,22 @@ fn parse_stmts(lines: &[(usize, Vec<Tok>)], i: &mut usize, out: &mut Vec<Stmt>, 
                             _ => return Err(format!("line {}: SET CENTURY requires ON or OFF in this increment (the TO <year> ROLLOVER form is unmeasured)", n)),
                         }
                     }
+                    if let Some(Tok::Ident(name)) = toks.get(1) {
+                        // SET WRAP/SCOREBOARD/CONFIRM/DELIMITERS/BELL/INTENSITY/ESCAPE/CURSOR ON|OFF:
+                        // user-interface switches whose only readers (Set(), the menu, GET and
+                        // cursor functions) are all rejected by this compiler, and which write
+                        // nothing to the gtstd stream (oracle probes sv1..sv8, tests/set1). Any
+                        // other operand shape (a variable, a macro, TO) stays rejected below.
+                        const UI: [&str; 8] = ["wrap", "scoreboard", "confirm", "delimiters", "bell", "intensity", "escape", "cursor"];
+                        if toks.len() == 3 && UI.iter().any(|u| name.eq_ignore_ascii_case(u)) {
+                            if let Some(Tok::Ident(v)) = toks.get(2) {
+                                if v.eq_ignore_ascii_case("on") || v.eq_ignore_ascii_case("off") {
+                                    *i += 1;
+                                    continue;
+                                }
+                            }
+                        }
+                    }
                     // SET commands switch runtime state. Measured sweep
                     // forms (63zk): SET PRINTER/DEVICE/ALTERNATE/MARGIN
                     // belong to the output-routing subsystem (dev/longdev/

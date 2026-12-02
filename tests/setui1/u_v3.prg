@@ -1,0 +1,7 @@
+PROCEDURE Main()
+   SET INTENSITY OFF
+   @ 1,1 SAY "x"
+   @ 2,0,5,6 BOX "123456789"
+   SET INTENSITY ON
+   ? "y"
+RETURN

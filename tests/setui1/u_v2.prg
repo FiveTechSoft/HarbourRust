@@ -1,0 +1,7 @@
+PROCEDURE Main()
+   SET WRAP ON
+   SET SCOREBOARD OFF
+   SET CONFIRM ON
+   @ 1,1 TO 3,9
+   ? "ok"
+RETURN

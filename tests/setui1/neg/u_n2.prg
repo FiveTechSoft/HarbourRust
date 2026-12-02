@@ -1,0 +1,4 @@
+PROCEDURE Main()
+   SET CURSOR TO 1
+   ? "a"
+RETURN
