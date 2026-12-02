@@ -1,0 +1,1 @@
+function `main` without closing return

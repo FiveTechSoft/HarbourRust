@@ -1,0 +1,1 @@
+ErrorLevel lifecycle guard excludes threads and macros
