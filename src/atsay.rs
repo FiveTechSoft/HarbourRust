@@ -50,6 +50,9 @@ STATIC hbc_at_adc := 0
 STATIC hbc_at_frc := 0
 STATIC hbc_at_sil := 0
 STATIC hbc_at_wrp := 0
+STATIC hbc_at_pst := { 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 }
+STATIC hbc_at_psr := { 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 }
+STATIC hbc_at_psn := 0
 STATIC hbc_at_scr := 0
 STATIC hbc_at_hk := 0
 STATIC hbc_at_mv := 0
@@ -245,6 +248,32 @@ FUNCTION hbc_at_say( r, c, s )
    IF hbc_at_lcol > 80
       hbc_at_lcol := 80
    ENDIF
+   RETURN NIL
+FUNCTION hbc_at_pre( r, c )
+   IF hbc_at_psn >= 16
+      hbc_at_fail( "@ SAY expressions nested more than 16 deep are not modelled" )
+   ENDIF
+   hbc_at_psn := hbc_at_psn + 1
+   hbc_at_pst[ hbc_at_psn ] := c
+   hbc_at_psr[ hbc_at_psn ] := -1
+   IF r >= 0 .AND. r <= 23 .AND. c >= 0 .AND. c <= 79
+      hbc_at_ovr := 0
+      hbc_at_lrow := Int( r )
+      hbc_at_lcol := Int( c )
+      hbc_at_psr[ hbc_at_psn ] := r
+   ENDIF
+   RETURN r
+FUNCTION hbc_at_sayp( r, s )
+   hbc_at_psn := hbc_at_psn - 1
+   IF Int( hbc_at_psr[ hbc_at_psn + 1 ] ) >= 0 .AND. ( hbc_at_lrow != Int( hbc_at_psr[ hbc_at_psn + 1 ] ) .OR. hbc_at_lcol != Int( hbc_at_pst[ hbc_at_psn + 1 ] ) )
+      IF hbc_at_lcol >= 80
+         hbc_at_chk( s + "" )
+         RETURN NIL
+      ENDIF
+      hbc_at_say( hbc_at_lrow, hbc_at_lcol, s + "" )
+      RETURN NIL
+   ENDIF
+   hbc_at_say( r, Int( hbc_at_pst[ hbc_at_psn + 1 ] ), s + "" )
    RETURN NIL
 FUNCTION hbc_at_prow()
    RETURN 0
@@ -878,10 +907,11 @@ fn lower_say(t: &[Tok]) -> Option<Vec<Tok>> {
             seen_color = true;
         }
     }
-    let mut o = vec![Tok::Ident("hbc_at_say".into()), Tok::LParen];
+    let mut o = vec![Tok::Ident("hbc_at_sayp".into()), Tok::LParen, Tok::Ident("hbc_at_pre".into()), Tok::LParen];
     o.extend_from_slice(&t[1..c]);
     o.push(Tok::Comma);
     o.extend_from_slice(&t[c + 1..s]);
+    o.push(Tok::RParen);
     o.push(Tok::Comma);
     o.push(Tok::Ident("hbc_at_fm".into()));
     o.push(Tok::LParen);

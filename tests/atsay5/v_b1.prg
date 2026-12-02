@@ -1,0 +1,7 @@
+PROCEDURE Main()
+   @ 3,0 SAY "a"
+   SetPos( 10, 0 )
+   BEGIN SEQUENCE
+      BREAK
+   END SEQUENCE
+RETURN

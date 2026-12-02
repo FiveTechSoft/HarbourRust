@@ -19,5 +19,11 @@ for f in rt/*.prg; do
   rm -f $T/x; $H $f $T/x >/dev/null 2>&1 && { timeout 20 $T/x </dev/null >$T/r.out 2>$T/r.err; rrc=$?; }
   [ ! -s $T/r.out ] && [ "$rrc" = 0 ] && grep -qF -- "$(cat ${f%.prg}.msg)" $T/r.err && echo "PASS $f stops at run time with the pinned stderr message, empty stdout, rc 0" || { echo "FAIL $f"; fail=1; }
 done
+# known/: compile OK, but hbc output differs from the oracle capture (? or ?? text over 80 columns from row 23 with no earlier output: hbc emits one extra leading newline).
+# The hbc output is pinned in .hbc, the oracle capture in .oracle; the check requires hbc == .hbc AND hbc != .oracle. A listed mismatch is NOT parity.
+for f in known/*.prg; do
+  n=${f%.prg}; rm -f $T/x; $H $f $T/x >/dev/null 2>&1 && timeout 20 $T/x </dev/null 2>&1 | sed 's/[ \t]*$//' > $T/k.out
+  [ "$(cat $T/k.out)" = "$(cat $n.hbc)" ] && [ "$(cat $T/k.out)" != "$(cat $n.oracle)" ] && echo "PASS $f pinned KNOWN MISMATCH (hbc == .hbc, differs from the oracle capture)" || { echo "FAIL $f"; fail=1; }
+done
 rm -rf $T
 [ $fail -eq 0 ] && echo "ALL GREEN" || { echo "SOME FAILED"; exit 1; }
