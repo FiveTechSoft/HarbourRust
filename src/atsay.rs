@@ -174,7 +174,7 @@ FUNCTION hbc_at_wr( s )
    ENDDO
    RETURN NIL
 FUNCTION hbc_at_put( r, c, s )
-   LOCAL line, k, chg
+   LOCAL line, k, chg, nbo
    IF r < 0 .OR. r > 23 .OR. c < 0
       hbc_at_fail( "row outside 0..23 or negative column is not modelled" )
    ENDIF
@@ -184,13 +184,17 @@ FUNCTION hbc_at_put( r, c, s )
    s := Left( s, 80 - c )
    k := Len( s )
    chg := .T.
+   nbo := .F.
    IF k > 0
       line := hbc_at_buf[ r + 1 ]
+      nbo := Len( RTrim( line + "" ) ) > 0
       IF Len( line ) < c
          line := line + Space( c - Len( line ) )
       ENDIF
-      chg := .NOT. ( RTrim( SubStr( line + "", Int( c ) + 1, Int( k ) ) ) == RTrim( s + "" ) )
-      IF hbc_at_frc == 1
+      IF nbo .OR. Len( RTrim( s + "" ) ) == 0
+         chg := .NOT. ( RTrim( SubStr( line + "", Int( c ) + 1, Int( k ) ) ) == RTrim( s + "" ) )
+      ENDIF
+      IF hbc_at_frc == 1 .OR. ( c + k >= 80 .AND. .NOT. nbo .AND. Len( RTrim( s + "" ) ) == 0 )
          chg := .T.
       ENDIF
       line := Left( line, c ) + s + SubStr( line, c + k + 1 )
@@ -199,13 +203,17 @@ FUNCTION hbc_at_put( r, c, s )
    IF hbc_at_sil == 1
       RETURN NIL
    ENDIF
+   IF k > 0 .AND. .NOT. chg
+      RETURN NIL
+   ENDIF
+   IF k > 0 .AND. c + k < 80 .AND. Len( RTrim( s + "" ) ) == 0 .AND. Len( RTrim( hbc_at_buf[ r + 1 ] + "" ) ) == 0
+      RETURN NIL
+   ENDIF
    IF r == hbc_at_orow .AND. c >= hbc_at_ocol
       OutStd( Space( c - hbc_at_ocol ) )
       OutStd( s )
       hbc_at_ocol := c + k
    ELSEIF r == hbc_at_orow .AND. k == 0
-      RETURN NIL
-   ELSEIF r <= hbc_at_orow .AND. ( .NOT. chg .OR. Len( RTrim( hbc_at_buf[ r + 1 ] + "" ) ) == 0 )
       RETURN NIL
    ELSE
       IF r > hbc_at_orow
@@ -448,8 +456,19 @@ FUNCTION hbc_at_boxstr( r1, c1, r2, c2, s )
    ENDIF
    hbc_at_bxd( r1, c1, r2, c2, ch + "", fl + "", dr )
    RETURN NIL
+FUNCTION hbc_at_emit( r )
+   IF r > hbc_at_orow
+      hbc_at_nl( r - hbc_at_orow )
+   ELSE
+      hbc_at_nl( 1 )
+   ENDIF
+   OutStd( hbc_at_buf[ r + 1 ] )
+   hbc_at_adc := 0
+   hbc_at_orow := r
+   hbc_at_ocol := Len( hbc_at_buf[ r + 1 ] )
+   RETURN NIL
 FUNCTION hbc_at_clear( r1, c1, r2, c2 )
-   LOCAL t, b, l, r, i, k, line, ir1, ic1, ir2, ic2
+   LOCAL t, b, l, r, i, k, line, ir1, ic1, ir2, ic2, old
    hbc_at_ovr := 0
    IF r1 < 0 .OR. c1 < 0 .OR. r2 < 0 .OR. c2 < 0
       hbc_at_fail( "@ CLEAR TO with a negative coordinate is not modelled" )
@@ -468,6 +487,7 @@ FUNCTION hbc_at_clear( r1, c1, r2, c2 )
    i := Int( t )
    DO WHILE i <= Int( Min( b, 23 ) )
       line := hbc_at_buf[ i + 1 ]
+      old := RTrim( line + "" )
       k := Int( l )
       DO WHILE k <= Int( Min( r, 79 ) )
          IF k < Len( line )
@@ -479,6 +499,9 @@ FUNCTION hbc_at_clear( r1, c1, r2, c2 )
          line := Left( line, Len( line ) - 1 )
       ENDDO
       hbc_at_buf[ i + 1 ] := line
+      IF .NOT. ( old == RTrim( line + "" ) ) .AND. Len( RTrim( line + "" ) ) > 0
+         hbc_at_emit( Int( i ) )
+      ENDIF
       i := i + 1
    ENDDO
    hbc_at_lrow := Int( ir1 )

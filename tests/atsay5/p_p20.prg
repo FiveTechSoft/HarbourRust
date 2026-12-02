@@ -1,0 +1,5 @@
+PROCEDURE Main()
+   @ 3,5 TO 8,40
+   @ 5,5 CLEAR TO 6,20
+   @ 3,5 TO 8,40
+RETURN

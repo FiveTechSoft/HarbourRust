@@ -1,0 +1,5 @@
+PROCEDURE Main()
+   @ 3,5 TO 8,40
+   @ 6,30 TO 12,60
+   @ 2,50 TO 7,79
+RETURN

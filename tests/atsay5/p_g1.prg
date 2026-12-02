@@ -1,0 +1,4 @@
+PROCEDURE Main()
+   @ 20,74 SAY "   "
+   @ 0,75,3,92 BOX "123456789"
+RETURN
