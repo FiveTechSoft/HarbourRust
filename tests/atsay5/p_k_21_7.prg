@@ -1,0 +1,9 @@
+PROCEDURE Main()
+   @ 14,64 SAY " x"
+   @ 16,49 TO 17,49
+   @ 1,76 TO 6,89 DOUBLE
+   @ 12,76 CLEAR TO 13,96
+   @ 20,74,21,89 BOX "123456789"
+   @ 19,77 SAY "   "
+   @ 15,76 TO 21,92
+RETURN

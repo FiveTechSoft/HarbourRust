@@ -49,6 +49,7 @@ STATIC hbc_at_rc := 0
 STATIC hbc_at_adc := 0
 STATIC hbc_at_frc := 0
 STATIC hbc_at_sil := 0
+STATIC hbc_at_wrp := 0
 STATIC hbc_at_scr := 0
 STATIC hbc_at_hk := 0
 STATIC hbc_at_mv := 0
@@ -164,7 +165,11 @@ FUNCTION hbc_at_wr( s )
          kk := Len( s )
       ENDIF
       rest := s + ""
+      IF hbc_at_lcol + kk >= 80
+         hbc_at_wrp := 1
+      ENDIF
       hbc_at_put( hbc_at_lrow, hbc_at_lcol, Left( s, room ) )
+      hbc_at_wrp := 0
       s := SubStr( rest, room + 1 )
       hbc_at_lcol := hbc_at_lcol + kk
       IF hbc_at_lcol >= 80
@@ -194,7 +199,7 @@ FUNCTION hbc_at_put( r, c, s )
       IF nbo .OR. Len( RTrim( s + "" ) ) == 0
          chg := .NOT. ( RTrim( SubStr( line + "", Int( c ) + 1, Int( k ) ) ) == RTrim( s + "" ) )
       ENDIF
-      IF hbc_at_frc == 1 .OR. ( c + k >= 80 .AND. .NOT. nbo .AND. Len( RTrim( s + "" ) ) == 0 )
+      IF hbc_at_frc == 1 .OR. ( hbc_at_wrp == 1 .AND. .NOT. nbo .AND. Len( RTrim( s + "" ) ) == 0 )
          chg := .T.
       ENDIF
       line := Left( line, c ) + s + SubStr( line, c + k + 1 )
@@ -206,7 +211,7 @@ FUNCTION hbc_at_put( r, c, s )
    IF k > 0 .AND. .NOT. chg
       RETURN NIL
    ENDIF
-   IF k > 0 .AND. c + k < 80 .AND. Len( RTrim( s + "" ) ) == 0 .AND. Len( RTrim( hbc_at_buf[ r + 1 ] + "" ) ) == 0
+   IF k > 0 .AND. ( nbo .OR. hbc_at_wrp == 0 ) .AND. Len( RTrim( s + "" ) ) == 0 .AND. Len( RTrim( hbc_at_buf[ r + 1 ] + "" ) ) == 0
       RETURN NIL
    ENDIF
    IF r == hbc_at_orow .AND. c >= hbc_at_ocol

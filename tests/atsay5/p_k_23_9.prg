@@ -1,0 +1,8 @@
+PROCEDURE Main()
+   @ 13,46 TO 18,63 DOUBLE
+   @ 20,76 TO 22,85
+   @ 11,26 TO 12,36 DOUBLE
+   @ 1,79 SAY " x"
+   @ 18,53 CLEAR TO 20,54
+   @ 14,77 TO 18,92
+RETURN

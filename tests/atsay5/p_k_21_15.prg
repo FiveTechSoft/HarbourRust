@@ -1,0 +1,7 @@
+PROCEDURE Main()
+   @ 18,78 SAY "   "
+   @ 17,61 TO 17,72
+   @ 14,77 TO 18,99
+   @ 3,79 CLEAR TO 8,104
+   @ 3,78 TO 9,80 DOUBLE
+RETURN
