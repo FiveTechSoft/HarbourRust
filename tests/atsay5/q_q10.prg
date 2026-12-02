@@ -1,3 +1,4 @@
 PROCEDURE Main()
-   @ 0,78 TO 3,79
+   ?? Replicate("A",80)
+   ?
 RETURN

@@ -1,0 +1,3 @@
+PROCEDURE Main()
+   @ 0,0 TO 22,79
+RETURN
