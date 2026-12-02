@@ -233,7 +233,11 @@ FUNCTION hbc_at_put( r, c, s )
       hbc_at_ocol := hbc_at_ocol + Len( tl )
    ELSE
       IF r > hbc_at_orow
-         hbc_at_nl( r - hbc_at_orow )
+         IF hbc_at_wrp == 1 .AND. r == 23 .AND. hbc_at_orow == 0
+            hbc_at_nl( r - hbc_at_orow - 1 )
+         ELSE
+            hbc_at_nl( r - hbc_at_orow )
+         ENDIF
       ELSE
          hbc_at_nl( 1 )
       ENDIF
@@ -330,6 +334,9 @@ FUNCTION hbc_at_q( nl, s )
       hbc_at_buf[ hbc_at_lrow + 1 ] := line
       IF hbc_at_lrow > hbc_at_orow
          n := hbc_at_lrow - hbc_at_orow
+         IF k == 80 .AND. hbc_at_lrow == 23 .AND. hbc_at_orow == 0
+            n := n - 1
+         ENDIF
       ELSEIF k == 0
          n := 0
       ELSE
