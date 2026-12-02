@@ -1,1 +1,0 @@
-RETURN with an expression other than NIL or an integer literal in Main is not modelled

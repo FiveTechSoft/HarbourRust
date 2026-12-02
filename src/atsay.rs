@@ -599,31 +599,47 @@ pub fn desugar(lines: Vec<(usize, Vec<Tok>)>) -> Result<Vec<(usize, Vec<Tok>)>, 
     if uses {
         let mut in_main = false;
         let mut o2: Vec<(usize, Vec<Tok>)> = Vec::with_capacity(out.len() + 4);
+        let main_has_rv = |lines: &Vec<(usize, Vec<Tok>)>| -> bool {
+            let mut inm = false; let mut any = false;
+            for (_, t) in lines.iter() {
+                let k0 = if matches!(t.first(), Some(x) if is_word(x, "static") || is_word(x, "init") || is_word(x, "exit") || *x == Tok::KwInit || *x == Tok::KwExit) { 1 } else { 0 };
+                let def = match t.get(k0) { Some(x) => *x == Tok::KwFunction || *x == Tok::KwMethod || is_word(x, "procedure") || is_word(x, "method"), None => false };
+                if def { inm = k0 == 0 && (is_word(&t[0], "function") | is_word(&t[0], "procedure") | (t[0] == Tok::KwFunction)) && matches!(t.get(1), Some(Tok::Ident(x)) if x.eq_ignore_ascii_case("main")); }
+                if inm && t.first() == Some(&Tok::KwReturn) && t.len() > 1 { any = true; }
+            }
+            any
+        };
+        let need_rv = main_has_rv(&out);
         for (n, t) in out.into_iter() {
             // Any line that starts a callable (FUNCTION / PROCEDURE / METHOD, optionally STATIC / INIT / EXIT) ends the
             // previous body; only a plain `FUNCTION Main` / `PROCEDURE Main` starts Main's.
             let k0 = if matches!(t.first(), Some(x) if is_word(x, "static") || is_word(x, "init") || is_word(x, "exit") || *x == Tok::KwInit || *x == Tok::KwExit) { 1 } else { 0 };
             let def = match t.get(k0) { Some(x) => *x == Tok::KwFunction || *x == Tok::KwMethod || is_word(x, "procedure") || is_word(x, "method"), None => false };
+            let mut add_rv = false;
             if def {
                 in_main = k0 == 0 && is_word(&t[0], "function") | is_word(&t[0], "procedure") | (t[0] == Tok::KwFunction)
                     && matches!(t.get(1), Some(Tok::Ident(x)) if x.eq_ignore_ascii_case("main"));
+                add_rv = in_main && need_rv;
             }
             let xf = |n: usize| (n, vec![Tok::Ident("hbc_at_xf".into()), Tok::LParen, Tok::RParen]);
             if in_main && t.first() == Some(&Tok::KwReturn) && t.len() == 1 {
                 o2.push(xf(n));
             } else if in_main && t.first() == Some(&Tok::KwReturn) {
-                // RETURN <expr> in Main: only a plain literal can be flushed before it without reordering side effects.
-                let lit = t.len() == 2 && (t[1] == Tok::KwNil || is_word(&t[1], "nil") || matches!(&t[1], Tok::Int(_)));
-                if !lit {
-                    return Err(format!("line {}: RETURN with an expression other than NIL or an integer literal in Main is not modelled in a program with @ SAY / @ BOX output (the exit newline flush cannot run after the expression)", n));
-                }
+                // RETURN <expr> in Main: evaluate the expression into a static, flush, then return the value
+                // (the flush must run after the expression, whose side effects may print).
+                let mut asg = vec![Tok::Ident("hbc_at_rv".into()), Tok::Assign];
+                asg.extend(t[1..].iter().cloned());
+                o2.push((n, asg));
                 o2.push(xf(n));
+                o2.push((n, vec![Tok::KwReturn, Tok::Ident("hbc_at_rv".into())]));
+                continue;
             } else if t.len() == 1 && is_word(&t[0], "quit") {
                 o2.push(xf(n));
             } else if t.iter().skip(1).any(|x| is_word(x, "quit")) && !t.iter().any(|x| matches!(x, Tok::Str(_))) {
                 return Err(format!("line {}: QUIT that is not a statement on its own line is not modelled in a program with @ SAY / @ BOX output (the exit newline flush needs a plain QUIT statement)", n));
             }
             o2.push((n, t));
+            if add_rv { o2.push((n, vec![Tok::KwLocal, Tok::Ident("hbc_at_rv".into())])); }
         }
         out = o2;
     }
