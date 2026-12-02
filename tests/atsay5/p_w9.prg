@@ -1,0 +1,3 @@
+PROCEDURE Main()
+   @ 22,78 SAY "ABCD"
+RETURN

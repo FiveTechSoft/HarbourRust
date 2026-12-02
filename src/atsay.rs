@@ -118,11 +118,8 @@ FUNCTION hbc_at_qf( v )
    RETURN hb_CStr( v )
 FUNCTION hbc_at_nl( n )
    LOCAL i
-   IF hbc_at_ocol >= 80
-      n := n - 1
-   ENDIF
    FOR i := 1 TO n
-      ?? Chr( 10 )
+      OutStd( Chr( 10 ) )
    NEXT
    RETURN NIL
 FUNCTION hbc_at_fail( m )
@@ -194,8 +191,8 @@ FUNCTION hbc_at_put( r, c, s )
       hbc_at_buf[ r + 1 ] := line
    ENDIF
    IF r == hbc_at_orow .AND. c >= hbc_at_ocol
-      ?? Space( c - hbc_at_ocol )
-      ?? s
+      OutStd( Space( c - hbc_at_ocol ) )
+      OutStd( s )
       hbc_at_ocol := c + k
    ELSEIF r == hbc_at_orow .AND. k == 0
       RETURN NIL
@@ -205,7 +202,7 @@ FUNCTION hbc_at_put( r, c, s )
       ELSE
          hbc_at_nl( 1 )
       ENDIF
-      ?? hbc_at_buf[ r + 1 ]
+      OutStd( hbc_at_buf[ r + 1 ] )
       hbc_at_adc := 0
       hbc_at_orow := r
       hbc_at_ocol := Len( hbc_at_buf[ r + 1 ] )
@@ -279,7 +276,7 @@ FUNCTION hbc_at_q( nl, s )
       hbc_at_scr := 0
       hbc_at_nl( n )
       IF k > 0
-         ?? line
+         OutStd( line )
          hbc_at_ocol := Len( line )
       ELSEIF n > 0
          hbc_at_ocol := 0
@@ -451,7 +448,7 @@ FUNCTION hbc_at_xf()
    LOCAL i := 1
    IF hbc_at_ovr == 0 .AND. hbc_at_lrow > hbc_at_orow
       DO WHILE i <= hbc_at_lrow - hbc_at_orow
-         ?? Chr( 10 )
+         OutStd( Chr( 10 ) )
          i := i + 1
       ENDDO
    ENDIF
