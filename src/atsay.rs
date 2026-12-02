@@ -492,6 +492,14 @@ pub fn desugar(lines: Vec<(usize, Vec<Tok>)>) -> Result<Vec<(usize, Vec<Tok>)>, 
     let uses_fn = lines.iter().any(|(_, t)| t.iter().enumerate().any(|(i, x)| cursor_fn(if i > 0 { t.get(i - 1) } else { None }, x, t.get(i + 1)).is_some()));
     let uses = uses_fn || lines.iter().any(|(_, t)| t.first() == Some(&Tok::At) && (lower_say(t).is_some() || !matches!(lower_box(0, t), Ok(None))));
     if !uses { return Ok(lines); }
+    // PUBLIC / PRIVATE / macro (&) in a program that also uses the gtstd screen emulation: the oracle accepts it
+    // (probes m1, m4, k5), but the memvar/macro runtime and the emulation prelude do not combine yet. Named rejection
+    // instead of the generic "Dyn string slices" error with a synthetic line number.
+    for (n, t) in lines.iter() {
+        if matches!(t.first(), Some(Tok::KwPrivate) | Some(Tok::KwPublic)) || t.iter().any(|x| *x == Tok::Macro) {
+            return Err(format!("line {}: PUBLIC / PRIVATE / macro (&) in a program that also uses @ SAY / @ TO / @ BOX / Row() / Col() is not modelled (the oracle accepts it; hbc cannot yet combine the memvar/macro runtime with the screen emulation)", n));
+        }
+    }
     // A `?` / `??` line with more than one item over box damage makes the oracle repaint
     // the row once per QOut item (probes c1/c5): not modelled, a named rejection.
     let has_box_stmt = lines.iter().any(|(_, t)| t.first() == Some(&Tok::At) && matches!(lower_box(0, t), Ok(Some(_))));
