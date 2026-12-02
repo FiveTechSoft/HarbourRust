@@ -1,0 +1,4 @@
+PROCEDURE Main()
+   @ 23,70 SAY "0123456789ABCDE"
+   @ 3,3 SAY "k"
+RETURN

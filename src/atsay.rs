@@ -173,6 +173,9 @@ FUNCTION hbc_at_wr( s )
       s := SubStr( rest, room + 1 )
       hbc_at_lcol := hbc_at_lcol + kk
       IF hbc_at_lcol >= 80
+         IF hbc_at_lrow == 23 .AND. hbc_at_orow > 0
+            hbc_at_orow := hbc_at_orow - 1
+         ENDIF
          hbc_at_adv()
          hbc_at_lcol := 0
       ENDIF

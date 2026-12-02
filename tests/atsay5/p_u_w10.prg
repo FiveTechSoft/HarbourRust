@@ -1,0 +1,4 @@
+PROCEDURE Main()
+   @ 22,70 SAY "0123456789ABCDEFGH"
+   ?? "x"
+RETURN
