@@ -79,7 +79,7 @@ Named compile rejections (the message is pinned in the tests):
 - A Main procedure without a closing `RETURN`.
 - `QOut`, `QQOut`, `OutStd` or `OutErr` mixed with `@ SAY`.
 
-Stops at run time. The message goes to stderr (through `OutErr`) and the program quits with exit code 0, so stdout stays empty. There is no oracle expectation for these cases (`.msg` and `.prg` only, no capture): `SetPos` or `DevPos` with a negative row or column; a negative variable coordinate or a variable first row of 23 or more in `@ TO`, `@ BOX` and `@ CLEAR TO` (`tests/atsay5/rt/q_q25`, `q_q26`); `@ CLEAR TO` with a negative coordinate; `@ BOX` with a non-character string; a control character in dynamic text; a row outside 0..23 or a negative column in `@ SAY`. An integer item that is too wide (the only fixture is 12 digits, `tests/atsay4/rt/q7`) stops with a `Str()` limit failure and exit code 1; the oracle prints the number.
+Stops at run time. The message goes to stderr (through `OutErr`) and the program quits with exit code 0, so stdout is empty in the `tests/atsay5/rt` fixtures (`q_q25`, `q_q26`); no other fixture pins this, and output already written through `OutStd` would stay. There is no oracle expectation for these cases (`.msg` and `.prg` only, no capture): `SetPos` or `DevPos` with a negative row or column; a negative variable coordinate or a variable first row of 23 or more in `@ TO`, `@ BOX` and `@ CLEAR TO` (`tests/atsay5/rt/q_q25`, `q_q26`); `@ CLEAR TO` with a negative coordinate; `@ BOX` with a non-character string; a control character in dynamic text; a row outside 0..23 or a negative column in `@ SAY`. An integer item that is too wide (the only fixture is 12 digits, `tests/atsay4/rt/q7`) stops with a `Str()` limit failure and exit code 1; the oracle prints the number.
 
 Execution cost: a review reported about 2.4 times the oracle's run time for the box benchmark. This was not measured for this note.
 
@@ -89,7 +89,7 @@ Execution cost: a review reported about 2.4 times the oracle's run time for the 
 - `achoice2` and `dbedit`: the only trace is the first-rejection scan in `experiments/original-by-one/20261031/first-rejection-scan-20261031-74e914b.txt`. There is no evidence of masking.
 - `FIELD` before `PROCEDURE` reports "duplicate function main". There is no evidence or investigation.
 - `BREAK` and runtime errors do not run the exit newline flush. There is no test.
-- A `??` after `@ 23,78 SAY "ABCD"`: the oracle ends the output with a newline and this compiler does not. Its resolution is in a later package (ATPIC2m).
+- A `??` after `@ 23,78 SAY "ABCD"`: the oracle ends the output with a newline and this compiler does not. This gap is not resolved in this chain.
 
 #### Evidence and its limits
 
