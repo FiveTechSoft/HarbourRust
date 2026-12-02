@@ -1,0 +1,49 @@
+name: Macro blob regeneration (pinned toolchain)
+
+'on':
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  regenerate:
+    # The macro evaluator shares ONE SysV-ABI build across every x86-64
+    # target; it is regenerated with the same Ubuntu 22.04 / mingw-w64 gcc 10
+    # posix toolchain as the DBF blobs, pinned as recorded in
+    # generated/hrmacro_recipe.json.
+    runs-on: ubuntu-latest
+    container: ubuntu:22.04
+    timeout-minutes: 10
+    steps:
+      - name: Check out the branch
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+      - name: Install the pinned toolchain
+        run: |
+          set -eu
+          apt-get update -qq
+          DEBIAN_FRONTEND=noninteractive apt-get install -y -qq mingw-w64 git python3 ca-certificates
+          mingw=$(command -v x86_64-w64-mingw32-gcc-10-posix || command -v x86_64-w64-mingw32-gcc-posix)
+          "$mingw" --version | head -1
+      - name: Regenerate the macro evaluator blob
+        working-directory: ${{ github.workspace }}
+        run: |
+          set -eu
+          git config --global --add safe.directory "$GITHUB_WORKSPACE"
+          mingw=$(command -v x86_64-w64-mingw32-gcc-10-posix || command -v x86_64-w64-mingw32-gcc-posix)
+          HR_MACRO_CC="$mingw" python3 tests/generate_macro_asm.py
+          cat generated/hrmacro_recipe.json
+          unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE
+          git status --short -- generated/
+      - name: Commit the regenerated blob to a work branch
+        working-directory: ${{ github.workspace }}
+        run: |
+          set -eu
+          git config --global --add safe.directory "$GITHUB_WORKSPACE"
+          git config user.name "HarbourRust Blobs CI"
+          git config user.email "blobs-ci@harbourrust.invalid"
+          BRANCH=macro-blobs-${GITHUB_RUN_NUMBER}
+          git checkout -b "$BRANCH"
+          git add generated/hrmacro.s generated/hrmacro_recipe.json
+          git commit -m "Regenerate the macro evaluator blob with the pinned toolchain (Ubuntu 22.04 mingw-w64 gcc 10 posix)"
+          git push origin "$BRANCH"
