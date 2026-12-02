@@ -49,3 +49,40 @@ Two changes in the sequence handling. SEQRT1 touches `src/hbc.rs`, `src/bin_conc
 #### Evidence and its limits
 
 Positive cases (`tests/seqrt1/sq_*`, `tests/seqwith1/sq_*`) equal oracle captures; the plain-sequence error cases have no oracle expectation. There is no test for leaked temporaries under `Break` when only plain sequences are active. The depth bookkeeping for plain sequences (`hbc_seq_edepth` against the pad stack) is tested only by `sq_balance` and `sq_plain_ok`. Nothing here was run natively on Windows or macOS.
+
+### Console screen model: `@ SAY`, `@ TO`, `@ BOX`, cursor calls (new; relaxes published rejections)
+
+New module `src/atsay.rs` (about 960 lines), called from `src/hbc.rs` before parsing. It emulates the gtstd console of the oracle build: a 24-row by 80-column buffer, one logical cursor shared by `?`, `??`, `@ SAY`, boxes and the cursor calls, and the oracle's repaint and exit-newline behavior. Before this, these forms were named rejections. Each accepted form is checked against fresh oracle captures in `tests/atsay1` to `tests/atsay5`, `tests/atpic1`, `tests/cursor1` and `tests/announce1`.
+
+Now accepted:
+
+- `ANNOUNCE <name>` at file scope. It has no runtime effect.
+- `@ r,c SAY expr` with strings, integers, floats and logicals, with `PICTURE` (lowered to `Transform` behind a typed guard) and `COLOR "literal"` (ignored, as the oracle prints the same bytes).
+- `?` and `??` share the cursor with `@ SAY`. Long text wraps at column 80 and scrolls at row 23.
+- `Row()`, `Col()`, `MaxRow()`, `MaxCol()`, `SetPos()`, `DevPos()`, `DevOut()`, `DispOut()`, `DispOutAt()`, `PRow()`, `PCol()`. `SetPos` and `DevPos` beyond row 23 or column 79 clamp as the oracle does.
+- `@ r,c TO r2,c2 [DOUBLE]`, `@ r,c CLEAR TO r2,c2` and `@ r,c,r2,c2 BOX s`.
+
+Still named rejections (the message is pinned in the tests):
+
+- `@ ... TO ... BOX` (the oracle rejects it too), `@ SAY` with a date value, `COLOR` with a non-literal, a repeated clause, `VALID`, the `PICT` abbreviation, and a value of dynamic type behind `PICTURE`.
+- `PICTURE` on a logical value, and on a character value with the flags `E`, `Z`, `S`, `A`, `N`, `D` or digits (the published `Transform` differs from the oracle there). A numeric `PICTURE` with `S` is refused as well. These stop at run time with a pinned message.
+- Rows 24 and above in `@ TO` and `@ BOX` (the oracle scrolls), and literal rows above 23 or negative literals.
+- `?` or `??` with more than one item in a program that draws boxes (the oracle repaints a damaged row once per item).
+- A literal `Chr()` below 32 in `@ SAY`, `?` or `??` text.
+- `QUIT` that is not a statement on its own line, in a program that uses the screen model.
+- `PUBLIC`, `PRIVATE` or a macro (`&`) in a program that also uses the screen model. The oracle accepts these. This compiler cannot yet combine its memvar and macro runtime with the screen emulation.
+- A user `FUNCTION` or `PROCEDURE` named like a cursor or output call, as the oracle rejects or fails to link it. A `METHOD` with such a name is fine. An `INIT` or `EXIT PROCEDURE` with such a name is also rejected here, which the oracle accepts.
+- `ANNOUNCE` inside a procedure body (the oracle accepts it).
+
+Runtime stops without an oracle expectation: `SetPos` or `DevPos` with a negative row or column prints a message and quits with exit code 0. An integer wider than 999999999 in `?`, `??` or `@ SAY` stops with a `Str()` limit failure (exit code 1; the oracle prints the number). Rows outside 0 to 23 and negative columns in `@ SAY` stop with a message and exit code 0.
+
+#### Declared divergences from the oracle
+
+- `Row()` and `Col()` inside the expression of an `@ SAY` read the old cursor. The oracle evaluates them after positioning.
+- `@ 0,78 SAY "ABCD"` followed by a native `?? "q"` in a program that uses only `@ SAY`: the oracle repaints the next row, this compiler prints `q` on a fresh line.
+- `??` text that starts with a blank, after an `@ SAY` that ends at column 79 or 80: the oracle does not emit the blank repaint row, this compiler may. Package notes list these as not asserted by any test.
+- Programs that change the screen outside this model (native `QOut`/`OutStd` mixed with `@ SAY`) stay rejected.
+
+#### Evidence and its limits
+
+All positives equal fresh Linux oracle captures; the rejections and runtime stops have no oracle expectation. A randomized comparison harness was used during development; its programs and seeds are not in the repo, so it is not reproducible from here. Net change in `src/hbc.rs` is 11 added lines. Nothing here was run natively on Windows or macOS. This note did not pass C2 review. The wording for `PICTURE` limits, repaint rules and the "not asserted" items comes from test headers, `tests/atsay5/README.md` and rejection messages in `src/atsay.rs`.
