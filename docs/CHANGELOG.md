@@ -32,3 +32,23 @@ These are rejections that the oracle build accepts. They are limits, not parity:
 The accepted forms are compared with oracle captures in the team's own fixtures (`tests/pragma1`, `tests/pragma2`), except the wider ranges named above, which have no capture in the repo. Inertness is checked only with the small program bodies in those fixtures (`ProcLine()` values, string escapes, short-circuit operators, a `STATIC`, a runtime error trace, and a `#define` under `PREPROCESSING=off`). There is no `PRIVATE` and no array literal in them. Leading zeros 5 to 9 digits long and upper-case `-W` forms have no oracle capture beyond the cases in `tests/pragma2`. Nothing here was run natively on Windows or macOS.
 
 Every `#pragma` not listed here is still rejected, and for those there is no oracle capture. `-es<N>` has no digit cap (unchanged).
+
+### `BEGIN SEQUENCE`: plain form catches `Break()` only; `WITH` accepts only `{|x| Break(x)}` (changes published behavior)
+
+Two changes in the sequence handling of `src/hbc.rs`:
+
+- A plain `BEGIN SEQUENCE` (no `WITH`) used to jump to `RECOVER` on any runtime error. It now catches `Break()` only. A runtime error inside it follows the error-block contract: it is fatal (exit code 1, error text and call stack printed) unless an enclosing `BEGIN SEQUENCE WITH {|x| Break(x)}` or `TRY` is active. In that case `Break(x)` unwinds to the innermost sequence, plain or not.
+- `BEGIN SEQUENCE WITH <block>` with any block other than `{|x| Break(x)}` is now a named rejection. Before, the handler block was silently dropped.
+
+#### Where this compiler is not equal to the oracle
+
+The oracle does not catch these runtime errors in a plain sequence either, but it does not match exit behavior here:
+
+- With the headless oracle build, an array index error (`a[5]`) inside a plain sequence opens an error dialog and hangs (exit code 124 under a timeout). This is recorded in `tests/seqrt1/neg/OBSERVATION.txt` and is an observation, not an expectation. This compiler exits 1.
+- The review reports the same dialog hang for `"a"+1`, `NIL:foo`, `Len(5)` and `Val(1)`. Only the array case has a record in the repo.
+- `1/z` (zero divisor) inside a sequence: the oracle prints 0 and continues. That is a separate declared divergence and is not covered by these tests.
+- `ErrorBlock()` and handlers other than `{|x| Break(x)}` stay rejected.
+
+#### Evidence and its limits
+
+Positive cases (`tests/seqrt1/sq_*`) equal oracle captures; the error cases have no oracle expectation. There is no test for leaked temporaries under `Break` when only plain sequences are active. The depth bookkeeping for plain sequences (`hbc_seq_edepth` against the pad stack) is tested only by `sq_balance` and `sq_plain_ok`. Nothing here was run natively on Windows or macOS.
