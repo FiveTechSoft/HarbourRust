@@ -22,6 +22,13 @@
 //     the same address; both dropped (sub writes no memory, so the cell
 //     holds the same bytes either way, and it is never below rsp now).
 //
+// R7  mov B,%rdx / mov %rax,%rcx / mov C,%rax / mov D,%rdx  ->  the first
+//     rdx load dropped: rdx is rewritten two instructions later and nothing
+//     in between reads it. B and D are an immediate, an rbp slot or a plain
+//     register; C is an immediate, an rbp slot or a register other than
+//     rdx/edx. (The binary-operator shape: left operand parked in rcx,
+//     right operand loaded into rax:rdx.) Loads have no side effect.
+//
 // Labels are never removed and no rule crosses a label, so every jump
 // target keeps its meaning. Lines with comments never match.
 
@@ -56,6 +63,20 @@ fn safe_mid(t: &str) -> bool {
     let rest = match t.strip_prefix("mov ") { Some(r) => r, None => return false };
     let (src, dst) = match rest.split_once(", ") { Some(p) => p, None => return false };
     matches!(dst, "%rax" | "%rdx" | "%eax" | "%edx") && (is_imm(src) || is_rbp_slot(src))
+}
+
+
+fn plain_src(s: &str, allow_rdx: bool) -> bool {
+    if is_imm(s) || is_rbp_slot(s) { return true; }
+    let r = match s.strip_prefix('%') { Some(r) => r, None => return false };
+    let ok = matches!(r, "rax" | "rbx" | "rcx" | "rsi" | "rdi" | "r8" | "r9" | "r10" | "r11" | "r12" | "r13" | "r14" | "r15");
+    ok || (allow_rdx && r == "rdx")
+}
+
+fn mov_to<'a>(t: Option<&'a str>, dst: &str) -> Option<&'a str> {
+    let rest = t?.strip_prefix("mov ")?;
+    let (src, d) = rest.split_once(", ")?;
+    if d == dst { Some(src) } else { None }
 }
 
 fn invert(cc: &str) -> Option<&'static str> {
@@ -96,6 +117,12 @@ fn pass(lines: Vec<String>) -> (Vec<String>, bool) {
         // R6
         if t(i) == Some("add $16, %rsp") && t(i + 1) == Some("sub $16, %rsp") {
             i += 2; changed = true; continue;
+        }
+        // R7
+        if let (Some(b), Some(c), Some(d)) = (mov_to(t(i), "%rdx"), mov_to(t(i + 2), "%rax"), mov_to(t(i + 3), "%rdx")) {
+            if t(i + 1) == Some("mov %rax, %rcx") && plain_src(b, false) && plain_src(c, false) && plain_src(d, false) {
+                i += 1; changed = true; continue;
+            }
         }
         // R1
         let (open, body) = if t(i) == Some("sub $16, %rsp") && t(i + 1) == Some("mov %rax, (%rsp)") { (true, i + 2) }
@@ -167,6 +194,15 @@ mod tests {
         assert_eq!(peephole(a), a);
         let b = "    push %rax\n    mov 8(%rsp), %rax\n    pop %rcx\n";
         assert_eq!(peephole(b), b);
+    }
+    #[test]
+    fn dead_rdx_load_before_binary_operand() {
+        let a = "    mov -16(%rbp), %rax\n    mov -8(%rbp), %rdx\n    mov %rax, %rcx\n    mov -32(%rbp), %rax\n    mov -24(%rbp), %rdx\n    add %rcx, %rax\n";
+        assert_eq!(peephole(a), "    mov -16(%rbp), %rax\n    mov %rax, %rcx\n    mov -32(%rbp), %rax\n    mov -24(%rbp), %rdx\n    add %rcx, %rax\n");
+        let b = "    mov -8(%rbp), %rdx\n    mov %rax, %rcx\n    mov %rdx, %rax\n    mov -24(%rbp), %rdx\n";
+        assert_eq!(peephole(b), b);
+        let c = "    mov -8(%rbp), %rdx\n    mov %rax, %rcx\n    mov -32(%rbp), %rax\n    xor %edx, %edx\n";
+        assert_eq!(peephole(c), c);
     }
     #[test]
     fn jumps() {
