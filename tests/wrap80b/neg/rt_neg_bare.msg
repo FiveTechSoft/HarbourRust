@@ -1,0 +1,1 @@
+CLS (not the first statement of Main) in a program whose only output is plain

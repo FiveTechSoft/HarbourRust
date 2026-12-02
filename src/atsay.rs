@@ -645,7 +645,137 @@ pub fn desugar(lines: Vec<(usize, Vec<Tok>)>) -> Result<Vec<(usize, Vec<Tok>)>, 
         None
     };
     let uses_fn = lines.iter().any(|(_, t)| t.iter().enumerate().any(|(i, x)| cursor_fn(if i > 0 { t.get(i - 1) } else { None }, x, t.get(i + 1)).is_some()));
-    let uses = uses_fn || lines.iter().any(|(_, t)| t.first() == Some(&Tok::At) && (lower_say(t).is_some() || !matches!(lower_box(0, t), Ok(None))));
+    // A CLS that is the first statement of Main (only LOCAL declarations without a value before it, no INIT / EXIT PROCEDURE in the file) runs on the initial blank screen with the cursor at 0,0: it changes nothing and stays a no-op, so a program that mixes it with QOut / OutStd keeps compiling.
+    let lone_cls = |t: &Vec<Tok>| t.len() == 1 && is_word(&t[0], "cls");
+    let has_init = lines.iter().any(|(_, t)| matches!(t.first(), Some(x) if is_word(x, "init") || is_word(x, "exit") || *x == Tok::KwInit || *x == Tok::KwExit) && matches!(t.get(1), Some(y) if is_word(y, "procedure") || is_word(y, "function") || *y == Tok::KwFunction));
+    let mut lead_cls: Vec<usize> = Vec::new();
+    for (idx, (n, t)) in lines.iter().enumerate() {
+        if !lone_cls(t) || has_init { continue; }
+        let mut j = idx;
+        while j > 0 {
+            j -= 1;
+            let pt = &lines[j].1;
+            if lone_cls(pt) || (pt.first() == Some(&Tok::KwLocal) && !pt.iter().any(|x| *x == Tok::Assign)) { continue; }
+            if pt.len() >= 2 && (pt[0] == Tok::KwFunction || is_word(&pt[0], "procedure") || is_word(&pt[0], "function")) && matches!(&pt[1], Tok::Ident(x) if x.eq_ignore_ascii_case("main")) { lead_cls.push(*n); }
+            break;
+        }
+    }
+    let uses_cls = lines.iter().any(|(n, t)| lone_cls(t) && !lead_cls.contains(n));
+    let uses_at = lines.iter().any(|(_, t)| t.first() == Some(&Tok::At) && (lower_say(t).is_some() || !matches!(lower_box(0, t), Ok(None))));
+    // A CLS (not first in Main) in a program whose only screen-related output is plain `?` / `??` / QOut / QQOut / OutStd / OutErr: such a program stays on the plain path (CLS a no-op, as before) when the oracle prints the same bytes, and is refused otherwise. Measured against the oracle (tests/wrap80c/README.md): after CLS the plain path is wrong exactly when the first `?`-form executed afterwards (OutStd / OutErr do not count) is a bare `?`, `? ""`, `QOut()`, `??` or QQOut(); when it is a `?` / QOut with text, everything after it is right (950 random programs, 0 wrong). So the check is: the CLS (one only, in Main and not inside a loop, no EXIT PROCEDURE in the file) must be followed, in text order (IF blocks branch by branch), by only OutStd / OutErr calls and call-free assignments / LOCALs until a `?` / QOut line whose first item is not empty and whose items call no user function; reaching the end of Main first is accepted when the file has no EXIT PROCEDURE.
+    if uses_cls && !uses_fn && !uses_at {
+        let verdict: Result<(), String> = (|| {
+            let is_def = |t: &Vec<Tok>| -> Option<bool> {
+                let k0 = if matches!(t.first(), Some(x) if is_word(x, "static") || is_word(x, "init") || is_word(x, "exit") || *x == Tok::KwInit || *x == Tok::KwExit) { 1 } else { 0 };
+                match t.get(k0) { Some(x) if *x == Tok::KwFunction || *x == Tok::KwMethod || is_word(x, "procedure") || is_word(x, "method") || is_word(x, "function") => Some(k0 == 0 && matches!(t.get(1), Some(Tok::Ident(m)) if m.eq_ignore_ascii_case("main"))), _ => None }
+            };
+            const PURE: [&str; 51] = ["empty", "valtype", "type", "file", "inkey", "lastkey", "nextkey", "isalpha", "isdigit", "isupper", "islower", "day", "month", "year", "dow", "cmonth", "cdow", "hb_ticktime", "seconds", "time", "date", "dtoc", "dtos", "chr", "asc", "at", "round", "min", "max", "mod", "sqrt", "str", "left", "right", "substr", "upper", "lower", "len", "val", "replicate", "space", "alltrim", "ltrim", "rtrim", "trim", "transform", "padl", "padr", "padc", "int", "abs"];
+            let has_call = |t: &[Tok]| -> bool { (0..t.len()).any(|i| matches!(&t[i], Tok::Ident(w) if t.get(i + 1) == Some(&Tok::LParen) && !(PURE.iter().any(|q| w.eq_ignore_ascii_case(q)) && !user_fn.iter().any(|u| u.eq_ignore_ascii_case(w))))) };
+            let has_exit_proc = lines.iter().any(|(_, t)| matches!(t.first(), Some(x) if is_word(x, "exit") || *x == Tok::KwExit) && matches!(t.get(1), Some(y) if is_word(y, "procedure") || is_word(y, "function") || *y == Tok::KwFunction));
+            let fail = |n: usize, why: &str| -> Result<(), String> {
+                Err(format!("line {}: CLS (not the first statement of Main) in a program whose only output is plain `?` / `??` / QOut / QQOut / OutStd / OutErr: {}; the oracle homes the cursor at CLS, so the plain output may print a different number of newlines. Not modelled", n, why))
+            };
+            let mut in_main = false;
+            let mut cls_at: Vec<(usize, usize)> = Vec::new();
+            let mut main_loop = false;
+            let mut loop_depth = 0i32;
+            for (idx, (n, t)) in lines.iter().enumerate() {
+                if let Some(m) = is_def(t) { in_main = m; continue; }
+                if lone_cls(t) && !lead_cls.contains(n) {
+                    if !in_main { return fail(*n, "the CLS is not in Main"); }
+                    cls_at.push((idx, *n));
+                }
+                if in_main {
+                    let f0 = t.first();
+                    let opens = f0 == Some(&Tok::KwFor) || f0 == Some(&Tok::KwWhile) || (matches!(f0, Some(x) if is_word(x, "do")) && matches!(t.get(1), Some(y) if *y == Tok::KwWhile || is_word(y, "while")));
+                    if opens { loop_depth += 1; }
+                    if lone_cls(t) && !lead_cls.contains(n) && loop_depth > 0 { main_loop = true; }
+                    let closes = f0 == Some(&Tok::KwNext) || f0 == Some(&Tok::KwEnddo) || matches!(f0, Some(x) if is_word(x, "next") || is_word(x, "enddo")) || (matches!(f0, Some(x) if is_word(x, "end")) && t.len() == 1);
+                    if closes && loop_depth > 0 { loop_depth -= 1; }
+                }
+            }
+            if main_loop { return fail(cls_at[0].1, "the CLS is inside a loop"); }
+            // Bare output (`?`, `? ""`, `QOut()`) repeated in a loop before the CLS (measured: a loop of bare `?` before the CLS, then a text `?`, differs from the plain path); refused. A bare `?` outside a loop before the CLS was measured right (matrix r2).
+            if let Some((ci, cn)) = cls_at.first() {
+                let mut m = false;
+                let mut ld = 0i32;
+                for (idx, (_, t)) in lines.iter().enumerate().take(*ci) {
+                    if let Some(d) = is_def(t) { m = d; ld = 0; continue; }
+                    if !m { continue; }
+                    let f0 = t.first();
+                    if f0 == Some(&Tok::KwFor) || f0 == Some(&Tok::KwWhile) || (matches!(f0, Some(x) if is_word(x, "do")) && matches!(t.get(1), Some(y) if *y == Tok::KwWhile || is_word(y, "while"))) { ld += 1; }
+                    if (f0 == Some(&Tok::KwNext) || f0 == Some(&Tok::KwEnddo) || (matches!(f0, Some(x) if is_word(x, "end")) && t.len() == 1)) && ld > 0 { ld -= 1; }
+                    if ld == 0 { continue; }
+                    let bare_q = t.first() == Some(&Tok::Question) && (t.len() == 1 || matches!(t.get(1), Some(Tok::Comma)) || matches!(t.get(1), Some(Tok::Str(e)) if e.is_empty()));
+                    let bare_qout = matches!(t.first(), Some(x) if is_word(x, "qout")) && t.get(1) == Some(&Tok::LParen) && (t.get(2) == Some(&Tok::RParen) || t.get(2) == Some(&Tok::Comma) || matches!(t.get(2), Some(Tok::Str(e)) if e.is_empty()));
+                    if (bare_q || bare_qout) && idx < *ci { return fail(*cn, "a bare `?` / QOut() inside a loop runs before it"); }
+                }
+            }
+            if cls_at.len() > 1 { return fail(cls_at[1].1, "it has more than one such CLS"); }
+            // Walks the statements after the CLS in text order. Outcome: Ok(true) every path from here has its first `?`-form as a `?` / QOut with text (or ends without printing); Ok(false) the walk reached `stop` (end of a branch) without deciding; Err the form is not provable. IF / ELSEIF / ELSE / ENDIF blocks are followed branch by branch (a missing ELSE is an empty branch); the condition may call only the pure builtins.
+            struct Cx<'a> { lines: &'a Vec<(usize, Vec<Tok>)>, has_call: &'a dyn Fn(&[Tok]) -> bool, is_def: &'a dyn Fn(&Vec<Tok>) -> Option<bool>, has_exit_proc: bool }
+            fn scan(cx: &Cx, mut k: usize) -> Result<(bool, usize), ()> {
+                let lines = cx.lines;
+                while k < lines.len() {
+                    let t = &lines[k].1;
+                    let w0 = t.first();
+                    if w0 == Some(&Tok::KwReturn) && t.len() > 1 && (cx.has_call)(&t[1..]) { return Err(()); }
+                    if (cx.is_def)(t).is_some() || w0 == Some(&Tok::KwReturn) { return if cx.has_exit_proc { Err(()) } else { Ok((true, k)) }; }
+                    if matches!(w0, Some(Tok::KwElseif) | Some(Tok::KwElse) | Some(Tok::KwEndif)) { return Ok((false, k)); }
+                    if t.len() == 1 && matches!(w0, Some(x) if is_word(x, "cls")) { k += 1; continue; }
+                    if matches!(w0, Some(x) if is_word(x, "outstd") || is_word(x, "outerr")) && t.get(1) == Some(&Tok::LParen) { if (cx.has_call)(&t[2..]) { return Err(()); } k += 1; continue; }
+                    if matches!(w0, Some(Tok::Ident(_))) && t.get(1) == Some(&Tok::Assign) && !(cx.has_call)(&t[2..]) { k += 1; continue; }
+                    if w0 == Some(&Tok::KwLocal) && !(cx.has_call)(&t[1..]) { k += 1; continue; }
+                    let text_q = (w0 == Some(&Tok::Question) && t.len() > 1 && !matches!(t.get(1), Some(Tok::Comma)) && !matches!(t.get(1), Some(Tok::Str(e)) if e.is_empty()) && !(cx.has_call)(&t[1..]))
+                        || (matches!(w0, Some(x) if is_word(x, "qout")) && t.get(1) == Some(&Tok::LParen) && t.get(2) != Some(&Tok::RParen) && t.get(2) != Some(&Tok::Comma) && !matches!(t.get(2), Some(Tok::Str(e)) if e.is_empty()) && !(cx.has_call)(&t[2..]));
+                    if text_q { return Ok((true, k)); }
+                    if w0 == Some(&Tok::KwIf) {
+                        if (cx.has_call)(&t[1..]) { return Err(()); }
+                        let mut all_resolved = true;
+                        let mut has_else = false;
+                        let mut j = k + 1;
+                        loop {
+                            let (r, mut e) = scan(cx, j)?;
+                            if !r { all_resolved = false; }
+                            // A resolved branch stops at its deciding statement: skip to the end of the branch.
+                            let mut depth = 0i32;
+                            while e < lines.len() {
+                                let f = lines[e].1.first();
+                                if depth == 0 && matches!(f, Some(Tok::KwElseif) | Some(Tok::KwElse) | Some(Tok::KwEndif)) { break; }
+                                if f == Some(&Tok::KwIf) { depth += 1; }
+                                if f == Some(&Tok::KwEndif) { depth -= 1; }
+                                e += 1;
+                            }
+                            if e >= lines.len() { return Err(()); }
+                            let te = &lines[e].1;
+                            match te.first() {
+                                Some(Tok::KwEndif) => { k = e + 1; break; }
+                                Some(Tok::KwElseif) => { if has_else || (cx.has_call)(&te[1..]) { return Err(()); } j = e + 1; }
+                                Some(Tok::KwElse) => { if has_else { return Err(()); } has_else = true; j = e + 1; }
+                                _ => return Err(()),
+                            }
+                        }
+                        if !has_else { all_resolved = false; }
+                        if all_resolved { return Ok((true, k)); }
+                        continue;
+                    }
+                    return Err(());
+                }
+                Ok((true, k))
+            }
+            for (idx, n) in cls_at.iter() {
+                let cx = Cx { lines: &lines, has_call: &has_call, is_def: &is_def, has_exit_proc };
+                match scan(&cx, *idx + 1) {
+                    Ok((true, _)) => {}
+                    _ => return fail(*n, "the first `?` / QOut after it is not a plain statement with text, or code that may print runs before it"),
+                }
+            }
+            Ok(())
+        })();
+        // Not provably harmless: refused on every target (the screen emulation exists on Linux only, and does not model QOut / OutStd).
+        return match verdict { Ok(()) => Ok(lines), Err(e) => Err(e) };
+    }
+    let uses = uses_fn || uses_cls || uses_at;
     if !uses { return Ok(lines); }
     // A `?` / `??` line with more than one item over box damage makes the oracle repaint
     // the row once per QOut item (probes c1/c5): not modelled, a named rejection.
@@ -715,6 +845,11 @@ pub fn desugar(lines: Vec<(usize, Vec<Tok>)>) -> Result<Vec<(usize, Vec<Tok>)>, 
     let mut first = 0usize;
     let mut out_line: Option<usize> = None;
     for (n, toks) in lines {
+        // CLS: the oracle clears the screen and homes the cursor (it writes no bytes); the same state change as @ 0,0 CLEAR TO 23,79.
+        if toks.len() == 1 && is_word(&toks[0], "cls") && !lead_cls.contains(&n) {
+            out.push((n, vec![Tok::Ident("hbc_at_clear".into()), Tok::LParen, Tok::Int("0".into()), Tok::Comma, Tok::Int("0".into()), Tok::Comma, Tok::Int("23".into()), Tok::Comma, Tok::Int("79".into()), Tok::RParen]));
+            continue;
+        }
         if toks.first() == Some(&Tok::At) {
             if let Some(low) = lower_say(&toks) {
                 if let Some(m) = literal_range(&toks) {
@@ -747,6 +882,9 @@ pub fn desugar(lines: Vec<(usize, Vec<Tok>)>) -> Result<Vec<(usize, Vec<Tok>)>, 
         out.push((n, toks));
     }
     if let Some(m) = out_line {
+        if first == 0 {
+            return Err(format!("line {}: this output form is mixed with the screen emulation (the program uses SetPos / DevOut / DispOutAt / Row / Col, a box or a CLS that is not the first statement of Main, but no @ SAY) and is not in this increment: only `? items` and `?? items` (comma-separated, non-empty for ??) share the gtstd cursor with the emulation; QOut/QQOut/OutStd/OutErr calls, `?` inside a compound line and a bare `??` keep their rejection", m));
+        }
         return Err(format!("line {}: this output form mixed with `@ r,c SAY` (first @ SAY at line {}) is not in this increment: only `? items` and `?? items` (comma-separated, non-empty for ??) share the gtstd cursor with @ SAY; QOut/QQOut/OutStd/OutErr calls, `?` inside a compound line and a bare `??` keep their rejection", m, first));
     }
     // Program exit: the oracle ends the open cursor row with one newline per row the cursor sits below the

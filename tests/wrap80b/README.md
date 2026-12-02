@@ -1,0 +1,28 @@
+# tests/wrap80b
+
+Review reserves of WRAP80 (does the pending wrap hbc_at_pw survive SetPos / a box / a clear / CLS) and the CLS found on the way.
+
+Found: hbc compiled CLS to nothing. The oracle writes no bytes for CLS either, but it clears the screen and homes the cursor, so a later bare `?`, `??`, `@ SAY` or DevOut printed one newline too many or too few, in plain `?` programs too (`? "abc"`, `? "def"`, CLS, `?? "m"`: hbc `defm`, oracle `def` NL `m`).
+
+## What changed
+- Programs that already use the screen emulation (@ SAY, SetPos, DevOut, a box...): CLS has the state change of `@ 0,0 CLEAR TO 23,79` (pw_*, cls_*; Linux only, like every program of that kind).
+- Programs whose output is plain `?` / `??` / QOut / QQOut / OutStd / OutErr only: nothing is added to the program (so it still compiles on every target, tests/quit-bb/programs/cls_altd_quit.prg included). CLS stays a no-op when the oracle prints the same bytes and is refused (loud, rc 1, one message, same on every target) when it may not. The first statement of Main is a leading CLS: harmless (blank screen, cursor at 0,0).
+
+## The rule, measured
+After a CLS (not leading) the plain path is wrong against the oracle exactly when the first `?`-form executed afterwards (OutStd / OutErr do not count) is a bare `?`, `? ""`, `QOut()`, `??` or QQOut(); when it is a `?` / QOut with text, everything after it is right. Probes through the pinned oracle (evidence/gen_cls_matrix.py regenerates them; logs/cls_matrix_*.txt): exhaustive 584 programs (every sequence of 1 to 3 of 8 statements after CLS, 2 printed lines before): 349 wrong in the old plain path, all refused now; 66 refused although the old path was right by coincidence (first `?`-form risky, later one repairs it), 169 compiled and equal. Random 500 programs (4 to 7 statements, text first) and 450 more (varied prefixes, OutErr, blank lines): 0 wrong. With TWO CLS the rule was not enough (p_two_cls compiled wrong), so more than one non-leading CLS is refused.
+Static check (src/atsay.rs, desugar): one non-leading CLS, in Main and not inside a FOR / WHILE / DO WHILE, no EXIT PROCEDURE in the file, no bare `?` / `? ""` / QOut() inside a loop before it (measured: lp_forbare_lb_text differs); after the CLS, in text order, only OutStd / OutErr calls, call-free assignments and LOCALs, up to a `?` / QOut line whose first item is not empty and whose items call nothing but a short list of builtins that print nothing (str, left, ..., seconds, time, date, dtoc, empty, valtype, inkey ...; a user function of the same name counts as a call). IF / ELSEIF / ELSE / ENDIF blocks (condition with no user call) are followed branch by branch: a branch must reach such a `?` line, or RETURN, or fall to the code after ENDIF which must do so; loops after the deciding `?` are fine. Reaching RETURN first is accepted when its expression (if any) calls only those builtins: `RETURN F()` where F prints is refused (rt_neg_*; the oracle differs from the plain path for a bare `?` or `??` in F, rt_neg_text is refused although the plain path is right). INIT PROCEDURE in the file: the CLS is never leading (init output may precede it).
+
+## Fixtures
+- pw_*.prg (18): `SetPos(R,0) ; ? <80 chars>` for R = 21, 22, 23, then SetPos(5,5) / SetPos(23,0) / SetPos(0,0) / `@ TO` / `@ CLEAR TO` / CLS, then a bare `?` and `? "m"`. SetPos, box and clear: pw is not cleared by them and the oracle agrees (base equal). Only the CLS ones differed.
+- cls_*.prg: CLS in the middle of programs with SetPos / @ SAY / DevOut / `?` (emulation) and the plain ones that stay accepted (cls_qout, cls_outstd).
+- lead_*.prg and p_*.prg: leading CLS with a non-first Main (a function before it), `LOCAL` without a value, INIT / EXIT PROCEDURE in the file (rule B accepts: text first), LOCAL with a value (not leading, text first: accepted), assignments between CLS and the first `?`, OutStd before the first `?`, no `?` after CLS at all.
+- neg/: refused with the pinned message and the oracle capture of each: bare `?`, `?""`, `QOut()`, `??`, QQOut after CLS; a call before the first `?`; CLS inside a FOR / WHILE (lp_*_in), a loop of bare `?` before the CLS (lp_forbare_lb_text, lp_whbare_lb_text), IF branches that print bare `?` (if_AB10b2 ...); CLS in a helper; EXIT PROCEDURE after a CLS-ending Main; INIT PROCEDURE with a leading CLS and a bare `?` (the INIT output makes the CLS not leading: oracle and old path differ); LOCAL with a value that calls a printing function; two CLS.
+- lp_*.prg and if_*.prg: loops before and after the CLS and IF / ELSE blocks after it (generated matrices /tmp-free copy in evidence/gen_cls_matrix.py; 70 loop programs: 31 equal, 39 refused, 0 wrong; 1944 IF programs: 660 equal, 1284 refused, 0 wrong).
+Every positive equals a fresh oracle capture, stripped (.oracle) and raw (.raw).
+
+## Declared mismatches (not parity)
+- `? x` where x is "" at run time right after CLS behaves like a bare `?` in the oracle; the check cannot see the value (only a literal "" is refused).
+- A macro (&) or code block that prints between CLS and the first `?` is not seen by the check.
+- More than one non-leading CLS, a CLS in a loop or outside Main, and a CLS with an EXIT PROCEDURE in the file are refused whatever follows (conservative: some of them are right).
+- With the first output of the program on row 22 or 23 (SetPos(22,0) + 80-char `?`, or SetPos(23,0)), a text write on row 23 (`??`, DevOut, `@ 23,0 SAY`) followed by a bare `?` prints one newline fewer than the oracle; it also happens without a wrap, so it is not pw. Same family as w_f4 / w_g4.
+- The fuzz generator (fz2.py) has no CLS.

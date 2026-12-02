@@ -1,0 +1,8 @@
+INIT PROCEDURE Ini()
+? "init"
+RETURN
+PROCEDURE Main()
+CLS
+?
+QOut( "q" )
+RETURN
