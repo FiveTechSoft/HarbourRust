@@ -22383,8 +22383,8 @@ fn cg_expr_inner(e: &Expr, env: &[CgLocal], sigs: &[Sig], strs: &mut Vec<String>
             cg_dyn_stack_release(out,0,false);
             out.push_str(&format!("    mov 16(%rsp), %rax\n    mov 24(%rsp), %rdx\n    add $32, %rsp\n    jmp .Lbdi_done{k}\n.Lbdi_limit{k}:\n"));
             cg_dyn_stack_release(out,0,false);
-            let msg="Limit: hb_base64Decode Dyn input must contain a string in this increment\n";let ix=strs.len();strs.push(msg.to_string());
-            out.push_str(&format!("    add $32, %rsp\n    lea .Lstr{ix}(%rip), %rax\n    mov ${}, %edx\n    call hbc_write_bytes\n    jmp hbc_panic_exit\n.Lbdi_done{k}:\n",msg.len()));
+            // Oracle parity: a non-string Dyn value decodes as an empty string.
+            out.push_str(&format!("    add $32, %rsp\n    xor %esi, %esi\n    call hbc_stralloc\n    xor %edx, %edx\n.Lbdi_done{k}:\n"));
         }
         Expr::Call(id,args) if is_builtin(id,"hb_strformat") => {cg_strformat(args,env,sigs,strs,out,target);}
         Expr::Call(id,args) if is_builtin(id,"hb_base64encode") => {
@@ -22667,8 +22667,9 @@ fn cg_expr_inner(e: &Expr, env: &[CgLocal], sigs: &[Sig], strs: &mut Vec<String>
         Expr::Call(id,args) if is_builtin(id,"hb_diskspace") => {
             cg_value(&args[0],env,sigs,strs,out,target);
             if expr_ty(&args[0],env,sigs)==Ty::Dyn {
-                let k=fresh_lbl();let msg="Limit: hb_DiskSpace scalar Dyn path requires a string value\n";let si=strs.len();strs.push(msg.to_string());
-                out.push_str(&format!("    cmp $4, %al\n    je .Ldiskpath{k}\n    lea .Lstr{si}(%rip), %rax\n    mov ${}, %edx\n    call hbc_write_bytes\n    jmp hbc_panic_exit\n.Ldiskpath{k}:\n    mov %rdx, %rax\n    mov -8(%rax), %rdx\n",msg.len()));
+                let k=fresh_lbl();let si=strs.len();strs.push(".".to_string());
+                // Oracle parity: a non-string Dyn path measures the current directory.
+                out.push_str(&format!("    cmp $4, %al\n    je .Ldiskpath{k}\n    lea .Lstr{si}(%rip), %rax\n    mov $1, %edx\n    jmp .Ldiskgo{k}\n.Ldiskpath{k}:\n    mov %rdx, %rax\n    mov -8(%rax), %rdx\n.Ldiskgo{k}:\n"));
             }
             let selector=match &args[1]{Expr::Int(v)=>v,_=>unreachable!("checked disk selector")};
             out.push_str(&format!("    mov %rax, %rdi\n    mov %rdx, %rsi\n    mov ${selector}, %edx\n    call hbc_diskspace_linux\n"));
@@ -50087,9 +50088,12 @@ fn cg_dyn_string_slice(id:&str,a:&Expr,b:&Expr,env:&[CgLocal],sigs:&[Sig],strs:&
     out.push_str("    mov %rax, 16(%rsp)\n    mov %rdx, 24(%rsp)\n");cg_dyn_stack_release(out,0,false);
     out.push_str(&format!("    mov 16(%rsp), %rax\n    mov 24(%rsp), %rdx\n    add $64, %rsp\n    jmp .Ldsl_end{k}\n.Ldsl_catch{k}:\n"));
     cg_dyn_stack_release(out,0,false);out.push_str(&format!("    add $64, %rsp\n    jmp hbc_seq_unwind\n.Ldsl_limit{k}:\n"));
-    cg_dyn_stack_release(out,0,false);let msg="Limit: Dyn string slice requires a string source in this increment\n";let si=strs.len();strs.push(msg.to_string());
-    let thr=if is_builtin(id,"left") {format!("    cmpq $0, hbc_seq_edepth(%rip)\n    je .Ldsl_pr{k}\n    lea .LseqD_roundarg(%rip), %rsi\n    jmp hbc_seq_throw_error\n.Ldsl_pr{k}:\n")} else {String::new()};
-    out.push_str(&format!("    add $64, %rsp\n{thr}    lea .Lstr{si}(%rip), %rax\n    mov ${}, %edx\n    call hbc_write_bytes\n    jmp hbc_panic_exit\n.Ldsl_end{k}:\n",msg.len()));
+    cg_dyn_stack_release(out,0,false);
+    if is_builtin(id,"left") {let msg="Limit: Dyn string slice requires a string source in this increment\n";let si=strs.len();strs.push(msg.to_string());
+    out.push_str(&format!("    add $64, %rsp\n    cmpq $0, hbc_seq_edepth(%rip)\n    je .Ldsl_pr{k}\n    lea .LseqD_roundarg(%rip), %rsi\n    jmp hbc_seq_throw_error\n.Ldsl_pr{k}:\n    lea .Lstr{si}(%rip), %rax\n    mov ${}, %edx\n    call hbc_write_bytes\n    jmp hbc_panic_exit\n.Ldsl_end{k}:\n",msg.len()));}
+    else {
+    // Oracle parity: Right of a non-string Dyn source is an empty string.
+    out.push_str(&format!("    add $64, %rsp\n    xor %esi, %esi\n    call hbc_stralloc\n    xor %edx, %edx\n.Ldsl_end{k}:\n"));}
 }
 
 // Retain an owned Dyn source while numeric operands run once in source order.

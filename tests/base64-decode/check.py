@@ -13,9 +13,16 @@ def run(cmd,w,label):
 for src in [*sorted(here.glob('*.prg')),Path(a.spec_root)/'tests/base64.prg']:
  w=out/src.stem;w.mkdir();(w/src.name).write_bytes(src.read_bytes());(w/'input.sha256').write_text(hashlib.sha256(src.read_bytes()).hexdigest()+'  '+src.name+'\n')
  if src.stem.startswith('runtime-'):
+  if src.stem=='runtime-nil':
+   r=run([a.hbmk2,src,'-quiet','-gtstd','-w0','-o'+str(w/'oracle')],w,'oracle-build');assert r.returncode==0,(src,r.stderr)
+   r=run([w/'oracle'],w,'oracle-run');assert r.returncode==0 and r.stderr==b'',(src,r.returncode,r.stdout,r.stderr);want=r.stdout;(w/'oracle').unlink()
+   for mode,flags in [('native',[]),('external',['--external-as'])]:
+    r=run([cc,src,w/mode,*flags],w,mode+'-build');assert r.returncode==0,(src,r.stderr)
+    r=run([w/mode],w,mode+'-run');assert (r.returncode,r.stdout,r.stderr)==(0,want,b''),(src,r.returncode,r.stdout,want,r.stderr);(w/mode).unlink();rows.append(dict(name=src.stem,kind='exact-Harbour',mode=mode))
+   continue
   for mode,flags in [('native',[]),('external',['--external-as'])]:
    r=run([cc,src,w/mode,*flags],w,mode+'-build');assert r.returncode==0,(src,r.stderr)
-   r=run([w/mode],w,mode+'-run');assert r.returncode==1 and not r.stderr and r.stdout==((b'Limit: hb_base64Decode Dyn input must contain a string in this increment\n' if src.stem=='runtime-nil' else b'Limit: hb_base64Decode requires canonical padded standard base64 in this increment\n')+('Callstack:\n  at main ('+str(src)+(':'+str(3 if src.stem=='runtime-nil' else 2))+')\n').encode()),(src,r.returncode,r.stdout,r.stderr);(w/mode).unlink();rows.append(dict(name=src.stem,kind='explicit-runtime-limit',mode=mode))
+   r=run([w/mode],w,mode+'-run');assert r.returncode==1 and not r.stderr and r.stdout==(b'Limit: hb_base64Decode requires canonical padded standard base64 in this increment\n'+('Callstack:\n  at main ('+str(src)+':2)\n').encode()),(src,r.returncode,r.stdout,r.stderr);(w/mode).unlink();rows.append(dict(name=src.stem,kind='explicit-runtime-limit',mode=mode))
   continue
  if src.stem.startswith('limit-'):
   r=run([cc,src,w/'limit'],w,'build');assert r.returncode==1 and ((b'`@`' if src.stem=='limit-byref' else b'iif' if src.stem=='limit-dyn-call' else b'cannot be modified' if src.stem in ['limit-mutate-array','limit-mutate-hash'] else b'inline' if src.stem=='limit-mutate' else b'hb_base64decode') in r.stderr.lower()) and not (w/'limit').exists(),(src,r.stderr);rows.append(dict(name=src.stem,kind='named-rejection'));continue
