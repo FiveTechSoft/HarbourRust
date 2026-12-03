@@ -583,11 +583,14 @@ fn cg_loaded_int_trunc(owned:bool,out:&mut String) {
 // dc_str_r/dc_log_r/dc_str_p/dc_log_p and the DC1b per-kind probes
 // dc_tarr_*/dc_thash_*/dc_tblk_*/dc_tobj_*), while Left raises an argument
 // error there (the registered difference). RCX is the kind flag: 1 = invalid
-// non-numeric (value 0; Left throws after releasing its snapshot), 2 = a
-// FLOAT arrived (declared gap: Harbour truncates a float count, this
-// increment does not; the caller stops with an identifiable Limit message
-// after its own cleanup - no truncation is claimed). The tag is compared as
-// the full register. Date, hash, block and object counts are named
+// non-numeric (value 0; Left throws after releasing its snapshot). A FLOAT
+// count truncates toward zero, exactly Harbour's behavior (measured: 2.7 -> 2,
+// 0.5 -> 0, -1.5 -> -1, 100.9 -> 100; out-of-range floats land on the
+// cvttsd2si indefinite value INT64_MIN, whose empty-string results match the
+// oracle for 2^2000 and -2^2000). The tag is compared as the low byte, like
+// every other float-tag site: hbc_float_new sets the sign bit on its tag, so
+// a full-register compare against 5 would miss boxed floats. Date, hash,
+// block and object counts are named
 // rejections elsewhere in typing, so the reachable invalid kinds are NIL,
 // string, logical and array.
 fn cg_dyn_count_or_zero(e: &Expr, env: &[CgLocal], sigs: &[Sig], strs: &mut Vec<String>, out: &mut String, target: Target) {
@@ -597,7 +600,7 @@ fn cg_dyn_count_or_zero(e: &Expr, env: &[CgLocal], sigs: &[Sig], strs: &mut Vec<
 fn cg_loaded_count_or_zero(owned:bool,out:&mut String) {
     let k=fresh_lbl();
     out.push_str("    sub $32, %rsp\n    mov %rax, (%rsp)\n    mov %rdx, 8(%rsp)\n    movq $0, 24(%rsp)\n");
-    out.push_str(&format!("    cmp $5, %rax\n    je .Ldzfloat{k}\n    test %rax, %rax\n    je .Ldzint{k}\n    cmp $9, %rax\n    je .Ldzint{k}\n    movq $1, 24(%rsp)\n    movq $0, 16(%rsp)\n    jmp .Ldzsave{k}\n.Ldzfloat{k}:\n    movq $2, 24(%rsp)\n    movq $0, 16(%rsp)\n    jmp .Ldzsave{k}\n.Ldzint{k}:\n    mov %rdx, 16(%rsp)\n.Ldzsave{k}:\n"));
+    out.push_str(&format!("    cmp $5, %al\n    je .Ldzfloat{k}\n    test %rax, %rax\n    je .Ldzint{k}\n    cmp $9, %rax\n    je .Ldzint{k}\n    movq $1, 24(%rsp)\n    movq $0, 16(%rsp)\n    jmp .Ldzsave{k}\n.Ldzfloat{k}:\n    call hbc_float_unpack\n    cvttsd2si %xmm0, %rax\n    mov %rax, 16(%rsp)\n    jmp .Ldzsave{k}\n.Ldzint{k}:\n    mov %rdx, 16(%rsp)\n.Ldzsave{k}:\n"));
     cg_dyn_owned_release32(owned, k, out);
     out.push_str("    mov 24(%rsp), %rcx\n    mov 16(%rsp), %rax\n    xor %edx, %edx\n    add $32, %rsp\n");
 }
@@ -11161,10 +11164,10 @@ fn type_expr(e: &Expr, env: &mut [Local], sigs: &mut Vec<Sig>, n: usize) -> Resu
                 if !matches!(tl,Ty::I64|Ty::Dyn) {
                     return Err(format!("line {}: `{}` length is an integer",n,id));
                 }
-                if tl == Ty::Dyn && FD1_FLOATY.with(|v| v.get()) {
-                    // FD2c: Harbour truncates a float length (Left( s, 2.5 ) is "ab"); the Dyn extraction here reads a float cell as 0 and prints "" (measured, pre-existing)
-                    return Err(format!("line {}: a dynamic value as the length of `{}` is a covered LIMIT (FD2c): in a program with a float source it can be a float at run time and the integer extraction would give a wrong result; assign it to a typed integer first", n, id));
-                }
+                // A Dyn length is admitted on every program: integers are
+                // exact, floats truncate toward zero at run time (Harbour
+                // parity), a non-numeric keeps the registered behavior (Left
+                // argument error, Right 0).
                 return Ok(Ty::StrOwn);
             }
             if is_builtin(id,"strdiff") {
@@ -11258,7 +11261,7 @@ fn type_expr(e: &Expr, env: &mut [Local], sigs: &mut Vec<Sig>, n: usize) -> Resu
                 }
                 for (i,(a,k)) in args.iter().zip(kinds).enumerate() {
                     let t=type_expr(a,env,sigs,n)?;
-                    let ok=if *k==b's' {matches!(t,Ty::Str|Ty::StrOwn)} else {t==Ty::I64};
+                    let ok=if *k==b's' {matches!(t,Ty::Str|Ty::StrOwn)} else {t==Ty::I64||(is_builtin(id,"padc")&&t==Ty::Dyn)};
                     if !ok { return Err(format!("line {}: `{}` argument {} must be {} in this increment",n,id,i+1,if *k==b's' {"a string"} else {"an integer"})); }
                 }
                 return Ok(str_builtin_ty(id));
@@ -11276,10 +11279,9 @@ fn type_expr(e: &Expr, env: &mut [Local], sigs: &mut Vec<Sig>, n: usize) -> Resu
                 if !matches!(tw,Ty::I64|Ty::Dyn) {
                     return Err(format!("line {}: `PadL` width is an integer",n));
                 }
-                if tw == Ty::Dyn && FD1_FLOATY.with(|v| v.get()) {
-                    // FD2c: Harbour truncates a float width (PadL( "ab", 2.5 ) is "ab"); the Dyn extraction reads a float cell as 0 (measured, pre-existing)
-                    return Err(format!("line {}: a dynamic value as the width of `PadL` is a covered LIMIT (FD2c): in a program with a float source it can be a float at run time and the integer extraction would give a wrong result; assign it to a typed integer first", n));
-                }
+                // A Dyn width is admitted on every program: integers exact,
+                // floats truncate toward zero at run time (Harbour parity), a
+                // non-numeric width is 0 (oracle dc_str_p/dc_log_p).
                 if args.len()==3 && !matches!(type_expr(&args[2],env,sigs,n)?,Ty::Str|Ty::StrOwn) {
                     return Err(format!("line {}: `PadL` fill is a string",n));
                 }
@@ -11631,8 +11633,8 @@ fn type_expr(e: &Expr, env: &mut [Local], sigs: &mut Vec<Sig>, n: usize) -> Resu
                     return Err(format!("line {}: `substr` expects a string as its first argument",n));
                 }
                 for a in &args[1..] {
-                    if type_expr(a,env,sigs,n)? != Ty::I64 {
-                        return Err(format!("line {}: `substr` expects integer position/length in this increment (numeric truncation and Dyn arguments are not covered)",n));
+                    if !matches!(type_expr(a,env,sigs,n)?,Ty::I64|Ty::Dyn) {
+                        return Err(format!("line {}: `substr` expects integer position/length in this increment",n));
                     }
                 }
                 return Ok(Ty::StrOwn);
@@ -11642,7 +11644,7 @@ fn type_expr(e: &Expr, env: &mut [Local], sigs: &mut Vec<Sig>, n: usize) -> Resu
                 if !matches!(type_expr(&args[0],env,sigs,n)?,Ty::Str|Ty::StrOwn) {
                     return Err(format!("line {}: `padr` expects a string as its first argument",n));
                 }
-                if type_expr(&args[1],env,sigs,n)? != Ty::I64 {
+                if !matches!(type_expr(&args[1],env,sigs,n)?,Ty::I64|Ty::Dyn) {
                     return Err(format!("line {}: `padr` expects an integer width",n));
                 }
                 return Ok(Ty::StrOwn);
@@ -21832,6 +21834,38 @@ fn cg_expr_inner(e: &Expr, env: &[CgLocal], sigs: &[Sig], strs: &mut Vec<String>
             // its owner, matching Harbour's retained argument value. Numeric
             // arguments run once in source order. The result owns its copy.
             let temp=expr_ty(&args[0],env,sigs)==Ty::StrOwn && !matches!(&args[0],Expr::Var(_));
+            if args[1..].iter().any(|a|expr_ty(a,env,sigs)==Ty::Dyn) {
+                // Dyn position/length: integers exact, floats truncate toward
+                // zero (Harbour parity), a non-numeric is Harbour's catchable
+                // argument error (the type-error route is sequence-aware).
+                let k=fresh_lbl();
+                cg_value(&args[0],env,sigs,strs,out,target);
+                out.push_str("    sub $64, %rsp\n    mov %rax, (%rsp)\n    mov %rax, %rdi\n    mov %rdx, %rsi\n    call hbc_strcpy\n    mov %rax, 8(%rsp)\n    mov %rdx, 16(%rsp)\n");
+                if temp { out.push_str("    mov (%rsp), %rdi\n    call hbc_freestr\n"); }
+                // Each numeric argument is extracted by its own type: a Dyn
+                // needs the tag dispatch, a typed integer is the value itself.
+                if expr_ty(&args[1],env,sigs)==Ty::Dyn {
+                    cg_dyn_count_or_zero(&args[1],env,sigs,strs,out,target);
+                } else {
+                    cg_expr(&args[1],env,sigs,strs,out,target);
+                    out.push_str("    xor %ecx, %ecx\n");
+                }
+                out.push_str("    mov %rax, 24(%rsp)\n    mov %rcx, 40(%rsp)\n");
+                if args.len()==3 {
+                    if expr_ty(&args[2],env,sigs)==Ty::Dyn {
+                        cg_dyn_count_or_zero(&args[2],env,sigs,strs,out,target);
+                    } else {
+                        cg_expr(&args[2],env,sigs,strs,out,target);
+                        out.push_str("    xor %ecx, %ecx\n");
+                    }
+                    out.push_str("    mov %rax, 32(%rsp)\n    mov %rcx, 48(%rsp)\n");
+                } else {
+                    out.push_str("    movabs $9223372036854775807, %rax\n    mov %rax, 32(%rsp)\n    movq $0, 48(%rsp)\n");
+                }
+                out.push_str(&format!("    mov 40(%rsp), %rax\n    or 48(%rsp), %rax\n    je .Lsubok{k}\n    mov 8(%rsp), %rdi\n    call hbc_freestr\n    add $64, %rsp\n    jmp hbc_type_error\n.Lsubok{k}:\n"));
+                out.push_str("    mov 8(%rsp), %rdi\n    mov 16(%rsp), %rsi\n    mov 24(%rsp), %rdx\n    mov 32(%rsp), %rcx\n    call hbc_substr\n    mov %rax, 48(%rsp)\n    mov %rdx, 56(%rsp)\n    mov 8(%rsp), %rdi\n    call hbc_freestr\n    mov 48(%rsp), %rax\n    mov 56(%rsp), %rdx\n    add $64, %rsp\n");
+                return;
+            }
             // Literal-only proof: later numeric operands cannot execute code or
             // mutate the source. Unknown/effectful expressions keep the exact
             // snapshot fallback below. Fresh owned sources still need release.
@@ -21869,7 +21903,13 @@ fn cg_expr_inner(e: &Expr, env: &[CgLocal], sigs: &[Sig], strs: &mut Vec<String>
             if snapshot {
                 out.push_str("    mov %rax, %rdi\n    mov %rdx, %rsi\n    call hbc_strcpy\n    mov %rax, (%rsp)\n    mov %rdx, 8(%rsp)\n");
             }
-            cg_expr(&args[1],env,sigs,strs,out,target);
+            if expr_ty(&args[1],env,sigs)==Ty::Dyn {
+                // Dyn width: integers exact, floats truncate toward zero
+                // (Harbour parity), a non-numeric width is 0 (empty result).
+                cg_dyn_count_or_zero(&args[1],env,sigs,strs,out,target);
+            } else {
+                cg_expr(&args[1],env,sigs,strs,out,target);
+            }
             out.push_str("    mov %rax, %rdx\n    mov (%rsp), %rdi\n    mov 8(%rsp), %rsi\n    call hbc_padr\n");
             if temp || snapshot {
                 out.push_str("    mov %rax, 8(%rsp)\n    mov %rdx, 16(%rsp)\n    mov (%rsp), %rdi\n    call hbc_freestr\n    mov 8(%rsp), %rax\n    mov 16(%rsp), %rdx\n");
@@ -22793,10 +22833,6 @@ fn cg_expr_inner(e: &Expr, env: &[CgLocal], sigs: &[Sig], strs: &mut Vec<String>
                     // Right defaults it to 0 (oracle dc_str_r/dc_log_r).
                     cg_dyn_count_or_zero(&args[1],env,sigs,strs,out,target);
                     let k=fresh_lbl();
-                    let bn=if is_builtin(id,"left") {"Left"} else {"Right"};
-                    let msg=format!("Limit: a Dyn float reached the count of {} in this increment (declared gap: Harbour truncates a float count; no parity claimed)\n",bn);
-                    let si=strs.len();strs.push(msg.clone());
-                    out.push_str(&format!("    cmp $2, %rcx\n    jne .Ldcfnofloat{k}\n    mov 8(%rsp), %rdi\n    call hbc_freestr\n    add $48, %rsp\n    lea .Lstr{si}(%rip), %rax\n    mov ${}, %edx\n    call hbc_write_bytes\n    jmp hbc_panic_exit\n.Ldcfnofloat{k}:\n",msg.len()));
                     if is_builtin(id,"left") {
                         out.push_str(&format!("    test %rcx, %rcx\n    je .Ldcvalid{k}\n    mov 8(%rsp), %rdi\n    call hbc_freestr\n    add $48, %rsp\n    jmp hbc_type_error\n.Ldcvalid{k}:\n"));
                     }
@@ -23027,14 +23063,8 @@ fn cg_expr_inner(e: &Expr, env: &[CgLocal], sigs: &[Sig], strs: &mut Vec<String>
                 // DC1: extract a Dyn width by value (the tag was read as the
                 // width); Harbour defaults a non-numeric PadL width to 0
                 // (oracle dc_str_p/dc_log_p), so the or-zero extraction. A
-                // float width is a declared gap: identifiable Limit stop,
-                // no truncation claimed (DC1c).
+                // float width truncates toward zero (Harbour parity).
                 cg_dyn_count_or_zero(&args[1],env,sigs,strs,out,target);
-                let k=fresh_lbl();
-                let msg="Limit: a Dyn float reached the width of PadL in this increment (declared gap: Harbour truncates a float width; no parity claimed)\n".to_string();
-                let si=strs.len();strs.push(msg.clone());
-                let free=if temp { "    mov (%rsp), %rdi\n    call hbc_freestr\n" } else { "" };
-                out.push_str(&format!("    cmp $2, %rcx\n    jne .Ldcfnofloat{k}\n{}    add $96, %rsp\n    lea .Lstr{si}(%rip), %rax\n    mov ${}, %edx\n    call hbc_write_bytes\n    jmp hbc_panic_exit\n.Ldcfnofloat{k}:\n",free,msg.len()));
             } else { cg_expr(&args[1],env,sigs,strs,out,target); }
             out.push_str("    mov %rax, 16(%rsp)\n    movq $0, 32(%rsp)\n    movq $0, 40(%rsp)\n");
             if args.len()==3 {
@@ -26663,7 +26693,13 @@ fn cg_str_builtin(id: &str, args: &[Expr], env: &[CgLocal], sigs: &[Sig], strs: 
             release[i]=owned||snapshot;
             out.push_str(&format!("    mov %rax, {}(%rsp)\n    mov %rdx, {}(%rsp)\n",i*16,i*16+8));
         } else {
-            cg_expr(&args[i],env,sigs,strs,out,target);
+            if l=="padc" && expr_ty(&args[i],env,sigs)==Ty::Dyn {
+                // Dyn width: integers exact, floats truncate toward zero
+                // (Harbour parity), a non-numeric width is 0 (empty result).
+                cg_dyn_count_or_zero(&args[i],env,sigs,strs,out,target);
+            } else {
+                cg_expr(&args[i],env,sigs,strs,out,target);
+            }
             out.push_str(&format!("    mov %rax, {}(%rsp)\n",i*16));
         }
     }

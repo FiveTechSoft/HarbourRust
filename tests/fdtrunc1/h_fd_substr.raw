@@ -1,0 +1,22 @@
+
+seed C [bcdef]
+seed2 C [bc]
+af27 C [bcdef]
+bf27 C [bc]
+af20 C [bcdef]
+bf20 C [bc]
+af05 C [abcdef]
+bf05 C []
+afn15 C [f]
+bfn15 C []
+afn59 C [bcdef]
+bfn59 C []
+af100 C []
+bf100 C [bcdef]
+avnil caught
+bvnil caught
+avsx caught
+bvsx caught
+avlog caught
+bvlog caught
+after
