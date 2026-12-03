@@ -68,8 +68,8 @@ t126-t129 and the adversarial t140/t141/t145 HB-EXACT against compiled
 Harbour (-gtstd) binaries: calls as literal elements and as indexes,
 evaluation ORDER of `a[i] := v` (value first, then the index - Harbour's
 observed order, the same as Rust's), whole-array reassignment. t130/t144
-MODEL: assignment copies (Rust [i64; N] is Copy, rustc-verified); Harbour
-shares a reference. t133/t142/t143 DIVERGE-FAILMODE: a runtime
+were MODEL rows (assignment copies, Rust [i64; N] is Copy, rustc-verified; Harbour
+shares a reference); since ALIASCOPY1 they are named rejections (neg rows). t133/t142/t143 DIVERGE-FAILMODE: a runtime
 out-of-bounds index (including i64::MAX/MIN) prints the Harbour wording
 and exits 1; Harbour opens an interactive error dialog and hangs (no
 oracle bytes exist). These three run under the manifest `posx` kind,
