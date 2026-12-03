@@ -1,0 +1,7 @@
+STATIC FUNCTION Hid()
+   ? "hid"
+RETURN NIL
+
+FUNCTION Pub()
+   ? "pub"
+RETURN NIL

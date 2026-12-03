@@ -1,0 +1,6 @@
+INIT PROCEDURE Boot()
+RETURN
+
+PROCEDURE Other()
+   ? "other"
+RETURN

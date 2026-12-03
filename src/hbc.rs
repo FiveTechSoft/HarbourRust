@@ -56,6 +56,9 @@ use std::fs;
 use std::process;
 
 thread_local! {
+    static STATIC_FN_IDX: std::cell::RefCell<Vec<usize>> = std::cell::RefCell::new(Vec::new());
+}
+thread_local! {
     // Frame owners use a separate linked stack, never a language TRY slot.
     static FRAME_UNWIND: std::cell::Cell<bool> = const {std::cell::Cell::new(false)};
     // Addresses of mixed-type iif nodes that sit in a position whose
@@ -5193,6 +5196,7 @@ fn fd1_floaty(src: &str) -> bool {
     false
 }
 fn parse(src: &str) -> Result<Prog, String> {
+    STATIC_FN_IDX.with(|v| v.borrow_mut().clear());
     FD1_FLOATY.with(|v| v.set(fd1_floaty(src)));
     FD2_FLOAT_VARS.with(|f| { let mut f = f.borrow_mut(); f.clear(); let mut acc = String::new(); for ln in src.lines() { let t = ln.to_lowercase(); let tt = t.trim_end(); if let Some(h) = tt.strip_suffix(';') { acc.push_str(h); acc.push(' '); continue; } acc.push_str(&t); fd2_scan_float_assigns(&acc, &mut f); acc.clear(); } if !acc.is_empty() { fd2_scan_float_assigns(&acc, &mut f); } });
     FD2_FOR_VARS.with(|f| { let mut f = f.borrow_mut(); f.clear(); for ln in src.lines() { let t = ln.trim_start().to_lowercase(); if let Some(r) = t.strip_prefix("for ") { let id: String = r.trim_start().chars().take_while(|c| c.is_ascii_alphanumeric() || *c == '_').collect(); if !id.is_empty() && id != "each" { f.insert(id); } } } });
@@ -5328,6 +5332,7 @@ fn parse(src: &str) -> Result<Prog, String> {
         // STATIC variables use the restricted constant route below.
         let toks: &[Tok] = if matches!(&toks[0], Tok::Ident(id) if id.eq_ignore_ascii_case("static")) {
             if toks.len() >= 2 && toks[1] == Tok::KwFunction {
+                STATIC_FN_IDX.with(|v| v.borrow_mut().push(funcs.len()));
                 &toks[1..]
             } else {
                 if !funcs.is_empty() || !methods.is_empty() {
@@ -5783,6 +5788,43 @@ fn parse(src: &str) -> Result<Prog, String> {
     }
     if funcs.is_empty() {
         return Err("no functions found".to_string());
+    }
+    // No Main: Harbour starts the FIRST function/procedure (INIT and EXIT
+    // procedures are skipped; Main wins wherever it is defined). Oracle
+    // probes nomain1: a STATIC first function or an INIT-only unit raises
+    // runtime error 9012 at startup, which is not measured here.
+    if !funcs.iter().any(|f| f.name.eq_ignore_ascii_case("main")) {
+        let first = funcs.iter().position(|f| !f.init && !f.name.ends_with("$exit"));
+        match first {
+            Some(ix) if !STATIC_FN_IDX.with(|v| v.borrow().contains(&ix)) => {
+                // A synthetic Main would show up in the call stack the program
+                // can read (ProcName/ProcLine/ProcFile of depth >= 1): reject.
+                let mut stack_reader = false;
+                for f in funcs.iter() {
+                    visit_stmts_ref(&f.stmts, &mut |_| {}, &mut |e| {
+                        if let Expr::Call(id, _) = e {
+                            if ["procname", "procline", "procfile"].iter().any(|k| id.eq_ignore_ascii_case(k)) { stack_reader = true; }
+                        }
+                    });
+                }
+                // A macro can build the name at run time: same rejection.
+                if MACRO_CONTEXT.with(|c| c.get()) { stack_reader = true; }
+                if stack_reader {
+                    return Err("no main function: the entry function would run under a synthetic Main, and this program reads the call stack (ProcName/ProcLine/ProcFile, or uses a macro that could build such a call), which would differ (oracle nomain1 p11)".to_string());
+                }
+                let nm = funcs[ix].name.clone();
+                // An entry named like a runtime function (hb_ prefix) can clash
+                // with it at link time (oracle p13: duplicate symbol; a corpus
+                // unit with such an entry gets 9012 from the oracle). hbc has no
+                // list of runtime names here, so the whole prefix is rejected.
+                if nm.to_ascii_lowercase().starts_with("hb_") {
+                    return Err("no main function: the first function has an hb_ name that may collide with a runtime function (Harbour raises 9012 or fails to link; not measured in this increment)".to_string());
+                }
+                funcs.push(Func { init: false, name: "main".to_string(), params: Vec::new(), ret: None, stmts: vec![Stmt::CallStmt(1, Expr::Call(nm, vec![]))], dyn_names: std::collections::HashSet::new() });
+            }
+            Some(_) => return Err("no main function: the first function is STATIC: Harbour raises runtime error 9012 at startup (not measured in this increment)".to_string()),
+            None => return Err("no main function: no startable function: Harbour raises runtime error 9012 at startup (not measured in this increment)".to_string()),
+        }
     }
     // REQUEST is otherwise inert only for a local function. DBFCDX is
     // the one explicit incorporated-driver declaration: own read-only
