@@ -29,7 +29,7 @@ p110_object_data_threads_codeblock	error: object-valued DATA together with threa
 p111_object_data_threads_mutex_only	error: object-valued DATA together with threads (hb_threadStart / hb_mutex*) is not in this increment: the object reference count is not atomic, so the program is rejected instead of compiled with a possible data race
 p118_compound_through_chained_receiver	error: line 15: `recv:name += e` through a chained or call receiver is not in this increment (the receiver would be evaluated twice)
 p119_object_data_store_through_chain_send	error: line 20: DATA `item` holding an object is not in this increment (reference-cycle management pending) (in function `a__put`; callers only see a never-returns-a-value symptom)
-p120_call_receiver_member_assign	error: line 9: statement not in the subset (identifier-led line is not an assignment; expected `name := expr`)
+p120_call_receiver_member_assign	error: line 9: assigning to a member of a call result (`f():m := v`) is not in this increment: Harbour keeps the change through the shared object reference (oracle c_set_callret prints 42), this compiler has no shared aliases
 p121_index_receiver_member_assign	error: line 7: expected `name[idx] := expr`
 p122_compound_receiver_rebound_by_operand	error: line 10: `@` on arrays, hashes, codeblocks and Dyn is not in this increment (the sharing analysis is pending the user's RC decision)
 p126_self_peer_compound_assign	error: line 14: `recv:name += e` through a chained or call receiver is not in this increment (the receiver would be evaluated twice)

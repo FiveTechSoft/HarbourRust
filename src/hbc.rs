@@ -1854,6 +1854,16 @@ impl P {
                                 // Harbour rejects `@x + 1` at compile time
                                 // too (oracle hk221).
                                 self.pos += 1;
+                                if self.peek() == Some(&Tok::ColonColon) {
+                                    // `@::m`: by-ref SELF member (STMT1;
+                                    // oracle b_member_byref: Set5(@::n)
+                                    // writes through to the member).
+                                    self.pos += 1;
+                                    match self.bump() {
+                                        Some(Tok::Ident(mn)) => args.push(Expr::Call("@byrefmem".to_string(), vec![Expr::SelfObj, Expr::Str(mn)])),
+                                        other => return Err(format!("line {}: `@::` expects a member name, got {:?}", self.n, other)),
+                                    }
+                                } else {
                                 match self.bump() {
                                     Some(Tok::Ident(vn)) => {
                                         // `@f()` (empty list) is a function
@@ -1862,11 +1872,31 @@ impl P {
                                         if self.peek() == Some(&Tok::LParen) && self.toks.get(self.pos + 1) == Some(&Tok::RParen) {
                                             self.pos += 2;
                                             args.push(Expr::FuncRef(vn));
+                                        } else if self.peek() == Some(&Tok::LBracket) {
+                                            // `@a[i]` / `@a[i,j]` (STMT1;
+                                            // oracle c_byref_elem/c_byref_elem2).
+                                            self.pos += 1;
+                                            let i1 = self.expr()?;
+                                            let mut idxs = vec![i1];
+                                            if self.peek() == Some(&Tok::Comma) {
+                                                self.pos += 1;
+                                                idxs.push(self.expr()?);
+                                            }
+                                            if self.bump() != Some(Tok::RBracket) {
+                                                return Err(format!("line {}: `@a[..]` expects a closing bracket", self.n));
+                                            }
+                                            { let mut v = vec![Expr::Var(vn)]; v.extend(idxs); args.push(Expr::Call("@byrefelem".to_string(), v)); }
+                                        } else if self.peek() == Some(&Tok::Colon) && matches!(self.toks.get(self.pos + 1), Some(Tok::Ident(_))) {
+                                            // `@o:m` (STMT1; oracle c_byref_omem).
+                                            self.pos += 1;
+                                            let mn = match self.bump() { Some(Tok::Ident(m)) => m, _ => unreachable!("shape checked") };
+                                            args.push(Expr::Call("@byrefmem".to_string(), vec![Expr::Var(vn), Expr::Str(mn)]));
                                         } else {
                                             args.push(Expr::ByRef(vn));
                                         }
                                     },
                                     other => return Err(format!("line {}: `@` expects a variable name, got {:?}", self.n, other)),
+                                }
                                 }
                             } else if let Some(Tok::Ident(vn)) = self.peek() {
                                 if self.toks.get(self.pos + 1) == Some(&Tok::Assign) {
@@ -4777,9 +4807,49 @@ fn parse_stmts(lines: &[(usize, Vec<Tok>)], i: &mut usize, out: &mut Vec<Stmt>, 
                     // whole line runs the call for its effect and
                     // discards the return. Anything else identifier-led
                     // with a call shape stays on the old error path.
-                    if let Ok(Expr::Call(..)) = parse_expr_tokens(toks.clone(), n) {
-                        let ce = parse_expr_tokens(toks.clone(), n).unwrap();
-                        out.push(Stmt::CallStmt(n, ce));
+                    if let Ok(Expr::Call(cname, cargs)) = parse_expr_tokens(toks.clone(), n) {
+                        // STMT1: `@a[i]`, `@a[i,j]`, `@o:m`, `@::m` arguments of a
+                        // statement call: copy the lvalue into a hidden local, pass
+                        // the local by reference, write it back after the call.
+                        let mut pre: Vec<Stmt> = Vec::new();
+                        let mut post: Vec<Stmt> = Vec::new();
+                        let mut nargs: Vec<Expr> = Vec::new();
+                        for (k, a) in cargs.into_iter().enumerate() {
+                            match a {
+                                Expr::Call(m, parts) if m == "@byrefelem" => {
+                                    let tmp = format!("__byref#{}#{}", n, k);
+                                    let root = match &parts[0] { Expr::Var(v) => v.clone(), _ => unreachable!("shape checked") };
+                                    let idx: Vec<Expr> = parts[1..].to_vec();
+                                    let (rd, wr) = if idx.len() == 1 {
+                                        (Expr::Index(root.clone(), Box::new(idx[0].clone())), Stmt::ArrSet(n, root.clone(), idx[0].clone(), Expr::Var(tmp.clone())))
+                                    } else {
+                                        (Expr::Index2(root.clone(), Box::new(idx[0].clone()), Box::new(idx[1].clone())), Stmt::ArrSet2(n, root.clone(), idx[0].clone(), idx[1].clone(), Expr::Var(tmp.clone())))
+                                    };
+                                    pre.push(Stmt::Local(n, tmp.clone(), rd));
+                                    post.push(wr);
+                                    nargs.push(Expr::ByRef(tmp));
+                                }
+                                Expr::Call(m, parts) if m == "@byrefmem" => {
+                                    let tmp = format!("__byref#{}#{}", n, k);
+                                    let mname = match &parts[1] { Expr::Str(s) => s.clone(), _ => unreachable!("shape checked") };
+                                    match &parts[0] {
+                                        Expr::SelfObj => {
+                                            pre.push(Stmt::Local(n, tmp.clone(), Expr::SelfGet(mname.clone())));
+                                            post.push(Stmt::SelfSet(n, mname, Expr::Var(tmp.clone())));
+                                        }
+                                        recv => {
+                                            pre.push(Stmt::Local(n, tmp.clone(), Expr::Send(Box::new(recv.clone()), mname.clone(), vec![])));
+                                            post.push(Stmt::SendSet(n, recv.clone(), mname, Expr::Var(tmp.clone())));
+                                        }
+                                    }
+                                    nargs.push(Expr::ByRef(tmp));
+                                }
+                                other => nargs.push(other),
+                            }
+                        }
+                        out.extend(pre);
+                        out.push(Stmt::CallStmt(n, Expr::Call(cname, nargs)));
+                        out.extend(post);
                         *i += 1;
                         continue;
                     }
@@ -4807,6 +4877,9 @@ fn parse_stmts(lines: &[(usize, Vec<Tok>)], i: &mut usize, out: &mut Vec<Stmt>, 
                     *i += 1;
                     continue;
                 }
+                if toks.len() >= 3 && toks[1] == Tok::Pct && toks[2] == Tok::Eq {
+                    return Err(format!("line {}: `%=` is not in this increment: Harbour modulo here yields decimals (oracle b_modassign2: 47 %= 5 prints 2.00) and the float/decimal design is parked (same family as `/=`, hk226-hk233)", n));
+                }
                 if toks.len() >= 3 && toks[1] == Tok::Slash && toks[2] == Tok::Eq {
                     return Err(format!("line {}: `/=` is not in this increment: Harbour division yields decimals (oracle hk246: n /= 2 prints 24.00) and the float/decimal design is parked (hk226-hk233)", n));
                 }
@@ -4822,6 +4895,24 @@ fn parse_stmts(lines: &[(usize, Vec<Tok>)], i: &mut usize, out: &mut Vec<Stmt>, 
                 }
                 if matches!(&toks[0], Tok::Ident(k) if k.eq_ignore_ascii_case("thread")) && matches!(toks.get(1), Some(Tok::Ident(k2)) if k2.eq_ignore_ascii_case("static")) {
                     return Err(format!("line {}: THREAD STATIC is not supported: Harbour gives every thread its own copy of the variable and this compiler has no per-thread statics (a plain STATIC would silently share one copy)", n));
+                }
+                if toks.len() >= 5 && toks[1] == Tok::LParen {
+                    // STMT1: assignment into the result of a call. Harbour keeps the
+                    // mutation (the call returns a shared reference); this compiler's
+                    // single-owner model has no such alias.
+                    let mut depth = 0i32; let mut close = None;
+                    for (k, t) in toks.iter().enumerate().skip(1) {
+                        match t { Tok::LParen => depth += 1, Tok::RParen => { depth -= 1; if depth == 0 { close = Some(k); break; } } _ => {} }
+                    }
+                    if let Some(c) = close {
+                        let rest = &toks[c + 1..];
+                        if matches!(rest.first(), Some(Tok::LBracket)) && rest.iter().any(|t| *t == Tok::Assign) {
+                            return Err(format!("line {}: assigning into an element of a call result (`f()[i] := v`) is not in this increment: Harbour keeps the change through the shared array reference (oracle b_idx_callret prints z), this compiler has no shared aliases", n));
+                        }
+                        if matches!(rest.first(), Some(Tok::Colon)) && rest.iter().any(|t| *t == Tok::Assign) {
+                            return Err(format!("line {}: assigning to a member of a call result (`f():m := v`) is not in this increment: Harbour keeps the change through the shared object reference (oracle c_set_callret prints 42), this compiler has no shared aliases", n));
+                        }
+                    }
                 }
                 if toks.len() < 3 || (toks[1] != Tok::Assign && toks[1] != Tok::Eq) {
                     return Err(format!("line {}: statement not in the subset (identifier-led line is not an assignment; expected `name := expr`)", n));
