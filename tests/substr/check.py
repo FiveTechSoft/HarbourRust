@@ -65,7 +65,8 @@ def paired(src, expected, name):
 
 
 # Fresh same-source oracle comparison, not only checked-in expectations.
-positive = ['basic', 'bytes', 'params', 'lifetime', 'order', 'byref-mutate', 'loop', 'numeric-order']
+positive = ['basic', 'bytes', 'params', 'lifetime', 'order', 'byref-mutate', 'loop', 'numeric-order',
+            'length-nil', 'position-dyn', 'source-dyn']
 for name in positive:
     src = root / (name + '.prg')
     expected = oracle(src, name)
@@ -75,7 +76,7 @@ for name in positive:
 # Diagnostic-only wrappers run owners in Work and check hb_memcheck AFTER
 # release. This is not a Harbour runtime API assertion; the normal same-source
 # program above provides the oracle output. Only the final diagnostic is added.
-for name in positive[:-1]:
+for name in positive[:7]:
     expected = (root / (name + '-memory.stdout')).read_bytes()
     assert expected == (root / (name + '.stdout')).read_bytes() + b'\n         0'
     paired(root / (name + '-memory.prg'), expected, name + '-memory')
@@ -111,7 +112,7 @@ for src in sorted(root.glob('*-neg.prg')):
     (a.output / (src.stem + '.stderr')).write_bytes(result.stderr)
     rows.append({'name': src.stem, 'named_rejection': True, 'exit': 1})
 
-assert len(list(root.glob('*-neg.prg'))) == 12
+assert len(list(root.glob('*-neg.prg'))) == 9
 # Known error-path limitation, not counted as a successful compatibility
 # case and deliberately not pinned to a nonzero leak as a desired outcome.
 known_limits = []
@@ -130,8 +131,8 @@ for target in ['linux'] + (['windows'] if a.wine else []):
     (a.output / (label + '.stdout')).write_bytes(result.stdout)
     print(label, 'KNOWN LIMIT final hb_memcheck=' + str(balance), flush=True)
 summary = {'known_limits': known_limits, 'compiler_sha256': hashlib.sha256(a.compiler.read_bytes()).hexdigest(),
-           'same_source_programs': 8, 'diagnostic_wrappers': 7,
-           'grid_programs': 1, 'grid_cases': 312, 'named_rejections': 12,
+           'same_source_programs': 11, 'diagnostic_wrappers': 7,
+           'grid_programs': 1, 'grid_cases': 312, 'named_rejections': 9,
            'rows': rows,
            'limits': 'integer position/count, typed byte strings; Wine is not native Windows; no native Mac run'}
 (a.output / 'summary.json').write_text(json.dumps(summary, indent=2) + '\n')

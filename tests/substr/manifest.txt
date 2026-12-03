@@ -6,6 +6,9 @@ streams tests/substr/order.prg tests/substr/order.stdout tests/substr/empty.stde
 streams tests/substr/byref-mutate.prg tests/substr/byref-mutate.stdout tests/substr/empty.stderr
 streams tests/substr/loop.prg tests/substr/loop.stdout tests/substr/empty.stderr
 streams tests/substr/numeric-order.prg tests/substr/numeric-order.stdout tests/substr/empty.stderr
+streams tests/substr/length-nil.prg tests/substr/length-nil.stdout tests/substr/empty.stderr
+streams tests/substr/position-dyn.prg tests/substr/position-dyn.stdout tests/substr/empty.stderr
+streams tests/substr/source-dyn.prg tests/substr/source-dyn.stdout tests/substr/empty.stderr
 streams tests/substr/basic-memory.prg tests/substr/basic-memory.stdout tests/substr/empty.stderr
 streams tests/substr/bytes-memory.prg tests/substr/bytes-memory.stdout tests/substr/empty.stderr
 streams tests/substr/params-memory.prg tests/substr/params-memory.stdout tests/substr/empty.stderr
@@ -17,11 +20,8 @@ neg tests/substr/arity0-neg.prg takes 2 or 3 arguments
 neg tests/substr/arity1-neg.prg takes 2 or 3 arguments
 neg tests/substr/arity4-neg.prg takes 2 or 3 arguments
 neg tests/substr/length-float-neg.prg expects integer position/length
-neg tests/substr/length-nil-neg.prg expects integer position/length
-neg tests/substr/position-dyn-neg.prg expects integer position/length
 neg tests/substr/position-float-neg.prg expects integer position/length
 neg tests/substr/position-logical-neg.prg expects integer position/length
 neg tests/substr/source-array-neg.prg expects a string
-neg tests/substr/source-dyn-neg.prg expects a string
 neg tests/substr/source-int-neg.prg expects a string
 neg tests/substr/source-nil-neg.prg expects a string
