@@ -39621,6 +39621,8 @@ hbc_dyn_to_log:
 
 # hbc_dynlog_error: a non-logical Dyn cell reached a condition (noreturn).
 hbc_dynlog_error:
+    cmpq $0, hbc_seq_edepth(%rip)
+    jne .Lseqx_dynlog
     lea .Llogmsg(%rip), %rsi
     mov $39, %edx
     mov $1, %eax
@@ -39629,6 +39631,9 @@ hbc_dynlog_error:
     mov $60, %eax
     mov $1, %edi
     syscall
+.Lseqx_dynlog:
+    lea .LseqD_roundarg(%rip), %rsi
+    jmp hbc_seq_throw_error
 
 # hbc_dbfstr_error: a non-character DBF field assigned to a string local
 # (issue #1 x3 shape). Harbour would retype the variable; this static
@@ -40532,6 +40537,8 @@ hbc_asize_neg:
 # dialog hangs headless (oracle n2): this clean exit 1 is the registered
 # failure mode for the same error condition, not a compat success.
 hbc_len_error:
+    cmpq $0, hbc_seq_edepth(%rip)
+    jne .Lseqx_len
     lea .Llenerrmsg(%rip), %rsi
     mov $20, %edx
     mov $1, %eax
@@ -40540,11 +40547,16 @@ hbc_len_error:
     mov $60, %eax
     mov $1, %edi
     syscall
+.Lseqx_len:
+    lea .LseqD_roundarg(%rip), %rsi
+    jmp hbc_seq_throw_error
 
 # hbc_param_error: a NIL casilla passed as a borrowed a[i] argument
 # (noreturn). Harbour's dialog hangs headless (same family as BASE/1123,
 # oracle n6): clean exit 1, registered failure mode - not a compat success.
 hbc_param_error:
+    cmpq $0, hbc_seq_edepth(%rip)
+    jne .Lseqx_param
     lea .Lparamerrmsg(%rip), %rsi
     mov $22, %edx
     mov $1, %eax
@@ -40553,6 +40565,9 @@ hbc_param_error:
     mov $60, %eax
     mov $1, %edi
     syscall
+.Lseqx_param:
+    lea .LseqD_roundarg(%rip), %rsi
+    jmp hbc_seq_throw_error
 
 # hbc_aadd_error / hbc_asize_error: AAdd/ASize on a NIL casilla
 # (noreturn). Harbour's BASE/1123 and BASE/2023 dialogs hang headless
@@ -40630,6 +40645,8 @@ hbc_dynxeq_error:
 # fails at entry, before any comparison; dialog hangs headless) - clean
 # named exit 1 here, registered failure mode, same error condition.
 hbc_swxeq_nil_error:
+    cmpq $0, hbc_seq_edepth(%rip)
+    jne .Lseqx_swxeq_nil
     lea .Lswxnilmsg(%rip), %rsi
     mov $23, %edx
     mov $1, %eax
@@ -40638,6 +40655,9 @@ hbc_swxeq_nil_error:
     mov $60, %eax
     mov $1, %edi
     syscall
+.Lseqx_swxeq_nil:
+    lea .LseqD_roundarg(%rip), %rsi
+    jmp hbc_seq_throw_error
 
 # hbc_dyncmp_lt/gt/le/ge_error: a NIL or numeric Dyn ordered against
 # a string (noreturn). Harbour raises BASE/1073 "Argument error: <",
@@ -40710,6 +40730,8 @@ hbc_dyncmp_ge_error:
 # array access" (hk58, dialog hangs headless) - clean named exit 1
 # here, registered failure mode, same error condition.
 hbc_arracc_error:
+    cmpq $0, hbc_seq_edepth(%rip)
+    jne .Lseqx_arracc
     lea .Larraccmsg(%rip), %rsi
     mov $29, %edx
     mov $1, %eax
@@ -40718,8 +40740,13 @@ hbc_arracc_error:
     mov $60, %eax
     mov $1, %edi
     syscall
+.Lseqx_arracc:
+    lea .LseqD_roundarg(%rip), %rsi
+    jmp hbc_seq_throw_error
 
 hbc_aadd_error:
+    cmpq $0, hbc_seq_edepth(%rip)
+    jne .Lseqx_aadd
     lea .Laadderrmsg(%rip), %rsi
     mov $21, %edx
     mov $1, %eax
@@ -40728,7 +40755,12 @@ hbc_aadd_error:
     mov $60, %eax
     mov $1, %edi
     syscall
+.Lseqx_aadd:
+    lea .LseqD_roundarg(%rip), %rsi
+    jmp hbc_seq_throw_error
 hbc_asize_error:
+    cmpq $0, hbc_seq_edepth(%rip)
+    jne .Lseqx_asize
     lea .Lasizeerrmsg(%rip), %rsi
     mov $22, %edx
     mov $1, %eax
@@ -40737,6 +40769,9 @@ hbc_asize_error:
     mov $60, %eax
     mov $1, %edi
     syscall
+.Lseqx_asize:
+    lea .LseqD_roundarg(%rip), %rsi
+    jmp hbc_seq_throw_error
 
 # hbc_free: rdi = data pointer (non-null), rsi = element size in bytes.
 # Header at -8 holds the capacity in elements; the mapped length is
@@ -43993,11 +44028,16 @@ hbc_dynlog_error:
     mov %rsp, %rbp
     and $-16, %rsp
     sub $48, %rsp
+    cmpq $0, hbc_seq_edepth(%rip)
+    jne .Lseqx_dynlog
     lea .Llogmsg(%rip), %rax
     mov $39, %edx
     call hbc_print_str
     mov $1, %ecx
     call ExitProcess
+.Lseqx_dynlog:
+    lea .LseqD_roundarg(%rip), %rsi
+    jmp hbc_seq_throw_error
 
 # hbc_dbfstr_error: see the linux copy.
 hbc_dbfstr_error:
@@ -44722,11 +44762,16 @@ hbc_len_error:
     mov %rsp, %rbp
     and $-16, %rsp
     sub $48, %rsp
+    cmpq $0, hbc_seq_edepth(%rip)
+    jne .Lseqx_len
     lea .Llenerrmsg(%rip), %rax
     mov $20, %edx
     call hbc_print_str
     mov $1, %ecx
     call ExitProcess
+.Lseqx_len:
+    lea .LseqD_roundarg(%rip), %rsi
+    jmp hbc_seq_throw_error
 
 # hbc_param_error: see the linux copy.
 hbc_param_error:
@@ -44734,11 +44779,16 @@ hbc_param_error:
     mov %rsp, %rbp
     and $-16, %rsp
     sub $48, %rsp
+    cmpq $0, hbc_seq_edepth(%rip)
+    jne .Lseqx_param
     lea .Lparamerrmsg(%rip), %rax
     mov $22, %edx
     call hbc_print_str
     mov $1, %ecx
     call ExitProcess
+.Lseqx_param:
+    lea .LseqD_roundarg(%rip), %rsi
+    jmp hbc_seq_throw_error
 
 # hbc_aadd_error / hbc_asize_error: see the linux copies.
 hbc_snil_error:
@@ -44813,11 +44863,16 @@ hbc_swxeq_nil_error:
     mov %rsp, %rbp
     and $-16, %rsp
     sub $48, %rsp
+    cmpq $0, hbc_seq_edepth(%rip)
+    jne .Lseqx_swxeq_nil
     lea .Lswxnilmsg(%rip), %rax
     mov $23, %edx
     call hbc_print_str
     mov $1, %ecx
     call ExitProcess
+.Lseqx_swxeq_nil:
+    lea .LseqD_roundarg(%rip), %rsi
+    jmp hbc_seq_throw_error
 
 hbc_dyncmp_lt_error:
     push %rbp
@@ -44888,32 +44943,47 @@ hbc_arracc_error:
     mov %rsp, %rbp
     and $-16, %rsp
     sub $48, %rsp
+    cmpq $0, hbc_seq_edepth(%rip)
+    jne .Lseqx_arracc
     lea .Larraccmsg(%rip), %rax
     mov $29, %edx
     call hbc_print_str
     mov $1, %ecx
     call ExitProcess
+.Lseqx_arracc:
+    lea .LseqD_roundarg(%rip), %rsi
+    jmp hbc_seq_throw_error
 
 hbc_aadd_error:
     push %rbp
     mov %rsp, %rbp
     and $-16, %rsp
     sub $48, %rsp
+    cmpq $0, hbc_seq_edepth(%rip)
+    jne .Lseqx_aadd
     lea .Laadderrmsg(%rip), %rax
     mov $21, %edx
     call hbc_print_str
     mov $1, %ecx
     call ExitProcess
+.Lseqx_aadd:
+    lea .LseqD_roundarg(%rip), %rsi
+    jmp hbc_seq_throw_error
 hbc_asize_error:
     push %rbp
     mov %rsp, %rbp
     and $-16, %rsp
     sub $48, %rsp
+    cmpq $0, hbc_seq_edepth(%rip)
+    jne .Lseqx_asize
     lea .Lasizeerrmsg(%rip), %rax
     mov $22, %edx
     call hbc_print_str
     mov $1, %ecx
     call ExitProcess
+.Lseqx_asize:
+    lea .LseqD_roundarg(%rip), %rsi
+    jmp hbc_seq_throw_error
 
 # hbc_free: rdi = data pointer (non-null), rsi = element size (unused:
 # HeapFree needs the base pointer, not the length).
