@@ -4,6 +4,10 @@ Short notes on changes that alter published behavior. The tests have no README. 
 
 ## Unreleased
 
+### hb_HKeys with literal integer hash keys, stored in a bare LOCAL (HKEYS2; relaxes a published rejection; delegated decision of the parent agent)
+
+A program that uses literal integer hash keys (`h[7] := 1`) could not call hb_HKeys at all: it stopped at compile time with a Limit about a string-only result. In such a program `k := hb_HKeys(h)` into a bare `LOCAL k` now compiles and matches the oracle: integer keys come back as numbers and string keys as strings, in insertion order, so `ValType(k[i])` is "N" or "C" as in Harbour. A string key that spells an integer stays a string. In such a program `k` holds Dyn cells, not the typed string array of HKEYS1. Any other use of hb_HKeys there (FOR EACH over the call, Len of the call, an argument) is still rejected, and hb_HKeyAt and the enumeration keys keep the old Limit. hb_HValues over string values is unchanged (declared gap).
+
 ### hb_HKeys and hb_HValues stored in a bare LOCAL (HKEYS1; relaxes a published rejection; delegated decision of the parent agent)
 
 `k := hb_HKeys(h)` and `v := hb_HValues(h)` into a bare `LOCAL k` (declared without a value) used to die at compile time with "type mismatch in assignment". They now compile and match the oracle: insertion-order arrays, an empty hash gives an empty array, an overwritten key keeps its position, a deleted and re-added key moves to the end. The slot is typed from the declaration when every store to the variable is that one call and a store comes before every read, the same proof the hb_ATokens slot uses. Any other shape (a read before the first store, a store under a condition only, another value stored into the same variable) is now rejected by name instead of with the generic mismatch message. Not covered: hb_HValues over string values still stops at run time with the existing Limit message (the oracle returns them); integer and mixed keys in hb_HKeys keep their Limit. Tests: `tests/hkeys1/check.sh`.

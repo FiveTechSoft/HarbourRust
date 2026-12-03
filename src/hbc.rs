@@ -9066,6 +9066,10 @@ thread_local! { static HASH_CASE_LOGICAL_MODE: std::cell::Cell<bool> = const {st
 fn hash_case_logical_profile()->bool {
     HASH_CASE_LOGICAL_MODE.with(|v|v.get()) && DECIMAL_LOCAL_PROFILE.with(|v|v.get()) && !MACRO_CONTEXT.with(|v|v.get())
 }
+// HKEYS2: hb_HKeys returns keys of both kinds when the program uses literal
+// integer hash keys. The result is then a Dyn-cell array (DArrDyn: owned
+// string cells tag 4, integer cells tag 9), otherwise the typed string array.
+fn hkeys_result_ty()->Ty { if HASH_I64_LITERAL.with(|v|v.get()) {Ty::DArrDyn} else {Ty::DArrS} }
 fn hash_i64_literal(e:&Expr)->bool {
     let yes=matches!(e,Expr::Int(v) if v.parse::<i64>().is_ok()) && DECIMAL_LOCAL_PROFILE.with(|v|v.get()) && !MACRO_CONTEXT.with(|v|v.get());
     if yes { HASH_I64_LITERAL.with(|v|v.set(true)); }
@@ -10822,7 +10826,7 @@ fn type_expr(e: &Expr, env: &mut [Local], sigs: &mut Vec<Sig>, n: usize) -> Resu
                 if !matches!(&args[0], Expr::Var(_)) || type_expr(&args[0], env, sigs, n)? != Ty::Hash {
                     return Err(format!("line {}: `hb_HKeys` expects a hash variable (its slot is passed by address)", n));
                 }
-                return Ok(Ty::DArrS);
+                return Ok(hkeys_result_ty());
             }
             if is_builtin(id, "hb_hhaskey") {
                 // hb_HHasKey(h, key): .T./.F. by a byte-exact,
@@ -15470,7 +15474,8 @@ fn check_stmts(stmts: &[Stmt], env: &mut Vec<Local>, sigs: &mut Vec<Sig>, ret: &
                 };
                 let t = if t==Ty::Dyn && matches!(e,Expr::Nil) && !byref_names.contains(id)
                     && bare_local_is_fresh_array(stmts,si,id) {Ty::DArr} else {t};
-                let t=if t==Ty::Dyn && matches!(e,Expr::Nil) && !byref_names.contains(id) && (bare_local_is_tokens(stmts,si,id)||bare_local_is_hkeys(stmts,si,id)){Ty::DArrS}else{t};
+                let t=if t==Ty::Dyn && matches!(e,Expr::Nil) && !byref_names.contains(id) && bare_local_is_tokens(stmts,si,id){Ty::DArrS}else{t};
+                let t=if t==Ty::Dyn && matches!(e,Expr::Nil) && !byref_names.contains(id) && bare_local_is_hkeys(stmts,si,id){hkeys_result_ty()}else{t};
                 let t=if t==Ty::Dyn && matches!(e,Expr::Nil) && !byref_names.contains(id) && bare_local_is_hvalues(stmts,si,id) {Ty::DArr} else {t};
                 let t=if t==Ty::Dyn&&matches!(e,Expr::Nil)&&!byref_names.contains(id)&&bare_local_is_nested_i64_array(stmts,si,id){Ty::DArr2}else{t};
                 // Front (b): a local pre-scanned as holding objects of
@@ -23660,7 +23665,7 @@ fn cg_expr_inner(e: &Expr, env: &[CgLocal], sigs: &[Sig], strs: &mut Vec<String>
             // never mutated. Returns rax = data pointer, rdx = count.
             if let Expr::Var(v) = &args[0] {
                 let var = env.iter().rev().find(|x| x.name == *v).expect("checked");
-                out.push_str(&format!("    lea -{}(%rbp), %rdi\n    call hbc_hkeys\n", var.off));
+                out.push_str(&format!("    lea -{}(%rbp), %rdi\n    call {}\n", var.off, if HASH_I64_LITERAL.with(|v|v.get()) {"hbc_hkeys_dyn"} else {"hbc_hkeys"}));
             } else {
                 unreachable!("checked: hb_HKeys takes a hash variable");
             }
@@ -27019,7 +27024,7 @@ fn expr_ty(e: &Expr, env: &[CgLocal], sigs: &[Sig]) -> Ty {
 
             if is_builtin(id, "afill") {return Ty::DArr;}
             if is_builtin(id, "array") { return match args.len() { 1 => Ty::DArr, 2 => Ty::DArr2, 3 => Ty::DArr3, _ => Ty::DArr4 }; }
-            if is_builtin(id, "hb_hkeys") { return Ty::DArrS; }
+            if is_builtin(id, "hb_hkeys") { return hkeys_result_ty(); }
             if is_builtin(id, "hb_hhaskey") { return Ty::Bool; }
             if is_builtin(id, "hb_hpos") { return Ty::I64; }
             if is_builtin(id, "hb_hscan") { return Ty::I64; }
@@ -27805,7 +27810,8 @@ fn layout_locals(stmts: &[Stmt], env: &mut Vec<CgLocal>, sigs: &[Sig], frame: &m
                 // one shared predicate.
                 if t == Ty::Dyn && matches!(e, Expr::Nil) && !byref_names.contains(id) && bare_local_is_for_counter(stmts, si, id) { t = Ty::I64; }
                 if t==Ty::Dyn && matches!(e,Expr::Nil) && !byref_names.contains(id) && bare_local_is_fresh_array(stmts,si,id) {t=Ty::DArr;}
-                if t==Ty::Dyn && matches!(e,Expr::Nil) && !byref_names.contains(id) && (bare_local_is_tokens(stmts,si,id)||bare_local_is_hkeys(stmts,si,id)){t=Ty::DArrS;}
+                if t==Ty::Dyn && matches!(e,Expr::Nil) && !byref_names.contains(id) && bare_local_is_tokens(stmts,si,id){t=Ty::DArrS;}
+                if t==Ty::Dyn && matches!(e,Expr::Nil) && !byref_names.contains(id) && bare_local_is_hkeys(stmts,si,id){t=hkeys_result_ty();}
                 if t==Ty::Dyn && matches!(e,Expr::Nil) && !byref_names.contains(id) && bare_local_is_hvalues(stmts,si,id) {t=Ty::DArr;}
                 if t==Ty::Dyn&&matches!(e,Expr::Nil)&&!byref_names.contains(id)&&bare_local_is_nested_i64_array(stmts,si,id){t=Ty::DArr2;}
                 // Front (b) DYNSEND2: in lockstep with the checker, a
@@ -29942,8 +29948,10 @@ fn cg_stmts(stmts: &[Stmt], env: &mut Vec<CgLocal>, frame: &mut usize, sigs: &[S
                 if bare_cnt { t = Ty::I64; }
                 let bare_arr=t==Ty::Dyn && matches!(e,Expr::Nil) && !byref_names.contains(id) && (bare_local_is_fresh_array(stmts,si,id)||bare_local_is_hvalues(stmts,si,id));
                 if bare_arr {t=Ty::DArr;}
-                let bare_tokens=t==Ty::Dyn && matches!(e,Expr::Nil) && !byref_names.contains(id) && (bare_local_is_tokens(stmts,si,id)||bare_local_is_hkeys(stmts,si,id));
+                let bare_tokens=t==Ty::Dyn && matches!(e,Expr::Nil) && !byref_names.contains(id) && bare_local_is_tokens(stmts,si,id);
                 if bare_tokens {t=Ty::DArrS;}
+                let bare_hkeys=t==Ty::Dyn && matches!(e,Expr::Nil) && !byref_names.contains(id) && bare_local_is_hkeys(stmts,si,id);
+                if bare_hkeys {t=hkeys_result_ty();}
                 let bare_nested=t==Ty::Dyn&&matches!(e,Expr::Nil)&&!byref_names.contains(id)&&bare_local_is_nested_i64_array(stmts,si,id);
                 if bare_nested{t=Ty::DArr2;}
                 // Front (b) DYNSEND2: same KEEP_DYN widening as the
@@ -29954,14 +29962,18 @@ fn cg_stmts(stmts: &[Stmt], env: &mut Vec<CgLocal>, frame: &mut usize, sigs: &[S
                 if let Some(ci) = OBJ_NARROW.with(|m| m.borrow().get(&(CUR_FN.with(|c| c.borrow().clone()), id.clone())).copied()) { t = Ty::Obj(ci); }
                 *frame += size_of(t);
                 let off = *frame;
-                if bare_cnt || bare_arr || bare_tokens || bare_nested {
+                if bare_cnt || bare_arr || bare_tokens || bare_hkeys || bare_nested {
                     if bare_nested{out.push_str(&format!("    mov -{}(%rbp), %rdi\n    test %rdi, %rdi\n    je 84f\n    mov -{}(%rbp), %rsi\n    call hbc_free2\n84:\n",off,off-8));}
                     if bare_arr {
                         // AFill's delayed LOCAL has the same repeated-entry
                         // lifetime as the token-array slot below.
                         vas::emit_flat(out,&format!("    mov -{}(%rbp), %rdi\n    test %rdi, %rdi\n    je 85f\n    mov -{}(%rbp), %rdx\n    call hbc_float_cells_release\n    mov $16, %esi\n    call hbc_free\n85:\n",off,off-8));
                     }
-                    if bare_tokens {
+                    if bare_hkeys && t==Ty::DArrDyn {
+                        let k=fresh_lbl();
+                        out.push_str(&format!("    mov -{}(%rbp), %rdi\n    test %rdi, %rdi\n    je .Lbarehkeys_empty{k}\n    mov -{}(%rbp), %rsi\n    call hbc_dfree\n.Lbarehkeys_empty{k}:\n",off,off-8));
+                    }
+                    if bare_tokens || (bare_hkeys && t==Ty::DArrS) {
                         // LOCAL executes again on every loop entry. The slot
                         // is zeroed by the prologue only once, not per entry.
                         let k=fresh_lbl();
@@ -34874,6 +34886,91 @@ hbc_hkeys:
     movq $2, (%r10)
 53: inc %r14
     jmp 50b
+51: lea 8(%rbx), %rax
+    mov %r13, %rdx
+    add $8, %rsp
+    pop %r15
+    pop %r14
+    pop %r13
+    pop %r12
+    pop %rbx
+    pop %rbp
+    ret
+
+# hbc_hkeys_dyn (HKEYS2): same contract as hbc_hkeys but the result cells
+# are Dyn: a string key is {tag 4, owned copy}, a literal integer key (tag
+# bit 63 of the stored length, 16 uppercase hex digits) is {tag 9, value}.
+# The array is released with hbc_dfree(ptr, count).
+hbc_hkeys_dyn:
+    push %rbp
+    mov %rsp, %rbp
+    push %rbx
+    push %r12
+    push %r13
+    push %r14
+    push %r15
+    sub $8, %rsp
+    mov (%rdi), %r12
+    mov 8(%rdi), %r13
+    mov $0x0FFFFFFFFFFFFFFF, %rax
+    cmp %rax, %r13
+    ja hbc_oom
+    mov %r13, %rdi
+    shl $4, %rdi
+    add $8, %rdi
+    call hbc_alloc
+    mov %rax, %rbx
+    mov %r13, (%rbx)
+    xor %r14d, %r14d
+    # cells start as tag-1 NIL so a mid-copy failure leaves a walkable array
+    lea 8(%rbx), %r10
+50: cmp %r13, %r14
+    jae 54f
+    mov %r14, %rax
+    shl $4, %rax
+    movq $1, (%r10,%rax)
+    movq $0, 8(%r10,%rax)
+    inc %r14
+    jmp 50b
+54: xor %r14d, %r14d
+55: cmp %r13, %r14
+    jae 51f
+    mov %r14, %rax
+    shl $5, %rax
+    lea (%r12,%rax), %r15
+    mov 8(%r15), %rsi
+    test %rsi, %rsi
+    js 56f
+    mov (%r15), %rdi
+    call hbc_strcpy
+    mov %r14, %rdx
+    shl $4, %rdx
+    lea 8(%rbx,%rdx), %r10
+    mov %rax, 8(%r10)
+    movq $4, (%r10)
+    jmp 53f
+56: mov (%r15), %rsi
+    xor %eax, %eax
+    xor %ecx, %ecx
+57: cmp $16, %rcx
+    jae 58f
+    movzbl (%rsi,%rcx), %edx
+    cmp $65, %edx
+    jb 59f
+    sub $55, %edx
+    jmp 60f
+59: sub $48, %edx
+60: shl $4, %rax
+    or %rdx, %rax
+    inc %rcx
+    jmp 57b
+58: mov %r14, %rdx
+    shl $4, %rdx
+    lea 8(%rbx,%rdx), %r10
+    mov %rax, 8(%r10)
+    movq $9, (%r10)
+53: inc %r14
+    jmp 55b
 51: lea 8(%rbx), %rax
     mov %r13, %rdx
     add $8, %rsp
@@ -46641,6 +46738,7 @@ fn main() {
         let mut cur: Vec<Sig> = Vec::with_capacity(funcs.len());
         let before = view.clone();
         let dobj_before = DATA_OBJ.with(|m| m.borrow().clone());
+        let i64key_before = HASH_I64_LITERAL.with(|v| v.get());
         let aview_safe = aview_candidates(&funcs, &view, true);
         let aview_intent = aview_candidates(&funcs, &view, false);
         // Argument evidence (arg_ev) is NOT reset between rounds: the
@@ -46818,6 +46916,7 @@ fn main() {
         // (monotone false -> true), so a late caller in this round is
         // not lost by an early copy.
         let converged = cur.len() == before.len()
+            && HASH_I64_LITERAL.with(|v| v.get()) == i64key_before
             && DATA_OBJ.with(|m| *m.borrow() == dobj_before)
             && cur.iter().zip(before.iter()).all(|(c, b)| c.name == b.name && c.params == b.params && c.ret == b.ret && c.inferred == b.inferred)
             && view.iter().zip(before.iter()).all(|(v, b)| v.name == b.name && v.borrowed == b.borrowed && v.arr_moved == b.arr_moved && v.aview == b.aview
@@ -47023,12 +47122,16 @@ fn main() {
     // logical flags. Until their own increments, reject either combination
     // with new integer keys before any emission. Never expose encoded bytes.
     if HASH_I64_LITERAL.with(|v|v.get()) {
-        let mut enumeration=false;let mut case_mutation=false;
-        for f in &funcs { visit_stmts_ref(&f.stmts,&mut |s| {if matches!(s,Stmt::HSetCaseMatch(..)) {case_mutation=true;}},&mut |e| {
-            if matches!(e,Expr::Call(id,_) if is_builtin(id,"hb_hkeys") || is_builtin(id,"hb_hkeyat")) { enumeration=true; }
+        let mut enumeration=false;let mut case_mutation=false;let mut hkeys_calls=0usize;let mut hkeys_stores=0usize;
+        for f in &funcs { visit_stmts_ref(&f.stmts,&mut |s| {if matches!(s,Stmt::HSetCaseMatch(..)) {case_mutation=true;} if matches!(s,Stmt::Assign(_,_,Expr::Call(id,_))|Stmt::Local(_,_,Expr::Call(id,_)) if is_builtin(id,"hb_hkeys")) {hkeys_stores+=1;}},&mut |e| {
+            if matches!(e,Expr::Call(id,_) if is_builtin(id,"hb_hkeys")) { hkeys_calls+=1; }
+            if matches!(e,Expr::Call(id,_) if is_builtin(id,"hb_hkeyat")) { enumeration=true; }
             if matches!(e,Expr::Send(_,method,_) if method.eq_ignore_ascii_case("__enumkey")){enumeration=true;}
         }); }
         if case_mutation { eprintln!("error: Limit: literal integer hash keys cannot be combined with hb_HSetCaseMatch in this increment");process::exit(1); }
+        // HKEYS2: hb_HKeys is admitted only as the whole right side of a store
+        // (the typed Dyn-cell slot); any other use keeps the string-only limit.
+        if hkeys_calls!=hkeys_stores { enumeration=true; }
         if enumeration { eprintln!("error: Limit: literal integer hash keys cannot be combined with hb_HKeys/hb_HKeyAt in this increment (their result ABI is string-only)");process::exit(1); }
     }
 
