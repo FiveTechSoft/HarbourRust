@@ -561,7 +561,7 @@ pos2 tests/t562_casematch_merge.prg tests/expectations/qout/t562_casematch_merge
 pos2 tests/t563_casematch_emptyclone.prg tests/expectations/qout/t563_casematch_emptyclone.linux.out tests/expectations/qout/t563_casematch_emptyclone.windows.out
 pos2 tests/t564_casematch_owned.prg tests/expectations/qout/t564_casematch_owned.linux.out tests/expectations/qout/t564_casematch_owned.windows.out
 neg tests/t565_neg_casematch_type.prg hb_HSetCaseMatch expects a hash variable
-neg tests/t566_neg_casematch_flag.prg the hb_HSetCaseMatch flag is an integer
+neg tests/t566_neg_casematch_flag.prg the hb_HSetCaseMatch flag must be a logical
 neg tests/t567_neg_casematch_getter.prg `hb_HCaseMatch` expects a hash variable
 pos2 tests/t568_hscan.prg tests/expectations/qout/t568_hscan.linux.out tests/expectations/qout/t568_hscan.windows.out
 pos2 tests/t569_hscan_edges.prg tests/expectations/qout/t569_hscan_edges.linux.out tests/expectations/qout/t569_hscan_edges.windows.out

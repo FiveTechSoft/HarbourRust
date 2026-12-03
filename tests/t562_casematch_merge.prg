@@ -2,6 +2,7 @@
 // overwrites "a" with the source value and keeps its own key casing;
 // a SENSITIVE dst inserts the source's case variant as a new entry even
 // when the SOURCE is insensitive (oracle hk175).
+// HCASE1: the integer flag 0 is ignored (oracle hcm_i0); expectation regenerated from a fresh oracle capture.
 function main()
     local d1 := {"a" => 1}
     local s1 := {"A" => 2}

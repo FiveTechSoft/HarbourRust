@@ -2,6 +2,7 @@
 // insensitive mode overwrites in place (len stays 1), the stored key
 // keeps its ORIGINAL casing ("a") and re-tightening restores the miss
 // (oracle hk170).
+// HCASE1: the integer flag 0 is ignored (oracle hcm_i0); expectation regenerated from a fresh oracle capture.
 function main()
     local h := {"a" => 1}
     local ks := hb_HKeys(h)

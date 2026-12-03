@@ -9062,10 +9062,11 @@ fn find_set_into(e: &Expr, roots: &[String]) -> Option<String> {
 // Literal integer hash keys carry a separate kind bit, never user string
 // spelling. Only the measured ordinary-Linux profile can admit this route.
 thread_local! { static HASH_I64_LITERAL: std::cell::Cell<bool> = const {std::cell::Cell::new(false)}; }
-thread_local! { static HASH_CASE_LOGICAL_MODE: std::cell::Cell<bool> = const {std::cell::Cell::new(false)}; }
-fn hash_case_logical_profile()->bool {
-    HASH_CASE_LOGICAL_MODE.with(|v|v.get()) && DECIMAL_LOCAL_PROFILE.with(|v|v.get()) && !MACRO_CONTEXT.with(|v|v.get())
-}
+// HCASE1: the logical CaseMatch contract is the only one. hb_HCaseMatch(h)
+// is a logical, a logical flag acts, every other flag value is accepted and
+// ignored, hb_HClear keeps the mode. Kept as a function so every site that
+// used to ask for the opt-in profile reads the same answer.
+fn hash_case_logical_profile()->bool { true }
 // HKEYS2: hb_HKeys returns keys of both kinds when the program uses literal
 // integer hash keys. The result is then a Dyn-cell array (DArrDyn: owned
 // string cells tag 4, integer cells tag 9), otherwise the typed string array.
@@ -10939,7 +10940,7 @@ fn type_expr(e: &Expr, env: &mut [Local], sigs: &mut Vec<Sig>, n: usize) -> Resu
             if is_builtin(id, "hb_hcasematch") {
                 let logical=hash_case_logical_profile();
                 if args.len()!=1 && !(logical && args.len()==2) {
-                    return Err(format!("line {}: `hb_HCaseMatch` takes one hash argument by default; --hash-logical-case on ordinary Linux enables a logical flag",n));
+                    return Err(format!("line {}: `hb_HCaseMatch` takes a hash argument and an optional logical flag",n));
                 }
                 let idx=match &args[0] {
                     Expr::Var(v) => env.iter().position(|x|x.name==*v),
@@ -16790,8 +16791,12 @@ fn check_stmts(stmts: &[Stmt], env: &mut Vec<Local>, sigs: &mut Vec<Sig>, ret: &
                     return Err(format!("line {}: use of moved value `{}`", n, id));
                 }
                 let flag=type_expr(e, env, sigs, *n)?;
-                if flag != Ty::I64 && !(flag==Ty::Bool && hash_case_logical_profile()) {
-                    return Err(format!("line {}: the hb_HSetCaseMatch flag is an integer in this increment (1 sensitive, 0 insensitive)", n));
+                // HCASE1 (oracle hcm_*): a logical flag acts; integers, strings
+                // and NIL are accepted and ignored. Other flag expressions
+                // (Dyn values, owned strings, floats) are not typed here.
+                let ignored_ok = flag==Ty::I64 || (flag==Ty::Str && matches!(e,Expr::Str(_))) || (flag==Ty::Dyn && matches!(e,Expr::Nil));
+                if flag != Ty::Bool && !ignored_ok {
+                    return Err(format!("line {}: the hb_HSetCaseMatch flag must be a logical, an integer, a string literal or NIL in this increment", n));
                 }
                 apply_moves(e, env, sigs, true);
             }
@@ -32739,11 +32744,16 @@ fn cg_stmts(stmts: &[Stmt], env: &mut Vec<CgLocal>, frame: &mut usize, sigs: &[S
                 // flag (allocating a header-only block when the hash has
                 // no block yet - hk176's empty-flagged case).
                 let var = env.iter().rev().find(|x| x.name == *id).expect("checked");
-                cg_value(e, env, sigs, strs, out, target);
-                out.push_str(&format!("    mov %rax, %rsi
+                if expr_ty(e, env, sigs) == Ty::Bool {
+                    cg_value(e, env, sigs, strs, out, target);
+                    out.push_str(&format!("    mov %rax, %rsi
     lea -{}(%rbp), %rdi
     call hbc_hsetcasematch
 ", var.off));
+                } else if expr_ty(e, env, sigs) == Ty::I64 {
+                    // An integer flag is evaluated for its effects and ignored.
+                    cg_value(e, env, sigs, strs, out, target);
+                }
             }
             Stmt::HDel(_, id, e) => {
                 // hb_HDel: key first (borrowed - hbc_hdel only reads it),
@@ -46162,7 +46172,7 @@ fn main() {
   omitted output uses the input stem in the current directory (.exe on Windows target), preserving case
   output ending in .s writes assembly; any other name writes the selected target executable directly
   -Dname[=value] or -D name[=value] defines an object-like macro before preprocessing; repeated names use the last value
-  --hash-logical-case opts into logical hash flags and clear-preserve (ordinary Linux only)
+  --hash-logical-case is obsolete and has no effect (the logical hash flag contract is the default)
   flag --external-as keeps the external as/ld path; --instrument, --no-arena, --no-prune, --no-peephole, --no-loopreg, --no-escape-analysis, --experimental-llvm[-no-trace]
   --harbour-rdd links Harbour 3.2's own VM + RDD for DBF access (Windows; needs MinGW gcc and --harbour-dir=<install> or HB_DIR; --harbour-dll links harbour-32-x64.dll)"); process::exit(2); }
             _ => pos.push(a),
@@ -46176,7 +46186,7 @@ fn main() {
   omitted output uses the input stem in the current directory (.exe on Windows target), preserving case
   output ending in .s writes assembly; any other name writes the selected target executable directly
   -Dname[=value] or -D name[=value] defines an object-like macro before preprocessing; repeated names use the last value
-  --hash-logical-case opts into logical hash flags and clear-preserve (ordinary Linux only)
+  --hash-logical-case is obsolete and has no effect (the logical hash flag contract is the default)
   flag --external-as keeps the external as/ld path; --instrument, --no-arena, --no-prune, --no-peephole, --no-loopreg, --no-escape-analysis, --experimental-llvm[-no-trace]
   --harbour-rdd links Harbour 3.2's own VM + RDD for DBF access (Windows; needs MinGW gcc and --harbour-dir=<install> or HB_DIR; --harbour-dll links harbour-32-x64.dll)");
         process::exit(2);
@@ -46463,8 +46473,8 @@ fn main() {
     DECIMAL_LOCAL_PROFILE.with(|v|v.set(CURDIR_LINUX_NATIVE.with(|v|v.get()) && !decimal_thread_profile));
     PCOUNT_PROFILE.with(|v|v.set((CURDIR_LINUX_NATIVE.with(|v|v.get()) || DIRMAKE_WIN.with(|v|v.get())) && !decimal_thread_profile));
     if (!DECIMAL_LOCAL_PROFILE.with(|v|v.get())||MACRO_CONTEXT.with(|v|v.get())) && funcs.iter().any(|f|f.stmts.iter().any(|s|matches!(s,Stmt::Static(_,id,_)if module_static::kind(&f.name,id)==Some(Ty::RefDyn)))){eprintln!("error: module STATIC NIL scalars require ordinary Linux without threads/macros");process::exit(1);}
-    if hash_case_mode && (!DECIMAL_LOCAL_PROFILE.with(|v|v.get()) || MACRO_CONTEXT.with(|v|v.get())) {eprintln!("error: hb_HCaseMatch logical mode requires ordinary Linux without threads or macros");process::exit(1);}
-    HASH_CASE_LOGICAL_MODE.with(|v|v.set(hash_case_mode));
+    // --hash-logical-case is obsolete: the logical contract is the default now.
+    if hash_case_mode { eprintln!("warning: --hash-logical-case is obsolete and has no effect: the logical hb_HCaseMatch contract is the default (HCASE1)"); }
     if optional_block::lower(&mut funcs) && (!DECIMAL_LOCAL_PROFILE.with(|v|v.get()) || MACRO_CONTEXT.with(|v|v.get())) {eprintln!("error: static optional-block wrappers require ordinary Linux without threads or macros");process::exit(1);}
     // Normalize the measured no-argument empty-date constructor before
     // all existing SToD checker/lowering paths index its sole argument.

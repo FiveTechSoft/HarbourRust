@@ -1,6 +1,7 @@
 // t559: a case-variant write with two variants present overwrites the
 // LAST match (the "A" entry) and keeps both entries and their original
 // casing (oracle hk172).
+// HCASE1: the integer flag 0 is ignored (oracle hcm_i0); expectation regenerated from a fresh oracle capture.
 function main()
     local h := {"a" => 1, "A" => 2}
     local ks := hb_HKeys(h)
