@@ -22,11 +22,13 @@ codeblock_param needs a receiver of a declared class
 foreach_expr iterates a variable or a function result
 colon_self expected a member name after
 LIST
-for f in not_found_runtime not_found_recover name_spaces name_empty; do
+for f in not_found_runtime name_spaces name_empty; do
   $H $D/rej/$f.prg $T/s >/dev/null 2>&1 || { echo "FAIL stop $f (compile)"; fail=1; continue; }
   timeout 10 $T/s </dev/null > $T/s.out 2> $T/s.err; rc=$?
   if [ $rc -ne 0 ] && grep -q 'dynamic message not resolved' $T/s.err && ! grep -q 'not reached\|after\|recovered' $T/s.out; then echo "PASS loud stop $f (oracle: catchable error 1004)"; else echo "FAIL stop $f (rc=$rc)"; fail=1; fi
 done
+# inside BEGIN SEQUENCE the unresolved message is caught, as in the oracle (SEQERR3)
+$H $D/rej/not_found_recover.prg $T/s >/dev/null 2>&1 && timeout 10 $T/s </dev/null > $T/s.out 2>&1; cmp -s $T/s.out $D/rej/not_found_recover.oracle && echo "PASS not_found_recover caught == oracle capture" || { echo "FAIL not_found_recover"; fail=1; }
 # output printed before the runtime stop must reach stdout (not lost in a buffer)
 $H $D/rej/not_found_runtime.prg $T/s >/dev/null 2>&1 && timeout 10 $T/s </dev/null > $T/s.out 2>/dev/null; grep -q before $T/s.out && echo "PASS output before the stop is flushed" || { echo "FAIL flush before stop"; fail=1; }
 # windows / macho / macho-arm64 reject the dynamic send at compile time (the stop is a Linux runtime stop)

@@ -4,6 +4,9 @@ Short notes on changes that alter published behavior. The tests have no README. 
 
 ## Unreleased
 
+### Third delivery of recoverable runtime errors (delegated decision of the parent agent)
+
+A non-string Dyn value reaching Upper, Lower, AllTrim, Left, SubStr or CToD, and an unresolved dynamic message `o:&name()`, are now catchable inside BEGIN SEQUENCE as in the oracle (one probe per error: 1102, 1103, 2022, 1124, 1110, 1119, 1004). Outside a sequence the named Limit stop is unchanged (rc 1). The Dyn consumers exist on Linux only, so there is no Windows or Mach-O twin. Left out because the oracle gives a value: Right, hb_base64Decode and hb_DiskSpace of a non-string; the other Limit stops are model limits, listed in `tests/seqerr3/README.md`. `tests/dyndisp` now checks the unresolved-message case against the oracle capture instead of a loud stop. Reclassified by this change: ft_elapmin(NIL, NIL), the one named runtime limit of the unit-parity audit, now equals the oracle (`tests/unitparity2/h_elapmil_15`; 35 equal, 34 named rejections). Tests: `tests/seqerr3`. Runtime cost: none on the hot paths. Census count unchanged (see package).
 ### Unit parity: numtxten, dectobin, elapmil, gcd reclassified (tests only; delegated decision of the parent agent)
 
 These four units were listed as "compile but differ" because the oracle hangs on an error dialog. That was an artefact of our harness (calls outside BEGIN SEQUENCE). Inside a sequence the oracle catches every error and gives a capture. Fresh result: gcd equals the oracle (21 calls); numtxten, dectobin, elapmil over 69 one-call programs: 34 equal, 34 named compile-time rejections of the call shape, 1 named runtime limit (ft_elapmin(NIL, NIL): the oracle catches the error, hbc exits rc 1 with "Limit: Dyn string slice requires a string source"). No compiler change. Tests: `tests/unitparity1` (h_gcd added), `tests/unitparity2`, both with the Harbour tree path in ORACLE_SRC.

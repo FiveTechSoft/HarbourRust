@@ -20494,10 +20494,10 @@ fn cg_expr_inner(e: &Expr, env: &[CgLocal], sigs: &[Sig], strs: &mut Vec<String>
                 let cond = Expr::Cmp(CmpOp::EqEq, Box::new(Expr::Call("lower".to_string(), vec![a[0].clone()])), Box::new(Expr::Str(l.clone())));
                 cg_cond_jump(&cond, env, sigs, strs, out, target, &format!(".Ldyny{k}_{i}"));
             }
-            // no candidate method matched the name: loud stop (Harbour: catchable error 1004 Message not found)
+            // no candidate method matched the name: inside BEGIN SEQUENCE a catchable "Message not found" (Harbour error 1004); outside a sequence a loud stop
             let msg = "Limit: dynamic message not resolved (no method of that name and arity)\n";
             let bytes: Vec<String> = msg.bytes().map(|b| b.to_string()).collect();
-            out.push_str(&format!("    jmp .Ldynsm{k}\n.Ldynsmsg{k}:\n    .byte {}\n.Ldynsm{k}:\n    lea .Ldynsmsg{k}(%rip), %rsi\n    mov ${}, %edx\n    mov $2, %edi\n    mov $1, %eax\n    syscall\n    mov $60, %eax\n    mov $1, %edi\n    syscall\n", bytes.join(","), msg.len()));
+            out.push_str(&format!("    jmp .Ldynsm{k}\n.Ldynsmsg{k}:\n    .byte {}\n.Ldynsm{k}:\n    cmpq $0, hbc_seq_edepth(%rip)\n    je .Ldynspr{k}\n    lea .LseqD_msgnf(%rip), %rsi\n    jmp hbc_seq_throw_error\n.Ldynspr{k}:\n    lea .Ldynsmsg{k}(%rip), %rsi\n    mov ${}, %edx\n    mov $2, %edi\n    mov $1, %eax\n    syscall\n    mov $60, %eax\n    mov $1, %edi\n    syscall\n", bytes.join(","), msg.len()));
             for (i, c) in a[1..].chunks(2).enumerate() {
                 out.push_str(&format!(".Ldyny{k}_{i}:\n"));
                 if disc { cg_send_discard(&c[1], env, sigs, strs, out, target); } else { cg_expr(&c[1], env, sigs, strs, out, target); }
@@ -22080,7 +22080,7 @@ fn cg_expr_inner(e: &Expr, env: &[CgLocal], sigs: &[Sig], strs: &mut Vec<String>
             out.push_str("    mov %rax, 16(%rsp)\n");cg_dyn_stack_release(out,0,false);
             out.push_str(&format!("    mov 16(%rsp), %rax\n    add $32, %rsp\n    jmp .Ldctod_end{k}\n.Ldctod_limit{k}:\n"));
             cg_dyn_stack_release(out,0,false);let msg="Limit: CTOD of a dynamic value requires a string in this increment\n";let si=strs.len();strs.push(msg.to_string());
-            out.push_str(&format!("    add $32, %rsp\n    lea .Lstr{si}(%rip), %rax\n    mov ${}, %edx\n    call hbc_write_bytes\n    jmp hbc_panic_exit\n.Ldctod_end{k}:\n",msg.len()));
+            out.push_str(&format!("    add $32, %rsp\n    cmpq $0, hbc_seq_edepth(%rip)\n    je .Ldctod_pr{k}\n    lea .LseqD_roundarg(%rip), %rsi\n    jmp hbc_seq_throw_error\n.Ldctod_pr{k}:\n    lea .Lstr{si}(%rip), %rax\n    mov ${}, %edx\n    call hbc_write_bytes\n    jmp hbc_panic_exit\n.Ldctod_end{k}:\n",msg.len()));
         }
         Expr::Call(id,args) if is_builtin(id,"ctod") => {
             let temp=expr_ty(&args[0],env,sigs)==Ty::StrOwn && !matches!(&args[0],Expr::Var(_));
@@ -42273,6 +42273,7 @@ fn emit_strings(out: &mut String, strs: &[String]) {
     out.push_str(".quad 25\n.LseqD_bound:\n    .byte 66,111,117,110,100,32,101,114,114,111,114,58,32,97,114,114,97,121,32,97,99,99,101,115,115\n");
     out.push_str(".quad 23\n.LseqD_div0:\n    .byte 69,114,114,111,114,58,32,100,105,118,105,115,105,111,110,32,98,121,32,122,101,114,111\n");
     out.push_str(".quad 32\n.LseqD_type:\n    .byte 84,121,112,101,32,101,114,114,111,114,58,32,78,73,76,32,117,115,101,100,32,97,115,32,97,32,110,117,109,98,101,114\n");
+    out.push_str(".quad 17\n.LseqD_msgnf:\n    .byte 77,101,115,115,97,103,101,32,110,111,116,32,102,111,117,110,100\n");
     out.push_str(".quad 14\n.LseqD_roundarg:\n    .byte 65,114,103,117,109,101,110,116,32,101,114,114,111,114\n");
     out.push_str(".Lroundargmsg:\n    .byte 65,114,103,117,109,101,110,116,32,101,114,114,111,114,10\n");
     out.push_str(".quad 20\n.LseqD_asize:\n    .byte 65,83,105,122,101,58,32,110,101,103,97,116,105,118,101,32,115,105,122,101\n");
@@ -50072,7 +50073,7 @@ fn cg_dyn_string_unary(id:&str,e:&Expr,env:&[CgLocal],sigs:&[Sig],strs:&mut Vec<
     out.push_str("    mov %rax, 16(%rsp)\n    mov %rdx, 24(%rsp)\n");cg_dyn_stack_release(out,0,false);
     out.push_str(&format!("    mov 16(%rsp), %rax\n    mov 24(%rsp), %rdx\n    add $32, %rsp\n    jmp .Ldsu_end{k}\n.Ldsu_limit{k}:\n"));
     cg_dyn_stack_release(out,0,false);let msg="Limit: Dyn string consumer requires a string value in this increment\n";let si=strs.len();strs.push(msg.to_string());
-    out.push_str(&format!("    add $32, %rsp\n    lea .Lstr{si}(%rip), %rax\n    mov ${}, %edx\n    call hbc_write_bytes\n    jmp hbc_panic_exit\n.Ldsu_end{k}:\n",msg.len()));
+    out.push_str(&format!("    add $32, %rsp\n    cmpq $0, hbc_seq_edepth(%rip)\n    je .Ldsu_pr{k}\n    lea .LseqD_roundarg(%rip), %rsi\n    jmp hbc_seq_throw_error\n.Ldsu_pr{k}:\n    lea .Lstr{si}(%rip), %rax\n    mov ${}, %edx\n    call hbc_write_bytes\n    jmp hbc_panic_exit\n.Ldsu_end{k}:\n",msg.len()));
 }
 
 // Own Dyn source snapshot is retained through count evaluation. A local
@@ -50087,7 +50088,8 @@ fn cg_dyn_string_slice(id:&str,a:&Expr,b:&Expr,env:&[CgLocal],sigs:&[Sig],strs:&
     out.push_str(&format!("    mov 16(%rsp), %rax\n    mov 24(%rsp), %rdx\n    add $64, %rsp\n    jmp .Ldsl_end{k}\n.Ldsl_catch{k}:\n"));
     cg_dyn_stack_release(out,0,false);out.push_str(&format!("    add $64, %rsp\n    jmp hbc_seq_unwind\n.Ldsl_limit{k}:\n"));
     cg_dyn_stack_release(out,0,false);let msg="Limit: Dyn string slice requires a string source in this increment\n";let si=strs.len();strs.push(msg.to_string());
-    out.push_str(&format!("    add $64, %rsp\n    lea .Lstr{si}(%rip), %rax\n    mov ${}, %edx\n    call hbc_write_bytes\n    jmp hbc_panic_exit\n.Ldsl_end{k}:\n",msg.len()));
+    let thr=if is_builtin(id,"left") {format!("    cmpq $0, hbc_seq_edepth(%rip)\n    je .Ldsl_pr{k}\n    lea .LseqD_roundarg(%rip), %rsi\n    jmp hbc_seq_throw_error\n.Ldsl_pr{k}:\n")} else {String::new()};
+    out.push_str(&format!("    add $64, %rsp\n{thr}    lea .Lstr{si}(%rip), %rax\n    mov ${}, %edx\n    call hbc_write_bytes\n    jmp hbc_panic_exit\n.Ldsl_end{k}:\n",msg.len()));
 }
 
 // Retain an owned Dyn source while numeric operands run once in source order.
@@ -50101,7 +50103,7 @@ fn cg_dyn_substr(args:&[Expr],env:&[CgLocal],sigs:&[Sig],strs:&mut Vec<String>,o
     cg_dyn_stack_release(out,0,false);out.push_str(&format!("    mov 16(%rsp), %rax\n    mov 24(%rsp), %rdx\n    add $64, %rsp\n    jmp .Ldss_end{k}\n.Ldss_catch{k}:\n"));
     cg_dyn_stack_release(out,0,false);out.push_str(&format!("    add $64, %rsp\n    jmp hbc_seq_unwind\n.Ldss_limit{k}:\n"));
     cg_dyn_stack_release(out,0,false);let msg="Limit: Dyn SubStr requires a string source in this increment\n";let si=strs.len();strs.push(msg.to_string());
-    out.push_str(&format!("    add $64, %rsp\n    lea .Lstr{si}(%rip), %rax\n    mov ${}, %edx\n    call hbc_write_bytes\n    jmp hbc_panic_exit\n.Ldss_end{k}:\n",msg.len()));
+    out.push_str(&format!("    add $64, %rsp\n    cmpq $0, hbc_seq_edepth(%rip)\n    je .Ldss_pr{k}\n    lea .LseqD_roundarg(%rip), %rsi\n    jmp hbc_seq_throw_error\n.Ldss_pr{k}:\n    lea .Lstr{si}(%rip), %rax\n    mov ${}, %edx\n    call hbc_write_bytes\n    jmp hbc_panic_exit\n.Ldss_end{k}:\n",msg.len()));
 }
 
 #[cfg(test)]
