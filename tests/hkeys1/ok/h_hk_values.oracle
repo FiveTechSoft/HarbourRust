@@ -1,0 +1,11 @@
+
+empty A          0
+vals A          5
+         1          5 N
+         2 NIL U
+         3 .T. L
+         4         -7 N
+         5 .F. L
+overwrite          5          6
+del          4          6 .T.         -7 .F.
+indep         99          6          4

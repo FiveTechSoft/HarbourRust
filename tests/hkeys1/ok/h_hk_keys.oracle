@@ -1,0 +1,15 @@
+
+empty A          0
+ins A          4
+         1 delta          4
+         2 alpha          1
+         3 Charlie          3
+         4 bravo          2
+overwrite          4 delta alpha Charlie bravo
+del          3 alpha Charlie bravo
+readd          4 alpha Charlie bravo delta
+indep zzz .T. .F.          4
+fe alpha
+fe Charlie
+fe bravo
+fe delta

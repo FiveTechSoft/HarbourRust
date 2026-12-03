@@ -15016,6 +15016,19 @@ fn bare_local_is_fresh_array(stmts:&[Stmt],idx:usize,name:&str)->bool {
 // when every reachable read is dominated by an exact ATokens store.
 // A loop can run zero times, so its stores never initialize the suffix.
 fn bare_local_is_tokens(stmts:&[Stmt],idx:usize,name:&str)->bool {
+    bare_local_stores_only(stmts,idx,name,"hb_atokens")
+}
+// HASH1/HKEYS1: a bare LOCAL whose every store is hb_HKeys(h) takes the
+// same typed string-array slot as the ATokens shape, under the same
+// definite-initialization proof.
+fn bare_local_is_hkeys(stmts:&[Stmt],idx:usize,name:&str)->bool {
+    bare_local_stores_only(stmts,idx,name,"hb_hkeys")
+}
+// ... and every store hb_HValues(h) takes the typed flat-array slot.
+fn bare_local_is_hvalues(stmts:&[Stmt],idx:usize,name:&str)->bool {
+    bare_local_stores_only(stmts,idx,name,"hb_hvalues")
+}
+fn bare_local_stores_only(stmts:&[Stmt],idx:usize,name:&str,builtin:&str)->bool {
     if !CURDIR_LINUX_NATIVE.with(|v|v.get()) || !DECIMAL_LOCAL_PROFILE.with(|v|v.get()) || MACRO_CONTEXT.with(|v|v.get()) || shared_local::active(){return false;}
     let mut escaped=false;
     visit_stmts_ref(stmts,&mut |_|{},&mut |e| {match e {
@@ -15024,29 +15037,30 @@ fn bare_local_is_tokens(stmts:&[Stmt],idx:usize,name:&str)->bool {
         _=>{}
     }});
     if escaped{return false;}
-    fn walk(ss:&[Stmt],name:&str,mut ready:bool,saw:&mut bool)->Option<bool> {
+    fn walk(ss:&[Stmt],name:&str,builtin:&str,mut ready:bool,saw:&mut bool)->Option<bool> {
         for st in ss {match st {
             Stmt::Assign(_,id,e) if id==name=> {
-                if !matches!(e,Expr::Call(f,aa) if is_builtin(f,"hb_atokens") && matches!(aa.as_slice(),[Expr::Var(v),Expr::Str(_)] if v!=name)){return None;}
+                let shape_ok=if builtin=="hb_atokens" {matches!(e,Expr::Call(f,aa) if is_builtin(f,"hb_atokens") && matches!(aa.as_slice(),[Expr::Var(v),Expr::Str(_)] if v!=name))} else {matches!(e,Expr::Call(f,aa) if is_builtin(f,builtin) && matches!(aa.as_slice(),[Expr::Var(v)] if v!=name))};
+                if !shape_ok {return None;}
                 ready=true;*saw=true;
             },
             Stmt::Local(_,id,_)|Stmt::Static(_,id,_) if id==name=>return None,
             Stmt::If(_,c,a,b)=> {
                 if !ready&&expr_mentions(c,name){return None;}
-                let ra=walk(a,name,ready,saw)?;let rb=walk(b,name,ready,saw)?;ready=ra&&rb;
+                let ra=walk(a,name,builtin,ready,saw)?;let rb=walk(b,name,builtin,ready,saw)?;ready=ra&&rb;
             },
-            Stmt::While(_,c,b)=> {if !ready&&expr_mentions(c,name){return None;}walk(b,name,ready,saw)?;},
+            Stmt::While(_,c,b)=> {if !ready&&expr_mentions(c,name){return None;}walk(b,name,builtin,ready,saw)?;},
             Stmt::For(_,id,a,b,c,body)=> {
                 if id==name || (!ready&&(expr_mentions(a,name)||expr_mentions(b,name)||expr_mentions(c,name))){return None;}
-                walk(body,name,ready,saw)?;
+                walk(body,name,builtin,ready,saw)?;
             },
             Stmt::ForEach(_,id,c,body, _)=> {
                 if id==name || (!ready&&expr_mentions(c,name)){return None;}
-                walk(body,name,ready,saw)?;
+                walk(body,name,builtin,ready,saw)?;
             },
             Stmt::ForEachMulti(_,vs,cs,body, _)=> {
                 if vs.iter().any(|id| id==name) || (!ready&&cs.iter().any(|c| expr_mentions(c,name))){return None;}
-                walk(body,name,ready,saw)?;
+                walk(body,name,builtin,ready,saw)?;
             },
             // Exception paths, switch flow and dynamic storage are not
             // a definite-initialization proof in this bounded analysis.
@@ -15055,7 +15069,7 @@ fn bare_local_is_tokens(stmts:&[Stmt],idx:usize,name:&str)->bool {
             _=>{}
         }}Some(ready)
     }
-    let mut saw=false;walk(&stmts[idx+1..],name,false,&mut saw).is_some()&&saw
+    let mut saw=false;walk(&stmts[idx+1..],name,builtin,false,&mut saw).is_some()&&saw
 }
 // Preserve a reused Dyn slot, including the observable NIL before FOR.
 // Only the loop itself may reseat it. Unknown statement forms fail closed.
@@ -15456,7 +15470,8 @@ fn check_stmts(stmts: &[Stmt], env: &mut Vec<Local>, sigs: &mut Vec<Sig>, ret: &
                 };
                 let t = if t==Ty::Dyn && matches!(e,Expr::Nil) && !byref_names.contains(id)
                     && bare_local_is_fresh_array(stmts,si,id) {Ty::DArr} else {t};
-                let t=if t==Ty::Dyn && matches!(e,Expr::Nil) && !byref_names.contains(id) && bare_local_is_tokens(stmts,si,id){Ty::DArrS}else{t};
+                let t=if t==Ty::Dyn && matches!(e,Expr::Nil) && !byref_names.contains(id) && (bare_local_is_tokens(stmts,si,id)||bare_local_is_hkeys(stmts,si,id)){Ty::DArrS}else{t};
+                let t=if t==Ty::Dyn && matches!(e,Expr::Nil) && !byref_names.contains(id) && bare_local_is_hvalues(stmts,si,id) {Ty::DArr} else {t};
                 let t=if t==Ty::Dyn&&matches!(e,Expr::Nil)&&!byref_names.contains(id)&&bare_local_is_nested_i64_array(stmts,si,id){Ty::DArr2}else{t};
                 // Front (b): a local pre-scanned as holding objects of
                 // unrelated classes keeps the tagged slot from the start
@@ -17342,6 +17357,9 @@ fn check_stmts(stmts: &[Stmt], env: &mut Vec<Local>, sigs: &mut Vec<Sig>, ret: &
                         // folded initializer, so this assignment cannot
                         // be a type error: it is a registered limit.
                         return Err(format!("line {}: module STATIC `{}` keeps the scalar type of its folded initializer in this increment (Harbour re-tags STATIC cells dynamically; assigning a value of another kind runs there) - registered limit, no silent re-tag", n, id));
+                    }
+                    if matches!(e, Expr::Call(f, _) if is_builtin(f, "hb_hkeys") || is_builtin(f, "hb_hvalues")) {
+                        return Err(format!("line {}: `{}` can receive hb_HKeys/hb_HValues only as a bare LOCAL whose every store is that one call, with a store before every read (typed array slot); this shape is a named limit in this increment", n, id));
                     }
                     return Err(format!("line {}: type mismatch in assignment to `{}`", n, id));
                 }
@@ -27787,7 +27805,8 @@ fn layout_locals(stmts: &[Stmt], env: &mut Vec<CgLocal>, sigs: &[Sig], frame: &m
                 // one shared predicate.
                 if t == Ty::Dyn && matches!(e, Expr::Nil) && !byref_names.contains(id) && bare_local_is_for_counter(stmts, si, id) { t = Ty::I64; }
                 if t==Ty::Dyn && matches!(e,Expr::Nil) && !byref_names.contains(id) && bare_local_is_fresh_array(stmts,si,id) {t=Ty::DArr;}
-                if t==Ty::Dyn && matches!(e,Expr::Nil) && !byref_names.contains(id) && bare_local_is_tokens(stmts,si,id){t=Ty::DArrS;}
+                if t==Ty::Dyn && matches!(e,Expr::Nil) && !byref_names.contains(id) && (bare_local_is_tokens(stmts,si,id)||bare_local_is_hkeys(stmts,si,id)){t=Ty::DArrS;}
+                if t==Ty::Dyn && matches!(e,Expr::Nil) && !byref_names.contains(id) && bare_local_is_hvalues(stmts,si,id) {t=Ty::DArr;}
                 if t==Ty::Dyn&&matches!(e,Expr::Nil)&&!byref_names.contains(id)&&bare_local_is_nested_i64_array(stmts,si,id){t=Ty::DArr2;}
                 // Front (b) DYNSEND2: in lockstep with the checker, a
                 // pre-scanned unrelated-classes local keeps the tagged
@@ -29921,9 +29940,9 @@ fn cg_stmts(stmts: &[Stmt], env: &mut Vec<CgLocal>, frame: &mut usize, sigs: &[S
                 // and the FOR writes it.
                 let bare_cnt = t == Ty::Dyn && matches!(e, Expr::Nil) && !byref_names.contains(id) && bare_local_is_for_counter(stmts, si, id);
                 if bare_cnt { t = Ty::I64; }
-                let bare_arr=t==Ty::Dyn && matches!(e,Expr::Nil) && !byref_names.contains(id) && bare_local_is_fresh_array(stmts,si,id);
+                let bare_arr=t==Ty::Dyn && matches!(e,Expr::Nil) && !byref_names.contains(id) && (bare_local_is_fresh_array(stmts,si,id)||bare_local_is_hvalues(stmts,si,id));
                 if bare_arr {t=Ty::DArr;}
-                let bare_tokens=t==Ty::Dyn && matches!(e,Expr::Nil) && !byref_names.contains(id) && bare_local_is_tokens(stmts,si,id);
+                let bare_tokens=t==Ty::Dyn && matches!(e,Expr::Nil) && !byref_names.contains(id) && (bare_local_is_tokens(stmts,si,id)||bare_local_is_hkeys(stmts,si,id));
                 if bare_tokens {t=Ty::DArrS;}
                 let bare_nested=t==Ty::Dyn&&matches!(e,Expr::Nil)&&!byref_names.contains(id)&&bare_local_is_nested_i64_array(stmts,si,id);
                 if bare_nested{t=Ty::DArr2;}
