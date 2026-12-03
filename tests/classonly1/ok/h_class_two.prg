@@ -1,0 +1,13 @@
+#include "hbclass.ch"
+CREATE CLASS A1
+   VAR n INIT 1
+   METHOD Get()
+ENDCLASS
+METHOD Get() CLASS A1
+RETURN ::n
+CREATE CLASS B1 INHERIT A1
+   METHOD Twice()
+ENDCLASS
+METHOD Twice() CLASS B1
+   ? ::Get() * 2
+RETURN NIL

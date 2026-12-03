@@ -6799,6 +6799,11 @@ fn parse(src: &str) -> Result<Prog, String> {
         funcs.push(f);
         if explicit_return { i += 1; }
     }
+    if funcs.is_empty() && (!classes.is_empty() || !methods.is_empty()) {
+        // Class-only unit: the oracle compiles and runs it with rc 0 and no output
+        // (oracle n_class). An empty synthetic Main stands in for the missing entry.
+        funcs.push(Func { init: false, name: "main".to_string(), params: Vec::new(), ret: None, stmts: vec![Stmt::Ret(1, None)], dyn_names: std::collections::HashSet::new() });
+    }
     if funcs.is_empty() {
         return Err("no functions found".to_string());
     }
