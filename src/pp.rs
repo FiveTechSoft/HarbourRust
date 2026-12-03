@@ -84,6 +84,80 @@ impl Pp {
         defs.insert("_SET_FIXED".to_string(), Def {params:Vec::new(),funclike:false,body:"2".to_string(),dup:1});
         defs.insert("_SET_EPOCH".to_string(), Def {params:Vec::new(),funclike:false,body:"5".to_string(),dup:1});
         defs.insert("__HARBOUR__".to_string(), Def { params: Vec::new(), funclike: false, body: "197121".to_string(), dup: 1 });
+        // PP-F2: further standard-header symbols, each measured on the pinned Harbour with
+        // `#ifdef` and `? <name>` probes (tests/ppf2): the Set() index constants (object-like, numeric
+        // body) and the compatibility switches (defined, empty body). Platform-dependent symbols
+        // (__PLATFORM__LINUX, __ARCH64BIT__, __LITTLE_ENDIAN__) are NOT added: they were only
+        // measured on the Linux oracle and this table is shared by every target.
+        for (name, body) in [
+            ("_SET_EXACT", "1"),
+            ("_SET_DECIMALS", "3"),
+            ("_SET_PATH", "6"),
+            ("_SET_DEFAULT", "7"),
+            ("_SET_EXCLUSIVE", "8"),
+            ("_SET_SOFTSEEK", "9"),
+            ("_SET_UNIQUE", "10"),
+            ("_SET_DELETED", "11"),
+            ("_SET_CANCEL", "12"),
+            ("_SET_DEBUG", "13"),
+            ("_SET_TYPEAHEAD", "14"),
+            ("_SET_COLOR", "15"),
+            ("_SET_CURSOR", "16"),
+            ("_SET_CONSOLE", "17"),
+            ("_SET_ALTERNATE", "18"),
+            ("_SET_ALTFILE", "19"),
+            ("_SET_DEVICE", "20"),
+            ("_SET_EXTRA", "21"),
+            ("_SET_EXTRAFILE", "22"),
+            ("_SET_PRINTER", "23"),
+            ("_SET_PRINTFILE", "24"),
+            ("_SET_MARGIN", "25"),
+            ("_SET_BELL", "26"),
+            ("_SET_CONFIRM", "27"),
+            ("_SET_ESCAPE", "28"),
+            ("_SET_INSERT", "29"),
+            ("_SET_EXIT", "30"),
+            ("_SET_INTENSITY", "31"),
+            ("_SET_SCOREBOARD", "32"),
+            ("_SET_DELIMITERS", "33"),
+            ("_SET_DELIMCHARS", "34"),
+            ("_SET_WRAP", "35"),
+            ("_SET_MESSAGE", "36"),
+            ("_SET_MCENTER", "37"),
+            ("_SET_SCROLLBREAK", "38"),
+            ("_SET_EVENTMASK", "39"),
+            ("_SET_VIDEOMODE", "40"),
+            ("_SET_MBLOCKSIZE", "41"),
+            ("_SET_MFILEEXT", "42"),
+            ("_SET_STRICTREAD", "43"),
+            ("_SET_OPTIMIZE", "44"),
+            ("_SET_AUTOPEN", "45"),
+            ("_SET_AUTORDER", "46"),
+            ("_SET_AUTOSHARE", "47"),
+            ("_SET_LANGUAGE", "100"),
+            ("_SET_IDLEREPEAT", "101"),
+            ("_SET_FILECASE", "102"),
+            ("_SET_DIRCASE", "103"),
+            ("_SET_DIRSEPARATOR", "104"),
+            ("_SET_DBFLOCKSCHEME", "108"),
+            ("_SET_CODEPAGE", "114"),
+            ("_SET_HARDCOMMIT", "106"),
+            ("_SET_FORCEOPT", "107"),
+            ("_SET_EOF", "105"),
+            ("_SET_DEFEXTENSIONS", "109"),
+            ("_SET_EOL", "110"),
+            ("_SET_TRIMFILENAME", "111"),
+            ("_SET_HBOUTLOG", "112"),
+            ("_SET_HBOUTLOGINFO", "113"),
+            ("_SET_TIMEFORMAT", "116"),
+            ("_SET_COUNT", "47")
+        ] {
+            defs.insert(name.to_string(), Def { params: Vec::new(), funclike: false, body: body.to_string(), dup: 1 });
+        }
+        for name in ["HB_COMPAT_C53", "HB_LEGACY_LEVEL4", "HB_LEGACY_LEVEL5", "HB_CLP_UNDOC"] {
+            defs.insert(name.to_string(), Def { params: Vec::new(), funclike: false, body: String::new(), dup: 1 });
+        }
+        defs.insert("HB_VER_REVID".to_string(), Def { params: Vec::new(), funclike: false, body: "2610242111".to_string(), dup: 1 });
         // The platform macro follows the COMPILE TARGET, not the host:
         // hk248 measured the Linux target (defines __PLATFORM__UNIX, not
         // __PLATFORM__WINDOWS); the Windows target mirrors it. Hardcoding
