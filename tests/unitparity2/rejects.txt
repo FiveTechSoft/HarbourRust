@@ -1,0 +1,34 @@
+dectobin_15 contrib/hbnf | error: line 38: argument 1 of `ft_dec2bin` must be a float, got a string
+dectobin_16 contrib/hbnf | error: line 38: argument 1 of `ft_dec2bin` must be a float, got a string
+dectobin_17 contrib/hbnf | error: line 38: argument 1 of `ft_dec2bin` must be a float, got a string
+dectobin_18 contrib/hbnf | error: line 38: argument 1 of `ft_dec2bin` must be a float, got a string
+dectobin_19 contrib/hbnf | error: line 38: argument 1 of `ft_dec2bin` must be a float, got a boolean
+dectobin_20 contrib/hbnf | error: line 38: argument 1 of `ft_dec2bin` must be a float, got a boolean
+dectobin_21 contrib/hbnf | error: line 38: the element type of the argument is unknown until its first `AAdd` (pin it
+dectobin_22 contrib/hbnf | error: line 38: argument 1 of `ft_dec2bin` must be a float, got a string
+dectobin_23 contrib/hbnf | error: line 38: argument 1 of `ft_dec2bin` must be a float, got a string
+dectobin_24 contrib/hbnf | error: line 38: argument 1 of `ft_dec2bin` must be a float, got a string
+elapmil_01 contrib/hbnf | error: line 28: argument 1 of `ft_elapmin` must be a string, got an integer
+elapmil_02 contrib/hbnf | error: line 28: argument 1 of `ft_elapmin` must be a string, got an integer
+elapmil_03 contrib/hbnf | error: line 28: argument 1 of `ft_elapmin` must be a string, got an integer
+elapmil_04 contrib/hbnf | error: line 28: argument 1 of `ft_elapmin` must be a string, got an integer
+elapmil_05 contrib/hbnf | error: line 28: argument 1 of `ft_elapmin` must be a string, got an integer
+elapmil_06 contrib/hbnf | error: line 28: argument 1 of `ft_elapmin` must be a string, got an integer
+elapmil_07 contrib/hbnf | error: line 28: argument 1 of `ft_elapmin` must be a string, got an integer
+elapmil_08 contrib/hbnf | error: line 28: argument 1 of `ft_elapmin` must be a string, got an integer
+elapmil_09 contrib/hbnf | error: line 28: argument 1 of `ft_elapmin` must be a string, got an integer
+elapmil_10 contrib/hbnf | error: line 28: argument 1 of `ft_elapmin` must be a string, got a float
+elapmil_12 contrib/hbnf | error: line 28: argument 1 of `ft_elapmin` must be a string, got an integer
+elapmil_13 contrib/hbnf | error: line 28: argument 2 of `ft_elapmin` must be a string, got an integer
+elapmil_14 contrib/hbnf | error: line 28: argument 1 of `ft_elapmin` must be a string, got an integer
+elapmil_21 contrib/hbnf | error: line 28: argument 1 of `ft_elapmin` must be a string, got a boolean
+numtxten_15 contrib/hbmisc | error: line 73: argument 1 of `numtotxten` must be an integer, got a string
+numtxten_16 contrib/hbmisc | error: line 73: argument 1 of `numtotxten` must be an integer, got a string
+numtxten_17 contrib/hbmisc | error: line 73: argument 1 of `numtotxten` must be an integer, got a string
+numtxten_18 contrib/hbmisc | error: line 73: argument 1 of `numtotxten` must be an integer, got a string
+numtxten_19 contrib/hbmisc | error: line 73: argument 1 of `numtotxten` must be an integer, got a boolean
+numtxten_20 contrib/hbmisc | error: line 73: argument 1 of `numtotxten` must be an integer, got a boolean
+numtxten_21 contrib/hbmisc | error: line 73: the element type of the argument is unknown until its first `AAdd` (pin it
+numtxten_22 contrib/hbmisc | error: line 73: argument 1 of `numtotxten` must be an integer, got a string
+numtxten_23 contrib/hbmisc | error: line 73: argument 1 of `numtotxten` must be an integer, got a string
+numtxten_24 contrib/hbmisc | error: line 73: argument 1 of `numtotxten` must be an integer, got a string

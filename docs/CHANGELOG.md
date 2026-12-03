@@ -4,6 +4,10 @@ Short notes on changes that alter published behavior. The tests have no README. 
 
 ## Unreleased
 
+### Unit parity: numtxten, dectobin, elapmil, gcd reclassified (tests only; delegated decision of the parent agent)
+
+These four units were listed as "compile but differ" because the oracle hangs on an error dialog. That was an artefact of our harness (calls outside BEGIN SEQUENCE). Inside a sequence the oracle catches every error and gives a capture. Fresh result: gcd equals the oracle (21 calls); numtxten, dectobin, elapmil over 69 one-call programs: 34 equal, 34 named compile-time rejections of the call shape, 1 named runtime limit (ft_elapmin(NIL, NIL): the oracle catches the error, hbc exits rc 1 with "Limit: Dyn string slice requires a string source"). No compiler change. Tests: `tests/unitparity1` (h_gcd added), `tests/unitparity2`, both with the Harbour tree path in ORACLE_SRC.
+
 ### More runtime errors are recoverable inside BEGIN SEQUENCE (second delivery; delegated decision of the parent agent)
 
 Seven more clean-exit stubs now test the active-sequence depth and throw the "Argument error" description like the comparison family: Len of a NIL casilla, AAdd and ASize on a NIL casilla, SWITCH on a NIL casilla, FOR EACH over a NIL casilla, a non-logical Dyn condition, a NIL casilla passed as a borrowed array argument (Linux and Windows twins; Mach-O shares the Linux text). The oracle catches each of these inside a sequence (one probe per error). Outside a sequence nothing changes (rc 1, named message; the oracle dialog hang stays declared). Not changed because Harbour has no matching error: the NIL-casilla string read, DBF string retyping, the space and float-field range limits and the HVALUES string limit. Tests: `tests/seqerr2`. Runtime cost: none on hot paths. Census count unchanged (see package).
