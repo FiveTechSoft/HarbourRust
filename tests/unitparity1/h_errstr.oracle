@@ -1,0 +1,7 @@
+
+         1 C HB_SQLITE_INVALID
+         2 C SQLITE_OK
+         3 C SQLITE_ERROR
+         4 C SQLITE_BUSY
+         5 C SQLITE_ROW
+         6 C HB_SQLITE_INVALID

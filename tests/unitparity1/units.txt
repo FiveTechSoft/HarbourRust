@@ -1,0 +1,7 @@
+byt2hex contrib/hbnf
+core extras/template
+errstr contrib/hbsqlit3
+sleep contrib/hbnf
+sysmem contrib/hbnf
+xhbole contrib/xhb
+xhwinprn contrib/xhb

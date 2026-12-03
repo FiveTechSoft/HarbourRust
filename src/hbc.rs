@@ -40577,6 +40577,8 @@ hbc_snil_error:
 # that hang headless) - clean named exit 1 here, registered failure
 # mode, same error condition.
 hbc_dyncmp_eq_error:
+    cmpq $0, hbc_seq_edepth(%rip)
+    jne .Lseqt_dyncmp_eq
     lea .Ldyncmpeqmsg(%rip), %rsi
     mov $18, %edx
     mov $1, %eax
@@ -40585,8 +40587,13 @@ hbc_dyncmp_eq_error:
     mov $60, %eax
     mov $1, %edi
     syscall
+.Lseqt_dyncmp_eq:
+    lea .LseqD_roundarg(%rip), %rsi
+    jmp hbc_seq_throw_error
 
 hbc_dyncmp_ne_error:
+    cmpq $0, hbc_seq_edepth(%rip)
+    jne .Lseqt_dyncmp_ne
     lea .Ldyncmpnemsg(%rip), %rsi
     mov $19, %edx
     mov $1, %eax
@@ -40595,12 +40602,17 @@ hbc_dyncmp_ne_error:
     mov $60, %eax
     mov $1, %edi
     syscall
+.Lseqt_dyncmp_ne:
+    lea .LseqD_roundarg(%rip), %rsi
+    jmp hbc_seq_throw_error
 
 # hbc_dynxeq_error: numeric casilla compared against a string under `==`
 # (noreturn). Harbour raises BASE/1070 "Argument error: ==" (hk139/
 # hk139b/hk139c, dialogs that hang headless) - clean named exit 1 here,
 # registered failure mode, same error condition.
 hbc_dynxeq_error:
+    cmpq $0, hbc_seq_edepth(%rip)
+    jne .Lseqt_dynxeq
     lea .Ldynxeqmsg(%rip), %rsi
     mov $19, %edx
     mov $1, %eax
@@ -40609,6 +40621,9 @@ hbc_dynxeq_error:
     mov $60, %eax
     mov $1, %edi
     syscall
+.Lseqt_dynxeq:
+    lea .LseqD_roundarg(%rip), %rsi
+    jmp hbc_seq_throw_error
 
 # hbc_swxeq_nil_error: a NIL casilla reaches a SWITCH selector (noreturn).
 # Harbour raises BASE/3104 "Argument error: SWITCH" (oracle sw-nil-oth:
@@ -40631,6 +40646,8 @@ hbc_swxeq_nil_error:
 # hang headless) - clean named exit 1 here, registered failure mode,
 # same error condition.
 hbc_dyncmp_lt_error:
+    cmpq $0, hbc_seq_edepth(%rip)
+    jne .Lseqt_dyncmp_lt
     lea .Ldyncmpltmsg(%rip), %rsi
     mov $18, %edx
     mov $1, %eax
@@ -40639,8 +40656,13 @@ hbc_dyncmp_lt_error:
     mov $60, %eax
     mov $1, %edi
     syscall
+.Lseqt_dyncmp_lt:
+    lea .LseqD_roundarg(%rip), %rsi
+    jmp hbc_seq_throw_error
 
 hbc_dyncmp_gt_error:
+    cmpq $0, hbc_seq_edepth(%rip)
+    jne .Lseqt_dyncmp_gt
     lea .Ldyncmpgtmsg(%rip), %rsi
     mov $18, %edx
     mov $1, %eax
@@ -40649,8 +40671,13 @@ hbc_dyncmp_gt_error:
     mov $60, %eax
     mov $1, %edi
     syscall
+.Lseqt_dyncmp_gt:
+    lea .LseqD_roundarg(%rip), %rsi
+    jmp hbc_seq_throw_error
 
 hbc_dyncmp_le_error:
+    cmpq $0, hbc_seq_edepth(%rip)
+    jne .Lseqt_dyncmp_le
     lea .Ldyncmplemsg(%rip), %rsi
     mov $19, %edx
     mov $1, %eax
@@ -40659,8 +40686,13 @@ hbc_dyncmp_le_error:
     mov $60, %eax
     mov $1, %edi
     syscall
+.Lseqt_dyncmp_le:
+    lea .LseqD_roundarg(%rip), %rsi
+    jmp hbc_seq_throw_error
 
 hbc_dyncmp_ge_error:
+    cmpq $0, hbc_seq_edepth(%rip)
+    jne .Lseqt_dyncmp_ge
     lea .Ldyncmpgemsg(%rip), %rsi
     mov $19, %edx
     mov $1, %eax
@@ -40669,6 +40701,9 @@ hbc_dyncmp_ge_error:
     mov $60, %eax
     mov $1, %edi
     syscall
+.Lseqt_dyncmp_ge:
+    lea .LseqD_roundarg(%rip), %rsi
+    jmp hbc_seq_throw_error
 
 # hbc_arracc_error: a NIL casilla of an array of arrays iterated with
 # FOR EACH (noreturn). Harbour raises BASE/1068 "Argument error:
@@ -44722,22 +44757,32 @@ hbc_dyncmp_eq_error:
     mov %rsp, %rbp
     and $-16, %rsp
     sub $48, %rsp
+    cmpq $0, hbc_seq_edepth(%rip)
+    jne .Lseqt_dyncmp_eq
     lea .Ldyncmpeqmsg(%rip), %rax
     mov $18, %edx
     call hbc_print_str
     mov $1, %ecx
     call ExitProcess
+.Lseqt_dyncmp_eq:
+    lea .LseqD_roundarg(%rip), %rsi
+    jmp hbc_seq_throw_error
 
 hbc_dyncmp_ne_error:
     push %rbp
     mov %rsp, %rbp
     and $-16, %rsp
     sub $48, %rsp
+    cmpq $0, hbc_seq_edepth(%rip)
+    jne .Lseqt_dyncmp_ne
     lea .Ldyncmpnemsg(%rip), %rax
     mov $19, %edx
     call hbc_print_str
     mov $1, %ecx
     call ExitProcess
+.Lseqt_dyncmp_ne:
+    lea .LseqD_roundarg(%rip), %rsi
+    jmp hbc_seq_throw_error
 
 # hbc_dynxeq_error: numeric casilla compared against a string under `==`
 # (noreturn). Harbour raises BASE/1070 "Argument error: ==" (hk139/
@@ -44748,11 +44793,16 @@ hbc_dynxeq_error:
     mov %rsp, %rbp
     and $-16, %rsp
     sub $48, %rsp
+    cmpq $0, hbc_seq_edepth(%rip)
+    jne .Lseqt_dynxeq
     lea .Ldynxeqmsg(%rip), %rax
     mov $19, %edx
     call hbc_print_str
     mov $1, %ecx
     call ExitProcess
+.Lseqt_dynxeq:
+    lea .LseqD_roundarg(%rip), %rsi
+    jmp hbc_seq_throw_error
 
 # hbc_swxeq_nil_error: a NIL casilla reaches a SWITCH selector (noreturn).
 # Harbour raises BASE/3104 "Argument error: SWITCH" (oracle sw-nil-oth:
@@ -44774,44 +44824,64 @@ hbc_dyncmp_lt_error:
     mov %rsp, %rbp
     and $-16, %rsp
     sub $48, %rsp
+    cmpq $0, hbc_seq_edepth(%rip)
+    jne .Lseqt_dyncmp_lt
     lea .Ldyncmpltmsg(%rip), %rax
     mov $18, %edx
     call hbc_print_str
     mov $1, %ecx
     call ExitProcess
+.Lseqt_dyncmp_lt:
+    lea .LseqD_roundarg(%rip), %rsi
+    jmp hbc_seq_throw_error
 
 hbc_dyncmp_gt_error:
     push %rbp
     mov %rsp, %rbp
     and $-16, %rsp
     sub $48, %rsp
+    cmpq $0, hbc_seq_edepth(%rip)
+    jne .Lseqt_dyncmp_gt
     lea .Ldyncmpgtmsg(%rip), %rax
     mov $18, %edx
     call hbc_print_str
     mov $1, %ecx
     call ExitProcess
+.Lseqt_dyncmp_gt:
+    lea .LseqD_roundarg(%rip), %rsi
+    jmp hbc_seq_throw_error
 
 hbc_dyncmp_le_error:
     push %rbp
     mov %rsp, %rbp
     and $-16, %rsp
     sub $48, %rsp
+    cmpq $0, hbc_seq_edepth(%rip)
+    jne .Lseqt_dyncmp_le
     lea .Ldyncmplemsg(%rip), %rax
     mov $19, %edx
     call hbc_print_str
     mov $1, %ecx
     call ExitProcess
+.Lseqt_dyncmp_le:
+    lea .LseqD_roundarg(%rip), %rsi
+    jmp hbc_seq_throw_error
 
 hbc_dyncmp_ge_error:
     push %rbp
     mov %rsp, %rbp
     and $-16, %rsp
     sub $48, %rsp
+    cmpq $0, hbc_seq_edepth(%rip)
+    jne .Lseqt_dyncmp_ge
     lea .Ldyncmpgemsg(%rip), %rax
     mov $19, %edx
     call hbc_print_str
     mov $1, %ecx
     call ExitProcess
+.Lseqt_dyncmp_ge:
+    lea .LseqD_roundarg(%rip), %rsi
+    jmp hbc_seq_throw_error
 
 hbc_arracc_error:
     push %rbp
