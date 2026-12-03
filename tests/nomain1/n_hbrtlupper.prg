@@ -1,0 +1,3 @@
+FUNCTION HB_OSNEWLINE()
+   ? "mine"
+RETURN NIL

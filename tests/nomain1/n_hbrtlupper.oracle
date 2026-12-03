@@ -1,0 +1,1 @@
+console.c:(.text+0x190): multiple definition of `HB_FUN_HB_OSNEWLINE'; n_hbrtlupper.o:n_hbrtlupper.c:(.text+0x0): first defined here
