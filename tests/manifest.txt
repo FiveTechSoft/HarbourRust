@@ -130,7 +130,7 @@ pos2 tests/t126_arr_literal_read.prg tests/expectations/qout/t126_arr_literal_re
 pos2 tests/t127_arr_write.prg tests/expectations/qout/t127_arr_write.linux.out tests/expectations/qout/t127_arr_write.windows.out
 pos2 tests/t128_arr_expr_index.prg tests/expectations/qout/t128_arr_expr_index.linux.out tests/expectations/qout/t128_arr_expr_index.windows.out
 pos2 tests/t129_arr_loop.prg tests/expectations/qout/t129_arr_loop.linux.out tests/expectations/qout/t129_arr_loop.windows.out
-pos2 tests/t130_arr_copy_model.prg tests/expectations/qout/t130_arr_copy_model.linux.out tests/expectations/qout/t130_arr_copy_model.windows.out
+neg tests/t130_arr_copy_model.prg copies a fixed-size array, but Harbour shares the array
 posx2 tests/t133_arr_runtime_oob.prg 1 tests/expectations/qout/t133_arr_runtime_oob.linux.out tests/expectations/qout/t133_arr_runtime_oob.windows.out
 neg tests/t131_arr_neg_const_low.prg out of bounds
 neg tests/t132_arr_neg_const_high.prg out of bounds
@@ -143,7 +143,7 @@ pos2 tests/t140_arr_call_index.prg tests/expectations/qout/t140_arr_call_index.l
 pos2 tests/t141_arr_set_order.prg tests/expectations/qout/t141_arr_set_order.linux.out tests/expectations/qout/t141_arr_set_order.windows.out
 posx tests/t142_arr_bound_max.prg 1 Bound error: array access\nCallstack:\n  at main (tests/t142_arr_bound_max.prg:5)
 posx tests/t143_arr_bound_min.prg 1 Bound error: array access\nCallstack:\n  at main (tests/t143_arr_bound_min.prg:5)
-pos2 tests/t144_arr_copy_reverse.prg tests/expectations/qout/t144_arr_copy_reverse.linux.out tests/expectations/qout/t144_arr_copy_reverse.windows.out
+neg tests/t144_arr_copy_reverse.prg copies a fixed-size array, but Harbour shares the array
 pos2 tests/t145_arr_reassign_same.prg tests/expectations/qout/t145_arr_reassign_same.linux.out tests/expectations/qout/t145_arr_reassign_same.windows.out
 pos2 tests/t146_for_eval_order.prg tests/expectations/qout/t146_for_eval_order.linux.out tests/expectations/qout/t146_for_eval_order.windows.out
 pos2 tests/t147_arrset_move_index.prg tests/expectations/qout/t147_arrset_move_index.linux.out tests/expectations/qout/t147_arrset_move_index.windows.out

@@ -1,4 +1,4 @@
-// MODEL: array assignment COPIES (Rust [i64; N] is Copy); mutating the source afterwards leaves the copy intact. Harbour shares a reference: there b[1] would print 5
+// Harbour shares the array on `b := a`: the write to the source shows through the copy there, so this unit is a named rejection here (ALIASCOPY1).
 function main()
   local a := {10, 20, 30}
   local b := a

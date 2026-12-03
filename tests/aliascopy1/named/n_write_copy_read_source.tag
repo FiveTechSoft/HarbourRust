@@ -1,0 +1,1 @@
+copies a fixed-size array, but Harbour shares the array

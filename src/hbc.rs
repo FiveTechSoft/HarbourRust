@@ -15345,6 +15345,66 @@ fn stmt_mentions(s: &Stmt, name: &str) -> bool {
 // the innermost loop - oracle sw-loop-in-for).
 struct ChkCtx { is_loop: bool, is_try: bool, is_fin: bool, pre: Vec<bool>, exits: Vec<Vec<bool>> }
 
+// ALIASCOPY1: Harbour shares an array between `b := a` and `a`; this compiler copies a
+// fixed-size array. The copy is only faithful while neither side is element-written afterwards,
+// so such a copy is a named rejection. Name based, per function: the element writes (statement
+// forms and `a[i] op= v`), the loop line spans and the whole-variable copies, taken before the check.
+#[derive(Default)]
+struct AliasInfo { writes: Vec<(usize, String)>, loops: Vec<(usize, usize)>, copies: Vec<(String, String)> }
+thread_local! { static ALIAS_INFO: std::cell::RefCell<Option<AliasInfo>> = std::cell::RefCell::new(None); }
+fn alias_prepare(stmts: &[Stmt]) {
+    let mut info = AliasInfo::default();
+    visit_stmts_ref(stmts, &mut |st| {
+        let ln = stmt_line(st);
+        match st {
+            Stmt::ArrSet(_, n, ..) | Stmt::ArrSet2(_, n, ..) | Stmt::ArrSet3(_, n, ..) | Stmt::ArrSet4(_, n, ..)
+            | Stmt::AAdd(_, n, ..) | Stmt::AAddSub(_, n, ..) | Stmt::ASizeSub(_, n, ..) | Stmt::AAddSub2(_, n, ..) | Stmt::ASizeSub2(_, n, ..)
+            | Stmt::AAddSub3(_, n, ..) | Stmt::ASizeSub3(_, n, ..) | Stmt::ASize(_, n, ..) | Stmt::AIns(_, n, ..) | Stmt::ADel(_, n, ..) | Stmt::AFill(_, n, ..) => {
+                info.writes.push((ln, n.to_ascii_lowercase()));
+            }
+            Stmt::Local(_, d, Expr::Var(r)) | Stmt::Assign(_, d, Expr::Var(r)) => info.copies.push((d.to_ascii_lowercase(), r.to_ascii_lowercase())),
+            Stmt::While(_, _, b) | Stmt::For(_, _, _, _, _, b) | Stmt::ForEach(_, _, _, b, _) | Stmt::ForEachMulti(_, _, _, b, _) => {
+                let (mut lo, mut hi) = (usize::MAX, 0usize);
+                visit_stmts_ref(b, &mut |x| { let l = stmt_line(x); lo = lo.min(l); hi = hi.max(l); }, &mut |_| {});
+                if lo <= hi { info.loops.push((lo, hi)); }
+            }
+            _ => {}
+        }
+    }, &mut |_| {});
+    let mut ew: Vec<(usize, String)> = Vec::new();
+    visit_stmts_ref(stmts, &mut |_| {}, &mut |e| { if let Expr::IdxCompound(n, ..) = e { ew.push((0, n.to_ascii_lowercase())); } });
+    // An expression-level write has no own line here: it counts for the whole function (conservative).
+    for (_, n) in ew { info.writes.push((usize::MAX, n)); }
+    ALIAS_INFO.with(|a| *a.borrow_mut() = Some(info));
+}
+fn alias_clear() { ALIAS_INFO.with(|a| *a.borrow_mut() = None); }
+// Some(message) when the whole-array copy `dst := src` at `line` is followed by an element write to
+// either name or to anything copied from or to them.
+fn alias_hazard(line: usize, dst: &str, src: &str) -> Option<String> {
+    ALIAS_INFO.with(|a| {
+        let a = a.borrow();
+        let info = a.as_ref()?;
+        let mut names: Vec<String> = vec![dst.to_ascii_lowercase(), src.to_ascii_lowercase()];
+        loop {
+            let before = names.len();
+            for (d, r) in &info.copies {
+                if names.contains(d) && !names.contains(r) { names.push(r.clone()); }
+                if names.contains(r) && !names.contains(d) { names.push(d.clone()); }
+            }
+            if names.len() == before { break; }
+        }
+        let spans: Vec<&(usize, usize)> = info.loops.iter().filter(|(lo, hi)| *lo <= line && line <= *hi).collect();
+        for (wl, wn) in &info.writes {
+            if !names.contains(wn) { continue; }
+            let after = *wl > line || spans.iter().any(|(lo, hi)| *lo <= *wl && *wl <= *hi);
+            if after {
+                return Some(format!("line {}: `{} := {}` copies a fixed-size array, but Harbour shares the array and a later element write to `{}` is visible through the other name; this increment copies, so the result would differ (arrays that are copied and then written are not in this increment; read-only use of the copy compiles)", line, dst, src, wn));
+            }
+        }
+        None
+    })
+}
+
 fn check_stmts(stmts: &[Stmt], env: &mut Vec<Local>, sigs: &mut Vec<Sig>, ret: &mut Option<Ty>, ctxs: &mut Vec<ChkCtx>, dyn_names: &std::collections::HashSet<String>, byref_names: &std::collections::HashSet<String>, mixed_finally_line: Option<usize>) -> Result<bool, String> {
     let mut falls = true;
     for (si, s) in stmts.iter().enumerate() {
@@ -15528,6 +15588,9 @@ fn check_stmts(stmts: &[Stmt], env: &mut Vec<Local>, sigs: &mut Vec<Sig>, ret: &
                     }
                 }
                 let t = type_expr(e, env, sigs, *n)?;
+                if let (Expr::Var(src), Ty::Arr(_)) = (e, t) {
+                    if let Some(m) = alias_hazard(*n, id, src) { return Err(m); }
+                }
                 if t == Ty::Bool && dyn_names.contains(id) {
                     return Err(format!("line {}: dynamic logical cells are not in this increment (tag-L Dyn cells land separately)", n));
                 }
@@ -17309,6 +17372,12 @@ fn check_stmts(stmts: &[Stmt], env: &mut Vec<Local>, sigs: &mut Vec<Sig>, ret: &
                 else {env.push(Local{name:id.clone(),ty:Ty::Dyn,moved:false,ro:false,byref:false,kd:false});}
             }
             Stmt::Assign(n, id, e) => {
+                if let Expr::Var(src) = e {
+                    let arr = |nm: &String| env.iter().rev().find(|v| v.name == *nm).map_or(false, |v| matches!(v.ty, Ty::Arr(_)));
+                    if arr(id) && arr(src) {
+                        if let Some(m) = alias_hazard(*n, id, src) { return Err(m); }
+                    }
+                }
                 if env.iter().rev().find(|v| v.name == *id).map_or(false, |v| v.ty == Ty::Dyn) { allow_mixed_iif(e); }
                 if env.iter().rev().find(|v| v.name == *id).map_or(false, |v| v.ty == Ty::Dyn) { mark_dynplus(e, env, sigs, *n); }
                 // S4: a Dyn copy of a shared module array aliases the
@@ -18376,6 +18445,7 @@ fn escape_analysis(
         let mut ret = None;
         let mut ctxs: Vec<ChkCtx> = Vec::new();
         CUR_FN.with(|c| *c.borrow_mut() = f.name.clone());
+        alias_clear();
         let ok = check_stmts(&f.stmts, &mut env, &mut sv, &mut ret, &mut ctxs, &f.dyn_names, &byref_names, catch_finally_return(&f.stmts)).is_ok();
         if !ok { env.clear(); }
         let mut outer_owned: std::collections::HashSet<String> = std::collections::HashSet::new();
@@ -46938,6 +47008,7 @@ fn main() {
             let mut top_ctxs: Vec<ChkCtx> = Vec::new();
             CUR_FN.with(|c| *c.borrow_mut() = f.name.clone());
             CUR_METHOD_CLASS.with(|c| c.set(match mci { Some(ci) => ci as i64, None => -1 }));
+            alias_prepare(&f.stmts);
             let mut res = check_stmts(&f.stmts, &mut env, &mut view, &mut ret, &mut top_ctxs, &dyn_names, &byref_names, catch_finally_return(&f.stmts));
             if let Err(m) = &res {
                 let self_deadlock = m.contains("never returns a value")
@@ -46972,6 +47043,7 @@ fn main() {
                     }
                     let mut ret2 = None;
                     let mut top_ctxs2: Vec<ChkCtx> = Vec::new();
+                    alias_prepare(&f.stmts);
                     let res2 = check_stmts(&f.stmts, &mut env2, &mut view, &mut ret2, &mut top_ctxs2, &dyn_names, &byref_names, catch_finally_return(&f.stmts));
                     if res2.is_ok() {
                         res = res2;

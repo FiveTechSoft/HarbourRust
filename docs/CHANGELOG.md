@@ -4,6 +4,10 @@ Short notes on changes that alter published behavior. The tests have no README. 
 
 ## Unreleased
 
+### PUBLISHED SEMANTICS CHANGE: copying a fixed-size array and then writing an element is a named rejection (ALIASCOPY1; delegated decision of the parent agent)
+
+`local b := a` or `b := a` on fixed-size arrays copies the array here, but Harbour shares it: after `b[2] := 9`, `a[2]` reads 9 in Harbour and the old compiler printed the old value without any message. Such a unit now fails to compile when, anywhere after the copy in the same function (or anywhere in a loop that holds the copy), an element of either name, or of a name copied from or to them, is written. Read-only use of the copy and writes before the copy still compile (tests/aliascopy1/ok). The check follows source lines, not run order, so it also rejects some programs that happen to print the same (tests/aliascopy1/named/n_conservative_reassign and n_conservative_loop); a whole-array reassignment of the copy does not lift it. Arrays passed to a function that writes them were already rejected. Two manifest rows that pinned the old copy model, tests/t130_arr_copy_model.prg and tests/t144_arr_copy_reverse.prg, are now negative rows (their expectation files are removed; the Mach-O inventory constants drop by two).
+
 ### A unit with classes and no function now compiles (CLASSONLY1; relaxes a published rejection; delegated decision of the parent agent)
 
 A unit that defines classes or methods but no function or procedure used to fail with "no functions found". It now gets an empty synthetic Main. The oracle compiles and runs such a unit with exit code 0 and no output (tests/classonly1, three fixtures with oracle captures). Units with no function and no class still fail with the same message.

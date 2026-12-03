@@ -1,4 +1,4 @@
-// MODEL: array assignment COPIES (Rust [i64; N] is Copy - rustc-verified). Harbour shares a reference: there ? a[1] prints 99 (probe a3). Ours prints 10.
+// Harbour shares the array on `b := a`: the element write below shows through both names there, so this unit is a named rejection here (ALIASCOPY1).
 function main()
 local a := {10, 20, 30}
 local b := a
