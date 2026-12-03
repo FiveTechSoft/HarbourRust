@@ -6732,10 +6732,11 @@ fn parse(src: &str) -> Result<Prog, String> {
                     return Err("no main function: the entry function would run under a synthetic Main, and this program reads the call stack (ProcName/ProcLine/ProcFile, or uses a macro that could build such a call), which would differ (oracle nomain1 p11)".to_string());
                 }
                 let nm = funcs[ix].name.clone();
-                // An entry named like a runtime function (hb_ prefix) can clash
-                // with it at link time (oracle p13: duplicate symbol; a corpus
-                // unit with such an entry gets 9012 from the oracle). hbc has no
-                // list of runtime names here, so the whole prefix is rejected.
+                // An entry named like a runtime hb_ function can clash with it at
+                // link time (oracle p13: duplicate symbol; a corpus unit with such
+                // an entry gets 9012 from the oracle). RTL_HB_NAMES lists the names
+                // the oracle's default libraries define; the test is conservative
+                // (some listed names still link), and names outside the list pass.
                 if RTL_HB_NAMES.binary_search(&nm.to_ascii_lowercase().as_str()).is_ok() {
                     return Err("no main function: the first function has the name of a runtime hb_ function and may collide with it at link time (Harbour raises 9012 or fails to link; not measured in this increment)".to_string());
                 }
