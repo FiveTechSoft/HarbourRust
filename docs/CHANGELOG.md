@@ -4,6 +4,10 @@ Short notes on changes that alter published behavior. The tests have no README. 
 
 ## Unreleased
 
+### PUBLISHED SEMANTICS CHANGE: `ValType(&text)` compiles (MACRO-N3V; delegated decision of the parent agent)
+
+`ValType` over a macro expression was a compile-time rejection and now returns the type letter of the evaluated value. Of 8 own fixtures, the new compiler equals the oracle in 8 and the base in 1. Details and limits: `docs/MACRO-N3V.md`.
+
 ### PUBLISHED SEMANTICS CHANGE: compound macro lvalues `&name += v`, `-=`, `*=`, `++`, `--` compile (MACRO-N3C; delegated decision of the parent agent)
 
 These forms were compile-time rejections and now update the memvar named by the text. Of 8 own fixtures, the new compiler equals the oracle in 8 and the base in 0. Details and limits: `docs/MACRO-N3C.md`.

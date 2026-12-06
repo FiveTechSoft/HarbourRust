@@ -10793,6 +10793,7 @@ fn type_expr(e: &Expr, env: &mut [Local], sigs: &mut Vec<Sig>, n: usize) -> Resu
                         && matches!(o.as_ref(),Expr::Var(v) if ENUM_VALUE_CHECK.with(|v2|v2.borrow().iter().rev().find(|(n,_,_,_)|n==v).map_or(false,|(_,ok,_,k)|*ok)))
                         && type_expr(&args[0],env,sigs,n)?==Ty::Dyn => {},
                     Expr::Int(_) | Expr::Float(..) | Expr::FloatV(..) | Expr::Str(_) | Expr::Nil | Expr::Log(_) | Expr::Var(_) => {}
+                    Expr::Call(id,..) if id=="&" && checked_call_ty==Some(Ty::Dyn) => {}
                     Expr::Call(..) if checked_call_ty==Some(Ty::F64) => {}
                     Expr::Call(id,..) if sigs.iter().any(|s|s.name==*id) && matches!(checked_call_ty,Some(Ty::I64|Ty::Bool)) => {}
                     Expr::Call(id,..) if sigs.iter().any(|s|s.name==*id) && matches!(checked_call_ty,Some(Ty::Str|Ty::StrOwn)) => {}
@@ -21753,7 +21754,7 @@ fn cg_expr_inner(e: &Expr, env: &[CgLocal], sigs: &[Sig], strs: &mut Vec<String>
                     out.push_str("    mov %rax, %r10\n");
                     vt_classify_scalar(strs,out);
                 }
-                Expr::Send(..) if (method_results::send(&args[0]) && dyn_live_cg(&args[0], env)) || (timestamp::scalar_empty()&&expr_ty(&args[0],env,sigs)==Ty::Dyn)=>{
+                Expr::Send(..)|Expr::Call(..) if (matches!(&args[0],Expr::Send(..)) && ((method_results::send(&args[0]) && dyn_live_cg(&args[0], env)) || (timestamp::scalar_empty()&&expr_ty(&args[0],env,sigs)==Ty::Dyn))) || matches!(&args[0],Expr::Call(mid,_) if mid=="&")=>{
                     cg_value(&args[0],env,sigs,strs,out,target);
                     out.push_str("    sub $32, %rsp\n    mov %rax, (%rsp)\n    mov %rdx, 8(%rsp)\n    mov %rax, %r10\n");
                     vt_classify_scalar(strs,out);out.push_str("    mov %rax, 16(%rsp)\n    mov %rdx, 24(%rsp)\n");cg_concat_drop(out,0);out.push_str("    mov 16(%rsp), %rax\n    mov 24(%rsp), %rdx\n    add $32, %rsp\n");
