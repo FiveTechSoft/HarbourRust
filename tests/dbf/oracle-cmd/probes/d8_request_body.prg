@@ -1,0 +1,7 @@
+FUNCTION Main()
+   REQUEST DBFCDX
+   REQUEST dbfntx, DBFFPT
+   USE people NEW
+   ? LastRec()
+   CLOSE
+RETURN NIL

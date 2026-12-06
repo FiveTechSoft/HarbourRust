@@ -4,6 +4,10 @@ Short notes on changes that alter published behavior. The tests have no README. 
 
 ## Unreleased
 
+### PUBLISHED SEMANTICS CHANGE: `CLOSE`, `CLOSE alias` and `REQUEST dbfcdx` inside a function body compile (DBF-CLOSE-1; delegated decision of the parent agent)
+
+`CLOSE` closes the selected work area and `CLOSE alias` closes that alias, both as the existing `dbCloseArea()` / `alias->(dbCloseArea())` calls. `REQUEST` of an incorporated RDD or GT name (DBF, DBFNTX, DBFCDX, DBFFPT, HB_GT_STD, HB_GT_STD_DEFAULT) is now accepted inside a function body too, and is inert as at file level. Both used to be a compile error. CLOSE INDEX, ALTERNATE, FORMAT, PROCEDURE and CLOSE (expr) keep the old error. Programs that compiled before produce the same assembly.
+
 ### PUBLISHED SEMANTICS CHANGE: `ValType` of a by-reference string parameter no longer crashes the compiler (VALTYPE-1; delegated decision of the parent agent)
 
 `ValType(c)` inside a function whose parameter `c` is passed by reference (`F(@s)`) and used as a string made the compiler panic (`internal error: entered unreachable code: checked`). It now compiles and returns `"C"`, like the oracle. Own fixture: `tests/dynstr/valtype_refstr`, equal to the oracle.

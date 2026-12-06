@@ -3840,6 +3840,28 @@ fn parse_stmts(lines: &[(usize, Vec<Tok>)], i: &mut usize, out: &mut Vec<Stmt>, 
                 *i += 1;
                 continue;
             }
+            Tok::Ident(id) if id.eq_ignore_ascii_case("request") && toks.len() >= 2
+                && toks[1..].iter().enumerate().all(|(k, t)| if k % 2 == 0 { matches!(t, Tok::Ident(w) if ["dbf","dbfntx","dbfcdx","dbffpt","hb_gt_std","hb_gt_std_default"].iter().any(|a| w.eq_ignore_ascii_case(a))) } else { *t == Tok::Comma })
+                && toks.len() % 2 == 0 => {
+                // REQUEST of an incorporated RDD/GT name inside a body is inert (oracle probe r5), same allowlist as at file level.
+                *i += 1;
+                continue;
+            }
+            Tok::Ident(id) if id.eq_ignore_ascii_case("close") && toks.len() == 1 => {
+                // CLOSE: close the selected area (oracle probes q_close, w_fn1/w_fn3: same as dbCloseArea()).
+                out.push(Stmt::CallStmt(n, Expr::Call("dbclosearea".to_string(), vec![])));
+                *i += 1;
+                continue;
+            }
+            Tok::Ident(id) if id.eq_ignore_ascii_case("close") && toks.len() == 2
+                && matches!(toks.get(1), Some(Tok::Ident(w)) if !["databases","all","index","alternate","format","procedure","indexes","sdf","delimited"].iter().any(|k| w.eq_ignore_ascii_case(k))) => {
+                // CLOSE <alias>: alias->(dbCloseArea()); an unknown alias raises BASE/1002 like the oracle (probe closeunused).
+                let synth = vec![(n, vec![toks[1].clone(), Tok::Minus, Tok::Gt, Tok::LParen, Tok::Ident("dbclosearea".to_string()), Tok::LParen, Tok::RParen, Tok::RParen])];
+                let mut j = 0usize;
+                parse_stmts(&synth, &mut j, out, depth.max(1))?;
+                *i += 1;
+                continue;
+            }
             Tok::Ident(id) if id.eq_ignore_ascii_case("close") && toks.len() == 2
                 && matches!(toks.get(1), Some(Tok::Ident(w)) if w.eq_ignore_ascii_case("databases") || w.eq_ignore_ascii_case("all")) => {
                 // CLOSE DATABASES / CLOSE ALL (D6a): close every area, then area 1 is selected (probe d6_select_basic).

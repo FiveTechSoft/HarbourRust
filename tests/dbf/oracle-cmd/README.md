@@ -109,3 +109,11 @@ The oracle captures for the closed-alias error are in oracle-captures/ (stderr a
 - check_direct_elf.py: each probe and ours-only program built with the direct ELF assembler gives the same stdout, stderr, exit code and .dbf bytes as the .s + as + ld build of the same compiler (53 same, 15 rejected by both with named errors). With the D7b compiler the direct ELF build of every DBF program failed.
 - Mach-O Intel shares the assembler, so DBF programs would now assemble there; the DBF blob is Linux-only (raw syscalls), so Mach-O Intel now rejects any program that uses it with a named error. The text of that rejection changes from "Mach-O Intel: push forma" to "Mach-O Intel: DBF programs are not supported on this target (the DBF runtime is Linux-only)". targets.expected re-recorded; check_targets skips the base comparison on macho for that reason. Mach-O ARM64 still fails in its own translator (rep stosl), unchanged.
 - Census: 171 -> 170 failing (dbeval compiles). No output-equivalence claim: the original needs a test.dbf fixture the harness does not have (the oracle fails the same way).
+
+## D8a: CLOSE, CLOSE alias, REQUEST inside a body
+
+`CLOSE` (selected area) is dbCloseArea() and `CLOSE <alias>` is `alias->(dbCloseArea())`; both desugar onto existing calls (no runtime change) and
+`check_equiv.py` pins the assembly equality on four targets. Probes d8_close_cur, d8_close_alias and d8_request_body execute identically to the oracle
+(two different tables; the oracle's same-file double open behaves differently and is not claimed). d8_close_unknown_alias ends in BASE/1002 (the oracle error box vs our plain
+error: DIFF by design, as d1_use_missing). `REQUEST` of the incorporated RDD/GT names inside a function body is inert, as at file level.
+Not covered (still the generic rejection): CLOSE INDEX / ALTERNATE / FORMAT / PROCEDURE, `CLOSE (expr)`.
