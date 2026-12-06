@@ -118,8 +118,9 @@ TARGET = '--target=macho-arm64'  # --target=macho runs the same battery on Intel
 # BI1b adds tests/i64-overflow/accum.prg (+1).
 # AEVAL2 adds t1422_aeval_literal_array (+1).
 # ALIASCOPY1 turns t130_arr_copy_model and t144_arr_copy_reverse into named negatives (-2).
-# Full total:1331+6+4+38+9 =1388,14 named REJ on both Mac targets.
-EXPECTED_MANIFEST_ROWS = 1331
+# DYNSTR-3 promotes t851 (Chr with a float literal) from neg to pos2 (+1).
+# Full total:1332+6+4+38+9 =1389,14 named REJ on both Mac targets.
+EXPECTED_MANIFEST_ROWS = 1332
 # Post-run m_clie.dbf SHA-256 per DBF acceptance test (generated on Linux,
 # stdout checked against the committed expectations). t4 appends records:
 # dbAppend rewrites the header last-update date (bytes 1-3, YY MM DD of the
