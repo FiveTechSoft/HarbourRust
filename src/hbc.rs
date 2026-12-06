@@ -930,6 +930,7 @@ thread_local! {
     // set while a codeblock body is checked/emitted, where hb_PValue is a
     // named rejection (it would expose the block's own parameters).
     static CUR_FN: std::cell::RefCell<String> = std::cell::RefCell::new(String::new());
+    static THREADSTATIC_LINES: std::cell::RefCell<Vec<usize>> = std::cell::RefCell::new(Vec::new());
     static CUR_PARAMS: std::cell::RefCell<Vec<String>> = std::cell::RefCell::new(Vec::new());
     static RETAGGED_DATE: std::cell::RefCell<Vec<(String, String)>> = std::cell::RefCell::new(Vec::new());
     static IN_BLOCK: std::cell::Cell<bool> = std::cell::Cell::new(false);
@@ -5050,7 +5051,33 @@ fn parse_stmts(lines: &[(usize, Vec<Tok>)], i: &mut usize, out: &mut Vec<Stmt>, 
                     continue;
                 }
                 if matches!(&toks[0], Tok::Ident(k) if k.eq_ignore_ascii_case("thread")) && matches!(toks.get(1), Some(Tok::Ident(k2)) if k2.eq_ignore_ascii_case("static")) {
-                    return Err(format!("line {}: THREAD STATIC is not supported: Harbour gives every thread its own copy of the variable and this compiler has no per-thread statics (a plain STATIC would silently share one copy)", n));
+                    if depth != 0 { return Err(format!("line {}: STATIC declarations inside a control-flow block are not in this increment", n)); }
+                    // TSTATIC-1: a program that never starts a thread has exactly
+                    // one thread at run time, so Harbour's per-thread copy IS the
+                    // single static slot (oracle probe t1: a THREAD STATIC
+                    // counter prints 1 2 3, the plain-STATIC behavior). Accepted
+                    // here as a plain STATIC through the same constant-init route
+                    // as `static`; the post-parse guard rejects the program when
+                    // it also starts a thread (hb_threadStart), where one shared
+                    // slot would diverge from Harbour's per-thread copies.
+                    THREADSTATIC_LINES.with(|l| l.borrow_mut().push(n));
+                    let mut declaration = toks.clone();
+                    declaration.remove(0);
+                    declaration[0] = Tok::KwLocal;
+                    let mut local = Vec::new();
+                    let saved_scan = (LAST_LOCATE.with(|l| l.borrow().clone()), SCAN_ST.with(|c| c.borrow().clone()));
+                    parse_stmts(&[(n, declaration)], &mut 0, &mut local, depth)?;
+                    LAST_LOCATE.with(|l| *l.borrow_mut() = saved_scan.0); SCAN_ST.with(|c| *c.borrow_mut() = saved_scan.1);
+                    for st in local {
+                        if let Stmt::Local(ln, name, value) = st {
+                            if !matches!(&value, Expr::Nil | Expr::Str(_) | Expr::DArrNew | Expr::Float(..) | Expr::FloatV(..) | Expr::Log(_)) && !matches!(&value, Expr::Int(v) if v.parse::<i64>().is_ok()) && !matches!(&value,Expr::ArrLit(es)if es.iter().all(const_array_init)) {
+                                return Err(format!("line {}: local STATIC requires NIL, folded i64, literal float/logical/string or constant shared array; hash initializers remain outside this increment", n));
+                            }
+                            out.push(Stmt::Static(ln, name, value));
+                        }
+                    }
+                    *i += 1;
+                    continue;
                 }
                 if toks.len() >= 5 && toks[1] == Tok::LParen {
                     // STMT1: assignment into the result of a call. Harbour keeps the
@@ -6595,6 +6622,13 @@ fn parse(src: &str) -> Result<Prog, String> {
             init_header[1] = Tok::Ident("init".to_string());
         }
         if exit_hook && init_header.get(1)==Some(&Tok::KwExit) {init_header[1]=Tok::Ident("exit".to_string());}
+        if matches!(&toks[0], Tok::Ident(id) if id.eq_ignore_ascii_case("thread")) && matches!(toks.get(1), Some(Tok::Ident(id2)) if id2.eq_ignore_ascii_case("static")) {
+            // TSTATIC-1 names the module scope separately: function-scope
+            // THREAD STATIC is the one static slot in a thread-free program;
+            // a module-scope declaration previously fell through the header
+            // parse and surfaced as a bare "undefined variable" at the use.
+            return Err(format!("line {}: module-scope THREAD STATIC is not in this increment (declare it inside the function that uses it: a program that never starts a thread gets the one slot there)", n));
+        }
         let toks: &[Tok] = &init_header;
         // STATIC FUNCTION/PROCEDURE is plain visibility: a single-module
         // compiler has one visibility domain (oracle hk249). Module
@@ -47508,6 +47542,26 @@ fn real_main() {
             Ok(p) => p,
             Err(msg) => { eprintln!("error: {}", msg); process::exit(1); }
         };
+    }
+    {
+        // TSTATIC-1 guard: per-thread copies only matter once a second thread
+        // exists. A program that both declares THREAD STATIC and starts a
+        // thread keeps the pinned rejection; the single-threaded program
+        // above measured equal to the oracle.
+        let ts_lines = THREADSTATIC_LINES.with(|l| l.borrow().clone());
+        if !ts_lines.is_empty() {
+            let starts_thread = std::cell::Cell::new(false);
+            for f in &prog.funcs {
+                visit_stmts_ref(&f.stmts, &mut |st| {
+                    if let Stmt::CallStmt(_, Expr::Call(id, _)) = st { if is_builtin(id, "hb_threadstart") { starts_thread.set(true); } }
+                }, &mut |e| { if let Expr::Call(id, _) = e { if is_builtin(id, "hb_threadstart") { starts_thread.set(true); } } });
+            }
+            let starts_thread = starts_thread.get();
+            if starts_thread {
+                eprintln!("error: line {}: THREAD STATIC in a program that starts a thread is not in this increment: Harbour gives every thread its own copy of the variable and this compiler has no per-thread statics", ts_lines[0]);
+                process::exit(1);
+            }
+        }
     }
     if !with_files.is_empty() {
         // Two units defining the same function would silently shadow (the
