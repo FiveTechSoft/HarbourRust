@@ -11076,6 +11076,18 @@ fn type_expr(e: &Expr, env: &mut [Local], sigs: &mut Vec<Sig>, n: usize) -> Resu
                 }
                 match &args[0] {
                     Expr::Index(id, ie) => {
+                        // len(h["k"]): a hash read yields the stored Dyn
+                        // cell; the consumer tag-checks it at runtime, the
+                        // same check len of a Dyn variable runs (a string
+                        // cell its length, anything else the registered
+                        // clean LEN failure - Harbour's dialog is the
+                        // documented difference).
+                        if env.iter().rev().any(|v| v.name == *id && v.ty == Ty::Hash && !v.moved) {
+                            if type_expr(&args[0], env, sigs, n)? != Ty::Dyn {
+                                return Err(format!("line {}: `len` of a hash cell changed type during checking", n));
+                            }
+                            return Ok(Ty::I64);
+                        }
                         // len(a[i]): the subarray length, a borrow (probe m6).
                         let sarr_root = env.iter().find(|v| v.name == *id).map(|v| v.ty == Ty::Dyn && is_sarr(id)).unwrap_or(false);
                         if type_expr(ie, env, sigs, n)? != Ty::I64 && !(sarr_root && type_expr(ie, env, sigs, n)? == Ty::Dyn) {
@@ -11481,7 +11493,7 @@ fn type_expr(e: &Expr, env: &mut [Local], sigs: &mut Vec<Sig>, n: usize) -> Resu
                 }
                 return Err(format!("line {}: `iif` branches must share a scalar type (float absorbs an int side), got {:?} and {:?}", n, ta, tb));
             }
-            if ["lower","upper","alltrim"].iter().any(|b|is_builtin(id,b)) && args.len()==1 && (matches!(&args[0],Expr::Var(v) if env.iter().rev().any(|l|l.name==*v&&l.ty==Ty::Dyn)) || matches!(&args[0],Expr::Call(id,_) if is_builtin(id,"hb_defaultvalue"))) {
+            if ["lower","upper","alltrim"].iter().any(|b|is_builtin(id,b)) && args.len()==1 && (matches!(&args[0],Expr::Var(v) if env.iter().rev().any(|l|l.name==*v&&l.ty==Ty::Dyn)) || matches!(&args[0],Expr::Index(v,_) if env.iter().rev().any(|l|l.name==*v&&l.ty==Ty::Hash&&!l.moved)) || matches!(&args[0],Expr::Call(id,_) if is_builtin(id,"hb_defaultvalue"))) {
                 if !DECIMAL_LOCAL_PROFILE.with(|v|v.get()) || MACRO_CONTEXT.with(|v|v.get()) {return Err(format!("line {}: Dyn string consumers require ordinary Linux without threads or macros in this increment",n));}
                 if type_expr(&args[0],env,sigs,n)?!=Ty::Dyn {return Err(format!("line {}: Dyn string consumer argument changed type during checking",n));}
                 apply_moves(&args[0],env,sigs,false);return Ok(Ty::StrOwn);
@@ -11503,7 +11515,7 @@ fn type_expr(e: &Expr, env: &mut [Local], sigs: &mut Vec<Sig>, n: usize) -> Resu
                 }
                 return Ok(Ty::StrOwn);
             }
-            if ["left","right"].iter().any(|b|is_builtin(id,b)) && args.len()==2 && (matches!(&args[0],Expr::Var(v) if env.iter().rev().any(|l|l.name==*v&&l.ty==Ty::Dyn)) || matches!(&args[0],Expr::Call(id,_) if is_builtin(id,"hb_defaultvalue"))) {
+            if ["left","right"].iter().any(|b|is_builtin(id,b)) && args.len()==2 && (matches!(&args[0],Expr::Var(v) if env.iter().rev().any(|l|l.name==*v&&l.ty==Ty::Dyn)) || matches!(&args[0],Expr::Index(v,_) if env.iter().rev().any(|l|l.name==*v&&l.ty==Ty::Hash&&!l.moved)) || matches!(&args[0],Expr::Call(id,_) if is_builtin(id,"hb_defaultvalue"))) {
                 if !DECIMAL_LOCAL_PROFILE.with(|v|v.get()) || MACRO_CONTEXT.with(|v|v.get()) {return Err(format!("line {}: Dyn string slices require ordinary Linux without threads or macros in this increment",n));}
                 if type_expr(&args[0],env,sigs,n)?!=Ty::Dyn {return Err(format!("line {}: Dyn slice source changed type during checking",n));}
                 apply_moves(&args[0],env,sigs,false);
@@ -24165,6 +24177,16 @@ fn cg_expr_inner(e: &Expr, env: &[CgLocal], sigs: &[Sig], strs: &mut Vec<String>
                         }
                         _ => unreachable!("checked"),
                     }
+                }
+                Expr::Index(v, _) if env.iter().rev().any(|x| x.name == *v && x.ty == Ty::Hash) => {
+                    // len(h["k"]): the hash read borrows the stored cell;
+                    // dispatch on its tag like len of a Dyn variable -
+                    // string cells (2/4) keep the length at payload-8,
+                    // anything else is the registered clean "Argument
+                    // error: LEN" (Harbour's dialog hangs headless).
+                    cg_data_value(&args[0], env, sigs, strs, out, target);
+                    let k9 = fresh_lbl();
+                    out.push_str(&format!("    mov %rax, %r10\n    @HBC_TAG_KIND@cmp $2, %r10@HBC_TAG_END@\n    je .Lhklen{}\n    @HBC_TAG_KIND@cmp $4, %r10@HBC_TAG_END@\n    je .Lhklen{}\n    jmp hbc_len_error\n.Lhklen{}:\n    test %rdx, %rdx\n    jz hbc_len_error\n    mov -8(%rdx), %rax\n", k9, k9, k9));
                 }
                 Expr::Index(v, ie) => {
                     // len(a[i]): borrow the child slot (probe m6). A
