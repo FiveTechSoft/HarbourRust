@@ -1,0 +1,9 @@
+PROCEDURE Main()
+SET ALTERNATE TO "alt.txt"
+SET ALTERNATE ON
+? "dentro"
+@ 1,1 SAY "pos"
+SET ALTERNATE OFF
+SET ALTERNATE TO
+? "fuera"
+RETURN

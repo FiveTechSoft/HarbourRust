@@ -1,0 +1,5 @@
+
+dposro
+fuera
+--- rc=0
+--- file alt.txt: b'\ndentro\x1a'
