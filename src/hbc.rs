@@ -3140,6 +3140,14 @@ fn parse_stmts(lines: &[(usize, Vec<Tok>)], i: &mut usize, out: &mut Vec<Stmt>, 
                     } else {
                         let coll = parse_expr_tokens(parts.into_iter().next().unwrap(), n)?;
                         let mut body = body;
+                        // HKEYS-3: `FOR EACH k IN hb_HKeys( h )` with a body that
+                        // assigns: evaluate the keys once into a hidden local, so
+                        // the loop runs as over a string-array variable.
+                        let coll = if matches!(&coll, Expr::Call(cn, ca) if is_builtin(cn, "hb_hkeys") && ca.len() == 1) && foreach_strarr_has_assign(&body) {
+                            let hn = format!("__fe#keys#{}", n);
+                            out.push(Stmt::Local(n, hn.clone(), coll));
+                            Expr::Var(hn)
+                        } else { coll };
                         if matches!(coll, Expr::Var(_)) {
                             foreach_assign_to_writeback(&mut body, std::slice::from_ref(&id));
                         }

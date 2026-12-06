@@ -4,6 +4,9 @@ Short notes on changes that alter published behavior. The tests have no README. 
 
 ## Unreleased
 
+### PUBLISHED SEMANTICS CHANGE: `FOR EACH k IN hb_HKeys( h )` with an assigning body runs as over a string-array variable (HKEYS-3; delegated decision of the parent agent)
+When the collection is a direct `hb_HKeys( h )` call and the loop body contains at least one assignment, the keys are evaluated once into a hidden local before the loop, so the HKEYS-1 and STRARR-2 rules apply (`n := n + h[ k ]`, `Len( k )` and so on). Before, such bodies were rejected ("hash keys are strings in this increment" or "can only be printed, compared or used in arithmetic"). Loops without an assignment in the body keep the previous lowering.
+
 ### PUBLISHED SEMANTICS CHANGE: `h[ k ]` with the FOR EACH variable `k` of an array of strings (HKEYS-1; delegated decision of the parent agent)
 `aK := hb_HKeys( h )` followed by `FOR EACH k IN aK` and `n := n + h[ k ]` used to be rejected ("hash keys are strings in this increment"), because `k` was a tagged cell. Under the STRARR-2 rule (string array in a variable, body with at least one assignment and only scalar observations of `k`), `k` is a borrowed string, and `k` may now also be the index of a lookup, `h[ k ]`, inside those bodies (assignments, IF conditions and printing). The collection must still be a variable: `FOR EACH k IN hb_HKeys( h )` stays rejected. Bodies without an assignment keep the previous path.
 
