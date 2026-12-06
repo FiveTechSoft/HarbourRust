@@ -13514,6 +13514,13 @@ fn type_expr(e: &Expr, env: &mut [Local], sigs: &mut Vec<Sig>, n: usize) -> Resu
             if *op == '+' && matches!(ta, Ty::Str | Ty::StrOwn) && matches!(tb, Ty::Str | Ty::StrOwn) {
                 return Ok(Ty::StrOwn);
             }
+            // String `-` (oracle x1/x2/x3): Harbour concatenates moving the
+            // trailing spaces of the LEFT operand to the end of the result
+            // ("abc " - "d" is "abcd "); the length is len(a)+len(b). The
+            // result is a fresh owned string, like the `+` concat.
+            if *op == '-' && matches!(ta, Ty::Str | Ty::StrOwn) && matches!(tb, Ty::Str | Ty::StrOwn) {
+                return Ok(Ty::StrOwn);
+            }
             // Bounded runtime string concatenation: one statically string
             // operand fixes the result as StrOwn; only string Dyn payloads
             // (kinds 2/4) are valid.
@@ -26538,6 +26545,26 @@ fn cg_expr_inner(e: &Expr, env: &[CgLocal], sigs: &[Sig], strs: &mut Vec<String>
                 cg_string_dyn_concat(a,b,env,sigs,strs,out,target);
                 return;
             }
+            // String `-`: rtrim(a) + b + the trailing spaces of a, copied
+            // into a fresh owned buffer (hbc_strminus); owned temporaries
+            // are freed right after the copy, exactly like the `+` arm.
+            if *op == '-' && matches!(expr_ty(a, env, sigs), Ty::Str | Ty::StrOwn) && matches!(expr_ty(b, env, sigs), Ty::Str | Ty::StrOwn) {
+                let a_tmp = expr_ty(a, env, sigs) == Ty::StrOwn && !matches!(a.as_ref(), Expr::Var(_));
+                let b_tmp = expr_ty(b, env, sigs) == Ty::StrOwn && !matches!(b.as_ref(), Expr::Var(_));
+                cg_value(a, env, sigs, strs, out, target);
+                out.push_str("    sub $48, %rsp\n    mov %rax, (%rsp)\n    mov %rdx, 8(%rsp)\n");
+                cg_value(b, env, sigs, strs, out, target);
+                out.push_str("    mov %rax, 16(%rsp)\n    mov %rdx, %rcx\n    mov %rax, %rdx\n    mov (%rsp), %rdi\n    mov 8(%rsp), %rsi\n    call hbc_strminus\n");
+                out.push_str("    mov %rax, 24(%rsp)\n    mov %rdx, 32(%rsp)\n");
+                if b_tmp {
+                    out.push_str("    mov 16(%rsp), %rdi\n    call hbc_freestr\n");
+                }
+                if a_tmp {
+                    out.push_str("    mov (%rsp), %rdi\n    call hbc_freestr\n");
+                }
+                out.push_str("    mov 24(%rsp), %rax\n    mov 32(%rsp), %rdx\n    add $48, %rsp\n");
+                return;
+            }
             // String `+` (oracle hk215): hbc_strcat copies BOTH operands
             // into a fresh owned buffer; owned temporaries (a nested
             // concat) are freed right after the copy, variables keep
@@ -28067,6 +28094,9 @@ fn concat_assigned_in(stmts: &[Stmt]) -> std::collections::HashSet<String> {
             // prefixes cannot decide the destination's storage.
             Expr::Seq(es) => es.last().map_or(false, owned_assign),
             Expr::Bin('+', _, _) => true,
+            // The string `-` (rtrim-shift concat) produces an owned buffer
+            // too: a string local later `-=` assigned needs the owned slot.
+            Expr::Bin('-', _, _) => true,
             Expr::Call(f, _) if is_builtin(f,"freadstr") => true,
             _ => false,
         }
@@ -38812,6 +38842,79 @@ hbc_replicate:
 6:  mov %r10, %rax
     mov %rbx, %rdx
     add $8, %rsp
+    pop %r13
+    pop %r12
+    pop %rbx
+    pop %rbp
+    ret
+
+# hbc_hclear_keepcase: ordinary Linux logical CaseMatch contract. The
+# slot and mode survive freeing all live entries and their owned strings.
+hbc_strminus:
+    # rdi=p1, rsi=len1, rdx=p2, rcx=len2 -> rax/rdx fresh owned string
+    # (length at -8(%rax), like hbc_strcat). Harbour's string `-`:
+    # concatenates moving the trailing spaces of the LEFT operand to the
+    # end; the result length is len1+len2. Copies both operands; neither
+    # is consumed. Same allocation shape as hbc_strcat (16+ bytes through
+    # cache-backed hbc_stralloc, shorter through hbc_alloc). The comment
+    # sits AFTER the label on purpose: the runtime extractor emits each
+    # used helper up to the next label, so any text before this label
+    # would leak into the previous helper's emitted region. The two
+    # comment lines above the label reproduce exactly what the
+    # concatenated runtime text carried there before (the head of the
+    # following helper const), so unused-unit assembly stays
+    # byte-identical.
+    push %rbp
+    mov %rsp, %rbp
+    push %rbx
+    push %r12
+    push %r13
+    push %r14
+    push %r15
+    mov %rdi, %r12
+    mov %rsi, %r13
+    mov %rdx, %r14
+    mov %rcx, %rbx
+    # %r15 = core length of p1 (without its trailing spaces)
+    mov %r13, %r15
+78: test %r15, %r15
+    jz 79f
+    cmpb $0x20, -1(%r12,%r15)
+    jne 79f
+    dec %r15
+    jmp 78b
+79: lea (%r13,%rbx), %rsi
+    cmp $16, %rsi
+    jb 76f
+    call hbc_stralloc
+    mov %rax, %r10
+    jmp 77f
+76: lea 16(%r13,%rbx), %rdi
+    call hbc_alloc
+    mov %r13, %r10
+    add %rbx, %r10
+    mov %r10, (%rax)
+    mov %r10, 8(%rax)
+    lea 16(%rax), %r10
+77: mov %r10, %rdi
+    # Counted byte copies; operands may alias each other, but fresh output
+    # does not alias either. Like other counted copies, ABI direction is clear.
+    mov %r12, %rsi
+    mov %r15, %rcx
+    rep movsb
+    mov %r14, %rsi
+    mov %rbx, %rcx
+    rep movsb
+    # the left operand's trailing spaces land at the end
+    mov %r13, %rcx
+    sub %r15, %rcx
+    mov $0x20, %al
+    rep stosb
+    mov %r13, %rdx
+    add %rbx, %rdx
+    mov %r10, %rax
+    pop %r15
+    pop %r14
     pop %r13
     pop %r12
     pop %rbx
