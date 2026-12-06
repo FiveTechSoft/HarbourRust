@@ -15843,6 +15843,69 @@ fn alias_hazard(line: usize, dst: &str, src: &str) -> Option<String> {
     })
 }
 
+// A guard whose truth is fixed by a STATICALLY date-typed variable:
+// HB_ISNUMERIC/HB_ISARRAY of a date are constantly .F. (HBISDATE-2) and a
+// date compared to NIL is never equal (DATEPIN-2). The other branch is
+// Harbour's dynamic fallback for other runtime types; it is never taken
+// here, so the checker skips it (codegen still emits it, keeping the
+// evaluate-then-fold contract). Only pure, variable-anchored forms fold.
+// A condition folds only when it mentions a date-typed variable: a bare
+// literal guard (manifest t1436/t1641) keeps the two-branch check.
+fn cond_mentions_date(e: &Expr, env: &[Local]) -> bool {
+    let kids: Vec<&Expr> = match e {
+        Expr::Var(v) => return env.iter().any(|l| l.name == *v && l.ty == Ty::Date),
+        Expr::LNot(x) => vec![x],
+        Expr::Cmp(_, a, b) | Expr::Bin(_, a, b) | Expr::LAnd(a, b) | Expr::LOr(a, b) => vec![a, b],
+        Expr::Call(_, args) => args.iter().collect(),
+        _ => vec![],
+    };
+    kids.into_iter().any(|k| cond_mentions_date(k, env))
+}
+fn date_static_cond(e: &Expr, env: &[Local]) -> Option<bool> {
+    let date_var = |x: &Expr| matches!(x, Expr::Var(v) if env.iter().any(|l| l.name == *v && l.ty == Ty::Date));
+    match e {
+        Expr::Log(b) => Some(*b),
+        Expr::LNot(x) => date_static_cond(x, env).map(|b| !b),
+        Expr::Call(id, args) if (is_builtin(id, "hb_isnumeric") || is_builtin(id, "hb_isarray"))
+            && matches!(args.as_slice(), [a] if date_var(a)) => Some(false),
+        Expr::Cmp(op, a, b) => {
+            // A typed date slot never holds NIL (DATEPIN-2).
+            if (matches!(a.as_ref(), Expr::Nil) && date_var(b)) || (matches!(b.as_ref(), Expr::Nil) && date_var(a)) {
+                return match op {
+                    CmpOp::Eq | CmpOp::EqEq => Some(false),
+                    CmpOp::Ne => Some(true),
+                    _ => None,
+                };
+            }
+            // HB_ISDATE/HB_ISNIL and friends desugar at parse time to
+            // `ValType(x) == letter`; over a date slot ValType is "D".
+            let vt_letter = |x: &Expr, y: &Expr| -> Option<bool> {
+                if let (Expr::Call(c, args), Expr::Str(l)) = (x, y) {
+                    if is_builtin(c, "valtype") && matches!(args.as_slice(), [u] if date_var(u)) {
+                        return Some(l == "D");
+                    }
+                }
+                None
+            };
+            if let Some(k) = vt_letter(a, b).or_else(|| vt_letter(b, a)) {
+                return match op {
+                    CmpOp::Eq | CmpOp::EqEq => Some(k),
+                    CmpOp::Ne => Some(!k),
+                    _ => None,
+                };
+            }
+            match (date_static_cond(a, env), date_static_cond(b, env)) {
+                (Some(x), Some(y)) => match op {
+                    CmpOp::Eq | CmpOp::EqEq => Some(x == y),
+                    CmpOp::Ne => Some(x != y),
+                    _ => None,
+                },
+                _ => None,
+            }
+        }
+        _ => None,
+    }
+}
 fn check_stmts(stmts: &[Stmt], env: &mut Vec<Local>, sigs: &mut Vec<Sig>, ret: &mut Option<Ty>, ctxs: &mut Vec<ChkCtx>, dyn_names: &std::collections::HashSet<String>, byref_names: &std::collections::HashSet<String>, mixed_finally_line: Option<usize>) -> Result<bool, String> {
     let mut falls = true;
     for (si, s) in stmts.iter().enumerate() {
@@ -16251,9 +16314,28 @@ fn check_stmts(stmts: &[Stmt], env: &mut Vec<Local>, sigs: &mut Vec<Sig>, ret: &
                 }
                 let outer = env.len();
                 let mut env_then = env.clone();
-                let ft = check_stmts(then_s, &mut env_then, sigs, ret, ctxs, dyn_names, byref_names, mixed_finally_line)?;
+                let ft_r = check_stmts(then_s, &mut env_then, sigs, ret, ctxs, dyn_names, byref_names, mixed_finally_line);
                 let mut env_else = env.clone();
-                let fe = check_stmts(else_s, &mut env_else, sigs, ret, ctxs, dyn_names, byref_names, mixed_finally_line)?;
+                let fe_r = check_stmts(else_s, &mut env_else, sigs, ret, ctxs, dyn_names, byref_names, mixed_finally_line);
+                let mut folded = false;
+                if let (Err(_), _) | (_, Err(_)) = (&ft_r, &fe_r) {
+                    // A branch guarded by a condition that is constant for a
+                    // statically date-typed variable is Harbour's dynamic
+                    // fallback for other types: when the two-branch check
+                    // fails, only the live branch is checked. Units whose
+                    // two-branch check passes take the original merge below,
+                    // so previously compiling programs keep their exact env
+                    // effects and codegen byte stream.
+                    if cond_mentions_date(cond, env) {
+                        if let Some(k) = date_static_cond(cond, env) {
+                            falls = check_stmts(if k { then_s } else { else_s }, env, sigs, ret, ctxs, dyn_names, byref_names, mixed_finally_line)?;
+                            folded = true;
+                        }
+                    }
+                }
+                if !folded {
+                let ft = ft_r?;
+                let fe = fe_r?;
                 for k in 0..outer {
                     env[k].moved = env_then[k].moved || env_else[k].moved;
                     // STRARR-1: an unpinned empty array pinned in one branch
@@ -16267,6 +16349,7 @@ fn check_stmts(stmts: &[Stmt], env: &mut Vec<Local>, sigs: &mut Vec<Sig>, ret: &
                     }
                 }
                 falls = ft || fe;
+                }
             }
             Stmt::While(n, cond, body) => {
                 mark_dynplus(cond, env, sigs, *n);
