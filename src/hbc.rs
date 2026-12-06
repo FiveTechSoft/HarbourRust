@@ -14839,7 +14839,30 @@ fn foreach_string_asc_evidence(stmts: &[Stmt], lv: &str) -> bool {
     })
 }
 
-fn foreach_string_body_safe(stmts: &[Stmt], lv: &str) -> bool {
+// STRARR-2 only takes over bodies the old rule rejected: those with at
+// least one assignment statement (every other safe body keeps the Dyn path).
+fn foreach_strarr_has_assign(stmts: &[Stmt]) -> bool {
+    stmts.iter().any(|s| match s {
+        Stmt::Assign(..) => true,
+        Stmt::If(_, _, a, b) => foreach_strarr_has_assign(a) || foreach_strarr_has_assign(b),
+        _ => false,
+    })
+}
+fn foreach_string_body_safe(stmts: &[Stmt], lv: &str) -> bool { foreach_string_body_safe_m(stmts, lv, false) }
+// STRARR-3: `asg` also admits `x := <scalar expression>` where the loop
+// variable appears only as the direct argument of Len/Asc/ValType/Empty.
+fn foreach_string_body_safe_m(stmts: &[Stmt], lv: &str, asg: bool) -> bool {
+    fn int_only(e: &Expr, lv: &str) -> bool {
+        match e {
+            Expr::Int(_) | Expr::Float(..) | Expr::FloatV(..) | Expr::Str(_) | Expr::Nil | Expr::Log(_) => true,
+            Expr::Var(v) => v != lv,
+            Expr::Bin(_, a, b) | Expr::Cmp(_, a, b) | Expr::LAnd(a, b) | Expr::LOr(a, b) => int_only(a, lv) && int_only(b, lv),
+            Expr::LNot(e) => int_only(e, lv),
+            Expr::Call(id, args) if ["len", "asc", "valtype", "empty"].iter().any(|n| is_builtin(id, n)) =>
+                args.iter().all(|a| matches!(a, Expr::Var(v) if v == lv) || int_only(a, lv)),
+            _ => false,
+        }
+    }
     fn read(e: &Expr, lv: &str) -> bool {
         match e {
             Expr::Int(_) | Expr::Float(..) | Expr::FloatV(..) | Expr::Str(_)
@@ -14859,8 +14882,9 @@ fn foreach_string_body_safe(stmts: &[Stmt], lv: &str) -> bool {
     }
     stmts.iter().all(|s| match s {
         Stmt::Print(_, es, _) => es.iter().all(|e|read(e, lv)),
-        Stmt::If(_, c, a, b) => read(c, lv) && foreach_string_body_safe(a, lv)
-            && foreach_string_body_safe(b, lv),
+        Stmt::If(_, c, a, b) => read(c, lv) && foreach_string_body_safe_m(a, lv, asg)
+            && foreach_string_body_safe_m(b, lv, asg),
+        Stmt::Assign(_, id, e) if asg => id != lv && int_only(e, lv),
         Stmt::Exit(_) | Stmt::Loop(_) | Stmt::Ret(_, None) => true,
         _ => false,
     })
@@ -16416,7 +16440,8 @@ fn check_stmts(stmts: &[Stmt], env: &mut Vec<Local>, sigs: &mut Vec<Sig>, ret: &
                 // flat DArr so indexed reads/writes type naturally; it
                 // stays read-only for PLAIN assignment (reseat), while
                 // element writes go through (hk119).
-                env[kp].ty = if sub_mid { Ty::DArr } else if string_iter { Ty::Str } else { Ty::Dyn };
+                let strarr_iter = ct == Ty::DArrS && matches!(coll, Expr::Var(_)) && foreach_strarr_has_assign(body) && foreach_string_body_safe_m(body, var, true);
+                env[kp].ty = if sub_mid { Ty::DArr } else if string_iter || strarr_iter { Ty::Str } else { Ty::Dyn };
                 env[kp].ro = true;
                 let outer = env.len();
                 let pre: Vec<bool> = env.iter().map(|v| v.moved).collect();
@@ -16450,7 +16475,9 @@ fn check_stmts(stmts: &[Stmt], env: &mut Vec<Local>, sigs: &mut Vec<Sig>, ret: &
                         return Err(format!("line {}: the `for each` collection `{}` cannot be modified, moved or grown inside its own loop in this increment (the loop borrows it)", n, cn));
                     }
                 }
-                let lv_ok = if string_iter {
+                let lv_ok = if strarr_iter {
+                    true // STRARR-3: observation-only body proven above.
+                } else if string_iter {
                     true // The stricter observation-only proof above covers every body form.
                 } else if obj_ci.is_some() {
                     // The class COPIES each value into the variable through
@@ -31313,7 +31340,8 @@ fn cg_stmts(stmts: &[Stmt], env: &mut Vec<CgLocal>, frame: &mut usize, sigs: &[S
                 // (the DArrRef param layout), so reads, writes and
                 // len go through the shared memory.
                 let lv_borrow = matches!(coll, Expr::Index2(id2, _, _) if matches!(env.iter().rev().find(|v| v.name == *id2).map(|v| v.ty), Some(Ty::DArr4)));
-                env[kl].ty = if lv_borrow { Ty::DArrRef } else if matches!(ct, Ty::Str | Ty::StrOwn) { Ty::Str } else { Ty::Dyn };
+                let strarr_iter = ct == Ty::DArrS && matches!(coll, Expr::Var(_)) && foreach_strarr_has_assign(body) && foreach_string_body_safe_m(body, var, true);
+                env[kl].ty = if lv_borrow { Ty::DArrRef } else if matches!(ct, Ty::Str | Ty::StrOwn) || strarr_iter { Ty::Str } else { Ty::Dyn };
                 env[kl].off = lv_off;
                 out.push_str(&format!(".Lfec_{}_{}:
 ", fname, id));
@@ -31349,6 +31377,7 @@ fn cg_stmts(stmts: &[Stmt], env: &mut Vec<CgLocal>, frame: &mut usize, sigs: &[S
                 } else {
                 match ct {
                     Ty::Str | Ty::StrOwn => out.push_str("    add %r11, %rax\n    mov $1, %edx\n"),
+                    Ty::DArrS if strarr_iter => { let fl = fresh_lbl(); out.push_str(&format!("    shl $4, %rax\n    add %r11, %rax\n    @HBC_TAG_KIND@cmpq $2, (%rax)@HBC_TAG_END@\n    jne .Lfsn{}\n    mov 8(%rax), %rax\n    mov -8(%rax), %rdx\n    jmp .Lfso{}\n.Lfsn{}:\n    call hbc_arracc_error\n.Lfso{}:\n", fl, fl, fl, fl)); }
                     Ty::Arr(_) => out.push_str(&format!("    shl $3, %rax
     lea -{}(%rbp), %r11
     add %r11, %rax

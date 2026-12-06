@@ -1,0 +1,5 @@
+
+alfa|          4ok
+beta|          4
+gamma|          5ok
+         3

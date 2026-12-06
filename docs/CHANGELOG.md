@@ -4,6 +4,9 @@ Short notes on changes that alter published behavior. The tests have no README. 
 
 ## Unreleased
 
+### PUBLISHED SEMANTICS CHANGE: FOR EACH over an array of strings accepts bodies that read the element with Len, Asc, ValType or Empty and store only scalar results (STRARR-2; delegated decision of the parent agent)
+`FOR EACH c IN aNames` over a string array (literal or built with AAdd) used to be rejected unless the body only printed or compared `c`. The loop variable is now a borrowed string for the body, and `x := <scalar expression>` statements are accepted when `c` appears only as the direct argument of `Len`, `Asc`, `ValType` or `Empty`. Printing and comparing `c`, `IF`, `EXIT` and `LOOP` keep working. Still named rejections: assigning, returning, concatenating or passing `c` to any other function (`x := c`, `c + "a"`, `Upper( c )`), and calls such as `OutStd( c )` inside the body (use `?`). Only bodies with at least one such assignment change; every other FOR EACH keeps the previous path. A cell that is not a string (a NIL casilla after `ASize`, for example) raises the same clean exit-1 array-access error as the array-of-arrays loop (Harbour: `Len( NIL )` is an error too; the message differs).
+
 ### PUBLISHED SEMANTICS CHANGE: Len( a[i] ) on an array of strings, and string-array pins that survive IF/loop joins (STRARR-1; delegated decision of the parent agent)
 `Len( a[i] )` where `a` is a string array (built by `AAdd` of strings or a literal) used to be rejected ("`len` of a[i] needs an array of arrays"); it now returns the length of the element. An empty `{}` pinned as a string array by `AAdd` inside a loop, or inside both branches of an `IF`, keeps that type after the loop or the `IF`. Programs that did not use these forms keep the same assembly. Still named rejections: `a := Array(n)` followed by element assignment of strings, and FOR EACH over a string array.
 
