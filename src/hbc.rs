@@ -11351,9 +11351,12 @@ fn type_expr(e: &Expr, env: &mut [Local], sigs: &mut Vec<Sig>, n: usize) -> Resu
                 if args.len() - 1 < k {
                     return Err(format!("line {}: codeblock takes {} argument(s), `eval` got {}", n, k, args.len() - 1));
                 }
-                for a in &args[1..] {
-                    if type_expr(a, env, sigs, n)? != Ty::I64 {
-                        return Err(format!("line {}: codeblock arguments must be integers in this increment", n));
+                let bid = match &args[0] { Expr::BlockLit(i, _, _) => Some(*i), Expr::Var(v) => EVAL_HINT.with(|m| m.borrow().1.get(v).copied()), _ => None };
+                let want: Vec<Ty> = bid.and_then(|b| EVAL_HINT.with(|m| m.borrow().0.get(&b).cloned())).unwrap_or_default();
+                for (i, a) in args[1..].iter().enumerate() {
+                    let w = if i < k { want.get(i).copied().unwrap_or(Ty::I64) } else { Ty::I64 };
+                    if type_expr(a, env, sigs, n)? != w {
+                        return Err(format!("line {}: codeblock arguments must be integers in this increment (a string argument needs a block literal bound to a variable whose every Eval call passes a string literal in that position)", n));
                     }
                 }
                 // A NIL-only block returns the payload-free Dyn pair
@@ -14318,6 +14321,15 @@ fn type_expr(e: &Expr, env: &mut [Local], sigs: &mut Vec<Sig>, n: usize) -> Resu
 // assignment through a capture is a named rejection); everywhere else the
 // no-capture rule stays.
 fn check_block_body(id: usize, params: &[String], body: &[Expr], env: &[Local], sigs: &mut Vec<Sig>, n: usize) -> Result<Ty, String> {
+    let r = check_block_body_inner(id, params, body, env, sigs, n);
+    if r.is_err() && CAPTURE_MODE.get().is_none() && EVAL_HINT.with(|m| m.borrow().0.contains_key(&id)) {
+        // A string parameter whose body does not type keeps the historical
+        // integer-argument rejection (manifest t163).
+        return Err(format!("line {}: codeblock arguments must be integers in this increment (the block body does not accept a string parameter here: {})", n, r.unwrap_err().trim_start_matches("error: ")));
+    }
+    r
+}
+fn check_block_body_inner(id: usize, params: &[String], body: &[Expr], env: &[Local], sigs: &mut Vec<Sig>, n: usize) -> Result<Ty, String> {
     // Parameter typing: the FIRST parameter is AScan's element (integer
     // arrays deliver I64, string arrays deliver a borrowed Str); a second
     // parameter is the 1-based position (integer); without the context
@@ -14329,6 +14341,7 @@ fn check_block_body(id: usize, params: &[String], body: &[Expr], env: &[Local], 
         Some(2) => Ty::Dyn,
         Some(1) if i == 0 && !comparator => Ty::Str,
         Some(1) if comparator => Ty::Str,
+        None => EVAL_HINT.with(|m| m.borrow().0.get(&id).and_then(|v| v.get(i).copied())).unwrap_or(Ty::I64),
         _ => Ty::I64,
     };
     // Captures: free names that are not parameters. Read-only, 16-byte
@@ -25432,7 +25445,13 @@ fn cg_expr_inner(e: &Expr, env: &[CgLocal], sigs: &[Sig], strs: &mut Vec<String>
             // with the standard convention.
             let k = match expr_ty(&args[0], env, sigs) { Ty::Block(k, _) => k, _ => unreachable!("checked") };
             for a in &args[1..] {
-                cg_expr(a, env, sigs, strs, out, target);
+                if let Expr::Str(sv) = a {
+                    let idx = strs.len();
+                    strs.push(sv.clone());
+                    out.push_str(&format!("    lea .Lstr{}(%rip), %rax\n    mov ${}, %edx\n", idx, sv.as_bytes().len()));
+                } else {
+                    cg_expr(a, env, sigs, strs, out, target);
+                }
                 out.push_str("    sub $16, %rsp\n    mov %rax, (%rsp)\n    mov %rdx, 8(%rsp)\n");
             }
             if args.len() - 1 > k {
@@ -38789,6 +38808,50 @@ hbc_fedatawb_error:
     lea .LseqD_fedatawb(%rip), %rsi
     jmp hbc_seq_throw_error
 ";
+thread_local! {static EVAL_HINT: std::cell::RefCell<(std::collections::HashMap<usize, Vec<Ty>>, std::collections::HashMap<String, usize>)> = std::cell::RefCell::new((std::collections::HashMap::new(), std::collections::HashMap::new()));}
+// CLOSURE-2: parameter types of a block literal called through Eval. A
+// literal Str argument (or a Str-literal LOCAL) types its parameter as a
+// borrowed Str; every Eval call site of the block must agree, otherwise the
+// block keeps integer parameters and the Eval check names the mismatch.
+fn eval_hints(funcs: &[Func]) {
+    EVAL_HINT.with(|m| { let mut m = m.borrow_mut(); m.0.clear(); m.1.clear(); });
+    let mut ambiguous: std::collections::HashSet<String> = std::collections::HashSet::new();
+    for f in funcs { eval_hints_fn(f, &mut ambiguous); }
+    EVAL_HINT.with(|m| { let mut m = m.borrow_mut(); for v in &ambiguous { m.1.remove(v); } });
+}
+fn eval_hints_fn(f: &Func, ambiguous: &mut std::collections::HashSet<String>) {
+    let mut vars: std::collections::HashMap<String, usize> = std::collections::HashMap::new();
+    let mut arity: std::collections::HashMap<usize, usize> = std::collections::HashMap::new();
+    let mut lit: std::collections::HashMap<String, Ty> = std::collections::HashMap::new();
+    visit_stmts_ref(&f.stmts, &mut |st| match st {
+        Stmt::Local(_, v, Expr::BlockLit(id, ps, _)) | Stmt::Assign(_, v, Expr::BlockLit(id, ps, _)) => { vars.insert(v.clone(), *id); arity.insert(*id, ps.len()); }
+        Stmt::Local(_, v, Expr::Str(_)) => { lit.insert(v.clone(), Ty::Str); }
+        Stmt::Local(_, v, Expr::Int(_)) => { lit.insert(v.clone(), Ty::I64); }
+        _ => {}
+    }, &mut |_| {});
+    let mut hint: std::collections::HashMap<usize, Vec<Option<Ty>>> = std::collections::HashMap::new();
+    let mut conflict: std::collections::HashSet<(usize, usize)> = std::collections::HashSet::new();
+    visit_stmts_ref(&f.stmts, &mut |_| {}, &mut |e| {
+        if let Expr::Call(id, args) = e {
+            if is_builtin(id, "eval") && !args.is_empty() {
+                let bid = match &args[0] { Expr::BlockLit(i, ps, _) => { arity.insert(*i, ps.len()); Some(*i) }, Expr::Var(v) => vars.get(v).copied(), _ => None };
+                if let Some(bid) = bid {
+                    let k = arity.get(&bid).copied().unwrap_or(0);
+                    let h = hint.entry(bid).or_insert_with(|| vec![None; k]);
+                    for (i, a) in args[1..].iter().enumerate().take(k) {
+                        let t = match a { Expr::Str(_) => Ty::Str, Expr::Var(v) => lit.get(v).copied().unwrap_or(Ty::I64), _ => Ty::I64 };
+                        match h[i] { None => h[i] = Some(t), Some(o) if o != t => { conflict.insert((bid, i)); } _ => {} }
+                    }
+                }
+            }
+        }
+    });
+    EVAL_HINT.with(|m| {
+        let mut m = m.borrow_mut();
+        for (v, id) in vars { if let Some(o) = m.1.insert(v.clone(), id) { if o != id { ambiguous.insert(v); } } }
+        for (bid, h) in hint { let tys: Vec<Ty> = h.iter().enumerate().map(|(i, t)| if conflict.contains(&(bid, i)) { Ty::I64 } else { t.unwrap_or(Ty::I64) }).collect(); if tys.iter().any(|t| *t != Ty::I64) { m.0.insert(bid, tys); } }
+    });
+}
 thread_local! {static ESC_ENV_USED: std::cell::Cell<bool> = std::cell::Cell::new(false);}
 // CLOSURE-1: the tagged-environment shim and the block alignment exist only
 // in programs that build a heap environment; every other program keeps its
@@ -47266,6 +47329,7 @@ fn real_main() {
     if let Err(e)=method_arrays::validate(&funcs){eprintln!("error: {}",e);process::exit(1);}
     ESCAPE_BLOCKS.with(|set|{let mut set=set.borrow_mut();set.clear();if !llvm{for f in funcs.iter(){if let Some((Stmt::Ret(_,Some(Expr::BlockLit(bid,_,_))),pre))=f.stmts.split_last(){if pre.iter().all(|x|matches!(x,Stmt::Static(..))){set.insert(*bid);}}}}});
     ESC_ENV_USED.with(|v| v.set(false));
+    eval_hints(&funcs);
     shared_local::init(&funcs);
     if shared_local::active() && llvm {eprintln!("error: local shared arrays require the native Linux backend in A2");process::exit(1);}
     if let Err(e)=shared_local::validate(&funcs){eprintln!("error: {}",e);process::exit(1);}
