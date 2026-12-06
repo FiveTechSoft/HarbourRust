@@ -117,3 +117,14 @@ The oracle captures for the closed-alias error are in oracle-captures/ (stderr a
 (two different tables; the oracle's same-file double open behaves differently and is not claimed). d8_close_unknown_alias ends in BASE/1002 (the oracle error box vs our plain
 error: DIFF by design, as d1_use_missing). `REQUEST` of the incorporated RDD/GT names inside a function body is inert, as at file level.
 Not covered (still the generic rejection): CLOSE INDEX / ALTERNATE / FORMAT / PROCEDURE, `CLOSE (expr)`.
+
+## D8b: SEEK, SET INDEX TO, SET ORDER TO, USE ... INDEX
+
+All four desugar onto calls that already exist (no runtime change): `SEEK e` is dbSeek(e), `SEEK e SOFTSEEK` is dbSeek(e, .T.),
+`SET INDEX TO [f]` is ordListClear() then ordListAdd("f") (bare form: only the clear), `SET ORDER TO n` is dbSetOrder(n), and `USE x INDEX f [...]`
+is the dbUseArea call followed by ordListAdd("f"). `check_equiv.py` pins the assembly equality (the function forms are written on one line because the
+expansion shares one line number) on four targets. The index fixture ordsrc_n.ntx (order on NAME of the unsorted synthetic ordsrc.dbf) is built by the
+oracle in `run.py` from `fixture_index.prg`; it is never stored. Probes d8_seek_forms, d8_set_index, d8_use_index execute identically to the oracle.
+d8_seek_noindex is the oracle error box (DBFNTX/1201 Workarea not indexed) against our plain error: DIFF by design.
+Not covered (named rejection): an index list (`INDEX a, b`, `SET INDEX TO a, b`), `SEEK ... LAST`, `SET ORDER TO TAG`, `SEEK (expr)` with parentheses (stays the ordinary call
+syntax), `SET SOFTSEEK`/`SET EXACT` (the SET commands stay rejected), a shared open with an index (existing guard: index lock protocol). The index reader only admits NTX orders on one character field.

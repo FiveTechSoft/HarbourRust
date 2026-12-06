@@ -15,6 +15,11 @@ a = ap.parse_args()
 fail = 0
 with tempfile.TemporaryDirectory() as t:
     subprocess.run([sys.executable, os.path.join(here, 'mkfix.py'), os.path.join(t, 'fx')], check=True)
+    # ordsrc_n.ntx: an order on NAME built by the oracle from the synthetic ordsrc.dbf (derived data, never stored in the repo)
+    shutil.copy(os.path.join(here, 'fixture_index.prg'), os.path.join(t, 'fx'))
+    if subprocess.run([a.hbmk2, '-gtstd', 'fixture_index.prg', '-ofixture_index'], cwd=os.path.join(t, 'fx'), capture_output=True).returncode or subprocess.run(['./fixture_index'], cwd=os.path.join(t, 'fx'), capture_output=True).returncode:
+        print('FAIL fixture-index'); sys.exit(1)
+    for junk in ('fixture_index', 'fixture_index.prg'): os.remove(os.path.join(t, 'fx', junk))
     probes = sorted(f[:-4] for f in os.listdir(os.path.join(here, 'probes')) if f.endswith('.prg'))
     for n in probes:
         if a.only and n != a.only: continue

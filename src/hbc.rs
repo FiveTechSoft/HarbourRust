@@ -3759,6 +3759,7 @@ fn parse_stmts(lines: &[(usize, Vec<Tok>)], i: &mut usize, out: &mut Vec<Stmt>, 
                 }
                 let file = match &toks[1] { Tok::Ident(f) | Tok::Str(f) => f.clone(), _ => unreachable!() };
                 let (mut alias, mut new, mut shared, mut excl, mut ro) = (None::<String>, false, false, false, false);
+                let mut idx: Option<String> = None;
                 let mut k = 2usize;
                 while k < toks.len() {
                     let w = match &toks[k] { Tok::Ident(w) => w.to_ascii_lowercase(), _ => return Err(format!("line {}: USE: unexpected token after the file name", n)) };
@@ -3773,7 +3774,13 @@ fn parse_stmts(lines: &[(usize, Vec<Tok>)], i: &mut usize, out: &mut Vec<Stmt>, 
                         "exclusive" => { excl = true; k += 1; }
                         "shared" => { shared = true; k += 1; }
                         "readonly" => { ro = true; k += 1; }
-                        "via" | "index" => return Err(format!("line {}: USE {} is outside this increment (default DBFNTX, no index list)", n, w.to_ascii_uppercase())),
+                        "index" => {
+                            match (toks.get(k + 1), toks.get(k + 2)) {
+                                (Some(Tok::Ident(f)) | Some(Tok::Str(f)), after) if idx.is_none() && !matches!(after, Some(Tok::Comma)) => { idx = Some(f.clone()); k += 2; }
+                                _ => return Err(format!("line {}: USE INDEX takes one index file name (identifier or string), once; an index list is outside this increment", n)),
+                            }
+                        }
+                        "via" => return Err(format!("line {}: USE {} is outside this increment (default DBFNTX, no index list)", n, w.to_ascii_uppercase())),
                         _ => return Err(format!("line {}: USE: unknown clause `{}`", n, w)),
                     }
                 }
@@ -3792,6 +3799,7 @@ fn parse_stmts(lines: &[(usize, Vec<Tok>)], i: &mut usize, out: &mut Vec<Stmt>, 
                 };
                 out.push(Stmt::CallStmt(n, Expr::Call("dbusearea".to_string(), vec![
                     Expr::Log(new), Expr::Str("DBFNTX".to_string()), Expr::Str(path), Expr::Str(alias), Expr::Log(shared), Expr::Log(ro)])));
+                if let Some(f) = idx { out.push(Stmt::CallStmt(n, Expr::Call("ordlistadd".to_string(), vec![Expr::Str(f)]))); }
                 *i += 1;
                 continue;
             }
@@ -3844,6 +3852,40 @@ fn parse_stmts(lines: &[(usize, Vec<Tok>)], i: &mut usize, out: &mut Vec<Stmt>, 
                 && toks[1..].iter().enumerate().all(|(k, t)| if k % 2 == 0 { matches!(t, Tok::Ident(w) if ["dbf","dbfntx","dbfcdx","dbffpt","hb_gt_std","hb_gt_std_default"].iter().any(|a| w.eq_ignore_ascii_case(a))) } else { *t == Tok::Comma })
                 && toks.len() % 2 == 0 => {
                 // REQUEST of an incorporated RDD/GT name inside a body is inert (oracle probe r5), same allowlist as at file level.
+                *i += 1;
+                continue;
+            }
+            Tok::Ident(id) if id.eq_ignore_ascii_case("set") && toks.len() >= 3 && toks[2] == Tok::KwTo
+                && matches!(toks.get(1), Some(Tok::Ident(w)) if w.eq_ignore_ascii_case("index")) => {
+                // SET INDEX TO [file]: closes the open indexes, then opens the one file (oracle probes s_setidx2, s_useidx; one file only).
+                if toks.len() > 4 || matches!(toks.get(3), Some(Tok::Comma)) { return Err(format!("line {}: SET INDEX TO takes at most one index file name in this increment", n)); }
+                out.push(Stmt::CallStmt(n, Expr::Call("ordlistclear".to_string(), vec![])));
+                match toks.get(3) {
+                    None => {}
+                    Some(Tok::Ident(f)) | Some(Tok::Str(f)) => out.push(Stmt::CallStmt(n, Expr::Call("ordlistadd".to_string(), vec![Expr::Str(f.clone())]))),
+                    _ => return Err(format!("line {}: SET INDEX TO takes an identifier or a string file name in this increment", n)),
+                }
+                *i += 1;
+                continue;
+            }
+            Tok::Ident(id) if id.eq_ignore_ascii_case("set") && toks.len() >= 4 && toks[2] == Tok::KwTo
+                && matches!(toks.get(1), Some(Tok::Ident(w)) if w.eq_ignore_ascii_case("order")) => {
+                // SET ORDER TO <expr>: dbSetOrder(<expr>) (oracle probe s_setord).
+                if matches!(toks.get(3), Some(Tok::Ident(w)) if w.eq_ignore_ascii_case("tag")) { return Err(format!("line {}: SET ORDER TO TAG is outside this increment (numeric order only)", n)); }
+                let e = parse_expr_tokens(toks[3..].to_vec(), n)?;
+                out.push(Stmt::CallStmt(n, Expr::Call("dbsetorder".to_string(), vec![e])));
+                *i += 1;
+                continue;
+            }
+            Tok::Ident(id) if id.eq_ignore_ascii_case("seek") && toks.len() >= 2
+                && !matches!(toks.get(1), Some(Tok::Assign) | Some(Tok::LParen) | Some(Tok::Colon) | Some(Tok::Eq)) => {
+                // SEEK <expr> [SOFTSEEK] -> dbSeek(expr[, .T.]); LAST stays rejected.
+                let (body, soft) = match toks.last() { Some(Tok::Ident(w)) if w.eq_ignore_ascii_case("softseek") && toks.len() >= 3 => (&toks[1..toks.len() - 1], true), _ => (&toks[1..], false) };
+                if matches!(body.last(), Some(Tok::Ident(w)) if w.eq_ignore_ascii_case("last")) { return Err(format!("line {}: SEEK ... LAST is outside this increment", n)); }
+                let e = parse_expr_tokens(body.to_vec(), n)?;
+                let mut args = vec![e];
+                if soft { args.push(Expr::Log(true)); }
+                out.push(Stmt::CallStmt(n, Expr::Call("dbseek".to_string(), args)));
                 *i += 1;
                 continue;
             }

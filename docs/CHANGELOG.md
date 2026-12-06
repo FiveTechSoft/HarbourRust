@@ -4,6 +4,10 @@ Short notes on changes that alter published behavior. The tests have no README. 
 
 ## Unreleased
 
+### PUBLISHED SEMANTICS CHANGE: `SEEK`, `SET INDEX TO`, `SET ORDER TO` and `USE ... INDEX` compile (DBF-SEEK-1; delegated decision of the parent agent)
+
+`SEEK expr [SOFTSEEK]`, `SET INDEX TO [file]`, `SET ORDER TO n` and `USE name INDEX file [NEW|ALIAS|READONLY|EXCLUSIVE]` are now accepted for one index file, as the existing `dbSeek`, `ordListClear`, `ordListAdd`, `dbSetOrder` calls. They used to be compile errors. `SEEK ... LAST`, index lists, `SET ORDER TO TAG` and the SET SOFTSEEK/EXACT commands keep the old rejection. Programs that compiled before produce the same assembly.
+
 ### PUBLISHED SEMANTICS CHANGE: `CLOSE`, `CLOSE alias` and `REQUEST dbfcdx` inside a function body compile (DBF-CLOSE-1; delegated decision of the parent agent)
 
 `CLOSE` closes the selected work area and `CLOSE alias` closes that alias, both as the existing `dbCloseArea()` / `alias->(dbCloseArea())` calls. `REQUEST` of an incorporated RDD or GT name (DBF, DBFNTX, DBFCDX, DBFFPT, HB_GT_STD, HB_GT_STD_DEFAULT) is now accepted inside a function body too, and is inert as at file level. Both used to be a compile error. CLOSE INDEX, ALTERNATE, FORMAT, PROCEDURE and CLOSE (expr) keep the old error. Programs that compiled before produce the same assembly.

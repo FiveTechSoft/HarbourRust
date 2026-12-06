@@ -13,13 +13,16 @@ for t, sub in [(t, sub) for sub in ('equiv', 'equiv2') for t in ('linux', 'windo
     print('PASS' if ok else 'FAIL', sub + '-equivalence', t); fail |= (not ok)
 NEG = (
     ('USE people VIA "DBFCDX"', 'USE VIA is outside this increment'),
-    ('USE people INDEX a', 'USE INDEX is outside this increment'),
     ('USE people SHARED EXCLUSIVE', 'USE cannot combine SHARED and EXCLUSIVE'),
     ('USE people ALIAS a ALIAS b', 'USE ALIAS expects one alias name'),
     ('USE people ALIAS', 'USE ALIAS expects one alias name'),
     ('USE people FOO', 'USE: unknown clause `foo`'),
     ('USE "9x"', 'USE cannot derive an alias from this file name'),
     ('USE people SHARED', 'dbUseArea shared=.T. requires readonly=.T.'),
+    ('USE people INDEX a, b', 'USE INDEX takes one index file name'),
+    ('USE people INDEX a INDEX b', 'USE INDEX takes one index file name'),
+    ('SET INDEX TO a, b', 'SET INDEX TO takes at most one index file name'),
+    ('SEEK "a" LAST', 'SEEK ... LAST is outside this increment'),
 )
 NEG += (
     ('LOCAL qty\n   FIELD qty', 'FIELD `qty` conflicts with a parameter, LOCAL/STATIC, MEMVAR or PRIVATE'),

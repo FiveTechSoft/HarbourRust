@@ -37,6 +37,10 @@ def main():
                          **({"del": True} if i in (3, 8) else {})))
     open(os.path.join(out, "people.dbf"), "wb").write(table(rows))
     open(os.path.join(out, "empty.dbf"), "wb").write(table([]))
+    # ordsrc.dbf: eight rows whose NAME order differs from the file order (the index probes need that); row 8 deleted
+    unsorted = ["mike", "bravo", "zulu", "alpha", "kilo", "echo", "golf", "delta"]
+    orows = [dict(name=n, qty=i * 11, price=round(i + 0.5, 2), ok=(i % 2 == 0), when="", **({"del": True} if i == 7 else {})) for i, n in enumerate(unsorted)]
+    open(os.path.join(out, "ordsrc.dbf"), "wb").write(table(orows))
     for extra in ["people%d" % k for k in range(2, 10)]:
         open(os.path.join(out, extra + ".dbf"), "wb").write(table(rows))
 

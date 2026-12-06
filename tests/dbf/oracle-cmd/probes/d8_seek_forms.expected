@@ -1,0 +1,10 @@
+
+.T.          6 .F. echo
+.F.          9 .T.
+.T.          6 echo
+.T.          7 golf
+.T.          7
+.F.          7 .F. golf
+.F.          9 .T.
+.T.          8 .T.
+.T.          4 .F.
