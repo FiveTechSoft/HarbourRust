@@ -4,6 +4,10 @@ Short notes on changes that alter published behavior. The tests have no README. 
 
 ## Unreleased
 
+### PUBLISHED SEMANTICS CHANGE: `ft_EscCode` compiles (ESCCODE-1; delegated decision of the parent agent)
+
+`ft_EscCode( cStr )` turns `\\` into one backslash and `\ddd` (exactly three digits) into the byte `ddd mod 256`; anything else, including a lone or trailing backslash and fewer than three digits, is kept as written. It is written in the PRG prelude and appended only to programs that call it. A non-string argument is a run-time error in the oracle and a compile error here.
+
 ### PUBLISHED SEMANTICS CHANGE: `SetColor` models the full colour string, `Set( _SET_COLOR )` and `ColorSelect` compile (SETCOLOR-2; delegated decision of the parent agent)
 
 The colour state is now up to 15 slots (the oracle ignores entries past 15 and shows at most 59 characters), entries take letters, digits 0 to 15, `+` and `*` anywhere, the specials `u`, `i` and `x`, spaces are ignored, with two or more slashes the last two parts count, a blank entry keeps its slot, "" resets the first five, and slot 5 follows slot 2 unless entry 5 is given. Before this, strings with more than five entries, digits, a second slash or other letters stopped at run time with a pinned message (the ten `rt/` fixtures, now positive fixtures `u_sc11` to `u_sc20` equal to a fresh oracle capture). `Set( _SET_COLOR [, cColor] )` is lowered to the same function, and `ColorSelect( n )` is a no-op that returns NIL as on the oracle's gtstd. Probed one case per program, then fitted on 481 cases and checked on 442 held-out cases of a second seed, all equal to the oracle. Declared gap: a side with a digit and an inner space ("1 2/3", oracle reads the last number) is not modelled. Own fixtures: `tests/setcolor1` u_sc21, u_sc22. No Harbour or hbct source was consulted.

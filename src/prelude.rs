@@ -1449,6 +1449,32 @@ FUNCTION FT_FindITH(cSearch, cStr, nOcc, lIgnore)
    ENDIF
    RETURN nPos
 "#),
+("ft_esccode", r#"
+FUNCTION ft_EscCode(cStr)
+   LOCAL cOut := ""
+   LOCAL nLen := Len(cStr)
+   LOCAL i := 1
+   LOCAL c, nV
+   DO WHILE i <= nLen
+      c := SubStr(cStr, i, 1)
+      IF c == Chr(92) .AND. i < nLen
+         IF SubStr(cStr, i + 1, 1) == Chr(92)
+            cOut := cOut + Chr(92)
+            i := i + 2
+            LOOP
+         ENDIF
+         IF i + 3 <= nLen .AND. IsDigit(SubStr(cStr, i + 1, 1)) .AND. IsDigit(SubStr(cStr, i + 2, 1)) .AND. IsDigit(SubStr(cStr, i + 3, 1))
+            nV := Val(SubStr(cStr, i + 1, 3))
+            cOut := cOut + Chr(Int(nV) % 256)
+            i := i + 4
+            LOOP
+         ENDIF
+      ENDIF
+      cOut := cOut + c
+      i := i + 1
+   ENDDO
+   RETURN cOut
+"#),
 ];
 
 // True when `src` calls `name(` (not as a method send) and has no
