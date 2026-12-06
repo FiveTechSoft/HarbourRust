@@ -15029,6 +15029,15 @@ thread_local! {
     static ENUM_ARRBASE_USED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     static ENUM_VALUE_EMIT: std::cell::RefCell<Vec<(String,usize,usize,u8)>> = const { std::cell::RefCell::new(Vec::new()) };
 }
+fn arith_operand(e: &Expr, name: &str) -> bool {
+    match e {
+        Expr::Bin('+' | '-' | '*', a, b) => {
+            let side = |x: &Expr| matches!(x, Expr::Var(v) if v == name) || arith_operand(x, name) || !expr_mentions(x, name);
+            side(a) && side(b) && (expr_mentions(a, name) || expr_mentions(b, name))
+        }
+        _ => false,
+    }
+}
 fn foreach_lv_readonly(stmts: &[Stmt], name: &str) -> bool {
     fn mentions(e: &Expr, name: &str) -> bool {
         match e {
@@ -15091,6 +15100,9 @@ fn foreach_lv_readonly(stmts: &[Stmt], name: &str) -> bool {
         Stmt::Assign(_,id,e) if id!=name && (at_observer(e,name)||hex_slice_observer(e,name)||format_observer(e)||decode_observer(e,name))=>true,
         Stmt::Assign(_,id,Expr::Call(f,aa)) if CURDIR_LINUX_NATIVE.with(|v|v.get()) && id!=name && is_builtin(f,"hb_atokens")
             && matches!(aa.as_slice(),[Expr::Var(v),Expr::Str(_)] if v==name)=>true,
+        // HKEYS-4: `x := x + c` where the loop variable is only a direct
+        // operand of + - * (runtime tag check, as in a printed expression).
+        Stmt::Assign(_, id, e) if id != name && arith_operand(e, name) => true,
         Stmt::Assign(_, _, e) | Stmt::Ret(_, Some(e)) => !mentions(e, name),
         Stmt::CallStmt(_, e) => !mentions(e, name),
         Stmt::ArrSet(_, _, ie, e) => !mentions(ie, name) && !mentions(e, name),

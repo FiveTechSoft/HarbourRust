@@ -4,6 +4,9 @@ Short notes on changes that alter published behavior. The tests have no README. 
 
 ## Unreleased
 
+### PUBLISHED SEMANTICS CHANGE: FOR EACH over a hash or mixed collection accepts `x := x + v` bodies where the loop variable is only an operand of `+ - *` (HKEYS-4; delegated decision of the parent agent)
+`FOR EACH v IN hValues` followed by `nSum := nSum + v` used to be rejected ("the for each variable can only be printed, compared or used in arithmetic"), although the same arithmetic was accepted inside a printed expression. An assignment whose right side is a `+ - *` expression with the loop variable as a direct operand is now accepted, with the same runtime tag check as the printed form. Storing the variable itself (`x := v`), passing it to a function, concatenating it or returning it stay rejected.
+
 ### PUBLISHED SEMANTICS CHANGE: `FOR EACH k IN hb_HKeys( h )` with an assigning body runs as over a string-array variable (HKEYS-3; delegated decision of the parent agent)
 When the collection is a direct `hb_HKeys( h )` call and the loop body contains at least one assignment, the keys are evaluated once into a hidden local before the loop, so the HKEYS-1 and STRARR-2 rules apply (`n := n + h[ k ]`, `Len( k )` and so on). Before, such bodies were rejected ("hash keys are strings in this increment" or "can only be printed, compared or used in arithmetic"). Loops without an assignment in the body keep the previous lowering.
 
