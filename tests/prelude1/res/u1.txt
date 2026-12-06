@@ -1,0 +1,6 @@
+
+[123] [abcxyz] [bcxy] [bnn]
+[] [] [def] [abc] [def] [abc]
+[] [a–]
+[***123***] [abc###xyz] [-bc---xy-] [bAnAnA]
+[] [abc] [abc] [---] [------]

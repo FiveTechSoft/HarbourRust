@@ -9,6 +9,7 @@ macro_rules! lf_str {
         S
     }};
 }
+mod prelude;
 mod hbmk2;
 mod class_var;
 mod atsay;
@@ -46513,6 +46514,7 @@ fn main() {
     // Appended as an ordinary user FUNCTION only when the program calls
     // Memory( and does not define its own, so every other program is unchanged.
     if let Some(extra) = memory_builtin_source(&src) { src.push_str(&extra); }
+    { let extra = prelude::source(&src); if !extra.is_empty() { src.push_str(&extra); } }
     TRACE_ORIGINS.with(|m| *m.borrow_mut() = pre.origins.clone());
     PROC_LINES.with(|m| *m.borrow_mut() = pre.end_lines.clone());
     AIDX_USED.with(|c| c.set(false));

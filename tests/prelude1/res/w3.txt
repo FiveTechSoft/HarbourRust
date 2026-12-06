@@ -1,0 +1,6 @@
+
+.F.
+1bbba 1abaa bbbba babaa xxCDxxCDxx CDCDCD
+.T.
+1baba 1abaa babaa babaa
+.F.

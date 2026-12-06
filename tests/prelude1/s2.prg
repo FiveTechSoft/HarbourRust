@@ -1,0 +1,12 @@
+PROCEDURE Main()
+LOCAL c := Chr(13) + Chr(10)
+? NumLine("a" + c + "b" + c + "c"), NumLine(""), NumLine("a" + c), NumLine(c + c), NumLine("a" + Chr(10) + "b"), NumLine("a" + Chr(13) + "b")
+? NumLine("a" + c + "bcdefgh", 3), NumLine("aaaaaaaaaaaaaaaaaaaa", 5), NumLine("aaaaaaaaaaaaaaaaaaaa", 20), NumLine("aaaaaaaaaaaaaaaaaaaa", 21)
+? NumLine("a b c d e f g h i j k l", 5), NumLine(NIL), NumLine(5), NumLine("abc" + c + "defghijklmnop", 5), NumLine("abc def ghi jkl mno", 8)
+? NumLine("aaaa" + c + "b", 5), NumLine("aaaaa" + c + "b", 5), NumLine("aaaa" + Chr(13) + "b", 5), NumLine("aaa" + Chr(13) + "b", 5), NumLine("aaaa" + Chr(10) + "b", 5)
+? NumLine("aaaaa" + Chr(10) + "b", 5), NumLine("aaaaa" + Chr(10), 5), NumLine("aaaaa" + c, 5), NumLine(Replicate("a", 80)), NumLine(Replicate("a", 79))
+? NumLine(Replicate("a", 160)), NumLine(Replicate("a", 81)), NumLine("abcdefghij", NIL), NumLine("abcdefghij", "5")
+? NumLine("a" + Chr(141) + Chr(10) + "bbbb", 5), NumLine("aaaa" + Chr(141) + Chr(10) + "bbbb", 5), NumLine("aaaa" + Chr(141) + "b", 5), NumLine("aaaaa" + Chr(141) + "b", 5)
+? NumLine(Chr(10), 5), NumLine(Chr(13), 5), NumLine("aaaaaaaaaa" + c, 5), NumLine("aaaaaaaaa" + c, 5), NumLine("a", 1), NumLine("ab", 1), NumLine("ab", 2), NumLine("a", 2)
+? NumLine("aa bb cc dd ee ff", 5), NumLine("aa bb cc dd ee ff", 6), NumLine("aa bb cc dd ee ff", 7), NumLine("aa bb cc dd ee ff", 2), NumLine("aaaaaaa bb", 5)
+RETURN
