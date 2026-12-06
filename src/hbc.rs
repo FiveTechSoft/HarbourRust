@@ -2272,6 +2272,23 @@ impl P {
                 let rhs = self.assign_expr()?;
                 return Ok(Expr::Set(id, Box::new(rhs)));
             }
+            // Compound inline assignment (Harbour: `n += e` is an
+            // expression too, valid in codeblock bodies and print items;
+            // probes g1-g7): `name op= e` is `name := name op e`, the
+            // value is the new content, right-associative like `:=`.
+            // The Expr::Set checker keeps its type gates, so integer and
+            // Dyn slots behave exactly as the statement form does; a
+            // string `+=` stays a named limit of this increment.
+            if let Some(op_tok @ (Tok::Plus | Tok::Minus | Tok::Star)) = self.toks.get(self.pos + 1) {
+                if self.toks.get(self.pos + 2) == Some(&Tok::Eq) {
+                    let id = id.clone();
+                    let op = match op_tok { Tok::Plus => '+', Tok::Minus => '-', _ => '*' };
+                    self.pos += 3;
+                    let rhs = self.assign_expr()?;
+                    let cur = Expr::Bin(op, Box::new(Expr::Var(id.clone())), Box::new(rhs));
+                    return Ok(Expr::Set(id, Box::new(cur)));
+                }
+            }
         }
         match self.try_index_compound()? {
             Some(e) => Ok(e),
