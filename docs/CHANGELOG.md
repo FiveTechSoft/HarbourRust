@@ -4,6 +4,10 @@ Short notes on changes that alter published behavior. The tests have no README. 
 
 ## Unreleased
 
+### PUBLISHED SEMANTICS CHANGE: `ValType` of a by-reference string parameter no longer crashes the compiler (VALTYPE-1; delegated decision of the parent agent)
+
+`ValType(c)` inside a function whose parameter `c` is passed by reference (`F(@s)`) and used as a string made the compiler panic (`internal error: entered unreachable code: checked`). It now compiles and returns `"C"`, like the oracle. Own fixture: `tests/dynstr/valtype_refstr`, equal to the oracle.
+
 ### PUBLISHED SEMANTICS CHANGE: a local dynamic variable passed to a string parameter compiles (DYNARG-1; delegated decision of the parent agent)
 
 The checker rejected `argument N of f must be a string, got a dynamic value` for a local variable of dynamic type. It now compiles when the variable is a plain local and the callee parameter is a string: the generated code checks the tag at run time (string passes, any other type is the plain run-time type error). Oracle error dialogs differ from the plain error, a registered failure-mode difference. Own fixture: `tests/dynstr/dynarg`, equal to the oracle. PRELUDE-2 adds `CharSort` with 5 to 7 arguments, `FT_Hex2Dec`, `FT_Dec2Bin`, `FT_At2` and `FT_FindITH` as clean-room prelude functions (fixtures in `tests/prelude1`).

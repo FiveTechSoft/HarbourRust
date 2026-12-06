@@ -21834,7 +21834,7 @@ fn cg_expr_inner(e: &Expr, env: &[CgLocal], sigs: &[Sig], strs: &mut Vec<String>
                         Ty::Bool => vt_letter(strs, out, "L"), // hk197
                         Ty::Hash => vt_letter(strs, out, "H"),
                         Ty::Block(..) => vt_letter(strs, out, "B"),
-                        Ty::Str | Ty::StrOwn => vt_letter(strs, out, "C"),
+                        Ty::Str | Ty::StrOwn | Ty::RefStrOwn => vt_letter(strs, out, "C"),
                         Ty::DArr | Ty::DArrU | Ty::DArr2 | Ty::DArr3 | Ty::DArr4 | Ty::DArrS | Ty::DArrRef | Ty::DArrRef2 | Ty::AView | Ty::Arr(_) => vt_letter(strs, out, "A"),
                         Ty::Obj(_) => {
                             cg_value(&args[0],env,sigs,strs,out,target);
