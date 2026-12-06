@@ -4,6 +4,10 @@ Short notes on changes that alter published behavior. The tests have no README. 
 
 ## Unreleased
 
+### PUBLISHED SEMANTICS CHANGE: `&name.` and `prefix&name` macro forms compile (MACRO-N3I; delegated decision of the parent agent)
+
+Both forms were compile-time rejections and now compile as macro text substitution. Of 10 own fixtures, the new compiler equals the oracle in 10 and the base in 1 (the form without substitution). Details and limits: `docs/MACRO-N3I.md`.
+
 ### PUBLISHED SEMANTICS CHANGE: macro text may come from a PRIVATE or PUBLIC variable (MACRO-N1; delegated decision of the parent agent)
 
 `&c`, `&(c)`, `IF &c` and `DO WHILE &c` with `c` a memvar were a compile-time rejection and now compile. A memvar that does not hold a string raises "Argument error" at run time. Of 14 own fixtures, 14 equal the oracle with the new compiler and 9 with the base. The census (`tools/census.sh`, same run) gives 111 of 1041 compile with both, no unit changes. Details and limits: `docs/MACRO-N1.md`.

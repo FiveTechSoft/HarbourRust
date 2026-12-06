@@ -1093,7 +1093,33 @@ fn tokenize(line: &str, n: usize) -> Result<Vec<Tok>, String> {
             // Keep the token distinct: literal macros are parsed in a
             // closed scope; dynamic forms retain a named capacity limit.
             // hrmacro runtime sources are not wired into this M1 path.
-            '&' => { toks.push(Tok::Macro); it.next(); }
+            '&' => {
+                // MACRO-N3I: `&name.` (the dot ends the macro name) and
+                // `prefix&name` (text substitution, same as &("prefix"+name)).
+                let isid=|c:u8|c.is_ascii_alphanumeric()||c==b'_';
+                let bytes=line.as_bytes();
+                let mut e=i+1;
+                if e<bytes.len() && (bytes[e].is_ascii_alphabetic()||bytes[e]==b'_') { while e<bytes.len() && isid(bytes[e]) { e+=1; } } else { e=i+1; }
+                let has_name=e>i+1;
+                let name=if has_name {line[i+1..e].to_ascii_lowercase()} else {String::new()};
+                let dot=has_name && bytes.get(e)==Some(&b'.') && !bytes.get(e+1).map_or(false,|&c|isid(c)||c==b'.');
+                let sfx_end={let mut k=e+1; if has_name && bytes.get(e)==Some(&b'.') { while k<bytes.len() && isid(bytes[k]) { k+=1; } } k};
+                let sfx=has_name && bytes.get(e)==Some(&b'.') && sfx_end>e+1;
+                let prev_ident=has_name && i>0 && isid(bytes[i-1]) && matches!(toks.last(),Some(Tok::Ident(_)));
+                if sfx && !prev_ident {
+                    toks.extend([Tok::Macro,Tok::LParen,Tok::Ident(name),Tok::Plus,Tok::Str(line[e+1..sfx_end].to_string()),Tok::RParen]);
+                    while it.peek().map_or(false,|&(k,_)|k<sfx_end) { it.next(); }
+                } else if prev_ident {
+                    let Some(Tok::Ident(v))=toks.pop() else {unreachable!()};
+                    toks.extend([Tok::Macro,Tok::LParen,Tok::Str(v),Tok::Plus,Tok::Ident(name),Tok::RParen]);
+                    while it.peek().map_or(false,|&(k,_)|k<e) { it.next(); }
+                    if dot { it.next(); }
+                } else if dot {
+                    toks.extend([Tok::Macro,Tok::Ident(name)]);
+                    while it.peek().map_or(false,|&(k,_)|k<e) { it.next(); }
+                    it.next();
+                } else { toks.push(Tok::Macro); it.next(); }
+            }
             '(' => { toks.push(Tok::LParen); it.next(); }
             ')' => { toks.push(Tok::RParen); it.next(); }
             ',' => { toks.push(Tok::Comma); it.next(); }
