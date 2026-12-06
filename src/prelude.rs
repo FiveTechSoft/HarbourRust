@@ -317,6 +317,228 @@ FUNCTION WordRepl(cSearch, cStr, cRep, lMode)
    ENDDO
    RETURN cStr
 "#),
+("charsort", r#"
+FUNCTION CharSort(cStr, nElem, nCmp, nIgn, nShift, nSort, lDesc)
+   LOCAL nLen := 0
+   LOCAL nE := 1
+   LOCAL nC := 0
+   LOCAL nI := 0
+   LOCAL nS := 0
+   LOCAL nM := 0
+   LOCAL lM := .F.
+   LOCAL lD := .F.
+   LOCAL lOk := .F.
+   LOCAL nCnt := 0
+   LOCAL j := 2
+   LOCAL q := 0
+   LOCAL nA := 0
+   LOCAL nB := 0
+   LOCAL cA := ""
+   LOCAL cB := ""
+   LOCAL cK1 := ""
+   LOCAL cK2 := ""
+   LOCAL lSwap := .F.
+   IF ValType(cStr) == "C"
+      nLen := Len(cStr)
+      lOk := .T.
+   ENDIF
+   IF ValType(nElem) == "N"
+      nE := Int(nElem)
+   ENDIF
+   nC := nE
+   IF ValType(nCmp) == "N"
+      nC := Int(nCmp)
+   ENDIF
+   IF ValType(nIgn) == "N"
+      nI := Int(nIgn)
+   ENDIF
+   IF ValType(nShift) == "N"
+      nS := Int(nShift)
+   ENDIF
+   IF ValType(nSort) == "N"
+      nM := Int(nSort)
+      lM := .T.
+   ENDIF
+   lD := ValType(lDesc) == "L" .AND. lDesc
+   IF nLen < 1 .OR. nE < 1 .OR. nC < 0 .OR. nC > nE .OR. nI < 0 .OR. nI >= nLen
+      lOk := .F.
+   ENDIF
+   IF lOk
+      IF lM
+         IF nM < 0 .OR. nI + nM > nLen
+            lOk := .F.
+         ENDIF
+      ELSE
+         nM := nLen - nI
+         IF nE > nM
+            lOk := .F.
+         ENDIF
+      ENDIF
+   ENDIF
+   IF lOk .AND. nS >= 0 .AND. nS + nC > nE
+      lOk := .F.
+   ENDIF
+   IF lOk
+      nCnt := Int(nM / nE)
+      IF nS < 0
+         nCnt := 0
+      ENDIF
+      DO WHILE j <= nCnt
+         q := j
+         DO WHILE q > 1
+            nA := nI + (q - 2) * nE + 1
+            nB := nI + (q - 1) * nE + 1
+            IF nA + nS < 1
+               cK1 := ""
+            ELSE
+               cK1 := SubStr(cStr, nA + nS, nC)
+            ENDIF
+            cK2 := SubStr(cStr, nB + nS, nC)
+            IF lD
+               lSwap := cK1 < cK2
+            ELSE
+               lSwap := cK1 > cK2
+            ENDIF
+            IF lSwap
+               cA := SubStr(cStr, nA, nE)
+               cB := SubStr(cStr, nB, nE)
+               cStr := Left(cStr, nA - 1) + cB + cA + SubStr(cStr, nB + nE)
+               q := q - 1
+            ELSE
+               q := 1
+            ENDIF
+         ENDDO
+         j := j + 1
+      ENDDO
+   ELSE
+      cStr := ""
+   ENDIF
+   RETURN cStr
+"#),
+
+("ft_hex2dec", r#"
+FUNCTION FT_Hex2Dec(cHex)
+   LOCAL nRes := 0
+   LOCAL i := 1
+   LOCAL nLen := Len(cHex)
+   LOCAL nCh := 0
+   LOCAL nDig := 0
+   LOCAL lBad := .F.
+   LOCAL lLead := .T.
+   DO WHILE i <= nLen
+      nCh := Asc(SubStr(cHex, i, 1))
+      nDig := -1
+      IF nCh >= 48 .AND. nCh <= 57
+         nDig := nCh - 48
+      ENDIF
+      IF nCh >= 65 .AND. nCh <= 70
+         nDig := nCh - 55
+      ENDIF
+      IF nCh >= 97 .AND. nCh <= 102
+         nDig := nCh - 87
+      ENDIF
+      IF nDig >= 0
+         nRes := nRes * 16 + nDig
+         lLead := .F.
+      ELSE
+         IF nCh == 32 .AND. lLead
+            nDig := 0
+         ELSE
+            lBad := .T.
+         ENDIF
+      ENDIF
+      i := i + 1
+   ENDDO
+   IF lBad
+      nRes := 0
+   ENDIF
+   RETURN nRes
+"#),
+("ft_dec2bin", r#"
+FUNCTION FT_Dec2Bin(nNum)
+   LOCAL nV := Int(nNum)
+   LOCAL cOut := ""
+   LOCAL i := 1
+   IF nV < 0
+      nV := 0
+   ENDIF
+   IF nV > 255
+      nV := 255
+   ENDIF
+   DO WHILE i <= 8
+      IF nV - Int(nV / 2) * 2 == 1
+         cOut := "1" + cOut
+      ELSE
+         cOut := "0" + cOut
+      ENDIF
+      nV := Int(nV / 2)
+      i := i + 1
+   ENDDO
+   RETURN cOut
+"#),
+("ft_at2", r#"
+FUNCTION FT_At2(cSearch, cStr, nOcc, lCase)
+   LOCAL nN := 1
+   LOCAL lSens := .T.
+   LOCAL nPos := 0
+   LOCAL nLast := 0
+   LOCAL nCount := 0
+   LOCAL nLenS := Len(cSearch)
+   LOCAL nMax := Len(cStr)
+   LOCAL i := 1
+   IF ValType(nOcc) == "N"
+      nN := Int(nOcc)
+   ENDIF
+   IF ValType(lCase) == "L" .AND. ! lCase
+      lSens := .F.
+   ENDIF
+   IF ! lSens
+      cSearch := Upper(cSearch)
+      cStr := Upper(cStr)
+   ENDIF
+   IF nLenS > 0 .AND. nN >= 1
+      DO WHILE i + nLenS - 1 <= nMax .AND. nCount < nN
+         IF SubStr(cStr, i, nLenS) == cSearch
+            nCount := nCount + 1
+            nLast := i
+         ENDIF
+         i := i + 1
+      ENDDO
+      nPos := nLast
+   ENDIF
+   RETURN nPos
+"#),
+("ft_findith", r#"
+FUNCTION FT_FindITH(cSearch, cStr, nOcc, lIgnore)
+   LOCAL nN := nOcc - 0
+   LOCAL lIc := .T.
+   LOCAL nPos := 0
+   LOCAL nCount := 0
+   LOCAL nLenS := Len(cSearch)
+   LOCAL nMax := Len(cStr)
+   LOCAL i := 1
+   IF ValType(lIgnore) == "L" .AND. ! lIgnore
+      lIc := .F.
+   ENDIF
+   IF lIc
+      cSearch := Upper(cSearch)
+      cStr := Upper(cStr)
+   ENDIF
+   IF nLenS > 0 .AND. nN >= 1
+      DO WHILE i + nLenS - 1 <= nMax .AND. nPos == 0
+         IF SubStr(cStr, i, nLenS) == cSearch
+            nCount := nCount + 1
+            IF nCount == nN
+               nPos := i
+            ENDIF
+            i := i + nLenS
+         ELSE
+            i := i + 1
+         ENDIF
+      ENDDO
+   ENDIF
+   RETURN nPos
+"#),
 ];
 
 // True when `src` calls `name(` (not as a method send) and has no

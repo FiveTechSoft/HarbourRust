@@ -4,6 +4,10 @@ Short notes on changes that alter published behavior. The tests have no README. 
 
 ## Unreleased
 
+### PUBLISHED SEMANTICS CHANGE: a local dynamic variable passed to a string parameter compiles (DYNARG-1; delegated decision of the parent agent)
+
+The checker rejected `argument N of f must be a string, got a dynamic value` for a local variable of dynamic type. It now compiles when the variable is a plain local and the callee parameter is a string: the generated code checks the tag at run time (string passes, any other type is the plain run-time type error). Oracle error dialogs differ from the plain error, a registered failure-mode difference. Own fixture: `tests/dynstr/dynarg`, equal to the oracle. PRELUDE-2 adds `CharSort` with 5 to 7 arguments, `FT_Hex2Dec`, `FT_Dec2Bin`, `FT_At2` and `FT_FindITH` as clean-room prelude functions (fixtures in `tests/prelude1`).
+
 ### PUBLISHED SEMANTICS CHANGE: `Chr(65.9)` with a float literal compiles (DYNSTR-3; delegated decision of the parent agent)
 
 A float literal argument to `Chr` was a registered compile-time rejection (manifest row 851, `tests/t851_chr_float_neg.prg`, expected message `chr expects an integer`). It now truncates toward zero and keeps the low byte, like the oracle. The row is converted from `neg` to `pos2` (file renamed to `tests/t851_chr_float.prg`; linux.out captured from the oracle; windows.out is the Linux output with CRLF, an inference not run here). Own fixtures: `tests/dynstr/chr_float_lit`, equal to the oracle.
