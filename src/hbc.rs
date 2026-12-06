@@ -10195,7 +10195,21 @@ fn type_expr(e: &Expr, env: &mut [Local], sigs: &mut Vec<Sig>, n: usize) -> Resu
             let t = type_expr(rhs, env, sigs, n)?;
             let dyn_inline = t==Ty::Dyn && DECIMAL_LOCAL_PROFILE.with(|v|v.get());
             let date_inline = t==Ty::Date && DECIMAL_LOCAL_PROFILE.with(|v|v.get()) && env.iter().any(|v|v.name==*id && v.ty==Ty::Date);
-            if !matches!(t, Ty::I64 | Ty::Bool) && !dyn_inline && !date_inline {
+            // Inline string assignment into an owned-string local
+            // (`? ( s := "x" )`, and `s += "x"` through the compound
+            // desugar; oracle h11/h3/h13). The RHS must be a fresh
+            // expression (literal, concatenation, call), never a bare
+            // variable: a variable RHS is a move, and an inline move of
+            // an owned string stays a named limit here. The slot gets its
+            // own copy and the expression value another (Harbour value
+            // semantics), so the expression types StrOwn. Codeblock bodies
+            // keep their own gates (a block string parameter is borrowed;
+            // captures keep the CLOSURE-1/2 rejections).
+            let str_inline = matches!(t, Ty::Str | Ty::StrOwn)
+                && !matches!(&**rhs, Expr::Var(_))
+                && !IN_BLOCK.with(|v| v.get())
+                && env.iter().any(|v| v.name == *id && matches!(v.ty, Ty::Str | Ty::StrOwn));
+            if !matches!(t, Ty::I64 | Ty::Bool) && !dyn_inline && !date_inline && !str_inline {
                 return Err(format!("line {}: inline `:=` in an expression supports integer/logical values only in this increment; floats, strings, Dyn, arrays and blocks remain a named limit", n));
             }
             let idx = match env.iter().position(|v| v.name == *id) {
@@ -10212,13 +10226,14 @@ fn type_expr(e: &Expr, env: &mut [Local], sigs: &mut Vec<Sig>, n: usize) -> Resu
             // Mirror of the statement Dyn rule (probe n2: reassignment
             // re-tags a live variable), extended to logicals (tag 3,
             // parexpr's `IF ( y := .T. )`).
-            let ok = slot == t || (slot == Ty::Dyn && matches!(t, Ty::I64 | Ty::Bool));
+            let ok = slot == t || (slot == Ty::Dyn && matches!(t, Ty::I64 | Ty::Bool)) || (str_inline && matches!(slot, Ty::Str | Ty::StrOwn));
             if !ok {
                 return Err(format!("line {}: type mismatch in assignment to `{}`", n, id));
             }
             apply_moves(rhs, env, sigs, false);
             // Reassignment makes a moved variable live again (Rust too).
             env[idx].moved = false;
+            if str_inline { return Ok(Ty::StrOwn); }
             Ok(t)
         }
         Expr::Int(_) => Ok(Ty::I64),
@@ -21049,6 +21064,40 @@ fn cg_expr_inner(e: &Expr, env: &[CgLocal], sigs: &[Sig], strs: &mut Vec<String>
             } else if lty == Ty::RefI64 {
                 out.push_str(&format!("    mov -{}(%rbp), %r11\n    mov %rax, (%r11)\n", off));
                 if i64_meta_ref(v) {out.push_str("    mov %rdx, 8(%r11)\n");}
+            } else if lty == Ty::Str && matches!(rt, Ty::Str | Ty::StrOwn) {
+                // Inline string assignment into a borrowed slot (a local
+                // initialized from a non-empty literal stays Ty::Str).
+                // The old buffer is never freed - it is rodata or owned
+                // elsewhere, exactly as the statement Assign Str store.
+                // A literal RHS moves in borrowed; an owned RHS is cloned
+                // so the expression value keeps the original owner. The
+                // value channel is always an owned copy (StrOwn).
+                if rt == Ty::Str {
+                    out.push_str("    sub $16, %rsp\n    mov %rax, (%rsp)\n    mov %rdx, 8(%rsp)\n");
+                    out.push_str(&format!("    mov %rax, -{}(%rbp)\n    mov %rdx, -{}(%rbp)\n", off, off - 8));
+                    out.push_str("    mov (%rsp), %rdi\n    mov 8(%rsp), %rsi\n    call hbc_strcpy\n    mov -8(%rax), %rdx\n    add $16, %rsp\n");
+                } else {
+                    out.push_str("    sub $16, %rsp\n    mov %rax, (%rsp)\n    mov %rdx, 8(%rsp)\n");
+                    out.push_str("    mov %rax, %rdi\n    mov %rdx, %rsi\n    call hbc_strcpy\n");
+                    out.push_str(&format!("    mov -8(%rax), %rdx\n    mov %rax, -{}(%rbp)\n    mov %rdx, -{}(%rbp)\n", off, off - 8));
+                    out.push_str("    mov (%rsp), %rax\n    mov 8(%rsp), %rdx\n    add $16, %rsp\n");
+                }
+            } else if lty == Ty::StrOwn && matches!(rt, Ty::Str | Ty::StrOwn) {
+                // Inline string assignment (checked: RHS is never a bare
+                // variable). Two independent copies: the slot keeps one
+                // (the old buffer is freed first) and the expression
+                // value is the other, so a consumer of the expression
+                // frees its own (Harbour value semantics). A fresh-owned
+                // RHS (concatenation, call) is released after the copies.
+                out.push_str("    sub $32, %rsp\n    mov %rax, (%rsp)\n    mov %rdx, 8(%rsp)\n");
+                out.push_str("    mov %rax, %rdi\n    mov %rdx, %rsi\n    call hbc_strcpy\n    mov %rax, 16(%rsp)\n");
+                out.push_str(&format!("    mov -{}(%rbp), %rdi\n    test %rdi, %rdi\n    je 86f\n    call hbc_freestr\n86:\n", off));
+                out.push_str(&format!("    mov 16(%rsp), %rax\n    mov %rax, -{}(%rbp)\n    mov -8(%rax), %rdx\n    mov %rdx, -{}(%rbp)\n", off, off - 8));
+                out.push_str("    mov (%rsp), %rdi\n    mov 8(%rsp), %rsi\n    call hbc_strcpy\n    mov %rax, 24(%rsp)\n");
+                if rt == Ty::StrOwn {
+                    out.push_str("    mov (%rsp), %rdi\n    call hbc_freestr\n");
+                }
+                out.push_str("    mov 24(%rsp), %rax\n    mov -8(%rax), %rdx\n    add $32, %rsp\n");
             } else {
                 out.push_str(&format!("    mov %rax, -{}(%rbp)\n", off));
                 if lty==Ty::I64 {out.push_str(&format!("    mov %rdx, -{}(%rbp)\n",off-8));}
