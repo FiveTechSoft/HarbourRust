@@ -15978,7 +15978,9 @@ fn check_stmts(stmts: &[Stmt], env: &mut Vec<Local>, sigs: &mut Vec<Sig>, ret: &
                 let t = type_expr(e, env, sigs, *n);
                 CALL_STMT_CTX.with(|c| c.set(false));
                 match t? {
-                    Ty::I64 | Ty::Str | Ty::Bool | Ty::StrOwn | Ty::Dyn | Ty::DArr | Ty::DArrS | Ty::DArr2 | Ty::F64 => {}
+                    // A date is an 8-byte scalar: it owns nothing, so
+                    // discarding it drops the register like an integer.
+                    Ty::I64 | Ty::Str | Ty::Bool | Ty::StrOwn | Ty::Dyn | Ty::DArr | Ty::DArrS | Ty::DArr2 | Ty::F64 | Ty::Date => {}
                     other => return Err(format!("line {}: discarding {} return is not in this increment", n, ty_name(other))),
                 }
                 apply_moves(e, env, sigs, true);
