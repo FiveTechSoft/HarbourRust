@@ -2655,6 +2655,7 @@ thread_local! {
 const INTERNAL_VALTYPE: &str = "\0valtype";
 const INTERNAL_STOD: &str = "\0date_literal";
 const INTERNAL_DECL_ARRAY: &str = "\0decl_array";
+const INTERNAL_STR_ARRAY: &str = "\0str_array";
 const INTERNAL_MEMVAR_READ: &str = "\0memvar_read";
 const INTERNAL_CELL_INC: &str = "\0cell_increment";
 fn cell_path(e:&Expr)->Option<(&str,Vec<&Expr>)>{match e{Expr::Index(v,a)=>Some((v,vec![a])),Expr::Index2(v,a,b)=>Some((v,vec![a,b])),Expr::Index3(v,a,b,c)=>Some((v,vec![a,b,c])),Expr::Index4(v,a,b,c,d)=>Some((v,vec![a,b,c,d])),_=>None}}
@@ -2689,7 +2690,7 @@ fn strformat_parts(e:&Expr)->Option<Vec<String>> {
 }
 
 fn is_builtin(id: &str, name: &str) -> bool {
-    if id==INTERNAL_DECL_ARRAY {return name.eq_ignore_ascii_case("array");}
+    if id==INTERNAL_DECL_ARRAY || id==INTERNAL_STR_ARRAY {return name.eq_ignore_ascii_case("array");}
     if id == INTERNAL_VALTYPE { return name.eq_ignore_ascii_case("valtype"); }
     if id == INTERNAL_STOD {return name.eq_ignore_ascii_case("stod");}
     if USER_FUNC_NAMES.with(|u| { let u = u.borrow(); !u.is_empty() && u.contains(&id.to_ascii_lowercase()) }) { return false; }
@@ -6349,6 +6350,30 @@ const RTL_HB_NAMES: &[&str] = &[
 // declaration; a call to a user function whose last statement returns a
 // block literal types the declaration through hbc_blocknil(call), which
 // emits no code and no call.
+// STRARR-3: a top-level `LOCAL a := Array( n )` whose function stores a
+// syntactically-string value into `a[i]` is typed as an array of strings
+// (all slots start NIL, as in Harbour). Such stores were rejected before,
+// so no previously accepted program changes.
+fn str_array_locals(funcs: &mut Vec<Func>) {
+    fn stringish(e: &Expr) -> bool {
+        match e {
+            Expr::Str(_) => true,
+            Expr::Bin('+', a, b) => stringish(a) || stringish(b),
+            Expr::Call(id, _) => ["replicate", "hb_ntos", "space", "chr", "upper", "lower", "left", "right", "substr", "padl", "padr", "padc", "alltrim", "trim", "ltrim", "rtrim", "str"].iter().any(|n| is_builtin(id, n)),
+            _ => false,
+        }
+    }
+    for f in funcs.iter_mut() {
+        let mut names: std::collections::HashSet<String> = std::collections::HashSet::new();
+        visit_stmts_ref(&f.stmts, &mut |st| { if let Stmt::ArrSet(_, id, _, v) = st { if stringish(v) { names.insert(id.clone()); } } }, &mut |_| {});
+        if names.is_empty() { continue; }
+        for st in f.stmts.iter_mut() {
+            if let Stmt::Local(_, v, Expr::Call(cn, args)) = st {
+                if names.contains(v.as_str()) && args.len() == 1 && is_builtin(cn, "array") && cn != INTERNAL_DECL_ARRAY { *cn = INTERNAL_STR_ARRAY.to_string(); }
+            }
+        }
+    }
+}
 fn bare_block_locals(funcs: &mut Vec<Func>) {
     let returns_block: std::collections::HashSet<String> = funcs.iter().filter(|f| matches!(f.stmts.last(), Some(Stmt::Ret(_, Some(Expr::BlockLit(..)))))).map(|f| f.name.to_ascii_lowercase()).collect();
     for f in funcs.iter_mut() {
@@ -7064,6 +7089,7 @@ fn parse(src: &str) -> Result<Prog, String> {
     }
     let mut funcs = funcs;
     bare_block_locals(&mut funcs);
+    str_array_locals(&mut funcs);
     Ok(Prog { funcs, classes, methods, externs })
 }
 
@@ -10788,6 +10814,7 @@ fn type_expr(e: &Expr, env: &mut [Local], sigs: &mut Vec<Sig>, n: usize) -> Resu
                         return Err(format!("line {}: `Array` dimensions are integers", n));
                     }
                 }
+                if id == INTERNAL_STR_ARRAY && args.len() == 1 { return Ok(Ty::DArrS); }
                 return Ok(match args.len() { 1 => Ty::DArr, 2 => Ty::DArr2, 3 => Ty::DArr3, _ => Ty::DArr4 });
             }
             if is_builtin(id, "hb_isstring") {
@@ -27573,6 +27600,7 @@ fn expr_ty(e: &Expr, env: &[CgLocal], sigs: &[Sig]) -> Ty {
             if let Some(ty)=dbf_result(id){return ty;}
 
             if is_builtin(id, "afill") {return Ty::DArr;}
+            if id == INTERNAL_STR_ARRAY && args.len() == 1 { return Ty::DArrS; }
             if is_builtin(id, "array") { return match args.len() { 1 => Ty::DArr, 2 => Ty::DArr2, 3 => Ty::DArr3, _ => Ty::DArr4 }; }
             if is_builtin(id, "hb_hkeys") { return hkeys_result_ty(); }
             if is_builtin(id, "hb_hhaskey") { return Ty::Bool; }
