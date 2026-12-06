@@ -1,0 +1,9 @@
+
+old: W/N,N/W,N/N,N/N,N/W
+now: GR+/B,N/W*,BG/R,W+/BR,R+/BG,N/W,U/N,N/G
+same: .T.
+after short: W/N,N/W*,BG/R,W+/BR,N/N,N/W,U/N,N/G
+blank slots: B+/N*,N/W*,BG/R,W+/B*,N/N,N/W,U/N,N/G
+spaces: R/G,N/W*,BG/R,W+/B*,N/N,N/W,U/N,N/G
+dbl slash prev: R/G,N/W*,BG/R,W+/B*,N/N,N/W,U/N,N/G
+dbl slash now: N/R,N/W*,BG/R,W+/B*,N/N,N/W,U/N,N/G

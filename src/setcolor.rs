@@ -13,145 +13,268 @@
 // its own SetColor, and for a method call.
 use crate::Tok;
 
-const PRELUDE: &str = r#"STATIC hbc_sc_1 := "W/N"
-STATIC hbc_sc_2 := "N/W"
-STATIC hbc_sc_3 := "N/N"
-STATIC hbc_sc_4 := "N/N"
-STATIC hbc_sc_5 := "N/W"
-FUNCTION hbc_sc_fail( m )
-   OutErr( "hbc SetColor: " + m + Chr( 10 ) )
-   QUIT
-   RETURN NIL
-FUNCTION hbc_sc_nm( s )
-   IF Len( s ) == 0
-      RETURN "N"
+const PRELUDE: &str = r#"FUNCTION hbc_sc_nm( n )
+   LOCAL r := "N"
+   IF n == 1
+      r := "B"
    ENDIF
-   IF s == "RB"
-      RETURN "BR"
+   IF n == 2
+      r := "G"
    ENDIF
-   IF s == "GB"
-      RETURN "BG"
+   IF n == 3
+      r := "BG"
    ENDIF
-   IF s == "RG"
-      RETURN "GR"
+   IF n == 4
+      r := "R"
    ENDIF
-   IF s $ "N B G BG R BR GR W"
-      IF Len( s ) < 3
-         RETURN s + ""
+   IF n == 5
+      r := "BR"
+   ENDIF
+   IF n == 6
+      r := "GR"
+   ENDIF
+   IF n == 7
+      r := "W"
+   ENDIF
+   RETURN r
+FUNCTION hbc_sc_side( p )
+   LOCAL r := 0
+   LOCAL n := Len( p )
+   LOCAL i := 0
+   LOCAL dig := .T.
+   LOCAL sp := 0
+   LOCAL c := ""
+   LOCAL v := 0
+   LOCAL q := 0
+   IF n == 0
+      dig := .F.
+   ENDIF
+   DO WHILE i < n
+      i := i + 1
+      c := SubStr( p, i, 1 )
+      IF c < "0" .OR. c > "9"
+         dig := .F.
+      ENDIF
+   ENDDO
+   IF dig
+      v := Int( Val( p ) )
+      q := Int( v / 8 )
+      r := v - 8 * q
+      IF q - 2 * Int( q / 2 ) == 1
+         r := r + 8
+      ENDIF
+   ELSE
+      i := 0
+      DO WHILE i < n
+         i := i + 1
+         c := Lower( SubStr( p, i, 1 ) )
+         q := Int( r / 2 )
+         IF c == "b" .AND. r - 2 * q < 1
+            r := r + 1
+         ENDIF
+         q := Int( r / 4 )
+         IF c == "g" .AND. Int( r / 2 ) - 2 * q < 1
+            r := r + 2
+         ENDIF
+         q := Int( r / 8 )
+         IF c == "r" .AND. Int( r / 4 ) - 2 * q < 1
+            r := r + 4
+         ENDIF
+         IF c == "w"
+            r := 7
+         ENDIF
+         IF c == "u"
+            sp := 100
+         ENDIF
+         IF c == "i"
+            sp := 101
+         ENDIF
+         IF c == "x"
+            sp := 102
+         ENDIF
+      ENDDO
+      IF sp > 0
+         r := sp
       ENDIF
    ENDIF
-   hbc_sc_fail( "a colour name outside N B G BG R BR GR W (RB GB RG accepted) in a colour string is not modelled" )
-   RETURN ""
+   RETURN r
 FUNCTION hbc_sc_ent( e )
-   LOCAL i := 0, c := "", fg := "", bg := "", sl := 0, pl := 0, st := 0, seal := 0
-   IF Len( e ) == 0
-      RETURN ""
-   ENDIF
-   FOR i := 1 TO Len( e )
+   LOCAL cf := ""
+   LOCAL cb := ""
+   LOCAL sl := .F.
+   LOCAL pl := .F.
+   LOCAL st := .F.
+   LOCAL i := 0
+   LOCAL n := Len( e )
+   LOCAL c := ""
+   LOCAL f := 0
+   LOCAL b := 0
+   LOCAL hf := .F.
+   LOCAL hb := .F.
+   LOCAL r := ""
+   LOCAL fn := ""
+   LOCAL bn := ""
+   DO WHILE i < n
+      i := i + 1
       c := SubStr( e, i, 1 )
-      IF c == "/"
-         sl := sl + 1
-         seal := 0
-         IF sl > 1
-            hbc_sc_fail( "a colour entry with more than one slash is not modelled" )
-         ENDIF
-      ELSEIF c == "+"
-         pl := 1
-         IF sl == 0 .AND. Len( fg ) > 0
-            seal := 1
-         ENDIF
-         IF sl == 1 .AND. Len( bg ) > 0
-            seal := 1
-         ENDIF
+      IF c == "+"
+         pl := .T.
       ELSEIF c == "*"
-         st := 1
-         IF sl == 0 .AND. Len( fg ) > 0
-            seal := 1
-         ENDIF
-         IF sl == 1 .AND. Len( bg ) > 0
-            seal := 1
-         ENDIF
-      ELSEIF c $ "NBGRW"
-         IF seal == 1
-            hbc_sc_fail( "letters split by + or * in a colour entry are not modelled" )
-         ENDIF
-         IF sl == 0
-            fg := fg + c
+         st := .T.
+      ELSEIF c == " "
+         i := i + 0
+      ELSEIF c == "/"
+         IF sl
+            cf := cb + ""
+            cb := ""
          ELSE
-            bg := bg + c
+            sl := .T.
          ENDIF
+      ELSEIF sl
+         cb := cb + c
       ELSE
-         hbc_sc_fail( "a character other than N B G R W / + * , or a space in a colour string is not modelled" )
+         cf := cf + c
       ENDIF
-   NEXT
-   fg := hbc_sc_nm( fg ) + ""
-   bg := hbc_sc_nm( bg ) + ""
-   IF pl == 1
-      fg := fg + "+"
+   ENDDO
+   f := hbc_sc_side( cf )
+   b := hbc_sc_side( cb )
+   IF f >= 8 .AND. f <= 15
+      hf := .T.
    ENDIF
-   IF st == 1
-      bg := bg + "*"
+   IF b >= 8 .AND. b <= 15
+      hb := .T.
    ENDIF
-   RETURN fg + "/" + bg
-FUNCTION hbc_sc_get()
-   RETURN hbc_sc_1 + "," + hbc_sc_2 + "," + hbc_sc_3 + "," + hbc_sc_4 + "," + hbc_sc_5
+   IF ! sl .AND. f == 101
+      r := "N"
+      IF pl
+         r := r + "+"
+      ENDIF
+      r := r + "/W"
+      IF st
+         r := r + "*"
+      ENDIF
+      RETURN r
+   ENDIF
+   IF f == 101
+      f := 7
+   ENDIF
+   IF b == 101
+      b := 7
+      f := 0
+      IF hf
+         f := 8
+      ENDIF
+   ENDIF
+   IF b == 102
+      fn := "N"
+      bn := "N"
+   ELSE
+      IF f == 102
+         fn := "N"
+      ELSEIF f == 100
+         fn := "U"
+      ELSE
+         fn := hbc_sc_nm( f - 8 * Int( f / 8 ) )
+      ENDIF
+      IF b == 100
+         bn := "U"
+      ELSE
+         bn := hbc_sc_nm( b - 8 * Int( b / 8 ) )
+      ENDIF
+   ENDIF
+   r := fn
+   IF pl .OR. hf
+      r := r + "+"
+   ENDIF
+   r := r + "/" + bn
+   IF st .OR. hb
+      r := r + "*"
+   ENDIF
+   RETURN r
+FUNCTION hbc_sc_join( sl, cnt )
+   LOCAL r := ""
+   LOCAL i := 0
+   LOCAL k := cnt
+   DO WHILE i < k
+      i := i + 1
+      IF i > 1
+         r := r + ","
+      ENDIF
+      r := r + AllTrim( SubStr( sl, ( i - 1 ) * 8 + 1, 8 ) )
+   ENDDO
+   DO WHILE Len( r ) > 59 .AND. k > 1
+      k := k - 1
+      r := ""
+      i := 0
+      DO WHILE i < k
+         i := i + 1
+         IF i > 1
+            r := r + ","
+         ENDIF
+         r := r + AllTrim( SubStr( sl, ( i - 1 ) * 8 + 1, 8 ) )
+      ENDDO
+   ENDDO
+   RETURN r
+FUNCTION hbc_sc_sel( a )
+   RETURN NIL
 FUNCTION hbc_sc_set( a )
-   LOCAL old := "", o2 := "", e1 := "", e2 := "", e3 := "", e4 := "", e5 := "", i := 0, k := 1, c := "", r := ""
-   IF ValType( a ) != "C"
-      RETURN hbc_sc_get()
-   ENDIF
-   IF Len( a ) == 0
-      o2 := hbc_sc_get() + ""
-      hbc_sc_1 := "W/N"
-      hbc_sc_2 := "N/W"
-      hbc_sc_3 := "N/N"
-      hbc_sc_4 := "N/N"
-      hbc_sc_5 := "N/W"
-      RETURN o2
-   ENDIF
-   old := hbc_sc_get() + ""
-   FOR i := 1 TO Len( a )
-      c := Upper( SubStr( a, i, 1 ) )
-      IF c == ","
-         k := k + 1
-         IF k > 5
-            hbc_sc_fail( "a colour string with more than five entries is not modelled" )
+   STATIC sl := "W/N     N/W     N/N     N/N     N/W                                                                                     "
+   STATIC cnt := 5
+   LOCAL w := sl + ""
+   LOCAL old := hbc_sc_join( w + "", cnt ) + ""
+   LOCAL rest := ""
+   LOCAL ent := ""
+   LOCAL idx := 0
+   LOCAL p := 0
+   LOCAL more := .T.
+   LOCAL has2 := .F.
+   LOCAL has5 := .F.
+   LOCAL tot := 0
+   LOCAL lim := 0
+   IF ValType( a ) == "C"
+      IF Len( a ) == 0
+         w := "W/N     N/W     N/N     N/N     N/W     " + SubStr( w, 41 )
+         sl := w + ""
+      ELSE
+         rest := SubStr( a, 1 )
+         DO WHILE more
+            idx := idx + 1
+            p := At( ",", rest )
+            IF p > 0
+               ent := SubStr( rest, 1, p - 1 )
+               rest := SubStr( rest, p + 1 )
+            ELSE
+               ent := SubStr( rest, 1 )
+               more := .F.
+            ENDIF
+            tot := idx
+            IF idx == 2 .AND. Len( AllTrim( ent + "" ) ) > 0
+               has2 := .T.
+            ENDIF
+            IF idx == 5 .AND. Len( AllTrim( ent + "" ) ) > 0
+               has5 := .T.
+            ENDIF
+            IF Len( AllTrim( ent + "" ) ) > 0 .AND. idx <= 15
+               DO WHILE cnt < idx
+                  cnt := cnt + 1
+                  w := SubStr( w, 1, ( cnt - 1 ) * 8 ) + "N/N     " + SubStr( w, cnt * 8 + 1 )
+               ENDDO
+               w := SubStr( w, 1, ( idx - 1 ) * 8 ) + PadR( hbc_sc_ent( ent + "" ), 8 ) + SubStr( w, idx * 8 + 1 )
+            ENDIF
+         ENDDO
+         lim := tot
+         IF lim > 15
+            lim := 15
          ENDIF
-      ELSEIF c != " "
-         IF k == 1
-            e1 := e1 + c
-         ELSEIF k == 2
-            e2 := e2 + c
-         ELSEIF k == 3
-            e3 := e3 + c
-         ELSEIF k == 4
-            e4 := e4 + c
-         ELSE
-            e5 := e5 + c
+         DO WHILE cnt < lim
+            cnt := cnt + 1
+            w := SubStr( w, 1, ( cnt - 1 ) * 8 ) + "N/N     " + SubStr( w, cnt * 8 + 1 )
+         ENDDO
+         IF has2 .AND. ! has5
+            w := SubStr( w, 1, 32 ) + SubStr( w, 9, 8 ) + SubStr( w, 41 )
          ENDIF
+            sl := w + ""
       ENDIF
-   NEXT
-   e1 := hbc_sc_ent( e1 ) + ""
-   e2 := hbc_sc_ent( e2 ) + ""
-   e3 := hbc_sc_ent( e3 ) + ""
-   e4 := hbc_sc_ent( e4 ) + ""
-   e5 := hbc_sc_ent( e5 ) + ""
-   IF Len( e1 ) > 0
-      hbc_sc_1 := e1 + ""
-   ENDIF
-   IF Len( e2 ) > 0
-      hbc_sc_2 := e2 + ""
-   ENDIF
-   IF Len( e3 ) > 0
-      hbc_sc_3 := e3 + ""
-   ENDIF
-   IF Len( e4 ) > 0
-      hbc_sc_4 := e4 + ""
-   ENDIF
-   IF Len( e5 ) > 0
-      hbc_sc_5 := e5 + ""
-   ELSEIF Len( e2 ) > 0
-      hbc_sc_5 := e2 + ""
    ENDIF
    RETURN old"#;
 
@@ -171,11 +294,27 @@ pub fn desugar(lines: Vec<(usize, Vec<Tok>)>) -> Result<Vec<(usize, Vec<Tok>)>, 
     let mut used = false;
     let mut out: Vec<(usize, Vec<Tok>)> = lines.into_iter().map(|(n, t)| {
         let mut o: Vec<Tok> = Vec::with_capacity(t.len());
+        let mut skip = 0usize;
         for i in 0..t.len() {
+            if skip > 0 { skip -= 1; continue; }
             if is_word(&t[i], "setcolor") && matches!(t.get(i + 1), Some(Tok::LParen))
                 && !matches!(o.last(), Some(Tok::Colon) | Some(Tok::ColonColon) | Some(Tok::KwFunction))
                 && !o.last().map_or(false, |k| is_word(k, "method") || is_word(k, "procedure")) {
                 o.push(Tok::Ident("hbc_sc_set".into()));
+                used = true;
+            } else if is_word(&t[i], "colorselect") && matches!(t.get(i + 1), Some(Tok::LParen))
+                && !matches!(o.last(), Some(Tok::Colon) | Some(Tok::ColonColon) | Some(Tok::KwFunction))
+                && !o.last().map_or(false, |k| is_word(k, "method") || is_word(k, "procedure")) {
+                o.push(Tok::Ident("hbc_sc_sel".into()));
+                used = true;
+            } else if is_word(&t[i], "set") && matches!(t.get(i + 1), Some(Tok::LParen))
+                && (matches!(t.get(i + 2), Some(Tok::Int(v)) if v == "15") || matches!(t.get(i + 2), Some(Tok::Ident(w)) if w.eq_ignore_ascii_case("_set_color")))
+                && matches!(t.get(i + 3), Some(Tok::Comma) | Some(Tok::RParen))
+                && !matches!(o.last(), Some(Tok::Colon) | Some(Tok::ColonColon) | Some(Tok::KwFunction))
+                && !o.last().map_or(false, |k| is_word(k, "method") || is_word(k, "procedure")) {
+                o.push(Tok::Ident("hbc_sc_set".into()));
+                o.push(Tok::LParen);
+                skip = if matches!(t.get(i + 3), Some(Tok::Comma)) { 3 } else { 2 };
                 used = true;
             } else {
                 o.push(t[i].clone());
