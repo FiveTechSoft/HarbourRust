@@ -6,7 +6,7 @@ Short notes on changes that alter published behavior. The tests have no README. 
 
 ### PUBLISHED SEMANTICS CHANGE: `ft_EscCode` compiles (ESCCODE-1; delegated decision of the parent agent)
 
-`ft_EscCode( cStr )` turns `\\` into one backslash and `\ddd` (exactly three digits) into the byte `ddd mod 256`; anything else, including a lone or trailing backslash and fewer than three digits, is kept as written. It is written in the PRG prelude and appended only to programs that call it. A non-string argument is a run-time error in the oracle and a compile error here.
+`ft_EscCode( cStr )` turns `\\` into one backslash and `\ddd` (exactly three digits) into the byte `ddd mod 256`; anything else, including a lone or trailing backslash and fewer than three digits, is kept as written. It is written in the PRG prelude and appended only to programs that call it. A non-string argument is a run-time error in the oracle and a compile error here. Provenance: the implementation comes only from oracle probes with own programs; before those probes, the structure (about 10 lines, masked) of the hbnf test unit `contrib/hbnf/tests/prtesc.prg` had been seen.
 
 ### PUBLISHED SEMANTICS CHANGE: `SetColor` models the full colour string, `Set( _SET_COLOR )` and `ColorSelect` compile (SETCOLOR-2; delegated decision of the parent agent)
 
