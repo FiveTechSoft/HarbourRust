@@ -5039,7 +5039,29 @@ fn parse_stmts(lines: &[(usize, Vec<Tok>)], i: &mut usize, out: &mut Vec<Stmt>, 
                 }
                 return Err(format!("line {}: expected the statement form `--x`; expression increments require a variable lvalue and an expression context", n));
             }
-            Tok::Macro => return Err(macro_m1::limit(n, "statement and lvalue macro contexts require the later evaluator")),
+            Tok::Macro => {
+                // MACRO-N3L: `&name := expr` and `&(text) := expr` store into the
+                // memvar named by the text. Other statement forms stay rejected.
+                let split=if matches!(toks.get(1),Some(Tok::Ident(_))) && toks.get(2)==Some(&Tok::Assign) {
+                    Some((vec![toks[1].clone()],3))
+                } else if toks.get(1)==Some(&Tok::LParen) {
+                    let mut depth=0usize; let mut close=None;
+                    for (k,t) in toks.iter().enumerate().skip(1) {
+                        match t { Tok::LParen=>depth+=1, Tok::RParen=>{depth-=1; if depth==0 {close=Some(k);break;}}, _=>{} }
+                    }
+                    match close { Some(k) if toks.get(k+1)==Some(&Tok::Assign) && k>2 => Some((toks[2..k].to_vec(),k+2)), _=>None }
+                } else { None };
+                if let Some((name_toks,at))=split {
+                    if at < toks.len() {
+                        let name=parse_expr_tokens(name_toks,n)?;
+                        let val=parse_expr_tokens(toks[at..].to_vec(),n)?;
+                        out.push(Stmt::If(n,Expr::Call("__mvput".into(),vec![name,val]),Vec::new(),Vec::new()));
+                        *i += 1;
+                        continue;
+                    }
+                }
+                return Err(macro_m1::limit(n, "statement and lvalue macro contexts require the later evaluator"));
+            }
             Tok::LParen => {
                 // HB_SYMBOL_UNUSED becomes a parenthesized expression. Evaluate the
                 // expression; a bare variable is only read, never moved.
@@ -8329,6 +8351,7 @@ fn pin_params(f: &Func, sigs: &[Sig]) -> Result<(Vec<Option<Ty>>, Option<String>
                     return Ok(());
                 }
                 if id==INTERNAL_MEMVAR_READ {return Ok(());}
+                if id=="__mvput" { for a in args { walk(f,a,sigs,lit,pin,printed,n)?; } return Ok(()); }
                 if id=="&" {
                     // Macro text is a string; nothing pins through it.
                     for a in args { pin_vars(f,a,Ty::Str,pin,n)?; walk(f,a,sigs,lit,pin,printed,n)?; }
@@ -11362,6 +11385,12 @@ fn type_expr(e: &Expr, env: &mut [Local], sigs: &mut Vec<Sig>, n: usize) -> Resu
                     }
                 }
                 return Ok(Ty::I64);
+            }
+            if id=="__mvput" {
+                MACRO_CONTEXT.with(|c|c.set(true));
+                if args.len()!=2||!matches!(type_expr(&args[0],env,sigs,n)?,Ty::Str|Ty::StrOwn|Ty::Dyn){return Err(macro_m1::limit(n,"macro lvalue name must be a string"));}
+                if !matches!(type_expr(&args[1],env,sigs,n)?,Ty::I64|Ty::F64|Ty::Str|Ty::StrOwn|Ty::Bool|Ty::Date|Ty::Dyn){return Err(macro_m1::limit(n,"macro lvalue value type is outside scalar storage"));}
+                return Ok(Ty::Bool);
             }
             if id=="__mvexist" {
                 MACRO_CONTEXT.with(|c|c.set(true));
@@ -17797,7 +17826,7 @@ fn apply_moves(e: &Expr, env: &mut [Local], sigs: &[Sig], moving: bool) {
                 for a in args { apply_moves(a, env, sigs, false); }
                 return;
             }
-            if id=="__mvexist" {
+            if id=="__mvexist" || id=="__mvput" {
                 for a in args { apply_moves(a, env, sigs, false); }
                 return;
             }
@@ -23254,6 +23283,22 @@ fn cg_expr_inner(e: &Expr, env: &[CgLocal], sigs: &[Sig], strs: &mut Vec<String>
             let ix=strs.len();strs.push(name.clone());cg_memvar_context(out);
             out.push_str(&format!("    lea .Lstr{}(%rip), %rsi\n    mov ${}, %edx\n    call hrmacro_lookup\n",ix,name.len()));
         }
+        Expr::Call(id,args) if id=="__mvput"=>{
+            // MACRO-N3L: put the value into the memvar named by a runtime string.
+            let k=fresh_lbl();
+            cg_data_value(&args[0],env,sigs,strs,out,target);
+            out.push_str("    sub $64, %rsp\n    mov %rax, (%rsp)\n    mov %rdx, 8(%rsp)\n");
+            cg_data_value(&args[1],env,sigs,strs,out,target);
+            out.push_str(&format!("    mov %rax, 16(%rsp)\n    mov %rdx, 24(%rsp)\n    cmpq $4, (%rsp)\n    jne .Lmxpbad{k}\n    mov 8(%rsp), %rsi\n    mov -8(%rsi), %rdx\n    mov 16(%rsp), %rcx\n    mov 24(%rsp), %r8\n"));
+            cg_memvar_context(out);
+            out.push_str(&format!("    call hrmacro_put\n    mov %eax, 48(%rsp)\n"));
+            cg_dyn_stack_release(out,16,false);
+            cg_dyn_stack_release(out,0,false);
+            out.push_str(&format!("    mov 48(%rsp), %eax\n    add $64, %rsp\n    test %eax, %eax\n    jne .Lmxpfail{k}\n    mov $1, %eax\n    jmp .Lmxpend{k}\n.Lmxpbad{k}:\n"));
+            cg_dyn_stack_release(out,16,false);
+            cg_dyn_stack_release(out,0,false);
+            out.push_str(&format!("    add $64, %rsp\n.Lmxpfail{k}:\n    call hbc_val_arg_error\n    xor %eax, %eax\n.Lmxpend{k}:\n"));
+        }
         Expr::Call(id,args) if id=="__mvexist"=>{
             let temp=expr_ty(&args[0],env,sigs)==Ty::StrOwn&&!matches!(&args[0],Expr::Var(_));
             cg_value(&args[0],env,sigs,strs,out,target);
@@ -27294,7 +27339,7 @@ fn expr_ty(e: &Expr, env: &[CgLocal], sigs: &[Sig]) -> Ty {
             if is_builtin(id,"numtoken") { return Ty::I64; }
             if is_builtin(id, "at") || is_builtin(id,"hb_at") { return Ty::I64; }
             if id=="&" || id==INTERNAL_MEMVAR_READ { return Ty::Dyn; }
-            if id=="__mvexist" { return Ty::Bool; }
+            if id=="__mvexist" || id=="__mvput" { return Ty::Bool; }
             if ["padc","rat","stuff","isdigit","isalpha","isupper","islower","strzero"].iter().any(|b|is_builtin(id,b)) { return str_builtin_ty(id); }
             if is_builtin(id, "padl") { return Ty::StrOwn; }
             if is_builtin(id, "val") { return Ty::F64; }

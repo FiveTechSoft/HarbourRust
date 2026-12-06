@@ -4,6 +4,10 @@ Short notes on changes that alter published behavior. The tests have no README. 
 
 ## Unreleased
 
+### PUBLISHED SEMANTICS CHANGE: macro lvalue `&name := expr` and `&(text) := expr` compile (MACRO-N3L; delegated decision of the parent agent)
+
+Both forms were compile-time rejections and now store into the memvar named by the text. Of 7 own fixtures, the new compiler equals the oracle in 7 and the base in 0. Details and limits: `docs/MACRO-N3L.md`.
+
 ### PUBLISHED SEMANTICS CHANGE: `&name.` and `prefix&name` macro forms compile (MACRO-N3I; delegated decision of the parent agent)
 
 Both forms were compile-time rejections and now compile as macro text substitution. Of 10 own fixtures, the new compiler equals the oracle in 10 and the base in 1 (the form without substitution). Details and limits: `docs/MACRO-N3I.md`.
