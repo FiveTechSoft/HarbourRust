@@ -5042,19 +5042,35 @@ fn parse_stmts(lines: &[(usize, Vec<Tok>)], i: &mut usize, out: &mut Vec<Stmt>, 
             Tok::Macro => {
                 // MACRO-N3L: `&name := expr` and `&(text) := expr` store into the
                 // memvar named by the text. Other statement forms stay rejected.
-                let split=if matches!(toks.get(1),Some(Tok::Ident(_))) && toks.get(2)==Some(&Tok::Assign) {
-                    Some((vec![toks[1].clone()],3))
+                let split=if matches!(toks.get(1),Some(Tok::Ident(_))) {
+                    Some((vec![toks[1].clone()],2))
                 } else if toks.get(1)==Some(&Tok::LParen) {
                     let mut depth=0usize; let mut close=None;
                     for (k,t) in toks.iter().enumerate().skip(1) {
                         match t { Tok::LParen=>depth+=1, Tok::RParen=>{depth-=1; if depth==0 {close=Some(k);break;}}, _=>{} }
                     }
-                    match close { Some(k) if toks.get(k+1)==Some(&Tok::Assign) && k>2 => Some((toks[2..k].to_vec(),k+2)), _=>None }
+                    match close { Some(k) if k>2 => Some((toks[2..k].to_vec(),k+1)), _=>None }
                 } else { None };
-                if let Some((name_toks,at))=split {
-                    if at < toks.len() {
+                if let Some((name_toks,op))=split {
+                    // Compound forms re-read the name through the same macro,
+                    // so the name text must have no calls (evaluated twice).
+                    let no_calls=!name_toks.iter().any(|t|matches!(t,Tok::LParen));
+                    let rest=&toks[op.min(toks.len())..];
+                    let plan=match rest.first() {
+                        Some(Tok::Assign) if rest.len()>1 => Some((None,1usize)),
+                        Some(Tok::Plus|Tok::Minus|Tok::Star) if no_calls && rest.get(1)==Some(&Tok::Eq) && rest.len()>2 => Some((Some(match rest[0]{Tok::Plus=>'+',Tok::Minus=>'-',_=>'*'}),2usize)),
+                        Some(Tok::IncTok|Tok::DecTok) if no_calls && rest.len()==1 => Some((Some(if rest[0]==Tok::IncTok {'+'} else {'-'}),usize::MAX)),
+                        _=>None,
+                    };
+                    if let Some((cop,skip))=plan {
                         let name=parse_expr_tokens(name_toks,n)?;
-                        let val=parse_expr_tokens(toks[at..].to_vec(),n)?;
+                        let val=match cop {
+                            None=>parse_expr_tokens(rest[skip..].to_vec(),n)?,
+                            Some(c)=>{
+                                let rhs=if skip==usize::MAX {Expr::Int("1".to_string())} else {parse_expr_tokens(rest[skip..].to_vec(),n)?};
+                                Expr::Bin(c,Box::new(Expr::Call("&".into(),vec![name.clone()])),Box::new(rhs))
+                            }
+                        };
                         out.push(Stmt::If(n,Expr::Call("__mvput".into(),vec![name,val]),Vec::new(),Vec::new()));
                         *i += 1;
                         continue;

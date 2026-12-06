@@ -4,6 +4,10 @@ Short notes on changes that alter published behavior. The tests have no README. 
 
 ## Unreleased
 
+### PUBLISHED SEMANTICS CHANGE: compound macro lvalues `&name += v`, `-=`, `*=`, `++`, `--` compile (MACRO-N3C; delegated decision of the parent agent)
+
+These forms were compile-time rejections and now update the memvar named by the text. Of 8 own fixtures, the new compiler equals the oracle in 8 and the base in 0. Details and limits: `docs/MACRO-N3C.md`.
+
 ### PUBLISHED SEMANTICS CHANGE: macro lvalue `&name := expr` and `&(text) := expr` compile (MACRO-N3L; delegated decision of the parent agent)
 
 Both forms were compile-time rejections and now store into the memvar named by the text. Of 7 own fixtures, the new compiler equals the oracle in 7 and the base in 0. Details and limits: `docs/MACRO-N3L.md`.
