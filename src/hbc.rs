@@ -10976,7 +10976,7 @@ fn type_expr(e: &Expr, env: &mut [Local], sigs: &mut Vec<Sig>, n: usize) -> Resu
                                 Ty::Dyn => {
                                     if MACRO_CONTEXT.with(|v|v.get()) {return Err(format!("line {}: hb_isnumeric Dyn variable requires non-macro local storage; PRIVATE/PUBLIC and macro contexts are outside this increment",n));}
                                 },
-                                Ty::I64 | Ty::F64 | Ty::Bool | Ty::Str | Ty::StrOwn | Ty::DArr | Ty::DArrU | Ty::DArr2 | Ty::DArr3 | Ty::DArr4 | Ty::DArrS | Ty::DArrRef | Ty::DArrRef2 | Ty::DArrDyn | Ty::AView | Ty::Arr(_) => {}
+                                Ty::I64 | Ty::F64 | Ty::Bool | Ty::Str | Ty::StrOwn | Ty::DArr | Ty::DArrU | Ty::DArr2 | Ty::DArr3 | Ty::DArr4 | Ty::DArrS | Ty::DArrRef | Ty::DArrRef2 | Ty::DArrDyn | Ty::AView | Ty::Arr(_) | Ty::Date => {}
                                 _ => return Err(format!("line {}: `{}` over this variable type is not measured in this PoC", n, id)),
                             },
                             None => return Err(format!("line {}: `{}` names no visible variable", n, v)),
@@ -21985,7 +21985,10 @@ fn cg_expr_inner(e: &Expr, env: &[CgLocal], sigs: &[Sig], strs: &mut Vec<String>
                     let var = env.iter().rev().find(|x| x.name == *v).expect("checked");
                     match var.ty {
                         Ty::I64 | Ty::F64 | Ty::RefI64 => konst(out, want_num),
-                        Ty::Bool | Ty::Str | Ty::StrOwn => konst(out, false),
+                        // A typed date is neither numeric nor an array
+                        // (oracle: HB_ISNUMERIC/HB_ISARRAY of a date are
+                        // both .F.).
+                        Ty::Bool | Ty::Str | Ty::StrOwn | Ty::Date => konst(out, false),
                         Ty::DArr | Ty::DArrU | Ty::DArr2 | Ty::DArr3 | Ty::DArr4 | Ty::DArrS | Ty::DArrRef | Ty::DArrRef2 | Ty::DArrDyn | Ty::AView | Ty::Arr(_) => konst(out, !want_num),
                         // ains P2 stage 1: a Dyn variable dispatches on
                         // its runtime tag word. Numeric also includes heap float
