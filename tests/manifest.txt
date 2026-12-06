@@ -66,9 +66,9 @@ pos2 tests/t62_params_copy.prg tests/expectations/qout/t62_params_copy.linux.out
 neg tests/t63_params_arity.prg takes 2 argument(s), got 3
 pos2 tests/t64_params_strarg.prg tests/expectations/qout/t64_params_strarg.linux.out tests/expectations/qout/t64_params_strarg.windows.out
 pos2 tests/t70_strparam_print_dyn.prg tests/expectations/qout/t70_strparam_print_dyn.linux.out tests/expectations/qout/t70_strparam_print_dyn.windows.out
-neg tests/t69_strparam_useaftermove.prg use of moved value `v`
+pos2 tests/t69_strparam_useaftermove.prg tests/expectations/qout/t69_strparam_useaftermove.linux.out tests/expectations/qout/t69_strparam_useaftermove.windows.out
 neg tests/t73_strparam_wrongty.prg argument 1 of `isab` must be a string
-neg tests/t75_strparam_movetwice.prg use of moved value `v`
+pos2 tests/t75_strparam_movetwice.prg tests/expectations/qout/t75_strparam_movetwice.linux.out tests/expectations/qout/t75_strparam_movetwice.windows.out
 pos2 tests/t67_strparam_cmp.prg tests/expectations/qout/t67_strparam_cmp.linux.out tests/expectations/qout/t67_strparam_cmp.windows.out
 pos2 tests/t68_strparam_move_revive.prg tests/expectations/qout/t68_strparam_move_revive.linux.out tests/expectations/qout/t68_strparam_move_revive.windows.out
 pos2 tests/t71_strparam_chain.prg tests/expectations/qout/t71_strparam_chain.linux.out tests/expectations/qout/t71_strparam_chain.windows.out
@@ -123,9 +123,9 @@ pos2 tests/t119_qout_fields.prg tests/expectations/qout/t119_qout_fields.linux.o
 pos2 tests/t120_qout_list_mixed.prg tests/expectations/qout/t120_qout_list_mixed.linux.out tests/expectations/qout/t120_qout_list_mixed.windows.out
 pos2 tests/t121_qout_eval_order.prg tests/expectations/qout/t121_qout_eval_order.linux.out tests/expectations/qout/t121_qout_eval_order.windows.out
 neg tests/t122_qout_trailing_comma.prg missing expression
-neg tests/t123_qout_move_two_uses.prg use of moved value
-neg tests/t124_qout_move_then_print.prg use of moved value
-neg tests/t125_qout_move_in_expr.prg use of moved value
+pos2 tests/t123_qout_move_two_uses.prg tests/expectations/qout/t123_qout_move_two_uses.linux.out tests/expectations/qout/t123_qout_move_two_uses.windows.out
+pos2 tests/t124_qout_move_then_print.prg tests/expectations/qout/t124_qout_move_then_print.linux.out tests/expectations/qout/t124_qout_move_then_print.windows.out
+pos2 tests/t125_qout_move_in_expr.prg tests/expectations/qout/t125_qout_move_in_expr.linux.out tests/expectations/qout/t125_qout_move_in_expr.windows.out
 pos2 tests/t126_arr_literal_read.prg tests/expectations/qout/t126_arr_literal_read.linux.out tests/expectations/qout/t126_arr_literal_read.windows.out
 pos2 tests/t127_arr_write.prg tests/expectations/qout/t127_arr_write.linux.out tests/expectations/qout/t127_arr_write.windows.out
 pos2 tests/t128_arr_expr_index.prg tests/expectations/qout/t128_arr_expr_index.linux.out tests/expectations/qout/t128_arr_expr_index.windows.out
@@ -308,7 +308,6 @@ pos2 tests/t309_hkeys_param.prg tests/expectations/qout/t309_hkeys_param.linux.o
 neg tests/t310_neg_hkeys_param_moved.prg use of moved value
 pos2 tests/t311_hkeys_strparam.prg tests/expectations/qout/t311_hkeys_strparam.linux.out tests/expectations/qout/t311_hkeys_strparam.windows.out
 pos2 tests/t312_strparam_owned.prg tests/expectations/qout/t312_strparam_owned.linux.out tests/expectations/qout/t312_strparam_owned.windows.out
-neg tests/t313_neg_hkeys_strparam_moved.prg use of moved value
 pos2 tests/t314_strparam_mixedret.prg tests/expectations/qout/t314_strparam_mixedret.linux.out tests/expectations/qout/t314_strparam_mixedret.windows.out
 neg tests/t315_neg_hkeys_asize.prg `ASize` applies to dynamic arrays
 pos2 tests/t316_hash_param_move.prg tests/expectations/qout/t316_hash_param_move.linux.out tests/expectations/qout/t316_hash_param_move.windows.out
@@ -870,8 +869,8 @@ pos2 tests/t869_qout_memcheck.prg tests/expectations/qout/t869_qout_memcheck.lin
 pos2 tests/t870_qout_block_result_neg.prg tests/expectations/qout/t870_qout_block_result_neg.linux.out tests/expectations/qout/t870_qout_block_result_neg.windows.out
 neg tests/t871_qqout_array_temp_neg.prg cannot print a temporary array or hash
 neg tests/t872_qout_block_arg_neg.prg cannot print a codeblock
-neg tests/t873_qout_move_neg.prg use of moved value
-neg tests/t874_qout_move_after_neg.prg use of moved value
+pos2 tests/t873_qout_move_neg.prg tests/expectations/qout/t873_qout_move_neg.linux.out tests/expectations/qout/t873_qout_move_neg.windows.out
+pos2 tests/t874_qout_move_after_neg.prg tests/expectations/qout/t874_qout_move_after_neg.linux.out tests/expectations/qout/t874_qout_move_after_neg.windows.out
 pos2 tests/t875_qqout_collection.prg tests/expectations/qout/t875_qqout_collection.linux.out tests/expectations/qout/t875_qqout_collection.windows.out
 pos2 tests/t876_qout_param_scalars.prg tests/expectations/qout/t876_qout_param_scalars.linux.out tests/expectations/qout/t876_qout_param_scalars.windows.out
 pos2 tests/t877_qout_param_order.prg tests/expectations/qout/t877_qout_param_order.linux.out tests/expectations/qout/t877_qout_param_order.windows.out
@@ -940,34 +939,33 @@ neg tests/t940_sequence_empty_neg.prg unexpected token Comma
 neg tests/t943_sequence_undefined_neg.prg undefined variable
 pos2 tests/t944_sequence_literal.prg tests/expectations/qout/t944_sequence_literal.linux.out tests/expectations/qout/t944_sequence_literal.windows.out
 pos2 tests/t945_sequence_move.prg tests/expectations/qout/t945_sequence_move.linux.out tests/expectations/qout/t945_sequence_move.windows.out
-neg tests/t946_sequence_moved_again_neg.prg use of moved value
-neg tests/t947_sequence_moved_later_neg.prg use of moved value
+pos2 tests/t946_sequence_moved_again_neg.prg tests/expectations/qout/t946_sequence_moved_again_neg.linux.out tests/expectations/qout/t946_sequence_moved_again_neg.windows.out
+pos2 tests/t947_sequence_moved_later_neg.prg tests/expectations/qout/t947_sequence_moved_later_neg.linux.out tests/expectations/qout/t947_sequence_moved_later_neg.windows.out
 pos2 tests/t948_sequence_nested.prg tests/expectations/qout/t948_sequence_nested.linux.out tests/expectations/qout/t948_sequence_nested.windows.out
-neg tests/t949_sequence_sibling_move_neg.prg use of moved value
-neg tests/t950_sequence_print_move_neg.prg use of moved value
-neg tests/t951_sequence_nested_move_neg.prg use of moved value
-neg tests/t952_sequence_iif_cond_move_neg.prg use of moved value
-neg tests/t953_sequence_iif_arm_move_neg.prg use of moved value
-neg tests/t954_sequence_and_move_neg.prg use of moved value
-neg tests/t955_sequence_or_move_neg.prg use of moved value
-neg tests/t956_sequence_if_join_move_neg.prg use of moved value
-neg tests/t957_sequence_loop_move_neg.prg moved inside the `for` body
-neg tests/t958_sequence_lazy_arm_move_neg.prg use of moved value
-neg tests/t959_sequence_lazy_and_move_neg.prg use of moved value
-neg tests/t960_sequence_lazy_or_move_neg.prg use of moved value
+pos2 tests/t949_sequence_sibling_move_neg.prg tests/expectations/qout/t949_sequence_sibling_move_neg.linux.out tests/expectations/qout/t949_sequence_sibling_move_neg.windows.out
+pos2 tests/t950_sequence_print_move_neg.prg tests/expectations/qout/t950_sequence_print_move_neg.linux.out tests/expectations/qout/t950_sequence_print_move_neg.windows.out
+pos2 tests/t951_sequence_nested_move_neg.prg tests/expectations/qout/t951_sequence_nested_move_neg.linux.out tests/expectations/qout/t951_sequence_nested_move_neg.windows.out
+pos2 tests/t952_sequence_iif_cond_move_neg.prg tests/expectations/qout/t952_sequence_iif_cond_move_neg.linux.out tests/expectations/qout/t952_sequence_iif_cond_move_neg.windows.out
+pos2 tests/t953_sequence_iif_arm_move_neg.prg tests/expectations/qout/t953_sequence_iif_arm_move_neg.linux.out tests/expectations/qout/t953_sequence_iif_arm_move_neg.windows.out
+pos2 tests/t954_sequence_and_move_neg.prg tests/expectations/qout/t954_sequence_and_move_neg.linux.out tests/expectations/qout/t954_sequence_and_move_neg.windows.out
+pos2 tests/t955_sequence_or_move_neg.prg tests/expectations/qout/t955_sequence_or_move_neg.linux.out tests/expectations/qout/t955_sequence_or_move_neg.windows.out
+pos2 tests/t956_sequence_if_join_move_neg.prg tests/expectations/qout/t956_sequence_if_join_move_neg.linux.out tests/expectations/qout/t956_sequence_if_join_move_neg.windows.out
+pos2 tests/t957_sequence_loop_move_neg.prg tests/expectations/qout/t957_sequence_loop_move_neg.linux.out tests/expectations/qout/t957_sequence_loop_move_neg.windows.out
+pos2 tests/t958_sequence_lazy_arm_move_neg.prg tests/expectations/qout/t958_sequence_lazy_arm_move_neg.linux.out tests/expectations/qout/t958_sequence_lazy_arm_move_neg.windows.out
+pos2 tests/t959_sequence_lazy_and_move_neg.prg tests/expectations/qout/t959_sequence_lazy_and_move_neg.linux.out tests/expectations/qout/t959_sequence_lazy_and_move_neg.windows.out
+pos2 tests/t960_sequence_lazy_or_move_neg.prg tests/expectations/qout/t960_sequence_lazy_or_move_neg.linux.out tests/expectations/qout/t960_sequence_lazy_or_move_neg.windows.out
 neg tests/t961_sequence_seq_inside_arg_move_neg.prg must be a string
-neg tests/t962_sequence_double_consume_neg.prg use of moved value
+pos2 tests/t962_sequence_double_consume_neg.prg tests/expectations/qout/t962_sequence_double_consume_neg.linux.out tests/expectations/qout/t962_sequence_double_consume_neg.windows.out
 pos2 tests/t963_sequence_lazy_reassign.prg tests/expectations/qout/t963_sequence_lazy_reassign.linux.out tests/expectations/qout/t963_sequence_lazy_reassign.windows.out
-neg tests/t964_qout_seq_sibling_move_neg.prg use of moved value
-neg tests/t965_qout_seq_nested_move_neg.prg use of moved value
-neg tests/t966_qout_seq_print_move_neg.prg use of moved value
-neg tests/t967_qout_call_sibling_move_neg.prg use of moved value
-neg tests/t968_clone_if_else_move_neg.prg use of moved value
-neg tests/t969_clone_while_exit_move_neg.prg use of moved value
-neg tests/t970_clone_for_exit_move_neg.prg use of moved value
-neg tests/t971_clone_foreach_exit_move_neg.prg use of moved value
-neg tests/t972_clone_nested_output_move_neg.prg use of moved value
-neg tests/t973_clone_loop_continue_move_neg.prg not reassigned before `loop`
+pos2 tests/t964_qout_seq_sibling_move_neg.prg tests/expectations/qout/t964_qout_seq_sibling_move_neg.linux.out tests/expectations/qout/t964_qout_seq_sibling_move_neg.windows.out
+pos2 tests/t965_qout_seq_nested_move_neg.prg tests/expectations/qout/t965_qout_seq_nested_move_neg.linux.out tests/expectations/qout/t965_qout_seq_nested_move_neg.windows.out
+pos2 tests/t966_qout_seq_print_move_neg.prg tests/expectations/qout/t966_qout_seq_print_move_neg.linux.out tests/expectations/qout/t966_qout_seq_print_move_neg.windows.out
+pos2 tests/t967_qout_call_sibling_move_neg.prg tests/expectations/qout/t967_qout_call_sibling_move_neg.linux.out tests/expectations/qout/t967_qout_call_sibling_move_neg.windows.out
+pos2 tests/t968_clone_if_else_move_neg.prg tests/expectations/qout/t968_clone_if_else_move_neg.linux.out tests/expectations/qout/t968_clone_if_else_move_neg.windows.out
+pos2 tests/t969_clone_while_exit_move_neg.prg tests/expectations/qout/t969_clone_while_exit_move_neg.linux.out tests/expectations/qout/t969_clone_while_exit_move_neg.windows.out
+pos2 tests/t970_clone_for_exit_move_neg.prg tests/expectations/qout/t970_clone_for_exit_move_neg.linux.out tests/expectations/qout/t970_clone_for_exit_move_neg.windows.out
+pos2 tests/t971_clone_foreach_exit_move_neg.prg tests/expectations/qout/t971_clone_foreach_exit_move_neg.linux.out tests/expectations/qout/t971_clone_foreach_exit_move_neg.windows.out
+pos2 tests/t972_clone_nested_output_move_neg.prg tests/expectations/qout/t972_clone_nested_output_move_neg.linux.out tests/expectations/qout/t972_clone_nested_output_move_neg.windows.out
 neg tests/t974_clone_block_capture_move_neg.prg codeblock captures are not in
 pos2 tests/t975_clone_reassign_paths.prg tests/expectations/qout/t975_clone_reassign_paths.linux.out tests/expectations/qout/t975_clone_reassign_paths.windows.out
 pos2 tests/t976_foreach_static_neg.prg tests/foreach-static/expected/t976_foreach_static_neg.linux.out tests/foreach-static/expected/t976_foreach_static_neg.windows.out
@@ -981,8 +979,8 @@ pos2 tests/t983_inline_if_float.prg tests/expectations/qout/t983_inline_if_float
 pos2 tests/t984_inline_if_nil_value.prg tests/expectations/qout/t984_inline_if_nil_value.linux.out tests/expectations/qout/t984_inline_if_nil_value.windows.out
 pos2 tests/t985_inline_if_owned.prg tests/expectations/qout/t985_inline_if_owned.linux.out tests/expectations/qout/t985_inline_if_owned.windows.out
 pos2 tests/t992_inline_if_block_condition.prg tests/expectations/qout/t992_inline_if_block_condition.linux.out tests/expectations/qout/t992_inline_if_block_condition.windows.out
-neg tests/t986_inline_if_move_neg.prg use of moved value
-neg tests/t987_inline_if_qout_move_neg.prg use of moved value
+pos2 tests/t986_inline_if_move_neg.prg tests/expectations/qout/t986_inline_if_move_neg.linux.out tests/expectations/qout/t986_inline_if_move_neg.windows.out
+pos2 tests/t987_inline_if_qout_move_neg.prg tests/expectations/qout/t987_inline_if_qout_move_neg.linux.out tests/expectations/qout/t987_inline_if_qout_move_neg.windows.out
 pos tests/t988_inline_if_dyn_limit_neg.prg \nNIL
 posx2 tests/t989_inline_if_numeric_nil_neg.prg 0 tests/expectations/qout/t989_inline_if_numeric_nil_neg.linux.out tests/expectations/qout/t989_inline_if_numeric_nil_neg.windows.out
 neg tests/t990_inline_if_condition_neg.prg condition must be logical
@@ -1022,7 +1020,7 @@ pos tests/t1024_original_mem.prg
 pos2 tests/t1025_default_unused_effect.prg tests/expectations/qout/t1025_default_unused_effect.linux.out tests/expectations/qout/t1025_default_unused_effect.windows.out
 neg tests/t1026_default_unused_undef_neg.prg unknown function `hb_symbol_unused`
 neg tests/t1027_default_unused_missing_neg.prg undefined variable `missing`
-neg tests/t1028_default_unused_moved_neg.prg use of moved value `s`
+pos2 tests/t1028_default_unused_moved_neg.prg tests/expectations/qout/t1028_default_unused_moved_neg.linux.out tests/expectations/qout/t1028_default_unused_moved_neg.windows.out
 pos2 tests/t1029_default_unused_array_hash.prg tests/expectations/qout/t1029_default_unused_array_hash.linux.out tests/expectations/qout/t1029_default_unused_array_hash.windows.out
 posx2 tests/t1030_original_errsys_failure.prg 1 tests/expectations/qout/t1030_original_errsys_failure.linux.out tests/expectations/qout/t1030_original_errsys_failure.windows.out
 pos2 tests/t1031_raw_double_quotes.prg tests/expectations/qout/t1031_raw_double_quotes.linux.out tests/expectations/qout/t1031_raw_double_quotes.windows.out
@@ -1033,17 +1031,17 @@ pos tests/t1035_outstd_values.prg [ a  ]    [          7 .T. NIL          1.25  
 pos2 tests/t1036_outstd_borrows.prg tests/expectations/qout/t1036_outstd_borrows.linux.out tests/expectations/qout/t1036_outstd_borrows.windows.out
 pos2 tests/t1037_eol.prg tests/expectations/qout/t1037_eol.linux.out tests/expectations/qout/t1037_eol.windows.out
 neg tests/t1038_eol_arity_neg.prg `hb_eol` takes no arguments
-neg tests/t1039_outstd_move_neg.prg use of moved value
+pos2 tests/t1039_outstd_move_neg.prg tests/expectations/qout/t1039_outstd_move_neg.linux.out tests/expectations/qout/t1039_outstd_move_neg.windows.out
 pos2 tests/t1041_original_longstr.prg tests/t1041_longstr_linux.out tests/t1041_longstr_windows.out
 streams2 tests/t1042_outerr_streams.prg tests/expectations/qout/t1042_outerr_streams.linux.out tests/expectations/qout/t1042_outerr_streams.windows.out tests/t1042.stderr
 streams2 tests/t1043_original_longstr2_move_neg.prg tests/expectations/qout/t1043_original_longstr2_move.linux.out tests/expectations/qout/t1043_original_longstr2_move.windows.out tests/t1043_original_longstr2_move.stderr
-neg tests/t1044_outerr_move_neg.prg use of moved value
+streams2 tests/t1044_outerr_move_neg.prg tests/expectations/qout/t1044_outerr_move_neg.linux.out tests/expectations/qout/t1044_outerr_move_neg.windows.out tests/t1044_outerr_move_neg.stderr
 pos2 tests/t1045_empty_values.prg tests/expectations/qout/t1045_empty_values.linux.out tests/expectations/qout/t1045_empty_values.windows.out
 pos2 tests/t1046_empty_effects.prg tests/expectations/qout/t1046_empty_effects.linux.out tests/expectations/qout/t1046_empty_effects.windows.out
 pos2 tests/t1047_empty_dyn_neg.prg tests/scalar-local-empty/nil.out tests/scalar-local-empty/nil.out
 neg tests/t1048_empty_temp_array_neg.prg `Empty` on an array/hash needs a variable
 neg tests/t1049_empty_arity_neg.prg `Empty` takes one argument
-neg tests/t1050_empty_moved_neg.prg use of moved value
+pos2 tests/t1050_empty_moved_neg.prg tests/expectations/qout/t1050_empty_moved_neg.linux.out tests/expectations/qout/t1050_empty_moved_neg.windows.out
 pos2 tests/t1051_procname_current.prg tests/expectations/qout/t1051_procname_current.linux.out tests/expectations/qout/t1051_procname_current.windows.out
 pos2 tests/t1052_procname_return_block.prg tests/expectations/qout/t1052_procname_return_block.linux.out tests/expectations/qout/t1052_procname_return_block.windows.out
 pos2 tests/t1053_procname_ancestor_neg.prg tests/expectations/qout/t1053_procname_ancestor_neg.linux.out tests/expectations/qout/t1053_procname_ancestor_neg.windows.out
@@ -1919,10 +1917,10 @@ neg tests/t1697_iif_mixed_neg_consumer_int_slot_assign.prg an owned tagged value
 neg tests/t1696_iif_mixed_neg_consumer_user_int_param.prg an owned tagged value
 neg tests/t1695_iif_mixed_neg_consumer_hb_ntos_float.prg an owned tagged value
 neg tests/t1694_iif_mixed_neg_consumer_hb_ntos_str.prg an owned tagged value
-neg tests/t1706_nested_move_neg_same_call.prg use of moved value
-neg tests/t1707_nested_move_neg_after.prg use of moved value
-neg tests/t1708_nested_move_neg_twice.prg use of moved value
-neg tests/t1709_nested_move_neg_loop.prg is moved inside the
+pos2 tests/t1706_nested_move_neg_same_call.prg tests/expectations/qout/t1706_nested_move_neg_same_call.linux.out tests/expectations/qout/t1706_nested_move_neg_same_call.windows.out
+pos2 tests/t1707_nested_move_neg_after.prg tests/expectations/qout/t1707_nested_move_neg_after.linux.out tests/expectations/qout/t1707_nested_move_neg_after.windows.out
+pos2 tests/t1708_nested_move_neg_twice.prg tests/expectations/qout/t1708_nested_move_neg_twice.linux.out tests/expectations/qout/t1708_nested_move_neg_twice.windows.out
+pos2 tests/t1709_nested_move_neg_loop.prg tests/expectations/qout/t1709_nested_move_neg_loop.linux.out tests/expectations/qout/t1709_nested_move_neg_loop.windows.out
 pos2 tests/cb-logical/programs/ascan_block.prg tests/cb-logical/expected/ascan_block.linux.out tests/cb-logical/expected/ascan_block.windows.out
 pos2 tests/str-concat-assign/programs/accumulate.prg tests/str-concat-assign/expected/accumulate.linux.out tests/str-concat-assign/expected/accumulate.windows.out
 pos2 tests/loopreg/programs/edges.prg tests/loopreg/expected/edges.linux.out tests/loopreg/expected/edges.windows.out
@@ -2022,3 +2020,4 @@ neg tests/tct6_neg_weight_negative.prg StrDiff weight literal outside 0..65535
 neg tests/gr1_neg_numeric_text.prg `PadL` expects a string
 neg tests/gr1_neg_dyn_text.prg `PadL` expects a string
 neg tests/gr1_neg_numeric_var.prg `PadL` expects a string
+pos2 tests/t313b_strparam_borrow.prg tests/expectations/qout/t313b_strparam_borrow.linux.out tests/expectations/qout/t313b_strparam_borrow.windows.out
