@@ -4,10 +4,6 @@ Short notes on changes that alter published behavior. The tests have no README. 
 
 ## Unreleased
 
-### PUBLISHED SEMANTICS CHANGE: `Chr(65.9)` with a float literal compiles (DYNSTR-3; delegated decision of the parent agent)
-
-A float literal argument to `Chr` was a registered compile-time rejection (manifest row 851, `tests/t851_chr_float_neg.prg`, expected message `chr expects an integer`). It now truncates toward zero and keeps the low byte, like the oracle. The row is converted from `neg` to `pos2` (file renamed to `tests/t851_chr_float.prg`; linux.out captured from the oracle; windows.out is the Linux output with CRLF, an inference not run here). Own fixtures: `tests/dynstr/chr_float_lit`, equal to the oracle.
-
 ### PUBLISHED SEMANTICS CHANGE: `Chr(float)` and `hb_bitTest/hb_bitSet/hb_bitReset` over a dynamic value compile (DYNSTR-2; delegated decision of the parent agent)
 
 `Chr` with a float argument that is not a literal was a compile-time rejection and now truncates toward zero and keeps the low byte, like the oracle (a float literal such as `Chr(65.9)` stays rejected: registered negative, manifest row 851). `hb_bitTest`, `hb_bitSet` and `hb_bitReset` over a local Dyn variable were rejected and now extract the integer (a float truncates toward zero; any other tag is a plain type error, the oracle opens a dialog: registered failure-mode difference, not exercised by a fixture). Own fixtures: `tests/dynstr`, 4 of 4 equal the oracle.

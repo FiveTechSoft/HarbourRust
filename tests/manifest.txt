@@ -848,7 +848,7 @@ pos tests/t847_trace_nested_expr.prg \n        14.0000000000000000
 pos2 tests/t848_trace_block_unlink.prg tests/expectations/qout/t848_trace_block_unlink.linux.out tests/expectations/qout/t848_trace_block_unlink.windows.out
 pos2 tests/t849_chr_forms.prg tests/expectations/qout/t849_chr_forms.linux.out tests/expectations/qout/t849_chr_forms.windows.out
 pos2 tests/t850_chr_ownership.prg tests/expectations/qout/t850_chr_ownership.linux.out tests/expectations/qout/t850_chr_ownership.windows.out
-pos2 tests/t851_chr_float.prg tests/expectations/qout/t851_chr_float.linux.out tests/expectations/qout/t851_chr_float.windows.out
+neg tests/t851_chr_float_neg.prg `chr` expects an integer
 neg tests/t852_chr_str_neg.prg `chr` expects an integer
 neg tests/t853_chr_arity_neg.prg `chr` takes one argument
 pos2 tests/t854_trim_forms.prg tests/expectations/qout/t854_trim_forms.linux.out tests/expectations/qout/t854_trim_forms.windows.out

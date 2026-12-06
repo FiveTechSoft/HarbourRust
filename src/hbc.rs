@@ -12189,7 +12189,9 @@ fn type_expr(e: &Expr, env: &mut [Local], sigs: &mut Vec<Sig>, n: usize) -> Resu
             if is_builtin(id, "chr") {
                 if args.len() != 1 { return Err(format!("line {}: `chr` takes one argument", n)); }
                 // DYNSTR-2: a float argument truncates toward zero (int64), then the byte mask.
-                if !matches!(type_expr(&args[0], env, sigs, n)?, Ty::I64 | Ty::F64) {
+                // The registered negative (manifest row 851, `Chr(65.9)`) keeps a float LITERAL rejected.
+                let tq = type_expr(&args[0], env, sigs, n)?;
+                if !(tq == Ty::I64 || (tq == Ty::F64 && !matches!(&args[0], Expr::Float(..)))) {
                     return Err(format!("line {}: `chr` expects an integer in this increment (Harbour converts numeric arguments; Dyn conversion is not covered here)", n));
                 }
                 return Ok(Ty::StrOwn);
