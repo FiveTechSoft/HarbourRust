@@ -4881,13 +4881,44 @@ fn parse_stmts(lines: &[(usize, Vec<Tok>)], i: &mut usize, out: &mut Vec<Stmt>, 
                             Expr::Call("min".to_string(), vec![len_e.clone(), summed]),
                         ])
                     } else { len_e };
-                    let loop_body = vec![Stmt::CallStmt(n, Expr::Call("eval".to_string(), vec![
+                    // STRARR-4: a block LITERAL with at most two parameters
+                    // whose body is only calls and assignments is inlined
+                    // into the loop (parameters become hidden locals), so
+                    // it may read and assign the function's locals and take
+                    // string elements. Anything else keeps the Eval path.
+                    let mut inl: Option<Vec<Stmt>> = None;
+                    if let Expr::BlockLit(_, params, body) = &args[1] {
+                        let hn = format!("__aeval#e#{}", n);
+                        let mut ok = params.len() <= 2 && !body.is_empty();
+                        let mut stmts: Vec<Stmt> = Vec::new();
+                        if ok && !params.is_empty() {
+                            stmts.push(Stmt::Local(n, hn.clone(), Expr::Index(aname.clone(), Box::new(Expr::Var(iname.clone())))));
+                        }
+                        for be in body.iter() {
+                            let mut be = be.clone();
+                            for (pi, pn) in params.iter().enumerate() {
+                                let rep = if pi == 0 { Expr::Var(hn.clone()) } else { Expr::Var(iname.clone()) };
+                                visit_expr_mut(&mut be, n, &mut |x: &mut Expr, _| { if matches!(x, Expr::Var(v) if v == pn) { *x = rep.clone(); } });
+                            }
+                            if params.iter().any(|q| expr_mentions(&be, q)) { ok = false; }
+                            if !ok { break; }
+                            match be {
+                                Expr::Call(..) => stmts.push(Stmt::CallStmt(n, be)),
+                                Expr::Set(v, r) => stmts.push(Stmt::Assign(n, v, *r)),
+                                Expr::Inc(v, d, _) => stmts.push(Stmt::Assign(n, v.clone(), Expr::Bin(if d > 0 { '+' } else { '-' }, Box::new(Expr::Var(v)), Box::new(Expr::Int("1".to_string()))))),
+                                _ => { ok = false; break; }
+                            }
+                        }
+                        if ok { inl = Some(stmts); }
+                    }
+                    let has_inl = inl.is_some();
+                    let loop_body = match inl { Some(st) => st, None => vec![Stmt::CallStmt(n, Expr::Call("eval".to_string(), vec![
                         Expr::Var(bname.clone()),
                         Expr::Index(aname.clone(), Box::new(Expr::Var(iname.clone()))),
                         Expr::Var(iname.clone()),
-                    ]))];
+                    ]))] };
                     if hoist { out.push(Stmt::Local(n, aname.clone(), args[0].clone())); }
-                    out.push(Stmt::Local(n, bname.clone(), args[1].clone()));
+                    if !has_inl { out.push(Stmt::Local(n, bname.clone(), args[1].clone())); }
                     if args.len() >= 3 {
                         out.push(Stmt::Local(n, srname.clone(), args[2].clone()));
                     }
