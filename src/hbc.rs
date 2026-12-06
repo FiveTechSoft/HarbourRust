@@ -22264,13 +22264,19 @@ fn cg_expr_inner(e: &Expr, env: &[CgLocal], sigs: &[Sig], strs: &mut Vec<String>
             // its owner, matching Harbour's retained argument value. Numeric
             // arguments run once in source order. The result owns its copy.
             let temp=expr_ty(&args[0],env,sigs)==Ty::StrOwn && !matches!(&args[0],Expr::Var(_));
+            // PERF-1: when no later argument can run code or assign (no call,
+            // no Set/Inc), nothing can change the source under the borrow, so
+            // the whole-source snapshot copy is skipped; only the extracted
+            // piece is copied (a 200 KB source was copied per call before).
+            let mut no_snap = !temp;
+            for x in &args[1..] { if expr_has_call(x) { no_snap = false; } visit_expr_ref(x, &mut |y| if matches!(y, Expr::Set(..) | Expr::Inc(..)) { no_snap = false; }); }
             if args[1..].iter().any(|a|expr_ty(a,env,sigs)==Ty::Dyn) {
                 // Dyn position/length: integers exact, floats truncate toward
                 // zero (Harbour parity), a non-numeric is Harbour's catchable
                 // argument error (the type-error route is sequence-aware).
                 let k=fresh_lbl();
                 cg_value(&args[0],env,sigs,strs,out,target);
-                out.push_str("    sub $64, %rsp\n    mov %rax, (%rsp)\n    mov %rax, %rdi\n    mov %rdx, %rsi\n    call hbc_strcpy\n    mov %rax, 8(%rsp)\n    mov %rdx, 16(%rsp)\n");
+                if no_snap { out.push_str("    sub $64, %rsp\n    mov %rax, (%rsp)\n    mov %rax, 8(%rsp)\n    mov %rdx, 16(%rsp)\n"); } else { out.push_str("    sub $64, %rsp\n    mov %rax, (%rsp)\n    mov %rax, %rdi\n    mov %rdx, %rsi\n    call hbc_strcpy\n    mov %rax, 8(%rsp)\n    mov %rdx, 16(%rsp)\n"); }
                 if temp { out.push_str("    mov (%rsp), %rdi\n    call hbc_freestr\n"); }
                 // Each numeric argument is extracted by its own type: a Dyn
                 // needs the tag dispatch, a typed integer is the value itself.
@@ -22292,8 +22298,9 @@ fn cg_expr_inner(e: &Expr, env: &[CgLocal], sigs: &[Sig], strs: &mut Vec<String>
                 } else {
                     out.push_str("    movabs $9223372036854775807, %rax\n    mov %rax, 32(%rsp)\n    movq $0, 48(%rsp)\n");
                 }
-                out.push_str(&format!("    mov 40(%rsp), %rax\n    or 48(%rsp), %rax\n    je .Lsubok{k}\n    mov 8(%rsp), %rdi\n    call hbc_freestr\n    add $64, %rsp\n    jmp hbc_type_error\n.Lsubok{k}:\n"));
-                out.push_str("    mov 8(%rsp), %rdi\n    mov 16(%rsp), %rsi\n    mov 24(%rsp), %rdx\n    mov 32(%rsp), %rcx\n    call hbc_substr\n    mov %rax, 48(%rsp)\n    mov %rdx, 56(%rsp)\n    mov 8(%rsp), %rdi\n    call hbc_freestr\n    mov 48(%rsp), %rax\n    mov 56(%rsp), %rdx\n    add $64, %rsp\n");
+                let fz = if no_snap {""} else {"    mov 8(%rsp), %rdi\n    call hbc_freestr\n"};
+                out.push_str(&format!("    mov 40(%rsp), %rax\n    or 48(%rsp), %rax\n    je .Lsubok{k}\n{fz}    add $64, %rsp\n    jmp hbc_type_error\n.Lsubok{k}:\n"));
+                out.push_str(if no_snap {"    mov 8(%rsp), %rdi\n    mov 16(%rsp), %rsi\n    mov 24(%rsp), %rdx\n    mov 32(%rsp), %rcx\n    call hbc_substr\n    add $64, %rsp\n"} else {"    mov 8(%rsp), %rdi\n    mov 16(%rsp), %rsi\n    mov 24(%rsp), %rdx\n    mov 32(%rsp), %rcx\n    call hbc_substr\n    mov %rax, 48(%rsp)\n    mov %rdx, 56(%rsp)\n    mov 8(%rsp), %rdi\n    call hbc_freestr\n    mov 48(%rsp), %rax\n    mov 56(%rsp), %rdx\n    add $64, %rsp\n"});
                 return;
             }
             // Literal-only proof: later numeric operands cannot execute code or
@@ -22313,13 +22320,13 @@ fn cg_expr_inner(e: &Expr, env: &[CgLocal], sigs: &[Sig], strs: &mut Vec<String>
                 out.push_str("    add $48, %rsp\n");
             } else {
                 cg_value(&args[0],env,sigs,strs,out,target);
-                out.push_str("    sub $48, %rsp\n    mov %rax, (%rsp)\n    mov %rax, %rdi\n    mov %rdx, %rsi\n    call hbc_strcpy\n    mov %rax, 8(%rsp)\n    mov %rdx, 16(%rsp)\n");
+                if no_snap { out.push_str("    sub $48, %rsp\n    mov %rax, 8(%rsp)\n    mov %rdx, 16(%rsp)\n"); } else { out.push_str("    sub $48, %rsp\n    mov %rax, (%rsp)\n    mov %rax, %rdi\n    mov %rdx, %rsi\n    call hbc_strcpy\n    mov %rax, 8(%rsp)\n    mov %rdx, 16(%rsp)\n"); }
                 if temp { out.push_str("    mov (%rsp), %rdi\n    call hbc_freestr\n"); }
                 cg_expr(&args[1],env,sigs,strs,out,target);
                 out.push_str("    mov %rax, 24(%rsp)\n");
                 if args.len()==3 { cg_expr(&args[2],env,sigs,strs,out,target); out.push_str("    mov %rax, %rcx\n"); }
                 else { out.push_str("    movabs $9223372036854775807, %rcx\n"); }
-                out.push_str("    mov 8(%rsp), %rdi\n    mov 16(%rsp), %rsi\n    mov 24(%rsp), %rdx\n    call hbc_substr\n    mov %rax, 32(%rsp)\n    mov %rdx, 40(%rsp)\n    mov 8(%rsp), %rdi\n    call hbc_freestr\n    mov 32(%rsp), %rax\n    mov 40(%rsp), %rdx\n    add $48, %rsp\n");
+                out.push_str(if no_snap {"    mov 8(%rsp), %rdi\n    mov 16(%rsp), %rsi\n    mov 24(%rsp), %rdx\n    call hbc_substr\n    add $48, %rsp\n"} else {"    mov 8(%rsp), %rdi\n    mov 16(%rsp), %rsi\n    mov 24(%rsp), %rdx\n    call hbc_substr\n    mov %rax, 32(%rsp)\n    mov %rdx, 40(%rsp)\n    mov 8(%rsp), %rdi\n    call hbc_freestr\n    mov 32(%rsp), %rax\n    mov 40(%rsp), %rdx\n    add $48, %rsp\n"});
             }
         }
         Expr::Call(id,args) if is_builtin(id,"padr") => {
@@ -50953,7 +50960,8 @@ fn cg_dyn_string_slice(id:&str,a:&Expr,b:&Expr,env:&[CgLocal],sigs:&[Sig],strs:&
 // Retain an owned Dyn source while numeric operands run once in source order.
 // A local sequence pad releases that source on either later-operand throw.
 fn cg_dyn_substr(args:&[Expr],env:&[CgLocal],sigs:&[Sig],strs:&mut Vec<String>,out:&mut String,target:Target) {
-    let k=fresh_lbl();cg_data_value(&args[0],env,sigs,strs,out,target);
+    let k=fresh_lbl();
+    cg_data_value(&args[0],env,sigs,strs,out,target);
     out.push_str(&format!("    sub $64, %rsp\n    mov %rax, (%rsp)\n    mov %rdx, 8(%rsp)\n    movq $0, 48(%rsp)\n    cmpq $0, hbc_seq_edepth(%rip)\n    je .Ldss_eval{k}\n    lea .Ldss_catch{k}(%rip), %rdi\n    call hbc_seq_push\n    movq $1, 48(%rsp)\n.Ldss_eval{k}:\n"));
     cg_expr(&args[1],env,sigs,strs,out,target);out.push_str("    mov %rax, 32(%rsp)\n");
     if args.len()==3 {cg_expr(&args[2],env,sigs,strs,out,target);} else {out.push_str("    movabs $9223372036854775807, %rax\n");}
