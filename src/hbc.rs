@@ -11016,6 +11016,13 @@ fn type_expr(e: &Expr, env: &mut [Local], sigs: &mut Vec<Sig>, n: usize) -> Resu
                             return Err(format!("line {}: array index must be an integer", n));
                         }
                         if matches!(type_expr(ie, env, sigs, n)?, Ty::Dyn) {} // Dyn index admitted below for sarr
+                        // STRARR-1: a[i] of an array of strings is a borrowed string; len is its byte count.
+                        if env.iter().any(|v| v.name == *id && v.ty == Ty::DArrS && !v.moved) {
+                            let et = type_expr(&args[0], env, sigs, n)?;
+                            if matches!(et, Ty::Str | Ty::StrOwn) {
+                                return Ok(Ty::I64);
+                            }
+                        }
                         return match env.iter().find(|v| v.name == *id) {
                             // S4: len(a[i]) on a shared module array reads
                             // the cell at runtime: a tag-16 child yields
@@ -16051,6 +16058,15 @@ fn check_stmts(stmts: &[Stmt], env: &mut Vec<Local>, sigs: &mut Vec<Sig>, ret: &
                 let fe = check_stmts(else_s, &mut env_else, sigs, ret, ctxs, dyn_names, byref_names, mixed_finally_line)?;
                 for k in 0..outer {
                     env[k].moved = env_then[k].moved || env_else[k].moved;
+                    // STRARR-1: an unpinned empty array pinned in one branch
+                    // as a string array (and unpinned or the same in the other) is pinned after
+                    // the IF; a pin only narrows the unknown element type.
+                    if env[k].ty == Ty::DArrU {
+                        let pinned = |t: Ty| t == Ty::DArrS;
+                        let (a, b) = (env_then[k].ty, env_else[k].ty);
+                        if pinned(a) && (b == a || b == Ty::DArrU) { env[k].ty = a; }
+                        else if pinned(b) && a == Ty::DArrU { env[k].ty = b; }
+                    }
                 }
                 falls = ft || fe;
             }
@@ -16089,7 +16105,7 @@ fn check_stmts(stmts: &[Stmt], env: &mut Vec<Local>, sigs: &mut Vec<Sig>, ret: &
                     // pin only NARROWS the unknown element type, so joining
                     // it forward is sound: unpinned loops still reject at
                     // the use site if the body never pins).
-                    if env[k].ty == Ty::DArrU && matches!(env_body[k].ty, Ty::DArr | Ty::DArr2 | Ty::DArrDyn) {
+                    if env[k].ty == Ty::DArrU && matches!(env_body[k].ty, Ty::DArr | Ty::DArr2 | Ty::DArrDyn | Ty::DArrS) {
                         env[k].ty = env_body[k].ty;
                     }
                 }
@@ -16161,7 +16177,7 @@ fn check_stmts(stmts: &[Stmt], env: &mut Vec<Local>, sigs: &mut Vec<Sig>, ret: &
                 }
                 for k in 0..outer {
                     env[k].moved = pre[k] || (fb && env_body[k].moved) || fexits.iter().any(|xs| xs[k]);
-                    if env[k].ty == Ty::DArrU && matches!(env_body[k].ty, Ty::DArr | Ty::DArr2 | Ty::DArrDyn) {
+                    if env[k].ty == Ty::DArrU && matches!(env_body[k].ty, Ty::DArr | Ty::DArr2 | Ty::DArrDyn | Ty::DArrS) {
                         env[k].ty = env_body[k].ty;
                     }
                 }
@@ -16464,7 +16480,7 @@ fn check_stmts(stmts: &[Stmt], env: &mut Vec<Local>, sigs: &mut Vec<Sig>, ret: &
                 }
                 for k in 0..outer {
                     env[k].moved = pre[k] || (fb && env_body[k].moved) || fexits.iter().any(|xs| xs[k]);
-                    if env[k].ty == Ty::DArrU && matches!(env_body[k].ty, Ty::DArr | Ty::DArr2 | Ty::DArrDyn) {
+                    if env[k].ty == Ty::DArrU && matches!(env_body[k].ty, Ty::DArr | Ty::DArr2 | Ty::DArrDyn | Ty::DArrS) {
                         env[k].ty = env_body[k].ty;
                     }
                 }
@@ -16571,7 +16587,7 @@ fn check_stmts(stmts: &[Stmt], env: &mut Vec<Local>, sigs: &mut Vec<Sig>, ret: &
                 }
                 for k in 0..outer {
                     env[k].moved = pre[k] || (fb && env_body[k].moved) || fexits.iter().any(|xs| xs[k]);
-                    if env[k].ty == Ty::DArrU && matches!(env_body[k].ty, Ty::DArr | Ty::DArr2 | Ty::DArrDyn) {
+                    if env[k].ty == Ty::DArrU && matches!(env_body[k].ty, Ty::DArr | Ty::DArr2 | Ty::DArrDyn | Ty::DArrS) {
                         env[k].ty = env_body[k].ty;
                     }
                 }
@@ -16618,7 +16634,7 @@ fn check_stmts(stmts: &[Stmt], env: &mut Vec<Local>, sigs: &mut Vec<Sig>, ret: &
                 for k in 0..outer {
                     env[k].moved = (if otherwise.is_none() { sctx.pre[k] } else { false })
                         || env_chain[k].moved || sctx.exits.iter().any(|xs| xs[k]);
-                    if env[k].ty == Ty::DArrU && matches!(env_chain[k].ty, Ty::DArr | Ty::DArr2 | Ty::DArrDyn) {
+                    if env[k].ty == Ty::DArrU && matches!(env_chain[k].ty, Ty::DArr | Ty::DArr2 | Ty::DArrDyn | Ty::DArrS) {
                         env[k].ty = env_chain[k].ty;
                     }
                 }

@@ -4,6 +4,9 @@ Short notes on changes that alter published behavior. The tests have no README. 
 
 ## Unreleased
 
+### PUBLISHED SEMANTICS CHANGE: Len( a[i] ) on an array of strings, and string-array pins that survive IF/loop joins (STRARR-1; delegated decision of the parent agent)
+`Len( a[i] )` where `a` is a string array (built by `AAdd` of strings or a literal) used to be rejected ("`len` of a[i] needs an array of arrays"); it now returns the length of the element. An empty `{}` pinned as a string array by `AAdd` inside a loop, or inside both branches of an `IF`, keeps that type after the loop or the `IF`. Programs that did not use these forms keep the same assembly. Still named rejections: `a := Array(n)` followed by element assignment of strings, and FOR EACH over a string array.
+
 ### PUBLISHED SEMANTICS CHANGE: a codeblock literal may take string parameters when every Eval call passes a string in that position (CLOSURE-2; delegated decision of the parent agent)
 
 `LOCAL f := {|c| Len( c ) }` followed by `Eval( f, "tres" )` used to be rejected ("codeblock arguments must be integers"). A block literal bound to a variable, or called directly inside `Eval`, now types each parameter from the Eval call sites: a string literal (or a LOCAL initialised with a string literal) makes that parameter a borrowed string, anything else keeps the integer parameter. Every call site must agree; a call that disagrees, a function parameter or an expression as argument, and string operands in `+` stay named rejections (Harbour accepts `{|a, b| a + b }` with strings; hbc still rejects it). Programs without string arguments to Eval produce the same assembly as before. Depends on CLOSURE-1 only through the shared CHANGELOG section.
