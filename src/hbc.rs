@@ -13171,6 +13171,7 @@ fn type_expr(e: &Expr, env: &mut [Local], sigs: &mut Vec<Sig>, n: usize) -> Resu
                 }
                 let ok = ta == sig_params[i]
                     || (ta == Ty::Dyn && sig_params[i] == Ty::I64)  // runtime extract (nil -> clean type error)
+                    || (ta == Ty::Dyn && matches!(a, Expr::Var(_)) && matches!(sig_params[i], Ty::Str | Ty::StrOwn) && DECIMAL_LOCAL_PROFILE.with(|v|v.get()) && !MACRO_CONTEXT.with(|v|v.get())) // DYNARG-1: a local Dyn variable to a string parameter, tag checked at run time
                     || (ta == Ty::I64 && sig_params[i] == Ty::F64) // integer converts to a double at the boundary (63zd; oracles hk302/hk303/hk307)
                     || (matches!(ta,Ty::I64|Ty::F64) && sig_params[i] == Ty::Dyn) // tagged at the call
                     || ((ta == Ty::Str || ta == Ty::StrOwn) && sig_params[i] == Ty::Dyn) // cloned to an owned tag-4 payload at the boundary (hk259)
@@ -25516,6 +25517,15 @@ fn cg_expr_inner(e: &Expr, env: &[CgLocal], sigs: &[Sig], strs: &mut Vec<String>
                     }
                 }
                 cg_value(a, env, sigs, strs, out, target);
+                if ta == Ty::Dyn && matches!(pty, Some(Ty::Str | Ty::StrOwn)) {
+                    // DYNARG-1: tags 2/4 are strings (payload = data pointer, length at -8); any other tag is the plain
+                    // type error. A Str parameter borrows the caller's variable for the call; a StrOwn parameter gets an owned copy.
+                    let k = fresh_lbl();
+                    out.push_str(&format!("    cmp $4, %al\n    je .Ldas{k}\n    cmp $2, %al\n    jne hbc_type_error\n.Ldas{k}:\n    mov %rdx, %rax\n    mov -8(%rax), %rdx\n"));
+                    if pty == Some(Ty::StrOwn) { out.push_str("    mov %rax, %rdi\n    mov %rdx, %rsi\n    call hbc_strcpy\n"); }
+                    out.push_str("    sub $16, %rsp\n    mov %rax, (%rsp)\n    mov %rdx, 8(%rsp)\n");
+                    continue;
+                }
                 if ta == Ty::Dyn && pty == Some(Ty::I64) {
                     // Dyn argument to an i64 parameter: extract with the
                     // runtime tag check (NIL -> clean type error).
