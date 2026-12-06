@@ -4,6 +4,9 @@ Short notes on changes that alter published behavior. The tests have no README. 
 
 ## Unreleased
 
+### PUBLISHED SEMANTICS CHANGE: OutStd/OutErr arguments with `+ - *` over Dyn values take the by-kind route, like `?` (DYNOUT-1; delegated decision of the parent agent)
+An output call used to type its arguments without the Dyn-consumer marking that the `?` statement applies, so `OutStd( h[ "a" ] + h[ "b" ] )` compiled through the integer extraction and failed at runtime with a type error for string payloads, `OutStd( h[ "a" ] + h[ "b" ] + hb_eol() )` was rejected ("arithmetic requires integers"), and a Dyn operand next to a float (`OutStd( 2.5 + h[ "i" ] )`) hit the Dyn/float covered LIMIT. The arguments of OutStd and OutErr are now marked like the items of `?`: two string payloads concatenate, integer payloads add or multiply with the same padded output as before, and a float mixes by kind. Still divergent, unchanged, and shared with the already published `?` path: `-` between Dyn cells holding strings raises the runtime type error where Harbour concatenates moving the trailing spaces. Programs whose output-call arguments hold integers print the same bytes as before; their assembly may differ because the operation goes through the Dyn route.
+
 ### PUBLISHED SEMANTICS CHANGE: FOR EACH over a hash or mixed collection accepts `x := x + v` bodies where the loop variable is only an operand of `+ - *` (HKEYS-4; delegated decision of the parent agent)
 `FOR EACH v IN hValues` followed by `nSum := nSum + v` used to be rejected ("the for each variable can only be printed, compared or used in arithmetic"), although the same arithmetic was accepted inside a printed expression. An assignment whose right side is a `+ - *` expression with the loop variable as a direct operand is now accepted, with the same runtime tag check as the printed form. Storing the variable itself (`x := v`), passing it to a function, concatenating it or returning it stay rejected.
 

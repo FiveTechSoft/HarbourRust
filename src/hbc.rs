@@ -12326,6 +12326,13 @@ fn type_expr(e: &Expr, env: &mut [Local], sigs: &mut Vec<Sig>, n: usize) -> Resu
                         apply_moves(a, &mut item_env, sigs, false);
                         continue;
                     }
+                    // Same Dyn consumer rule as the Print statement: a
+                    // Dyn+Dyn (or mixed Dyn/number) `+ - *` argument takes
+                    // the by-kind Dyn route, so two string payloads
+                    // concatenate instead of hitting the integer extraction
+                    // (a runtime type error) and a following `+ hb_eol()`
+                    // sees a Dyn left side, not a misrouted I64.
+                    mark_dynplus(a, &mut item_env, sigs, n);
                     let t = type_expr(a, &mut item_env, sigs, n)?;
                     if method_results::active() && matches!(t,Ty::Obj(_)) && matches!(a,Expr::Call(..)|Expr::Send(..)){return Err(format!("line {}: B1 typed object output temporaries must first be stored in a local",n));}
                     if matches!(t, Ty::Block(..)) { return Err(format!("line {}: cannot print a codeblock in this increment", n)); }
