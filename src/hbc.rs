@@ -46525,8 +46525,10 @@ fn borrow_readonly_args(funcs: &mut Vec<Func>) {
         let mut decl: std::collections::HashSet<String> = f.params.iter().map(|p| p.to_ascii_lowercase()).collect();
         let mut stat: std::collections::HashSet<String> = std::collections::HashSet::new();
         let mut blocks: Vec<Expr> = Vec::new();
+        let mut forv: std::collections::HashSet<String> = std::collections::HashSet::new();
         visit_stmts_ref(&f.stmts, &mut |st| {
             match st {
+                Stmt::For(_, n, ..) => { forv.insert(n.to_ascii_lowercase()); }
                 Stmt::Local(_, n, _) => { decl.insert(n.to_ascii_lowercase()); }
                 Stmt::Static(_, n, _) | Stmt::MemvarSet(_, _, n, _) | Stmt::MemvarDecl(_, _, n) | Stmt::MemvarUse(_, n) => { stat.insert(n.to_ascii_lowercase()); }
                 _ => {}
@@ -46539,7 +46541,7 @@ fn borrow_readonly_args(funcs: &mut Vec<Func>) {
                     for (i, a) in args.iter_mut().enumerate() {
                         if let Expr::Var(v) = a {
                             let lv = v.to_ascii_lowercase();
-                            if i < flags.len() && flags[i] && decl.contains(&lv) && !stat.contains(&lv)
+                            if i < flags.len() && flags[i] && decl.contains(&lv) && !stat.contains(&lv) && !forv.contains(&lv)
                                 && !blocks.iter().any(|b| expr_mentions(b, v))
                                 && snapshot.iter().enumerate().all(|(j, o)| j == i || matches!(o, Expr::Str(_) | Expr::Int(_)) || !expr_mentions(o, v)) {
                                 *a = Expr::ByRef(v.clone());
@@ -46989,6 +46991,18 @@ fn real_main() {
         });}
     }
     discard_main_return_values(&mut funcs);
+    {
+        let pre: std::collections::HashSet<String> = funcs.iter().filter(|f| ["token","attoken","tokenlower","tokenupper"].contains(&f.name.to_ascii_lowercase().as_str()) && f.params.first().map_or(false, |p| p.eq_ignore_ascii_case("cString"))).map(|f| f.name.to_ascii_lowercase()).collect();
+        let mut tk_ref = false;
+        let mut tk_arity = false;
+        for f in &funcs { visit_stmts_ref(&f.stmts, &mut |_| {}, &mut |e| { if let Expr::Call(id, args) = e {
+            let l = id.to_ascii_lowercase();
+            if pre.contains(&l) && (l == "tokenlower" || l == "tokenupper") && args.iter().any(|a| matches!(a, Expr::ByRef(_))) { tk_ref = true; }
+            if pre.contains(&l) && l == "token" && args.len() > 4 { tk_arity = true; }
+        } }); }
+        if tk_ref { eprintln!("error: TokenLower/TokenUpper with a by-reference string (CSetRef mode, TokenLower(@cStr)) is not supported in this increment"); process::exit(1); }
+        if tk_arity { eprintln!("error: Token with the 5th and 6th by-reference arguments (separator output) is not supported in this increment"); process::exit(1); }
+    }
     if std::env::var("HBC_BORROW_RETRY").map_or(false, |v| v == "*") { borrow_readonly_args(&mut funcs); }
     narrow_bare_date_locals(&mut funcs);
     init_retyped_val_functions(&funcs);

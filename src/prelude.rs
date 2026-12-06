@@ -397,6 +397,604 @@ FUNCTION AtAdjust(cSearch, cStr, nPos, nCount, nIgnore, xFill)
    ENDIF
    RETURN cOut
 "#),
+("tokensep", r#"
+FUNCTION TokenSep(lMode)
+   LOCAL cR := ""
+   IF ValType(lMode) == "L" .AND. lMode
+      cR := TkState(3, "", "")
+   ELSE
+      cR := TkState(2, "", "")
+   ENDIF
+   RETURN cR
+FUNCTION TkState(nMode, cB, cA)
+   STATIC sB := ""
+   STATIC sA := ""
+   LOCAL cR := ""
+   IF nMode == 1
+      sB := SubStr(cB, 1)
+      sA := SubStr(cA, 1)
+   ENDIF
+   IF nMode == 2
+      cR := SubStr(sB, 1)
+   ENDIF
+   IF nMode == 3
+      cR := SubStr(sA, 1)
+   ENDIF
+   RETURN cR
+"#),
+
+
+("token", r#"
+FUNCTION Token(cString, cDelim, nTokNum, nSkip)
+   LOCAL cOut := ""
+   LOCAL cD := ""
+   LOCAL nWant := 0
+   LOCAL nW := 0
+   LOCAL n := 0
+   LOCAL nL := 0
+   LOCAL nIdx := 0
+   LOCAL nPos := 1
+   LOCAL nSt := 1
+   LOCAL nRs := 1
+   LOCAL nR := 0
+   LOCAL nC := 0
+   LOCAL nQ := 0
+   LOCAL nChunk := 0
+   LOCAL lTrail := .F.
+   LOCAL nFnd := 0
+   LOCAL nBS := 0
+   LOCAL nBL := 0
+   LOCAL nBR := 0
+   LOCAL nLS := 0
+   LOCAL nLL := 0
+   LOCAL nLR := 0
+   LOCAL tS := 0
+   LOCAL tL := 0
+   LOCAL tR := 0
+   LOCAL cB := ""
+   LOCAL cA := ""
+   LOCAL nRes := 0
+   LOCAL cHd := ""
+   IF ValType(cString) == "C"
+      n := Len(cString)
+      cOut := SubStr(cString, 1)
+      IF ValType(nTokNum) == "N"
+         nWant := Int(nTokNum)
+      ENDIF
+      IF nWant < 0
+         nWant := 0
+      ENDIF
+
+      IF ValType(cDelim) == "C"
+         IF Len(cDelim) > 0
+            cD := SubStr(cDelim, 1)
+         ENDIF
+      ENDIF
+      IF Len(cD) == 0
+         cD := Chr(0) + Chr(9) + Chr(10) + Chr(12) + Chr(26) + " !#%&()*+,-./:;<>?" + Chr(92) + Chr(138) + Chr(140)
+      ENDIF
+      IF ValType(nSkip) == "N"
+         nW := Int(nSkip)
+      ENDIF
+      IF nW < 0
+         nW := 0
+      ENDIF
+      nL := 0
+      DO WHILE nL < n .AND. SubStr(cString, nL + 1, 1) $ cD
+         nL := nL + 1
+      ENDDO
+      nQ := 1
+      DO WHILE nW > 0 .AND. nQ <= Int(nL / nW)
+         tS := nQ * nW
+         tL := 0
+         tR := nQ * nW
+         nIdx := nIdx + 1
+         IF nIdx == nWant .AND. nFnd == 0
+            nFnd := 1
+            nBS := tS
+            nBL := tL
+            nBR := tR
+         ENDIF
+         nLS := tS
+         nLL := tL
+         nLR := tR
+
+         nQ := nQ + 1
+      ENDDO
+      nPos := nL + 1
+      nChunk := 0
+      lTrail := .F.
+      nR := 0
+      DO WHILE nPos <= n
+         nSt := nPos
+         DO WHILE nPos <= n .AND. ! (SubStr(cString, nPos, 1) $ cD)
+            nPos := nPos + 1
+         ENDDO
+         tS := nSt
+         tL := nPos - nSt
+         tR := nSt
+         nIdx := nIdx + 1
+         IF nIdx == nWant .AND. nFnd == 0
+            nFnd := 1
+            nBS := tS
+            nBL := tL
+            nBR := tR
+         ENDIF
+         nLS := tS
+         nLL := tL
+         nLR := tR
+
+         nRs := nPos
+         nR := 0
+         DO WHILE nPos <= n .AND. SubStr(cString, nPos, 1) $ cD
+            nPos := nPos + 1
+            nR := nR + 1
+         ENDDO
+         IF nR == 0
+            EXIT
+         ENDIF
+         nC := 1
+         IF nW > 0
+            nC := Int((nR + nW - 1) / nW)
+         ENDIF
+         nQ := 1
+         DO WHILE nQ < nC
+            tS := nRs + nQ * nW
+            tL := 0
+            tR := nRs + nQ * nW
+            nIdx := nIdx + 1
+         IF nIdx == nWant .AND. nFnd == 0
+            nFnd := 1
+            nBS := tS
+            nBL := tL
+            nBR := tR
+         ENDIF
+         nLS := tS
+         nLL := tL
+         nLR := tR
+
+            nQ := nQ + 1
+         ENDDO
+         lTrail := nPos > n
+         nChunk := nR - (nC - 1) * nW
+      ENDDO
+      nRes := 0
+      IF nIdx > 0
+         nRes := 1
+         IF nW > 0 .AND. nL == n .AND. n > 0
+            IF nL - Int(nL / nW) * nW != 0
+               nRes := 0
+            ENDIF
+         ELSE
+            IF nW >= 1 .AND. lTrail .AND. nChunk >= 2
+               nRes := 0
+            ENDIF
+         ENDIF
+      ENDIF
+      IF nFnd == 1
+         cHd := SubStr(cString, nBS, nBL)
+      ELSE
+         IF nRes == 1 .AND. nWant == 0
+            cHd := SubStr(cString, nLS, nLL)
+         ENDIF
+      ENDIF
+      IF nIdx > 0
+         IF nFnd == 1
+            nLS := nBS
+            nLL := nBL
+         ENDIF
+         IF nLS > 1
+            cB := SubStr(cString, nLS - 1, 1)
+         ENDIF
+         IF nLS + nLL <= n
+            cA := SubStr(cString, nLS + nLL, 1)
+         ENDIF
+      ENDIF
+      TkState(1, cB, cA)
+
+   ENDIF
+   RETURN cHd
+"#),
+("attoken", r#"
+FUNCTION AtToken(cString, cDelim, nTokNum, nSkip)
+   LOCAL cOut := ""
+   LOCAL cD := ""
+   LOCAL nWant := 0
+   LOCAL nW := 0
+   LOCAL n := 0
+   LOCAL nL := 0
+   LOCAL nIdx := 0
+   LOCAL nPos := 1
+   LOCAL nSt := 1
+   LOCAL nRs := 1
+   LOCAL nR := 0
+   LOCAL nC := 0
+   LOCAL nQ := 0
+   LOCAL nChunk := 0
+   LOCAL lTrail := .F.
+   LOCAL nFnd := 0
+   LOCAL nBS := 0
+   LOCAL nBL := 0
+   LOCAL nBR := 0
+   LOCAL nLS := 0
+   LOCAL nLL := 0
+   LOCAL nLR := 0
+   LOCAL tS := 0
+   LOCAL tL := 0
+   LOCAL tR := 0
+   LOCAL cB := ""
+   LOCAL cA := ""
+   LOCAL nRes := 0
+   LOCAL cHd := ""
+   IF ValType(cString) == "C"
+      n := Len(cString)
+      cOut := SubStr(cString, 1)
+      IF ValType(nTokNum) == "N"
+         nWant := Int(nTokNum)
+      ENDIF
+      IF nWant < 0
+         nWant := 0
+      ENDIF
+
+      IF ValType(cDelim) == "C"
+         IF Len(cDelim) > 0
+            cD := SubStr(cDelim, 1)
+         ENDIF
+      ENDIF
+      IF Len(cD) == 0
+         cD := Chr(0) + Chr(9) + Chr(10) + Chr(12) + Chr(26) + " !#%&()*+,-./:;<>?" + Chr(92) + Chr(138) + Chr(140)
+      ENDIF
+      IF ValType(nSkip) == "N"
+         nW := Int(nSkip)
+      ENDIF
+      IF nW < 0
+         nW := 0
+      ENDIF
+      nL := 0
+      DO WHILE nL < n .AND. SubStr(cString, nL + 1, 1) $ cD
+         nL := nL + 1
+      ENDDO
+      nQ := 1
+      DO WHILE nW > 0 .AND. nQ <= Int(nL / nW)
+         tS := (nQ - 1) * nW + 1
+         tL := 0
+         tR := nQ * nW
+         nIdx := nIdx + 1
+         IF nIdx == nWant .AND. nFnd == 0
+            nFnd := 1
+            nBS := tS
+            nBL := tL
+            nBR := tR
+         ENDIF
+         nLS := tS
+         nLL := tL
+         nLR := tR
+
+         nQ := nQ + 1
+      ENDDO
+      nPos := nL + 1
+      nChunk := 0
+      lTrail := .F.
+      nR := 0
+      DO WHILE nPos <= n
+         nSt := nPos
+         DO WHILE nPos <= n .AND. ! (SubStr(cString, nPos, 1) $ cD)
+            nPos := nPos + 1
+         ENDDO
+         tS := nSt
+         tL := nPos - nSt
+         tR := nSt
+         nIdx := nIdx + 1
+         IF nIdx == nWant .AND. nFnd == 0
+            nFnd := 1
+            nBS := tS
+            nBL := tL
+            nBR := tR
+         ENDIF
+         nLS := tS
+         nLL := tL
+         nLR := tR
+
+         nRs := nPos
+         nR := 0
+         DO WHILE nPos <= n .AND. SubStr(cString, nPos, 1) $ cD
+            nPos := nPos + 1
+            nR := nR + 1
+         ENDDO
+         IF nR == 0
+            EXIT
+         ENDIF
+         nC := 1
+         IF nW > 0
+            nC := Int((nR + nW - 1) / nW)
+         ENDIF
+         nQ := 1
+         DO WHILE nQ < nC
+            tS := nRs + nQ * nW
+            tL := 0
+            tR := nRs + nQ * nW
+            nIdx := nIdx + 1
+         IF nIdx == nWant .AND. nFnd == 0
+            nFnd := 1
+            nBS := tS
+            nBL := tL
+            nBR := tR
+         ENDIF
+         nLS := tS
+         nLL := tL
+         nLR := tR
+
+            nQ := nQ + 1
+         ENDDO
+         lTrail := nPos > n
+         nChunk := nR - (nC - 1) * nW
+      ENDDO
+      nRes := 0
+      IF nIdx > 0
+         nRes := 1
+         IF nW > 0 .AND. nL == n .AND. n > 0
+            IF nL - Int(nL / nW) * nW != 0
+               nRes := 0
+            ENDIF
+         ELSE
+            IF nW >= 1 .AND. lTrail .AND. nChunk >= 2
+               nRes := 0
+            ENDIF
+         ENDIF
+      ENDIF
+      IF nFnd == 1
+         nBL := nBR
+      ELSE
+         nBL := 0
+         IF nRes == 1 .AND. nWant == 0
+            nBL := nLR
+         ENDIF
+      ENDIF
+      cHd := ""
+
+   ENDIF
+   RETURN nBL
+"#),
+("tokenlower", r#"
+FUNCTION TokenLower(cString, cDelim, nTokNum, nSkip)
+   LOCAL cOut := ""
+   LOCAL cD := ""
+   LOCAL nWant := 0
+   LOCAL nW := 0
+   LOCAL n := 0
+   LOCAL nL := 0
+   LOCAL nIdx := 0
+   LOCAL nPos := 1
+   LOCAL nSt := 1
+   LOCAL nRs := 1
+   LOCAL nR := 0
+   LOCAL nC := 0
+   LOCAL nQ := 0
+   LOCAL nChunk := 0
+   LOCAL lTrail := .F.
+   LOCAL nFnd := 0
+   LOCAL nBS := 0
+   LOCAL nBL := 0
+   LOCAL nBR := 0
+   LOCAL nLS := 0
+   LOCAL nLL := 0
+   LOCAL nLR := 0
+   LOCAL tS := 0
+   LOCAL tL := 0
+   LOCAL tR := 0
+   LOCAL cB := ""
+   LOCAL cA := ""
+   LOCAL nRes := 0
+   LOCAL cHd := ""
+   IF ValType(cString) == "C"
+      n := Len(cString)
+      cOut := SubStr(cString, 1)
+      IF ValType(nTokNum) == "N"
+         nWant := Int(nTokNum)
+      ENDIF
+      IF nWant < 0
+         nWant := 0
+      ENDIF
+
+      IF ValType(cDelim) == "C"
+         IF Len(cDelim) > 0
+            cD := SubStr(cDelim, 1)
+         ENDIF
+      ENDIF
+      IF Len(cD) == 0
+         cD := Chr(0) + Chr(9) + Chr(10) + Chr(12) + Chr(26) + " !#%&()*+,-./:;<>?" + Chr(92) + Chr(138) + Chr(140)
+      ENDIF
+      IF ValType(nSkip) == "N"
+         nW := Int(nSkip)
+      ENDIF
+      IF nW < 0
+         nW := 0
+      ENDIF
+      nL := 0
+      DO WHILE nL < n .AND. SubStr(cString, nL + 1, 1) $ cD
+         nL := nL + 1
+      ENDDO
+      nQ := 1
+      DO WHILE nW > 0 .AND. nQ <= Int(nL / nW)
+         tS := (nQ - 1) * nW + 1
+         tL := 0
+         tR := nQ * nW
+         nIdx := nIdx + 1
+         IF (nWant == 0 .OR. nIdx <= nWant) .AND. tL > 0
+            cOut := SubStr(cOut, 1, tS - 1) + Lower(SubStr(cOut, tS, 1)) + SubStr(cOut, tS + 1)
+         ENDIF
+
+         nQ := nQ + 1
+      ENDDO
+      nPos := nL + 1
+      nChunk := 0
+      lTrail := .F.
+      nR := 0
+      DO WHILE nPos <= n
+         nSt := nPos
+         DO WHILE nPos <= n .AND. ! (SubStr(cString, nPos, 1) $ cD)
+            nPos := nPos + 1
+         ENDDO
+         tS := nSt
+         tL := nPos - nSt
+         tR := nSt
+         nIdx := nIdx + 1
+         IF (nWant == 0 .OR. nIdx <= nWant) .AND. tL > 0
+            cOut := SubStr(cOut, 1, tS - 1) + Lower(SubStr(cOut, tS, 1)) + SubStr(cOut, tS + 1)
+         ENDIF
+
+         nRs := nPos
+         nR := 0
+         DO WHILE nPos <= n .AND. SubStr(cString, nPos, 1) $ cD
+            nPos := nPos + 1
+            nR := nR + 1
+         ENDDO
+         IF nR == 0
+            EXIT
+         ENDIF
+         nC := 1
+         IF nW > 0
+            nC := Int((nR + nW - 1) / nW)
+         ENDIF
+         nQ := 1
+         DO WHILE nQ < nC
+            tS := nRs + nQ * nW
+            tL := 0
+            tR := nRs + nQ * nW
+            nIdx := nIdx + 1
+         IF (nWant == 0 .OR. nIdx <= nWant) .AND. tL > 0
+            cOut := SubStr(cOut, 1, tS - 1) + Lower(SubStr(cOut, tS, 1)) + SubStr(cOut, tS + 1)
+         ENDIF
+
+            nQ := nQ + 1
+         ENDDO
+         lTrail := nPos > n
+         nChunk := nR - (nC - 1) * nW
+      ENDDO
+
+   ENDIF
+   RETURN cOut
+"#),
+("tokenupper", r#"
+FUNCTION TokenUpper(cString, cDelim, nTokNum, nSkip)
+   LOCAL cOut := ""
+   LOCAL cD := ""
+   LOCAL nWant := 0
+   LOCAL nW := 0
+   LOCAL n := 0
+   LOCAL nL := 0
+   LOCAL nIdx := 0
+   LOCAL nPos := 1
+   LOCAL nSt := 1
+   LOCAL nRs := 1
+   LOCAL nR := 0
+   LOCAL nC := 0
+   LOCAL nQ := 0
+   LOCAL nChunk := 0
+   LOCAL lTrail := .F.
+   LOCAL nFnd := 0
+   LOCAL nBS := 0
+   LOCAL nBL := 0
+   LOCAL nBR := 0
+   LOCAL nLS := 0
+   LOCAL nLL := 0
+   LOCAL nLR := 0
+   LOCAL tS := 0
+   LOCAL tL := 0
+   LOCAL tR := 0
+   LOCAL cB := ""
+   LOCAL cA := ""
+   LOCAL nRes := 0
+   LOCAL cHd := ""
+   IF ValType(cString) == "C"
+      n := Len(cString)
+      cOut := SubStr(cString, 1)
+      IF ValType(nTokNum) == "N"
+         nWant := Int(nTokNum)
+      ENDIF
+      IF nWant < 0
+         nWant := 0
+      ENDIF
+
+      IF ValType(cDelim) == "C"
+         IF Len(cDelim) > 0
+            cD := SubStr(cDelim, 1)
+         ENDIF
+      ENDIF
+      IF Len(cD) == 0
+         cD := Chr(0) + Chr(9) + Chr(10) + Chr(12) + Chr(26) + " !#%&()*+,-./:;<>?" + Chr(92) + Chr(138) + Chr(140)
+      ENDIF
+      IF ValType(nSkip) == "N"
+         nW := Int(nSkip)
+      ENDIF
+      IF nW < 0
+         nW := 0
+      ENDIF
+      nL := 0
+      DO WHILE nL < n .AND. SubStr(cString, nL + 1, 1) $ cD
+         nL := nL + 1
+      ENDDO
+      nQ := 1
+      DO WHILE nW > 0 .AND. nQ <= Int(nL / nW)
+         tS := (nQ - 1) * nW + 1
+         tL := 0
+         tR := nQ * nW
+         nIdx := nIdx + 1
+         IF (nWant == 0 .OR. nIdx <= nWant) .AND. tL > 0
+            cOut := SubStr(cOut, 1, tS - 1) + Upper(SubStr(cOut, tS, 1)) + SubStr(cOut, tS + 1)
+         ENDIF
+
+         nQ := nQ + 1
+      ENDDO
+      nPos := nL + 1
+      nChunk := 0
+      lTrail := .F.
+      nR := 0
+      DO WHILE nPos <= n
+         nSt := nPos
+         DO WHILE nPos <= n .AND. ! (SubStr(cString, nPos, 1) $ cD)
+            nPos := nPos + 1
+         ENDDO
+         tS := nSt
+         tL := nPos - nSt
+         tR := nSt
+         nIdx := nIdx + 1
+         IF (nWant == 0 .OR. nIdx <= nWant) .AND. tL > 0
+            cOut := SubStr(cOut, 1, tS - 1) + Upper(SubStr(cOut, tS, 1)) + SubStr(cOut, tS + 1)
+         ENDIF
+
+         nRs := nPos
+         nR := 0
+         DO WHILE nPos <= n .AND. SubStr(cString, nPos, 1) $ cD
+            nPos := nPos + 1
+            nR := nR + 1
+         ENDDO
+         IF nR == 0
+            EXIT
+         ENDIF
+         nC := 1
+         IF nW > 0
+            nC := Int((nR + nW - 1) / nW)
+         ENDIF
+         nQ := 1
+         DO WHILE nQ < nC
+            tS := nRs + nQ * nW
+            tL := 0
+            tR := nRs + nQ * nW
+            nIdx := nIdx + 1
+         IF (nWant == 0 .OR. nIdx <= nWant) .AND. tL > 0
+            cOut := SubStr(cOut, 1, tS - 1) + Upper(SubStr(cOut, tS, 1)) + SubStr(cOut, tS + 1)
+         ENDIF
+
+            nQ := nQ + 1
+         ENDDO
+         lTrail := nPos > n
+         nChunk := nR - (nC - 1) * nW
+      ENDDO
+
+   ENDIF
+   RETURN cOut
+"#),
 ("exponent", r#"
 FUNCTION Exponent(nVal)
    LOCAL nE := 0
@@ -895,7 +1493,7 @@ pub(super) fn source(src: &str) -> String {
             || (*name == "csetatmupa" && (calls_undefined(src, "wordrepl") || fam(src)) && !defines(src, "csetatmupa"))
             || (*name == "setatlike" && fam(src) && !defines(src, "setatlike"))
             || (*name == "atnum" && false)
-            || (*name == "csetatmupa" && false);
+            || (*name == "tokensep" && calls_undefined(src, "token") && !defines(src, "tokensep"));
         if dep || calls_undefined(src, name) { extra.push_str(body); }
     }
     extra

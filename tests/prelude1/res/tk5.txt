@@ -1,0 +1,23 @@
+
+init                   [] []          0          0
+tok2 a,b;c             [,] [;]          1          1
+tok2 a,;b;;c  w0       [;] [;]          1          1
+tok3 w0                [;] []          1          0
+tok2 w1                [,] [;]          1          1
+tok3 w1                [;] [;]          1          1
+tok1 w1                [] [,]          0          1
+tok4 w1                [;] [;]          1          1
+tok9                   [;] []          1          0
+tok0                   [;] []          1          0
+tok1 ;a; w1            [] [;]          0          1
+tok2 ;a; w1            [;] [;]          1          1
+tok1 ;a; w0            [;] [;]          1          1
+a b 1                  [] [ ]          0          1
+after NumToken         [] [ ]          0          1
+after AtToken          [] [ ]          0          1
+after TokenLower       [;] []          1          0
+after TokenUpper       [;] []          1          0
+after tok7             [;] []          1          0
+empty str              [] []          0          0
+single no delim        [] []          0          0
+default delims         [ ] [ ]          1          1
