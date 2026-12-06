@@ -4,6 +4,9 @@ Short notes on changes that alter published behavior. The tests have no README. 
 
 ## Unreleased
 
+### PUBLISHED SEMANTICS CHANGE: `h[ k ]` with the FOR EACH variable `k` of an array of strings (HKEYS-1; delegated decision of the parent agent)
+`aK := hb_HKeys( h )` followed by `FOR EACH k IN aK` and `n := n + h[ k ]` used to be rejected ("hash keys are strings in this increment"), because `k` was a tagged cell. Under the STRARR-2 rule (string array in a variable, body with at least one assignment and only scalar observations of `k`), `k` is a borrowed string, and `k` may now also be the index of a lookup, `h[ k ]`, inside those bodies (assignments, IF conditions and printing). The collection must still be a variable: `FOR EACH k IN hb_HKeys( h )` stays rejected. Bodies without an assignment keep the previous path.
+
 ### PUBLISHED SEMANTICS CHANGE: statement `AEval( a, {|e, i| ... } )` with a block literal is inlined into the loop (STRARR-4; delegated decision of the parent agent)
 When the block is a literal with at most two parameters and its body is only calls and assignments (`x := ...`, `x++`), AEval now lowers to the same loop with the body inline: the parameters become hidden per-iteration locals, so the block may read and assign the function's locals (`cAll := cAll + c`), take string elements, and use `++`. Before, such blocks were rejected ("codeblock captures are not in this increment" or "arithmetic requires integers"). Blocks with other body shapes (for example a bare expression), more than two parameters, a block held in a variable, or a block that assigns its own parameter keep the previous Eval lowering and its rejections. Programs whose AEval blocks used only integer parameters and no captures produce the same results; their assembly may differ because the block call is gone.
 

@@ -14916,6 +14916,9 @@ fn foreach_string_body_safe_m(stmts: &[Stmt], lv: &str, asg: bool) -> bool {
             Expr::Var(v) => v != lv,
             Expr::Bin(_, a, b) | Expr::Cmp(_, a, b) | Expr::LAnd(a, b) | Expr::LOr(a, b) => int_only(a, lv) && int_only(b, lv),
             Expr::LNot(e) => int_only(e, lv),
+            // h[ c ]: the borrowed string as a hash key (the checker types
+            // the lookup; a non-hash root is rejected there).
+            Expr::Index(_, ix) => matches!(ix.as_ref(), Expr::Var(v) if v == lv) || int_only(ix, lv),
             Expr::Call(id, args) if ["len", "asc", "valtype", "empty"].iter().any(|n| is_builtin(id, n)) =>
                 args.iter().all(|a| matches!(a, Expr::Var(v) if v == lv) || int_only(a, lv)),
             _ => false,
@@ -14928,6 +14931,7 @@ fn foreach_string_body_safe_m(stmts: &[Stmt], lv: &str, asg: bool) -> bool {
             Expr::Bin(_, a, b) | Expr::Cmp(_, a, b)
                 | Expr::LAnd(a, b) | Expr::LOr(a, b) => read(a, lv) && read(b, lv),
             Expr::LNot(e) => read(e, lv),
+            Expr::Index(_, ix) => read(ix, lv),
             // Getter spelling alone never proves a user method is pure.
             Expr::Send(recv,name,args) if args.is_empty()
                 && matches!(recv.as_ref(),Expr::Var(id) if id==lv || ENUM_INDEX_CHECK.with(|v|v.borrow().contains(id)))
