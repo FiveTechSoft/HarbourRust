@@ -74,7 +74,18 @@ FUNCTION CSetAtMupa(lNew)
 ("setatlike", r#"
 FUNCTION SetAtLike(nMode, cChar)
    STATIC nCur := 0
+   STATIC nCh := 63
    LOCAL nOld := nCur
+   IF ValType(nMode) == "N"
+      IF nMode == -7777
+         RETURN nCh
+      ENDIF
+   ENDIF
+   IF ValType(cChar) == "C"
+      IF Len(cChar) > 0
+         nCh := Asc(cChar)
+      ENDIF
+   ENDIF
    IF ValType(nMode) == "N"
       IF nMode == 0
          nCur := 0
@@ -84,6 +95,307 @@ FUNCTION SetAtLike(nMode, cChar)
       ENDIF
    ENDIF
    RETURN nOld
+"#),
+("atnum", r#"
+FUNCTION AtNum(cSearch, cStr, nCounter, nIgnore)
+   LOCAL nPos := 0
+   LOCAL nLenS, nLen, nCnt, nIgn, nI, nJ, nFound, nStep, nEnd
+   LOCAL lWild, lMupa, lOk
+   LOCAL cWild
+   IF ValType(cSearch) == "C" .AND. ValType(cStr) == "C"
+      nLenS := Len(cSearch)
+      nLen := Len(cStr)
+      nCnt := 0
+      nIgn := 0
+      IF ValType(nCounter) == "N"
+         nCnt := Int(nCounter)
+      ENDIF
+      IF ValType(nIgnore) == "N"
+         nIgn := Int(nIgnore)
+      ENDIF
+      lWild := SetAtLike() == 1
+      cWild := Chr(SetAtLike(-7777))
+      lMupa := CSetAtMupa()
+      nStep := nLenS
+      IF lMupa
+         nStep := 1
+      ENDIF
+      IF nLenS > 0 .AND. nCnt >= 0 .AND. nIgn >= 0 .AND. nIgn < nLen
+         nEnd := nLen
+         IF lWild .AND. nCnt > 0
+            nEnd := nLen - 1
+         ENDIF
+         nI := nIgn + 1
+         nFound := 0
+         DO WHILE nI + nLenS - 1 <= nEnd .AND. nPos == 0
+            lOk := .T.
+            nJ := 1
+            DO WHILE nJ <= nLenS .AND. lOk
+               IF SubStr(cSearch, nJ, 1) == SubStr(cStr, nI + nJ - 1, 1)
+                  nJ := nJ + 1
+               ELSE
+                  IF lWild .AND. SubStr(cSearch, nJ, 1) == cWild
+                     nJ := nJ + 1
+                  ELSE
+                     lOk := .F.
+                  ENDIF
+               ENDIF
+            ENDDO
+            IF lOk
+               IF nCnt == 0
+                  nFound := nI
+                  nI := nI + 1
+               ELSE
+                  nFound := nFound + 1
+                  IF nFound == nCnt
+                     nPos := nI
+                  ELSE
+                     nI := nI + nStep
+                  ENDIF
+               ENDIF
+            ELSE
+               nI := nI + 1
+            ENDIF
+         ENDDO
+         IF nCnt == 0
+            nPos := nFound
+         ENDIF
+      ENDIF
+   ENDIF
+   RETURN nPos
+"#),
+("afteratnum", r#"
+FUNCTION AfterAtNum(cSearch, cStr, nCounter, nIgnore)
+   LOCAL nPos := 0
+   LOCAL cOut := ""
+   LOCAL nLenS, nLen, nCnt, nIgn, nI, nJ, nFound, nStep, nEnd
+   LOCAL lWild, lMupa, lOk
+   LOCAL cWild
+   IF ValType(cSearch) == "C" .AND. ValType(cStr) == "C"
+      nLenS := Len(cSearch)
+      nLen := Len(cStr)
+      nCnt := 0
+      nIgn := 0
+      IF ValType(nCounter) == "N"
+         nCnt := Int(nCounter)
+      ENDIF
+      IF ValType(nIgnore) == "N"
+         nIgn := Int(nIgnore)
+      ENDIF
+      lWild := SetAtLike() == 1
+      cWild := Chr(SetAtLike(-7777))
+      lMupa := CSetAtMupa()
+      nStep := nLenS
+      IF lMupa
+         nStep := 1
+      ENDIF
+      IF nLenS > 0 .AND. nCnt >= 0 .AND. nIgn >= 0 .AND. nIgn < nLen
+         nEnd := nLen
+         IF lWild .AND. nCnt > 0
+            nEnd := nLen - 1
+         ENDIF
+         nI := nIgn + 1
+         nFound := 0
+         DO WHILE nI + nLenS - 1 <= nEnd .AND. nPos == 0
+            lOk := .T.
+            nJ := 1
+            DO WHILE nJ <= nLenS .AND. lOk
+               IF SubStr(cSearch, nJ, 1) == SubStr(cStr, nI + nJ - 1, 1)
+                  nJ := nJ + 1
+               ELSE
+                  IF lWild .AND. SubStr(cSearch, nJ, 1) == cWild
+                     nJ := nJ + 1
+                  ELSE
+                     lOk := .F.
+                  ENDIF
+               ENDIF
+            ENDDO
+            IF lOk
+               IF nCnt == 0
+                  nFound := nI
+                  nI := nI + 1
+               ELSE
+                  nFound := nFound + 1
+                  IF nFound == nCnt
+                     nPos := nI
+                  ELSE
+                     nI := nI + nStep
+                  ENDIF
+               ENDIF
+            ELSE
+               nI := nI + 1
+            ENDIF
+         ENDDO
+         IF nCnt == 0
+            nPos := nFound
+         ENDIF
+      ENDIF
+   ENDIF
+   IF nPos > 0
+      cOut := SubStr(cStr, nPos + Len(cSearch))
+   ENDIF
+   RETURN cOut
+"#),
+("beforatnum", r#"
+FUNCTION BeforAtNum(cSearch, cStr, nCounter, nIgnore)
+   LOCAL nPos := 0
+   LOCAL cOut := ""
+   LOCAL nLenS, nLen, nCnt, nIgn, nI, nJ, nFound, nStep, nEnd
+   LOCAL lWild, lMupa, lOk
+   LOCAL cWild
+   IF ValType(cSearch) == "C" .AND. ValType(cStr) == "C"
+      nLenS := Len(cSearch)
+      nLen := Len(cStr)
+      nCnt := 0
+      nIgn := 0
+      IF ValType(nCounter) == "N"
+         nCnt := Int(nCounter)
+      ENDIF
+      IF ValType(nIgnore) == "N"
+         nIgn := Int(nIgnore)
+      ENDIF
+      lWild := SetAtLike() == 1
+      cWild := Chr(SetAtLike(-7777))
+      lMupa := CSetAtMupa()
+      nStep := nLenS
+      IF lMupa
+         nStep := 1
+      ENDIF
+      IF nLenS > 0 .AND. nCnt >= 0 .AND. nIgn >= 0 .AND. nIgn < nLen
+         nEnd := nLen
+         IF lWild .AND. nCnt > 0
+            nEnd := nLen - 1
+         ENDIF
+         nI := nIgn + 1
+         nFound := 0
+         DO WHILE nI + nLenS - 1 <= nEnd .AND. nPos == 0
+            lOk := .T.
+            nJ := 1
+            DO WHILE nJ <= nLenS .AND. lOk
+               IF SubStr(cSearch, nJ, 1) == SubStr(cStr, nI + nJ - 1, 1)
+                  nJ := nJ + 1
+               ELSE
+                  IF lWild .AND. SubStr(cSearch, nJ, 1) == cWild
+                     nJ := nJ + 1
+                  ELSE
+                     lOk := .F.
+                  ENDIF
+               ENDIF
+            ENDDO
+            IF lOk
+               IF nCnt == 0
+                  nFound := nI
+                  nI := nI + 1
+               ELSE
+                  nFound := nFound + 1
+                  IF nFound == nCnt
+                     nPos := nI
+                  ELSE
+                     nI := nI + nStep
+                  ENDIF
+               ENDIF
+            ELSE
+               nI := nI + 1
+            ENDIF
+         ENDDO
+         IF nCnt == 0
+            nPos := nFound
+         ENDIF
+      ENDIF
+   ENDIF
+   IF nPos > 0
+      cOut := SubStr(cStr, 1, nPos - 1)
+   ENDIF
+   RETURN cOut
+"#),
+("atadjust", r#"
+FUNCTION AtAdjust(cSearch, cStr, nPos, nCount, nIgnore, xFill)
+   LOCAL cOut := ""
+   LOCAL cWork := ""
+   LOCAL nLenS, nLen, nCnt, nIgn, nTo, nI, nJ, nFound, nStep, nEnd, nHit, nAt
+   LOCAL lWild, lMupa, lOk
+   LOCAL cWild
+   LOCAL cFill := Chr(32)
+   IF ValType(cStr) == "C"
+      cOut := SubStr(cStr, 1)
+      IF ValType(nPos) == "N" .AND. ValType(cSearch) == "C"
+         nLenS := Len(cSearch)
+         nLen := Len(cStr)
+         nCnt := 0
+         nIgn := 0
+         nTo := Int(nPos)
+         IF ValType(nCount) == "N"
+            nCnt := Int(nCount)
+         ENDIF
+         IF ValType(nIgnore) == "N"
+            nIgn := Int(nIgnore)
+         ENDIF
+         IF ValType(xFill) == "C"
+            IF Len(xFill) > 0
+               cFill := SubStr(xFill, 1, 1)
+            ENDIF
+         ENDIF
+         IF nIgn >= 0 .AND. nIgn < nLen
+            cWork := SubStr(cStr, nIgn + 1)
+            cOut := SubStr(cStr, nIgn + 1)
+            nLen := Len(cWork)
+            lWild := SetAtLike() == 1
+            cWild := Chr(SetAtLike(-7777))
+            lMupa := CSetAtMupa()
+            nStep := nLenS
+            IF lMupa
+               nStep := 1
+            ENDIF
+            nHit := 0
+            IF nLenS > 0 .AND. nCnt >= 0
+               nEnd := nLen
+               IF lWild .AND. nCnt > 0
+                  nEnd := nLen - 1
+               ENDIF
+               nI := 1
+               nFound := 0
+               DO WHILE nI + nLenS - 1 <= nEnd .AND. nHit == 0
+                  lOk := .T.
+                  nJ := 1
+                  DO WHILE nJ <= nLenS .AND. lOk
+                     IF SubStr(cSearch, nJ, 1) == SubStr(cWork, nI + nJ - 1, 1)
+                        nJ := nJ + 1
+                     ELSE
+                        IF lWild .AND. SubStr(cSearch, nJ, 1) == cWild
+                           nJ := nJ + 1
+                        ELSE
+                           lOk := .F.
+                        ENDIF
+                     ENDIF
+                  ENDDO
+                  IF lOk
+                     IF nCnt == 0
+                        nFound := nI
+                        nI := nI + 1
+                     ELSE
+                        nFound := nFound + 1
+                        IF nFound == nCnt
+                           nHit := nI
+                        ELSE
+                           nI := nI + nStep
+                        ENDIF
+                     ENDIF
+                  ELSE
+                     nI := nI + 1
+                  ENDIF
+               ENDDO
+               IF nCnt == 0
+                  nHit := nFound
+               ENDIF
+            ENDIF
+            nAt := nHit
+            IF nAt > 0 .AND. nTo > nAt
+               cOut := SubStr(cWork, 1, nAt - 1) + Replicate(cFill, nTo - nAt) + SubStr(cWork, nAt)
+            ENDIF
+         ENDIF
+      ENDIF
+   ENDIF
+   RETURN cOut
 "#),
 ("exponent", r#"
 FUNCTION Exponent(nVal)
@@ -572,11 +884,18 @@ fn defines(src: &str, name: &str) -> bool {
     })
 }
 
+fn fam(src: &str) -> bool {
+    ["atnum", "afteratnum", "beforatnum", "atadjust"].iter().any(|n| calls_undefined(src, n))
+}
+
 pub(super) fn source(src: &str) -> String {
     let mut extra = String::new();
     for (name, body) in TABLE {
         let dep = (*name == "exponent" && calls_undefined(src, "mantissa") && !defines(src, "exponent"))
-            || (*name == "csetatmupa" && calls_undefined(src, "wordrepl") && !defines(src, "csetatmupa"));
+            || (*name == "csetatmupa" && (calls_undefined(src, "wordrepl") || fam(src)) && !defines(src, "csetatmupa"))
+            || (*name == "setatlike" && fam(src) && !defines(src, "setatlike"))
+            || (*name == "atnum" && false)
+            || (*name == "csetatmupa" && false);
         if dep || calls_undefined(src, name) { extra.push_str(body); }
     }
     extra
