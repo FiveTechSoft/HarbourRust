@@ -1,8 +1,8 @@
 PROCEDURE Main()
-   ? DiffOf( Date() )
+   ? DiffOf( 0d20261206 )
    RETURN
 FUNCTION DiffOf( when )
-   LOCAL out := Date()
+   LOCAL out := 0d20261201
    Year( when )
    IF when == NIL
       out := Date()

@@ -1,5 +1,5 @@
 PROCEDURE Main()
-   LOCAL d := Date()
+   LOCAL d := 0d20261206
    ? HB_ISNUMERIC( d )
    ? HB_ISARRAY( d )
    RETURN

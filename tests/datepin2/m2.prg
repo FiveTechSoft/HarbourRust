@@ -1,4 +1,4 @@
 PROCEDURE Main()
-   LOCAL when := Date()
+   LOCAL when := 0d20261206
    ? ( when == NIL )
    RETURN

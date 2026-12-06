@@ -1,5 +1,5 @@
 PROCEDURE Main()
-   ? SpanPlusOne( Date() )
+   ? SpanPlusOne( 0d20261206 )
    RETURN
 FUNCTION SpanPlusOne( day )
    LOCAL n

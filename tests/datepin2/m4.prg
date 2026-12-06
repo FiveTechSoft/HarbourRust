@@ -1,5 +1,5 @@
 PROCEDURE Main()
-   ? EnsureDay( Date() )
+   ? EnsureDay( 0d20261206 )
    RETURN
 FUNCTION EnsureDay( when )
    IF .NOT. HB_ISDATE( when )

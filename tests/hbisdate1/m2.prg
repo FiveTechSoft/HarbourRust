@@ -1,5 +1,5 @@
 PROCEDURE Main()
-   ? F( Date() )
+   ? F( 0d20261206 )
    RETURN
 FUNCTION F( d )
    IF HB_ISNUMERIC( d )

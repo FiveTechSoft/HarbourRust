@@ -1,5 +1,5 @@
 PROCEDURE Main()
-   ? PickDay( Date() )
+   ? PickDay( 0d20261206 )
    RETURN
 FUNCTION PickDay( stamp )
    IF stamp == NIL
