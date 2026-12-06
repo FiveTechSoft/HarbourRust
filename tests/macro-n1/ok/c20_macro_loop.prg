@@ -1,0 +1,8 @@
+PROCEDURE Main()
+PRIVATE c := "i<3"
+PRIVATE i := 0
+DO WHILE &c
+i++
+ENDDO
+? i
+RETURN

@@ -11344,7 +11344,7 @@ fn type_expr(e: &Expr, env: &mut [Local], sigs: &mut Vec<Sig>, n: usize) -> Resu
             }
             if id==INTERNAL_MEMVAR_READ {return Ok(Ty::Dyn);}
             if id=="&" {
-                if !matches!(type_expr(&args[0],env,sigs,n)?,Ty::Str|Ty::StrOwn) {
+                if !matches!(type_expr(&args[0],env,sigs,n)?,Ty::Str|Ty::StrOwn|Ty::Dyn) {
                     return Err(macro_m1::limit(n, "macro text must be a string"));
                 }
                 return Ok(Ty::Dyn);
@@ -23237,11 +23237,23 @@ fn cg_expr_inner(e: &Expr, env: &[CgLocal], sigs: &[Sig], strs: &mut Vec<String>
         Expr::Call(id,args) if id=="&" => {
             // Text borrowed for the call; an owned temporary is released
             // after the evaluator returns its own Dyn result.
+            if expr_ty(&args[0],env,sigs)==Ty::Dyn {
+                // MACRO-N1: text read from a Dyn (memvar) value. A string
+                // payload is the text; any other tag is an argument error.
+                let k=fresh_lbl();
+                cg_data_value(&args[0],env,sigs,strs,out,target);
+                out.push_str(&format!("    sub $32, %rsp\n    mov %rax, (%rsp)\n    mov %rdx, 8(%rsp)\n    cmp $4, %al\n    jne .Lmxbad{k}\n    mov -8(%rdx), %rdx\n    mov 8(%rsp), %rsi\n    mov hbc_trace_top(%rip), %rdi\n    mov 48(%rdi), %rdi\n    call hbc_macro_eval\n"));
+                cg_dyn_stack_release(out,0,true);
+                out.push_str(&format!("    add $32, %rsp\n    jmp .Lmxend{k}\n.Lmxbad{k}:\n"));
+                cg_dyn_stack_release(out,0,false);
+                out.push_str(&format!("    add $32, %rsp\n    call hbc_val_arg_error\n    xor %eax, %eax\n    xor %edx, %edx\n.Lmxend{k}:\n"));
+            } else {
             let temp=expr_ty(&args[0],env,sigs)==Ty::StrOwn && !matches!(&args[0],Expr::Var(_));
             cg_value(&args[0],env,sigs,strs,out,target);
             out.push_str("    sub $32, %rsp\n    mov %rax, (%rsp)\n    mov %rdx, %rdx\n    mov %rax, %rsi\n    mov hbc_trace_top(%rip), %rdi\n    mov 48(%rdi), %rdi\n    call hbc_macro_eval\n");
             if temp { out.push_str("    mov %rax, 8(%rsp)\n    mov %rdx, 16(%rsp)\n    mov (%rsp), %rdi\n    call hbc_freestr\n    mov 8(%rsp), %rax\n    mov 16(%rsp), %rdx\n"); }
             out.push_str("    add $32, %rsp\n");
+            }
         }
         Expr::Call(id,args) if ["padc","rat","stuff","isdigit","isalpha","isupper","islower","strzero"].iter().any(|b|is_builtin(id,b)) => {
             cg_str_builtin(id,args,env,sigs,strs,out,target);

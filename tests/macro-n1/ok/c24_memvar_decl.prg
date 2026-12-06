@@ -1,0 +1,6 @@
+PROCEDURE Main()
+LOCAL c := "x+1"
+MEMVAR x
+PRIVATE x := 1
+? &c
+RETURN

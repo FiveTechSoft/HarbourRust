@@ -4,6 +4,10 @@ Short notes on changes that alter published behavior. The tests have no README. 
 
 ## Unreleased
 
+### PUBLISHED SEMANTICS CHANGE: macro text may come from a PRIVATE or PUBLIC variable (MACRO-N1; delegated decision of the parent agent)
+
+`&c`, `&(c)`, `IF &c` and `DO WHILE &c` with `c` a memvar were a compile-time rejection and now compile. A memvar that does not hold a string raises "Argument error" at run time. Of 14 own fixtures, 14 equal the oracle with the new compiler and 9 with the base. The census (`tools/census.sh`, same run) gives 111 of 1041 compile with both, no unit changes. Details and limits: `docs/MACRO-N1.md`.
+
 ### PUBLISHED SEMANTICS CHANGE: the preprocessor predefines the standard-header symbols (PP-F2; delegated decision of the parent agent)
 
 The preprocessor now defines 61 more Set() index constants (`_SET_EXACT` to `_SET_COUNT`; `_SET_FIXED`, `_SET_DATEFORMAT` and `_SET_EPOCH` were already defined) with the numeric values the pinned Harbour gives them, the switches `HB_COMPAT_C53`, `HB_LEGACY_LEVEL4`, `HB_LEGACY_LEVEL5` and `HB_CLP_UNDOC` (defined, empty body) and `HB_VER_REVID` (body `2610242111`, the revision of the pinned build). Before, a unit whose code sits under `#ifdef HB_COMPAT_C53` kept none of it and failed with "no functions found"; a program that uses a `_SET_*` constant failed with an undefined variable. A program that took the `#else` branch of one of these symbols now takes the other branch, as the oracle does. A program that `#define`s or `#undef`s one of them still wins. Measured with the oracle on the Linux target: tests/ppf2/ok/p_flags, p_set, p_guard, p_if, p_notdef and p_override, each with a fresh oracle capture; the old compiler fails four of the six (p_flags, p_guard, p_if, p_set) and passes the two controls.

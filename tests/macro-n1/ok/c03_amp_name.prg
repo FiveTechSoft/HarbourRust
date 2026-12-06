@@ -1,0 +1,5 @@
+PROCEDURE Main()
+PRIVATE x := 5
+PRIVATE c := "x"
+? &c
+RETURN
