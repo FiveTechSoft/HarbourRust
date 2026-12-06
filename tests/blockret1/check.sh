@@ -6,7 +6,7 @@ for f in "$here"/*.prg; do b=$(basename "$f" .prg); n=$((n+1))
   "$tmp/$b.bin" </dev/null >"$tmp/$b.out" 2>/dev/null
   if cmp -s "$tmp/$b.out" "$here/res/$b.txt"; then echo "EQUAL $b"; else echo "DIFF $b"; fail=1; fi
 done
-for f in "$here"/neg/*.prg; do b=$(basename "$f" .prg); n=$((n+1))
+for f in "$here"/neg/*.prg; do [ -e "$f" ] || continue; b=$(basename "$f" .prg); n=$((n+1))
   if "$HBC" "$f" "$tmp/$b.bin" >"$tmp/$b.msg" 2>&1; then echo "NOT-REJECTED $b"; fail=1
   elif grep -q "codeblock captures are not in this increment" "$tmp/$b.msg"; then echo "REJECTED $b"; else echo "WRONG-MESSAGE $b"; fail=1; fi
 done

@@ -938,6 +938,12 @@ thread_local! {
     // and its call sites. CAPTURE_MODE is None outside AScan's block
     // argument (captures stay a named rejection everywhere else).
     static PERSISTENT_BLOCK_RETURNS: std::cell::RefCell<std::collections::HashSet<String>> = std::cell::RefCell::new(std::collections::HashSet::new());
+    // CLOSURE-1: ids of block literals that are the whole body of a factory function
+    // (`FUNCTION F(a) RETURN {|| a }`). Their captured parameters are copied BY VALUE
+    // into a heap environment, which is exact because nothing can reassign them.
+    static ESCAPE_BLOCKS: std::cell::RefCell<std::collections::HashSet<usize>> = std::cell::RefCell::new(std::collections::HashSet::new());
+    // Names an escaping block assigns: its own environment slot is written back on exit.
+    static ESCAPE_MUT: std::cell::RefCell<std::collections::HashMap<usize, Vec<String>>> = std::cell::RefCell::new(std::collections::HashMap::new());
     static PERSISTENT_INTEGER_BLOCKS: std::cell::RefCell<std::collections::HashSet<usize>> = std::cell::RefCell::new(std::collections::HashSet::new());
     static BLOCK_CAPTURES: std::cell::RefCell<std::collections::HashMap<usize, Vec<(String, Ty)>>> = std::cell::RefCell::new(std::collections::HashMap::new());
     static BLOCK_PARAM_TYS: std::cell::RefCell<std::collections::HashMap<usize, Vec<Ty>>> = std::cell::RefCell::new(std::collections::HashMap::new());
@@ -6337,6 +6343,44 @@ const RTL_HB_NAMES: &[&str] = &[
     "hb_zuncompresslen"
 ];
 
+// A bare `LOCAL cb` whose first mention is a top-level `cb := <block>` is a
+// block variable from its declaration (a Dyn slot cannot hold a code
+// pointer). A literal block is pure, so its store moves up into the
+// declaration; a call to a user function whose last statement returns a
+// block literal types the declaration through hbc_blocknil(call), which
+// emits no code and no call.
+fn bare_block_locals(funcs: &mut Vec<Func>) {
+    let returns_block: std::collections::HashSet<String> = funcs.iter().filter(|f| matches!(f.stmts.last(), Some(Stmt::Ret(_, Some(Expr::BlockLit(..)))))).map(|f| f.name.to_ascii_lowercase()).collect();
+    for f in funcs.iter_mut() {
+        let mut k = 0;
+        while k < f.stmts.len() {
+            if let Stmt::Local(n, v, Expr::Nil) = &f.stmts[k] {
+                let (n, v) = (*n, v.clone());
+                let mut j = k + 1;
+                while j < f.stmts.len() && !stmt_mentions(&f.stmts[j], &v) { j += 1; }
+                if j < f.stmts.len() {
+                    if let Stmt::Assign(_, av, rhs) = &f.stmts[j] {
+                        if *av == v && !expr_mentions(rhs, &v) {
+                            match rhs {
+                                Expr::BlockLit(..) => {
+                                    let rhs = rhs.clone();
+                                    f.stmts[k] = Stmt::Local(n, v.clone(), rhs);
+                                    f.stmts.remove(j);
+                                }
+                                Expr::Call(cn, _) if returns_block.contains(&cn.to_ascii_lowercase()) && !is_builtin(cn, "eval") => {
+                                    let proto = rhs.clone();
+                                    f.stmts[k] = Stmt::Local(n, v.clone(), Expr::Call("hbc_blocknil".to_string(), vec![proto]));
+                                }
+                                _ => {}
+                            }
+                        }
+                    }
+                }
+            }
+            k += 1;
+        }
+    }
+}
 fn parse(src: &str) -> Result<Prog, String> {
     STATIC_FN_IDX.with(|v| v.borrow_mut().clear());
     FD1_FLOATY.with(|v| v.set(fd1_floaty(src)));
@@ -7018,6 +7062,8 @@ fn parse(src: &str) -> Result<Prog, String> {
             return Err(format!("line {}: string literal with macro text `&{}`: the program also binds a variable of that name, and Harbour substitutes a PRIVATE/PUBLIC string variable at run time (a declared LOCAL is E0042); not in this increment", line, name.to_ascii_lowercase()));
         }
     }
+    let mut funcs = funcs;
+    bare_block_locals(&mut funcs);
     Ok(Prog { funcs, classes, methods, externs })
 }
 
@@ -12114,6 +12160,7 @@ fn type_expr(e: &Expr, env: &mut [Local], sigs: &mut Vec<Sig>, n: usize) -> Resu
             }
             if id=="hbc_quit" {return Ok(Ty::I64);}
             if id=="hbc_main_arg" {return Ok(Ty::Dyn);}
+            if id=="hbc_blocknil" {return type_expr(&args[0],env,sigs,n);}
             if id=="hbc_set_datefmt" || id=="hbc_set_century" || id=="hbc_set_epoch" {
                 if args.len()!=1 || !matches!(&args[0],Expr::Int(_)) {return Err(format!("line {}: internal SET DATE/CENTURY store expects one integer",n));}
                 return Ok(Ty::I64);
@@ -14304,13 +14351,27 @@ fn check_block_body(id: usize, params: &[String], body: &[Expr], env: &[Local], 
         && CURDIR_LINUX_NATIVE.with(|v|v.get()) && !MACRO_CONTEXT.with(|v|v.get());
     // Name this boundary before the historical no-capture fallback. A
     // mixed frame/static block must never be accepted as a static snapshot.
-    if CAPTURE_MODE.get().is_none() && !static_only && !static_names.is_empty()
+    let escaping_caps = CAPTURE_MODE.get().is_none() && !static_only && !static_names.is_empty()
+        && ESCAPE_BLOCKS.with(|set|set.borrow().contains(&id)) && CURDIR_LINUX_NATIVE.with(|v|v.get()) && !MACRO_CONTEXT.with(|v|v.get());
+    let mut esc_mut: Vec<String> = Vec::new();
+    if escaping_caps {
+        let mut other=false;
+        for e in body {visit_expr_ref(e,&mut |x|match x {
+            Expr::Set(nm,_)|Expr::Inc(nm,..)=>{if !esc_mut.contains(nm){esc_mut.push(nm.clone());}}
+            Expr::IdxCompound(..)=>{other=true;}
+            _=>{}});}
+        if other {
+            return Err(format!("line {}: codeblock captures are not in this increment (a block that returns from its function may not use indexed compound assignment on a capture)",n));
+        }
+        esc_mut.retain(|nm|!params.contains(nm));
+    }
+    if CAPTURE_MODE.get().is_none() && !static_only && !static_names.is_empty() && !escaping_caps
         && CURDIR_LINUX_NATIVE.with(|v|v.get()) && !MACRO_CONTEXT.with(|v|v.get()) {
         let unsupported=static_names.iter().find(|v|!module_static::current_integer_slot(v)).unwrap_or(&static_names[0]);
         return Err(format!("line {}: codeblock captures are not in this increment (`{}` is not a codeblock parameter); persistent integer Eval capture guard: local and mixed captures need a separate environment",n,unsupported));
     }
     if static_only {PERSISTENT_INTEGER_BLOCKS.with(|v|{v.borrow_mut().insert(id);});}
-    if CAPTURE_MODE.get().is_some() || static_only {
+    if CAPTURE_MODE.get().is_some() || static_only || escaping_caps {
         for e in body {
             let mut found = Vec::new();
             free_vars(e, &mut found);
@@ -14326,6 +14387,9 @@ fn check_block_body(id: usize, params: &[String], body: &[Expr], env: &[Local], 
                         if loc.byref {
                             return Err(format!("line {}: codeblock capture of the `@`-parameter `{}` is not in this increment", n, v));
                         }
+                        if escaping_caps && !matches!(loc.ty, Ty::Str | Ty::I64) {
+                            return Err(format!("line {}: codeblock captures are not in this increment (`{}` is {}: a block that returns from its function captures integer or string parameters only)", n, v, ty_name(loc.ty)));
+                        }
                         if !matches!(loc.ty, Ty::Str | Ty::StrOwn | Ty::I64 | Ty::Dyn) && !(CAPTURE_MODE.get()==Some(2)&&loc.ty==Ty::Bool) {
                             return Err(format!("line {}: codeblock capture of `{}` ({}) is not in this increment (strings, integers and Dyn casillas only)", n, v, ty_name(loc.ty)));
                         }
@@ -14335,8 +14399,18 @@ fn check_block_body(id: usize, params: &[String], body: &[Expr], env: &[Local], 
                 }
             }
         }
+        if escaping_caps {
+            for nm in &esc_mut {
+                match caps.iter().find(|(c,_)|c==nm) {
+                    Some((_,Ty::I64)) => {}
+                    _ => return Err(format!("line {}: codeblock captures are not in this increment (`{}` is assigned inside a block that returns from its function: only integer parameters may be assigned there)", n, nm)),
+                }
+            }
+            if !esc_mut.is_empty() {ESCAPE_MUT.with(|m|{m.borrow_mut().insert(id, esc_mut.clone());});}
+        }
         if !caps.is_empty() {
             BLOCK_CAPTURES.with(|m| m.borrow_mut().insert(id, caps.clone()));
+            if ESCAPE_BLOCKS.with(|set| set.borrow().contains(&id)) { ESC_ENV_USED.with(|v| v.set(true)); }
         }
     } else {
         for e in body {
@@ -14352,7 +14426,7 @@ fn check_block_body(id: usize, params: &[String], body: &[Expr], env: &[Local], 
     BLOCK_PARAM_TYS.with(|m| m.borrow_mut().insert(id, (0..params.len()).map(|i| pty(i)).collect()));
     let mut benv: Vec<Local> = params.iter().enumerate().map(|(i, p)| Local { name: p.clone(), ty: pty(i), moved: false, ro: false, byref: false, kd: false }).collect();
     for (cname, cty) in &caps {
-        benv.push(Local { name: cname.clone(), ty: *cty, moved: false, ro: !static_only, byref: false, kd: false });
+        benv.push(Local { name: cname.clone(), ty: *cty, moved: false, ro: !static_only && !esc_mut.contains(cname), byref: false, kd: false });
     }
     for (i, e) in body.iter().enumerate() {
         let t = type_expr(e, &mut benv, sigs, n)?;
@@ -15915,7 +15989,7 @@ fn check_stmts(stmts: &[Stmt], env: &mut Vec<Local>, sigs: &mut Vec<Sig>, ret: &
                     // code pointer. Its prologue reconstructs canonical
                     // storage addresses; no callee-frame environment escapes.
                     let closed_block=matches!(e,Expr::BlockLit(_,ps,es) if es.iter().all(|x|{let mut ns=Vec::new();free_vars(x,&mut ns);ns.iter().all(|v|ps.contains(v))}));
-                    let persistent=closed_block||matches!(e,Expr::BlockLit(id,_,_)if PERSISTENT_INTEGER_BLOCKS.with(|v|v.borrow().contains(id)))
+                    let persistent=closed_block||matches!(e,Expr::BlockLit(bid,_,_) if ESCAPE_BLOCKS.with(|set|set.borrow().contains(bid)))||matches!(e,Expr::BlockLit(id,_,_)if PERSISTENT_INTEGER_BLOCKS.with(|v|v.borrow().contains(id)))
                         || matches!(e,Expr::Call(id,_)if CUR_FN.with(|v|*v.borrow()==*id) && PERSISTENT_BLOCK_RETURNS.with(|v|v.borrow().contains(id)));
                     if !persistent {return Err(format!("line {}: codeblocks cannot be returned in this increment (only direct canonical integer STATIC blocks have a frame-independent return)",n));}
                 }
@@ -17851,7 +17925,7 @@ fn apply_moves(e: &Expr, env: &mut [Local], sigs: &[Sig], moving: bool) {
             if is_builtin(id,"hb_sha1") || is_builtin(id,"hb_hmac_sha1") {for a in args {apply_moves(a,env,sigs,false);}return;}
             if id=="hrbase_wait" || id=="hbc_set_fixed" {return;}
             if id=="hbc_set_decimals" {return;}
-            if id=="hbc_set_datefmt" || id=="hbc_set_century" || id=="hbc_set_epoch" || id=="hbc_quit" || id=="hbc_main_arg" {return;}
+            if id=="hbc_set_datefmt" || id=="hbc_set_century" || id=="hbc_set_epoch" || id=="hbc_quit" || id=="hbc_main_arg" || id=="hbc_blocknil" {return;}
             if is_builtin(id,"altd")||is_builtin(id,"ctinit")||is_builtin(id,"ctexit") {return;}
             if is_builtin(id,"inkey") {return;}
             if is_builtin(id,"file") || id=="hrfile_setdefault" || id=="hrfile_setpath" {
@@ -22590,6 +22664,9 @@ fn cg_expr_inner(e: &Expr, env: &[CgLocal], sigs: &[Sig], strs: &mut Vec<String>
         Expr::Call(id,_) if is_builtin(id,"altd")||is_builtin(id,"ctinit")||is_builtin(id,"ctexit") => {
             out.push_str("    xor %eax, %eax\n");
         }
+        Expr::Call(id,_) if id=="hbc_blocknil" => {
+            out.push_str("    xor %eax, %eax\n");
+        }
         Expr::Call(id,args) if id=="hbc_main_arg" => {
             // Dyn pair (rax tag, rdx payload): owned string or NIL.
             let i=match &args[0] {Expr::Int(v)=>v.clone(),_=>"0".to_string()};
@@ -23577,7 +23654,7 @@ fn cg_expr_inner(e: &Expr, env: &[CgLocal], sigs: &[Sig], strs: &mut Vec<String>
                     if has_caps {
                         out.push_str("    mov %rbp, %r10\n");
                     }
-                    out.push_str(&format!("    mov %rax, %r11\n    call *%r11\n    add ${a}, %rsp\n    test %rax, %rax\n    jnz .Lascbf{l}\n    incq (%rsp)\n    jmp .Lascb{l}\n.Lascbf{l}:\n    mov (%rsp), %rax\n    inc %rax\n    jmp .Lascbe{l}\n.Lascbz{l}:\n    xor %eax, %eax\n.Lascbe{l}:\n    add $16, %rsp\n    xor %edx, %edx\n", a=16*k, l=l));
+                    out.push_str(&format!("    mov %rax, %r11\n    test $1, %r11\n    jz 8f\n    dec %r11\n    mov 8(%r11), %r10\n    lea 16(%r11,%r10), %r10\n    mov (%r11), %r11\n8:\n    call *%r11\n    add ${a}, %rsp\n    test %rax, %rax\n    jnz .Lascbf{l}\n    incq (%rsp)\n    jmp .Lascb{l}\n.Lascbf{l}:\n    mov (%rsp), %rax\n    inc %rax\n    jmp .Lascbe{l}\n.Lascbz{l}:\n    xor %eax, %eax\n.Lascbe{l}:\n    add $16, %rsp\n    xor %edx, %edx\n", a=16*k, l=l));
                 }
                 _ => {
                     cg_expr(&args[1],env,sigs,strs,out,target);
@@ -24526,6 +24603,13 @@ fn cg_expr_inner(e: &Expr, env: &[CgLocal], sigs: &[Sig], strs: &mut Vec<String>
 ");
             cg_expr(&args[1], env, sigs, strs, out, target);
             out.push_str("    mov %rax, %r11
+    test $1, %r11
+    jz 8f
+    dec %r11
+    mov 8(%r11), %r10
+    lea 16(%r11,%r10), %r10
+    mov (%r11), %r11
+8:
     call *%r11
     mov %rax, 8(%rsp)
     mov (%rsp), %rdi
@@ -24740,7 +24824,7 @@ fn cg_expr_inner(e: &Expr, env: &[CgLocal], sigs: &[Sig], strs: &mut Vec<String>
                 let l = fresh_lbl();
                 out.push_str(&format!("    sub $32, %rsp\n    mov %rdi, (%rsp)\n    call hbc_thread_once_enter\n    test %rax, %rax\n    jz .Loce_done{}\n", l));
                 cg_expr(&args[1], env, sigs, strs, out, target);
-                out.push_str(&format!("    mov %rax, %r11\n    call *%r11\n    mov (%rsp), %rdi\n    call hbc_thread_once_done\n    mov $1, %eax\n.Loce_done{}:\n    add $32, %rsp\n    xor %edx, %edx\n", l));
+                out.push_str(&format!("    mov %rax, %r11\n    test $1, %r11\n    jz 8f\n    dec %r11\n    mov 8(%r11), %r10\n    lea 16(%r11,%r10), %r10\n    mov (%r11), %r11\n8:\n    call *%r11\n    mov (%rsp), %rdi\n    call hbc_thread_once_done\n    mov $1, %eax\n.Loce_done{}:\n    add $32, %rsp\n    xor %edx, %edx\n", l));
             }
         }
         Expr::Call(id, args) if is_builtin(id, "hb_mutexsubscribe") => {
@@ -25314,6 +25398,29 @@ fn cg_expr_inner(e: &Expr, env: &[CgLocal], sigs: &[Sig], strs: &mut Vec<String>
             vas::emit_flat(out, "    mov $8, %rdi\n    call hbc_alloc\n    movq $0, (%rax)\n    add $8, %rax\n    xor %edx, %edx\n");
         }
         Expr::HashLit(_) => unreachable!("hash literals are emitted in statement position (local/assign initializers)"),
+        Expr::BlockLit(id, _, _) if ESCAPE_BLOCKS.with(|set|set.borrow().contains(id)) && BLOCK_CAPTURES.with(|m|m.borrow().get(id).map_or(false,|v|!v.is_empty())) => {
+            // CLOSURE-1: heap environment {code, S, slots}; the value is the object pointer
+            // with bit 0 set. Slot offsets mirror the owner's frame relative to r10 = base+16+S,
+            // so the block prologue reads them unchanged. Strings are copied; the object is
+            // never freed (program lifetime).
+            let caps = BLOCK_CAPTURES.with(|m|m.borrow().get(id).cloned()).unwrap_or_default();
+            let mut slots: Vec<(usize, Ty)> = Vec::new();
+            for (cname, _) in &caps {
+                let l = env.iter().rev().find(|x| x.name == *cname).expect("checked capture");
+                slots.push((l.off, l.ty));
+            }
+            let sz = (slots.iter().map(|(o, _)| *o).max().unwrap_or(16) + 15) & !15;
+            out.push_str(&format!("    mov ${}, %rdi\n    call hbc_alloc\n    sub $16, %rsp\n    mov %rax, (%rsp)\n    lea hbc_blk_{}(%rip), %rcx\n    mov %rcx, (%rax)\n    movq ${}, 8(%rax)\n", 16 + sz, id, sz));
+            for (off, ty) in &slots {
+                let d0 = 16 + sz - off;
+                if *ty == Ty::Str {
+                    out.push_str(&format!("    mov -{}(%rbp), %rdi\n    mov -{}(%rbp), %rsi\n    call hbc_strcpy\n    mov (%rsp), %r9\n    mov %rax, {}(%r9)\n    mov -{}(%rbp), %rcx\n    mov %rcx, {}(%r9)\n", off, off - 8, d0, off - 8, d0 + 8));
+                } else {
+                    out.push_str(&format!("    mov (%rsp), %r9\n    mov -{}(%rbp), %rcx\n    mov %rcx, {}(%r9)\n    mov -{}(%rbp), %rcx\n    mov %rcx, {}(%r9)\n", off, d0, off - 8, d0 + 8));
+                }
+            }
+            out.push_str("    mov (%rsp), %rax\n    add $16, %rsp\n    or $1, %rax\n");
+        }
         Expr::BlockLit(id, _, _) => {
             // The block's value is its code pointer (8 bytes, Copy).
             out.push_str(&format!("    lea hbc_blk_{}(%rip), %rax\n", id));
@@ -25332,7 +25439,7 @@ fn cg_expr_inner(e: &Expr, env: &[CgLocal], sigs: &[Sig], strs: &mut Vec<String>
                 out.push_str(&format!("    add ${}, %rsp\n", 16 * (args.len() - 1 - k)));
             }
             cg_expr(&args[0], env, sigs, strs, out, target);
-            out.push_str("    mov %rax, %r11\n    call *%r11\n");
+            out.push_str("    mov %rax, %r11\n    test $1, %r11\n    jz 8f\n    dec %r11\n    mov 8(%r11), %r10\n    lea 16(%r11,%r10), %r10\n    mov (%r11), %r11\n8:\n    call *%r11\n");
             if k > 0 {
                 out.push_str(&format!("    add ${}, %rsp\n", 16 * k));
             }
@@ -27488,6 +27595,7 @@ fn expr_ty(e: &Expr, env: &[CgLocal], sigs: &[Sig]) -> Ty {
             if id=="hrbase_wait" {return Ty::I64;}
             if id=="hbc_set_decimals" {return Ty::I64;}
             if id=="hbc_main_arg" {return Ty::Dyn;}
+            if id=="hbc_blocknil" {return expr_ty(&args[0],env,sigs);}
             if id=="hbc_set_datefmt" || id=="hbc_set_century" || id=="hbc_set_epoch" || id=="hbc_quit" {return Ty::I64;}
             if is_builtin(id,"__setcentury") {return Ty::Bool;}
             if id=="hbc_set_fixed" {return Ty::Bool;}
@@ -33696,7 +33804,7 @@ fn emit_block(owner: &str, id: usize, params: &[String], body: &[Expr], sigs: &[
     frame = f;
     let trace_off = frame + if MACRO_CONTEXT.with(|c|c.get()){64}else{48};
     frame = trace_off;
-    out.push_str(&format!("hbc_blk_{}:\n", id));
+    out.push_str(&format!("    .align 2\nhbc_blk_{}:\n", id));
     out.push_str("    push %rbp\n    mov %rsp, %rbp\n");
     // Blocks can now call output/string helpers: align both targets.
     let frame = (frame + 15) & !15;
@@ -33739,6 +33847,17 @@ fn emit_block(owner: &str, id: usize, params: &[String], body: &[Expr], sigs: &[
         if i + 1 < body.len() {
             out.push_str("    # intermediate block expression: value discarded (probe c4)\n");
         }
+    }
+    if let Some(muts) = ESCAPE_MUT.with(|m|m.borrow().get(&id).cloned()) {
+        // CLOSURE-1: write the assigned captures back into the block's own heap environment.
+        out.push_str("    mov %rax, %r8\n    mov %rdx, %r9\n");
+        for nm in &muts {
+            if let Some((_, off)) = cap_offs.iter().find(|(n, _)| n == nm) {
+                let ooff = caps.iter().find(|(c, _, _)| c == nm).map(|(_, o, _)| *o).expect("capture");
+                out.push_str(&format!("    mov -{}(%rbp), %r10\n    mov -{}(%rbp), %rcx\n    mov %rcx, -{}(%r10)\n    mov -{}(%rbp), %rcx\n    mov %rcx, -{}(%r10)\n", ctx_off, off, ooff, off - 8, ooff - 8));
+            }
+        }
+        out.push_str("    mov %r8, %rax\n    mov %r9, %rdx\n");
     }
     trace_unlink(trace_off, out);
     out.push_str("    leave\n    ret\n\n");
@@ -38670,7 +38789,16 @@ hbc_fedatawb_error:
     lea .LseqD_fedatawb(%rip), %rsi
     jmp hbc_seq_throw_error
 ";
+thread_local! {static ESC_ENV_USED: std::cell::Cell<bool> = std::cell::Cell::new(false);}
+// CLOSURE-1: the tagged-environment shim and the block alignment exist only
+// in programs that build a heap environment; every other program keeps its
+// previous assembly byte for byte.
 fn emit_asm(funcs: &[Func], sigs: &[Sig], externs: &[String], target: Target, instrument: bool) -> String {
+    let out = emit_asm_inner(funcs, sigs, externs, target, instrument);
+    if ESC_ENV_USED.with(|v| v.get()) { return out; }
+    out.replace("    test $1, %r11\n    jz 8f\n    dec %r11\n    mov 8(%r11), %r10\n    lea 16(%r11,%r10), %r10\n    mov (%r11), %r11\n8:\n", "").replace("    .align 2\nhbc_blk_", "hbc_blk_")
+}
+fn emit_asm_inner(funcs: &[Func], sigs: &[Sig], externs: &[String], target: Target, instrument: bool) -> String {
     box_gtstd::reset();
     let mut recoverable=false;
     for f in funcs {visit_stmts_ref(&f.stmts,&mut |s|{if matches!(s,Stmt::Try(..)){recoverable=true;}},&mut |_|{});}
@@ -47136,6 +47264,8 @@ fn real_main() {
     // an explicit diagnostic, never a silent assumption.
     method_arrays::init(&funcs);
     if let Err(e)=method_arrays::validate(&funcs){eprintln!("error: {}",e);process::exit(1);}
+    ESCAPE_BLOCKS.with(|set|{let mut set=set.borrow_mut();set.clear();if !llvm{for f in funcs.iter(){if let Some((Stmt::Ret(_,Some(Expr::BlockLit(bid,_,_))),pre))=f.stmts.split_last(){if pre.iter().all(|x|matches!(x,Stmt::Static(..))){set.insert(*bid);}}}}});
+    ESC_ENV_USED.with(|v| v.set(false));
     shared_local::init(&funcs);
     if shared_local::active() && llvm {eprintln!("error: local shared arrays require the native Linux backend in A2");process::exit(1);}
     if let Err(e)=shared_local::validate(&funcs){eprintln!("error: {}",e);process::exit(1);}
@@ -49840,6 +49970,13 @@ hbc_asort_b:
     push %rax
     mov -16(%rbp), %r10
     mov %r13, %r11
+    test $1, %r11
+    jz 8f
+    dec %r11
+    mov 8(%r11), %r10
+    lea 16(%r11,%r10), %r10
+    mov (%r11), %r11
+8:
     call *%r11
     add $32, %rsp
     test %rax, %rax
