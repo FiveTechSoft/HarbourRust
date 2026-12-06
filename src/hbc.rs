@@ -15914,7 +15914,8 @@ fn check_stmts(stmts: &[Stmt], env: &mut Vec<Local>, sigs: &mut Vec<Sig>, ret: &
                     // A direct integer-STATIC block is a process-lifetime
                     // code pointer. Its prologue reconstructs canonical
                     // storage addresses; no callee-frame environment escapes.
-                    let persistent=matches!(e,Expr::BlockLit(id,_,_)if PERSISTENT_INTEGER_BLOCKS.with(|v|v.borrow().contains(id)))
+                    let closed_block=matches!(e,Expr::BlockLit(_,ps,es) if es.iter().all(|x|{let mut ns=Vec::new();free_vars(x,&mut ns);ns.iter().all(|v|ps.contains(v))}));
+                    let persistent=closed_block||matches!(e,Expr::BlockLit(id,_,_)if PERSISTENT_INTEGER_BLOCKS.with(|v|v.borrow().contains(id)))
                         || matches!(e,Expr::Call(id,_)if CUR_FN.with(|v|*v.borrow()==*id) && PERSISTENT_BLOCK_RETURNS.with(|v|v.borrow().contains(id)));
                     if !persistent {return Err(format!("line {}: codeblocks cannot be returned in this increment (only direct canonical integer STATIC blocks have a frame-independent return)",n));}
                 }

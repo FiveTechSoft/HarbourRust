@@ -4,6 +4,10 @@ Short notes on changes that alter published behavior. The tests have no README. 
 
 ## Unreleased
 
+### PUBLISHED SEMANTICS CHANGE: a function may return a codeblock that uses only its own parameters (BLOCKRET-1; delegated decision of the parent agent)
+
+`RETURN {| a, b | a + b }` used to be a compile error ("codeblocks cannot be returned"). A block literal whose body mentions no name other than its own parameters (and no local, parameter or memvar of the enclosing function) is a plain code pointer with no frame state, so returning it is exact; the caller can store it and `Eval` it. A block that captures anything is still rejected with the same named message: capture by value of never-reassigned variables is the next package, writes and `+=` through a capture and escaping shared cells come after it. Census: no unit changes status, this is an enabler (140 compile before and after).
+
 ### PUBLISHED SEMANTICS CHANGE: `ft_EscCode` compiles (ESCCODE-1; delegated decision of the parent agent)
 
 `ft_EscCode( cStr )` turns `\\` into one backslash and `\ddd` (exactly three digits) into the byte `ddd mod 256`; anything else, including a lone or trailing backslash and fewer than three digits, is kept as written. It is written in the PRG prelude and appended only to programs that call it. A non-string argument is a run-time error in the oracle and a compile error here. Provenance: the implementation comes only from oracle probes with own programs; before those probes, the structure (about 10 lines, masked) of the hbnf test unit `contrib/hbnf/tests/prtesc.prg` had been seen.
