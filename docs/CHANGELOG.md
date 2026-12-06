@@ -4,6 +4,10 @@ Short notes on changes that alter published behavior. The tests have no README. 
 
 ## Unreleased
 
+### PUBLISHED SEMANTICS CHANGE: `Chr(float)` and `hb_bitTest/hb_bitSet/hb_bitReset` over a dynamic value compile (DYNSTR-2; delegated decision of the parent agent)
+
+`Chr` with a float argument that is not a literal was a compile-time rejection and now truncates toward zero and keeps the low byte, like the oracle (a float literal such as `Chr(65.9)` stays rejected: registered negative, manifest row 851). `hb_bitTest`, `hb_bitSet` and `hb_bitReset` over a local Dyn variable were rejected and now extract the integer (a float truncates toward zero; any other tag is a plain type error, the oracle opens a dialog: registered failure-mode difference, not exercised by a fixture). Own fixtures: `tests/dynstr`, 4 of 4 equal the oracle.
+
 ### PUBLISHED SEMANTICS CHANGE: `Asc(x)` over a dynamic value compiles (DYNSTR-1; delegated decision of the parent agent)
 
 `Asc` over a Dyn value was a compile-time rejection and now checks the tag at run time: a string (tag 2 or 4) gives the first byte (0 if empty), any other tag is a plain type error (the oracle opens a dialog: registered failure-mode difference). Own fixtures: `tests/dynstr`, 2 of 2 equal the oracle (the error fixture compares the stdout before the error and a non-zero exit code). Asm of the 117 units that compiled before is byte for byte identical.

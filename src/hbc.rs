@@ -10210,7 +10210,10 @@ fn type_expr(e: &Expr, env: &mut [Local], sigs: &mut Vec<Sig>, n: usize) -> Resu
             }
             if is_bitindex(id) {
                 if args.len() != 2 { return Err(format!("line {}: `{}` takes two arguments in this increment",n,id)); }
-                if type_expr(&args[0],env,sigs,n)? != Ty::I64 {
+                let t0=type_expr(&args[0],env,sigs,n)?;
+                // DYNSTR-2: a local Dyn variable value, extracted with the Int(Dyn) truncation (float toward zero, other tags type error).
+                let dyn0=t0==Ty::Dyn && matches!(&args[0],Expr::Var(_)) && CURDIR_LINUX_NATIVE.with(|v|v.get()) && DECIMAL_LOCAL_PROFILE.with(|v|v.get()) && !MACRO_CONTEXT.with(|v|v.get());
+                if t0 != Ty::I64 && !dyn0 {
                     return Err(format!("line {}: `{}` value must be an integer in this increment",n,id));
                 }
                 match &args[1] {
@@ -12185,8 +12188,11 @@ fn type_expr(e: &Expr, env: &mut [Local], sigs: &mut Vec<Sig>, n: usize) -> Resu
             }
             if is_builtin(id, "chr") {
                 if args.len() != 1 { return Err(format!("line {}: `chr` takes one argument", n)); }
-                if type_expr(&args[0], env, sigs, n)? != Ty::I64 {
-                    return Err(format!("line {}: `chr` expects an integer in this increment (Harbour converts numeric arguments; float conversion is not covered here)", n));
+                // DYNSTR-2: a float argument truncates toward zero (int64), then the byte mask.
+                // The registered negative (manifest row 851, `Chr(65.9)`) keeps a float LITERAL rejected.
+                let tq = type_expr(&args[0], env, sigs, n)?;
+                if !(tq == Ty::I64 || (tq == Ty::F64 && !matches!(&args[0], Expr::Float(..)))) {
+                    return Err(format!("line {}: `chr` expects an integer in this increment (Harbour converts numeric arguments; Dyn conversion is not covered here)", n));
                 }
                 return Ok(Ty::StrOwn);
             }
@@ -23720,7 +23726,12 @@ fn cg_expr_inner(e: &Expr, env: &[CgLocal], sigs: &[Sig], strs: &mut Vec<String>
 ");
         }
         Expr::Call(id, args) if is_builtin(id, "chr") => {
+            if expr_ty(&args[0], env, sigs) == Ty::F64 {
+                cg_f64_load(&args[0], env, sigs, strs, out, target);
+                out.push_str("    cvttsd2si %xmm0, %rax\n");
+            } else {
             cg_expr(&args[0], env, sigs, strs, out, target);
+            }
             out.push_str("    mov %rax, %rdi\n    call hbc_chr\n");
         }
         Expr::Call(id, args) if is_builtin(id, "round") => {
@@ -25118,7 +25129,8 @@ fn cg_expr_inner(e: &Expr, env: &[CgLocal], sigs: &[Sig], strs: &mut Vec<String>
             }
         }
         Expr::Call(id,args) if is_bitindex(id) => {
-            cg_expr(&args[0],env,sigs,strs,out,target);
+            if expr_ty(&args[0],env,sigs)==Ty::Dyn {cg_dyn_int_trunc(&args[0],env,sigs,strs,out,target);} else {
+            cg_expr(&args[0],env,sigs,strs,out,target);}
             let op = if is_builtin(id,"hb_bittest") {"bt"} else if is_builtin(id,"hb_bitset") {"bts"} else {"btr"};
             if let Expr::Int(v)=&args[1] {
                 let bit=v.parse::<u32>().expect("checked");
