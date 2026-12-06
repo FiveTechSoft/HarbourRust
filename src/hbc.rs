@@ -930,6 +930,8 @@ thread_local! {
     // set while a codeblock body is checked/emitted, where hb_PValue is a
     // named rejection (it would expose the block's own parameters).
     static CUR_FN: std::cell::RefCell<String> = std::cell::RefCell::new(String::new());
+    static CUR_PARAMS: std::cell::RefCell<Vec<String>> = std::cell::RefCell::new(Vec::new());
+    static RETAGGED_DATE: std::cell::RefCell<Vec<(String, String)>> = std::cell::RefCell::new(Vec::new());
     static IN_BLOCK: std::cell::Cell<bool> = std::cell::Cell::new(false);
     // Codeblock captures (bounded increment: direct codeblock literals in
     // AScan). The checker resolves each free name in the enclosing scope,
@@ -10289,6 +10291,8 @@ fn type_expr(e: &Expr, env: &mut [Local], sigs: &mut Vec<Sig>, n: usize) -> Resu
         }
         Expr::Var(id) => match env.iter().find(|v| v.name == *id) {
             None => Err(format!("line {}: undefined variable `{}`", n, id)),
+            Some(v) if v.moved && matches!(v.ty, Ty::Date | Ty::I64) => Err(format!(
+                "line {}: `{}` may hold a date or an integer here (live paths disagreed at a join); store a value into it before using it", n, id)),
             Some(v) if v.moved => Err(format!(
                 "line {}: use of moved value `{}` (heap values - strings and dynamic arrays - move on assignment, call or return; they do not copy)", n, id)),
             Some(v) => Ok(v.ty),
@@ -15868,6 +15872,7 @@ fn date_static_cond(e: &Expr, env: &[Local]) -> Option<bool> {
         Expr::LNot(x) => date_static_cond(x, env).map(|b| !b),
         Expr::Call(id, args) if (is_builtin(id, "hb_isnumeric") || is_builtin(id, "hb_isarray"))
             && matches!(args.as_slice(), [a] if date_var(a)) => Some(false),
+
         Expr::Cmp(op, a, b) => {
             // A typed date slot never holds NIL (DATEPIN-2).
             if (matches!(a.as_ref(), Expr::Nil) && date_var(b)) || (matches!(b.as_ref(), Expr::Nil) && date_var(a)) {
@@ -16334,21 +16339,71 @@ fn check_stmts(stmts: &[Stmt], env: &mut Vec<Local>, sigs: &mut Vec<Sig>, ret: &
                     }
                 }
                 if !folded {
-                let ft = ft_r?;
-                let fe = fe_r?;
-                for k in 0..outer {
-                    env[k].moved = env_then[k].moved || env_else[k].moved;
-                    // STRARR-1: an unpinned empty array pinned in one branch
-                    // as a string array (and unpinned or the same in the other) is pinned after
-                    // the IF; a pin only narrows the unknown element type.
-                    if env[k].ty == Ty::DArrU {
-                        let pinned = |t: Ty| t == Ty::DArrS;
-                        let (a, b) = (env_then[k].ty, env_else[k].ty);
-                        if pinned(a) && (b == a || b == Ty::DArrU) { env[k].ty = a; }
-                        else if pinned(b) && a == Ty::DArrU { env[k].ty = b; }
+                // Merge on a scratch env: a merge failure (a divergent
+                // date/integer re-tag) still falls back to the static-guard
+                // fold below, with env untouched.
+                let merged: Result<(bool, Vec<Local>, bool), String> = (|| {
+                    let ft = ft_r?;
+                    let fe = fe_r?;
+                    let mut poisoned = false;
+                    let mut env_m = env.clone();
+                    for k in 0..outer {
+                        env_m[k].moved = env_then[k].moved || env_else[k].moved;
+                        // A date/integer re-tag must agree on every branch
+                        // that falls through (one tag per slot); a branch
+                        // that returns does not reach the join. Agreement
+                        // adopts the new tag.
+                        let retag = |a: Ty, b: Ty| matches!((a, b), (Ty::Date, Ty::I64) | (Ty::I64, Ty::Date));
+                        let cand_t = if ft { Some(env_then[k].ty) } else { None };
+                        let cand_e = if fe { Some(env_else[k].ty) } else { None };
+                        if cand_t.map_or(false, |t2| retag(env[k].ty, t2)) || cand_e.map_or(false, |t2| retag(env[k].ty, t2)) {
+                            let agree = cand_t.map_or(true, |t2| cand_e.map_or(true, |t3| t2 == t3));
+                            if agree {
+                                env_m[k].ty = cand_t.or(cand_e).unwrap();
+                            } else {
+                                // Live paths disagree on the tag: the 8
+                                // bytes are valid either way, so the slot
+                                // becomes store-only (a use would need one
+                                // tag; a store re-tags it outright).
+                                env_m[k].moved = true;
+                                poisoned = true;
+                            }
+                        }
+                        // STRARR-1: an unpinned empty array pinned in one branch
+                        // as a string array (and unpinned or the same in the other) is pinned after
+                        // the IF; a pin only narrows the unknown element type.
+                        if env_m[k].ty == Ty::DArrU {
+                            let pinned = |t: Ty| t == Ty::DArrS;
+                            let (a, b) = (env_then[k].ty, env_else[k].ty);
+                            if pinned(a) && (b == a || b == Ty::DArrU) { env_m[k].ty = a; }
+                            else if pinned(b) && a == Ty::DArrU { env_m[k].ty = b; }
+                        }
+                    }
+                    Ok((ft || fe, env_m, poisoned))
+                })();
+                match merged {
+                    Ok((f, env_m, poisoned)) => {
+                        // A store-only join is a lossy fallback: when the
+                        // guard is statically known, the live branch alone
+                        // is the better truth.
+                        if poisoned && cond_mentions_date(cond, env) {
+                            if let Some(k) = date_static_cond(cond, env) {
+                                falls = check_stmts(if k { then_s } else { else_s }, env, sigs, ret, ctxs, dyn_names, byref_names, mixed_finally_line)?;
+                                folded = true;
+                            }
+                        }
+                        if !folded { env.clone_from(&env_m); falls = f; }
+                    }
+                    Err(e) => {
+                        if cond_mentions_date(cond, env) {
+                            if let Some(k) = date_static_cond(cond, env) {
+                                falls = check_stmts(if k { then_s } else { else_s }, env, sigs, ret, ctxs, dyn_names, byref_names, mixed_finally_line)?;
+                                folded = true;
+                            }
+                        }
+                        if !folded { return Err(e); }
                     }
                 }
-                falls = ft || fe;
                 }
             }
             Stmt::While(n, cond, body) => {
@@ -16379,6 +16434,9 @@ fn check_stmts(stmts: &[Stmt], env: &mut Vec<Local>, sigs: &mut Vec<Sig>, ret: &
                 // Post-loop state: the body may run zero times, may fall
                 // through, and may leave via any `exit` - join them all.
                 for k in 0..outer {
+                    if matches!((env[k].ty, env_body[k].ty), (Ty::Date, Ty::I64)) {
+                        return Err(format!("line {}: `{}` is re-tagged between date and integer inside a `while` body; the next iteration would see the other tag", n, env[k].name));
+                    }
                     env[k].moved = pre[k] || (fb && env_body[k].moved) || wexits.iter().any(|xs| xs[k]);
                     // Element-type pinning is monotonic: an AAdd inside the
                     // body pins the outer variable for every later use too
@@ -18059,6 +18117,26 @@ fn check_stmts(stmts: &[Stmt], env: &mut Vec<Local>, sigs: &mut Vec<Sig>, ret: &
                     // object-typed (codegen stores a null pointer).
                 } else if matches!(env[idx].ty, Ty::Obj(_)) {
                     return Err(format!("line {}: `{}` is object-typed; reassigning it to a non-object value is not in this increment (declare a separate local, or `o := NIL` to release)", n, id));
+                } else if matches!((env[idx].ty, t), (Ty::Date, Ty::I64))
+                    || (matches!((env[idx].ty, t), (Ty::I64, Ty::Date))
+                        && (CUR_PARAMS.with(|c| c.borrow().contains(id))
+                            || RETAGGED_DATE.with(|c| c.borrow().contains(&(CUR_FN.with(|f| f.borrow().clone()), id.clone()))))) {
+                    // A date and an integer share the plain 8-byte scalar
+                    // slot: a straight-line reassignment re-tags the slot
+                    // (Harbour re-tags the cell dynamically; the difference
+                    // of two dates is an integer). The reverse direction is
+                    // a parameter privilege (its caller can pass either
+                    // kind; hbnf re-tags date parameters); for a local it
+                    // stays rejected (t1667). Branches and loops must agree
+                    // on the tag - the joins below handle the rest.
+                    if matches!((env[idx].ty, t), (Ty::Date, Ty::I64)) {
+                        // A date-born slot may take its date tag back later
+                        // (a round trip); an integer-born slot may not
+                        // (t1667).
+                        RETAGGED_DATE.with(|c| c.borrow_mut().push((CUR_FN.with(|f| f.borrow().clone()), id.clone())));
+                    }
+                    env[idx].ty = t;
+                    env[idx].moved = false;
                 } else if env[idx].ty != t {
                     if module_static::is_module_binding(id) {
                         // Probe pA6b: Harbour re-tags STATIC cells
@@ -18960,6 +19038,8 @@ fn escape_analysis(
 ) -> Vec<EscReport> {
     // Rechecking must not leak per-function checker context to codegen.
     let saved_fn = CUR_FN.with(|c| c.borrow().clone());
+    let saved_params = CUR_PARAMS.with(|c| std::mem::take(&mut *c.borrow_mut()));
+    let saved_retagged = RETAGGED_DATE.with(|c| std::mem::take(&mut *c.borrow_mut()));
     let saved_method = CUR_METHOD_CLASS.with(|c| c.get());
     let saved_num = NUM_LOCALS.with(|c| c.borrow().clone());
     let saved_for_locals = FOR_LOCAL_NAMES.with(|c|c.borrow().clone());
@@ -18981,6 +19061,7 @@ fn escape_analysis(
         let mut ret = None;
         let mut ctxs: Vec<ChkCtx> = Vec::new();
         CUR_FN.with(|c| *c.borrow_mut() = f.name.clone());
+        CUR_PARAMS.with(|c| *c.borrow_mut() = f.params.clone());
         alias_clear();
         let ok = check_stmts(&f.stmts, &mut env, &mut sv, &mut ret, &mut ctxs, &f.dyn_names, &byref_names, catch_finally_return(&f.stmts)).is_ok();
         if !ok { env.clear(); }
@@ -19025,6 +19106,8 @@ fn escape_analysis(
         out.push(EscReport { fname: f.name.clone(), entries: pass.finish(), recheck_ok: ok });
     }
     CUR_FN.with(|c| *c.borrow_mut() = saved_fn);
+    CUR_PARAMS.with(|c| *c.borrow_mut() = saved_params);
+    RETAGGED_DATE.with(|c| *c.borrow_mut() = saved_retagged);
     CUR_METHOD_CLASS.with(|c| c.set(saved_method));
     NUM_LOCALS.with(|c| *c.borrow_mut() = saved_num);
     FOR_LOCAL_NAMES.with(|c|*c.borrow_mut()=saved_for_locals);
@@ -47987,6 +48070,8 @@ fn real_main() {
             let mut ret = None;
             let mut top_ctxs: Vec<ChkCtx> = Vec::new();
             CUR_FN.with(|c| *c.borrow_mut() = f.name.clone());
+            CUR_PARAMS.with(|c| *c.borrow_mut() = f.params.clone());
+            RETAGGED_DATE.with(|c| c.borrow_mut().retain(|(g, _)| *g != f.name));
             CUR_METHOD_CLASS.with(|c| c.set(match mci { Some(ci) => ci as i64, None => -1 }));
             alias_prepare(&f.stmts);
             let mut res = check_stmts(&f.stmts, &mut env, &mut view, &mut ret, &mut top_ctxs, &dyn_names, &byref_names, catch_finally_return(&f.stmts));
