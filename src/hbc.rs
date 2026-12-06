@@ -6623,11 +6623,15 @@ fn parse(src: &str) -> Result<Prog, String> {
         }
         if exit_hook && init_header.get(1)==Some(&Tok::KwExit) {init_header[1]=Tok::Ident("exit".to_string());}
         if matches!(&toks[0], Tok::Ident(id) if id.eq_ignore_ascii_case("thread")) && matches!(toks.get(1), Some(Tok::Ident(id2)) if id2.eq_ignore_ascii_case("static")) {
-            // TSTATIC-1 names the module scope separately: function-scope
-            // THREAD STATIC is the one static slot in a thread-free program;
-            // a module-scope declaration previously fell through the header
-            // parse and surfaced as a bare "undefined variable" at the use.
-            return Err(format!("line {}: module-scope THREAD STATIC is not in this increment (declare it inside the function that uses it: a program that never starts a thread gets the one slot there)", n));
+            // TSTATIC-2: the module scope rides the same restricted constant
+            // route as a plain module STATIC (probes u1/u2: a module-scope
+            // THREAD STATIC integer and string match the oracle byte for
+            // byte in a thread-free program). The line is recorded so the
+            // post-parse guard still rejects the program when it also starts
+            // a thread; a declaration after the first function keeps the
+            // plain-static position diagnostic.
+            THREADSTATIC_LINES.with(|l| l.borrow_mut().push(n));
+            init_header.remove(0);
         }
         let toks: &[Tok] = &init_header;
         // STATIC FUNCTION/PROCEDURE is plain visibility: a single-module
