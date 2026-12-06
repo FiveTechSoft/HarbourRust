@@ -4,6 +4,10 @@ Short notes on changes that alter published behavior. The tests have no README. 
 
 ## Unreleased
 
+### PUBLISHED SEMANTICS CHANGE: a local string passed to a read-only user-function parameter is borrowed, so it can be passed again (BORROW-1; delegated decision of the parent agent)
+
+`F(c)` used to move the local string `c` into `F`, so a second `F(c)` (or any later use of `c`) was a compile error ("use of moved value"). The oracle passes by value. Now, only when the first compile fails with a moved-value error, the compiler runs ONE second attempt in which a bare-local argument becomes `@c` if the callee never writes, captures, re-borrows or assigns that parameter, and no other argument of the same call mentions the same variable. The owner keeps and frees the string exactly as with a hand-written `@c`. A program that compiled before is not compiled a second time with the change, so its assembly is unchanged. If the second attempt also fails, the error of the first attempt is printed. Callees that modify the parameter, and calls such as `F(c, Left(c, 2))`, are still rejected as before. Own fixtures: `tests/borrow1`. No Harbour or hbct source was consulted.
+
 ### PUBLISHED SEMANTICS CHANGE: `SEEK`, `SET INDEX TO`, `SET ORDER TO` and `USE ... INDEX` compile (DBF-SEEK-1; delegated decision of the parent agent)
 
 `SEEK expr [SOFTSEEK]`, `SET INDEX TO [file]`, `SET ORDER TO n` and `USE name INDEX file [NEW|ALIAS|READONLY|EXCLUSIVE]` are now accepted for one index file, as the existing `dbSeek`, `ordListClear`, `ordListAdd`, `dbSetOrder` calls. They used to be compile errors. `SEEK ... LAST`, index lists, `SET ORDER TO TAG` and the SET SOFTSEEK/EXACT commands keep the old rejection. Programs that compiled before produce the same assembly.

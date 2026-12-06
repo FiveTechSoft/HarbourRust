@@ -46476,7 +46476,105 @@ fn memory_builtin_source(src: &str) -> Option<String> {
     Some("\nFUNCTION Memory(n, a2, a3, a4, a5)\n   LOCAL m := 0\n   IF ValType(n) == \"N\"\n      m := Int(n)\n   ENDIF\n   IF m >= 0 .AND. m <= 4\n      RETURN 9999\n   ENDIF\n   IF m >= 101 .AND. m <= 104\n      RETURN 9999\n   ENDIF\n   IF m == 1003\n      RETURN 200\n   ENDIF\n   IF m == 1004\n      RETURN 6400\n   ENDIF\n   IF m == 1005\n      RETURN 10\n   ENDIF\nRETURN 0\n".to_string())
 }
 
+// BORROW-1: names a statement writes, for the read-only parameter test.
+fn stmt_write_targets(s: &Stmt) -> Vec<&str> {
+    match s {
+        Stmt::Local(_, n, _) | Stmt::Static(_, n, _) | Stmt::Assign(_, n, _) | Stmt::MemvarSet(_, _, n, _) | Stmt::MemvarDecl(_, _, n)
+        | Stmt::MemvarUse(_, n) | Stmt::HDel(_, n, _) | Stmt::HDelAt(_, n, _) | Stmt::HClear(_, n) | Stmt::HFill(_, n, _)
+        | Stmt::HSet(_, n, _, _) | Stmt::HSetCaseMatch(_, n, _) | Stmt::ArrSet(_, n, _, _) | Stmt::ArrSet2(_, n, _, _, _)
+        | Stmt::ArrSet3(_, n, _, _, _, _) | Stmt::ArrSet4(_, n, _, _, _, _, _) | Stmt::AIns(_, n, _) | Stmt::ADel(_, n, _)
+        | Stmt::AFill(_, n, _, _, _) | Stmt::AAdd(_, n, _) | Stmt::AAddSub(_, n, _, _) | Stmt::ASizeSub(_, n, _, _)
+        | Stmt::AAddSub2(_, n, _, _, _) | Stmt::ASizeSub2(_, n, _, _, _) | Stmt::AAddSub3(_, n, _, _, _, _)
+        | Stmt::ASizeSub3(_, n, _, _, _, _) | Stmt::ASize(_, n, _) | Stmt::For(_, n, _, _, _, _) | Stmt::ForEach(_, n, _, _, _)
+        | Stmt::CatchBind(_, n) => vec![n.as_str()],
+        Stmt::HMerge(_, a, b) | Stmt::HCopy(_, a, b, _, _) => vec![a.as_str(), b.as_str()],
+        Stmt::ForEachMulti(_, vs, _, _, _) => vs.iter().map(|v| v.as_str()).collect(),
+        _ => Vec::new(),
+    }
+}
+
+// BORROW-1 (second compile attempt only): a user-function call argument that
+// is a bare local variable becomes `@var` when the callee never writes,
+// returns-by-move, captures or re-borrows that parameter. The owner keeps and
+// frees the value exactly as with a hand-written `@var`; because the callee
+// only reads, by-value (Harbour) and borrow cannot be told apart. Arguments
+// of a call whose other arguments mention the same variable stay as they are.
+fn borrow_readonly_args(funcs: &mut Vec<Func>) {
+    let mut ro: std::collections::HashMap<String, Vec<bool>> = std::collections::HashMap::new();
+    let mut dup: std::collections::HashSet<String> = std::collections::HashSet::new();
+    for f in funcs.iter() {
+        let key = f.name.to_ascii_lowercase();
+        if f.init || ro.contains_key(&key) { dup.insert(key.clone()); }
+        let mut flags = Vec::new();
+        for p in &f.params {
+            let bad = std::cell::Cell::new(false);
+            visit_stmts_ref(&f.stmts, &mut |st| { if stmt_write_targets(st).iter().any(|n| n.eq_ignore_ascii_case(p)) { bad.set(true); } }, &mut |e| {
+                match e {
+                    Expr::ByRef(n) | Expr::RefEval(n) | Expr::Inc(n, _, _) if n.eq_ignore_ascii_case(p) => bad.set(true),
+                    Expr::BlockLit(..) | Expr::Send(..) | Expr::FuncRef(_) => { if expr_mentions(e, p) { bad.set(true); } }
+                    _ => {}
+                }
+            });
+            flags.push(!bad.get());
+        }
+        ro.insert(key, flags);
+    }
+    for d in &dup { ro.remove(d); }
+    for f in funcs.iter_mut() {
+        if f.init { continue; }
+        let mut decl: std::collections::HashSet<String> = f.params.iter().map(|p| p.to_ascii_lowercase()).collect();
+        let mut stat: std::collections::HashSet<String> = std::collections::HashSet::new();
+        let mut blocks: Vec<Expr> = Vec::new();
+        visit_stmts_ref(&f.stmts, &mut |st| {
+            match st {
+                Stmt::Local(_, n, _) => { decl.insert(n.to_ascii_lowercase()); }
+                Stmt::Static(_, n, _) | Stmt::MemvarSet(_, _, n, _) | Stmt::MemvarDecl(_, _, n) | Stmt::MemvarUse(_, n) => { stat.insert(n.to_ascii_lowercase()); }
+                _ => {}
+            }
+        }, &mut |e| { if let Expr::BlockLit(..) = e { blocks.push(e.clone()); } });
+        visit_stmts_mut(&mut f.stmts, &mut |e, _| {
+            if let Expr::Call(id, args) = e {
+                if let Some(flags) = ro.get(&id.to_ascii_lowercase()) {
+                    let snapshot = args.clone();
+                    for (i, a) in args.iter_mut().enumerate() {
+                        if let Expr::Var(v) = a {
+                            let lv = v.to_ascii_lowercase();
+                            if i < flags.len() && flags[i] && decl.contains(&lv) && !stat.contains(&lv)
+                                && !blocks.iter().any(|b| expr_mentions(b, v))
+                                && snapshot.iter().enumerate().all(|(j, o)| j == i || matches!(o, Expr::Str(_) | Expr::Int(_)) || !expr_mentions(o, v)) {
+                                *a = Expr::ByRef(v.clone());
+                            }
+                        }
+                    }
+                }
+            }
+        });
+    }
+}
+
 fn main() {
+    let a: Vec<String> = env::args().collect();
+    let stem = a.get(0).map(|s| std::path::Path::new(s).file_stem().map(|x| x.to_string_lossy().to_ascii_lowercase()).unwrap_or_default()).unwrap_or_default();
+    let direct = env::var("HBC_BORROW_RETRY").is_ok() || stem == "hbmk2" || a.get(1).map(|s| s.as_str()) == Some("--hbmk2");
+    if direct { real_main(); return; }
+    // BORROW-1: attempt 1 is the unchanged compiler in a child process. Only a
+    // failure whose message is moved gets exactly ONE second
+    // attempt with the read-only argument borrow; if that fails too, the error
+    // of attempt 1 is what the user sees.
+    use std::io::Write;
+    let exe = match env::current_exe() { Ok(e) => e, Err(_) => { real_main(); return; } };
+    let run = |mark: &str| std::process::Command::new(&exe).args(&a[1..]).env("HBC_BORROW_RETRY", mark)
+        .stdin(std::process::Stdio::inherit()).stdout(std::process::Stdio::inherit()).stderr(std::process::Stdio::piped()).output();
+    let first = match run("") { Ok(o) => o, Err(_) => { real_main(); return; } };
+    let mut out = first;
+    if !out.status.success() && String::from_utf8_lossy(&out.stderr).contains("moved") {
+        if let Ok(second) = run("*") { if second.status.success() { out = second; } }
+    }
+    let _ = std::io::stderr().write_all(&out.stderr);
+    process::exit(out.status.code().unwrap_or(1));
+}
+
+fn real_main() {
     let mut args: Vec<String> = env::args().collect();
     let force_hbc = args.get(1).map(|s| s.as_str()) == Some("--hbc-compile");
     if force_hbc { args.remove(1); }
@@ -46891,6 +46989,7 @@ fn main() {
         });}
     }
     discard_main_return_values(&mut funcs);
+    if std::env::var("HBC_BORROW_RETRY").map_or(false, |v| v == "*") { borrow_readonly_args(&mut funcs); }
     narrow_bare_date_locals(&mut funcs);
     init_retyped_val_functions(&funcs);
     init_pcount_functions(&funcs);
