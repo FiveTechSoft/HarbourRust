@@ -12152,7 +12152,13 @@ fn type_expr(e: &Expr, env: &mut [Local], sigs: &mut Vec<Sig>, n: usize) -> Resu
             }
             if is_builtin(id, "asc") {
                 if args.len() != 1 { return Err(format!("line {}: `asc` takes one argument", n)); }
-                if !matches!(type_expr(&args[0], env, sigs, n)?, Ty::Str | Ty::StrOwn) {
+                let ta0 = type_expr(&args[0], env, sigs, n)?;
+                if ta0 == Ty::Dyn && DECIMAL_LOCAL_PROFILE.with(|v|v.get()) && !MACRO_CONTEXT.with(|v|v.get()) {
+                    // DYNSTR-1: a dynamic value is checked at run time.
+                    apply_moves(&args[0],env,sigs,false);
+                    return Ok(Ty::I64);
+                }
+                if !matches!(ta0, Ty::Str | Ty::StrOwn) {
                     return Err(format!("line {}: `asc` expects a string (Harbour raises 1107; statically typed here)", n));
                 }
                 return Ok(Ty::I64);
@@ -23252,6 +23258,17 @@ fn cg_expr_inner(e: &Expr, env: &[CgLocal], sigs: &[Sig], strs: &mut Vec<String>
         Expr::Call(id, args) if is_output_call(id) => {
             cg_print_items(args, !is_builtin(id, "qout"), !is_builtin(id, "qout") && !is_builtin(id, "qqout"), is_builtin(id, "outerr"), env, sigs, strs, out, target);
             out.push_str("    mov $1, %eax\n    xor %edx, %edx\n"); // NIL tag/payload.
+        }
+        Expr::Call(id, args) if is_builtin(id, "asc") && expr_ty(&args[0], env, sigs) == Ty::Dyn => {
+            // DYNSTR-1: Asc over a Dyn value; tags 2/4 are strings, any
+            // other tag is a clean type error (registered failure mode).
+            let k = fresh_lbl();
+            cg_data_value(&args[0], env, sigs, strs, out, target);
+            out.push_str(&format!("    sub $32, %rsp\n    mov %rax, (%rsp)\n    mov %rdx, 8(%rsp)\n    cmp $4, %al\n    je .Ldasc_s{k}\n    cmp $2, %al\n    jne .Ldasc_bad{k}\n.Ldasc_s{k}:\n    xor %eax, %eax\n    test %rdx, %rdx\n    jz .Ldasc_z{k}\n    cmpq $0, -8(%rdx)\n    je .Ldasc_z{k}\n    movzbl (%rdx), %eax\n.Ldasc_z{k}:\n    mov %rax, 16(%rsp)\n"));
+            cg_dyn_stack_release(out, 0, false);
+            out.push_str(&format!("    mov 16(%rsp), %rax\n    add $32, %rsp\n    jmp .Ldasc_e{k}\n.Ldasc_bad{{k}}:\n").replace("{k}", &k.to_string()));
+            cg_dyn_stack_release(out, 0, false);
+            out.push_str(&format!("    add $32, %rsp\n    jmp hbc_type_error\n.Ldasc_e{k}:\n"));
         }
         Expr::Call(id, args) if is_builtin(id, "asc") => {
             let temp = expr_ty(&args[0], env, sigs) == Ty::StrOwn && !matches!(&args[0], Expr::Var(_));

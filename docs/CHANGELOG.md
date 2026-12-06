@@ -4,6 +4,10 @@ Short notes on changes that alter published behavior. The tests have no README. 
 
 ## Unreleased
 
+### PUBLISHED SEMANTICS CHANGE: `Asc(x)` over a dynamic value compiles (DYNSTR-1; delegated decision of the parent agent)
+
+`Asc` over a Dyn value was a compile-time rejection and now checks the tag at run time: a string (tag 2 or 4) gives the first byte (0 if empty), any other tag is a plain type error (the oracle opens a dialog: registered failure-mode difference). Own fixtures: `tests/dynstr`, 2 of 2 equal the oracle (the error fixture compares the stdout before the error and a non-zero exit code). Asm of the 117 units that compiled before is byte for byte identical.
+
 ### PUBLISHED SEMANTICS CHANGE: `ValType(&text)` compiles (MACRO-N3V; delegated decision of the parent agent)
 
 `ValType` over a macro expression was a compile-time rejection and now returns the type letter of the evaluated value. Of 8 own fixtures, the new compiler equals the oracle in 8 and the base in 1. Details and limits: `docs/MACRO-N3V.md`.
