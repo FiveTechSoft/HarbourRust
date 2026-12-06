@@ -47336,6 +47336,7 @@ fn real_main() {
     // Mach-O ARM64 EXTERNAL: install name of the extension dylib (C extension + hbhbr.c)
     let mut ext_dylib: Option<String> = None;
     let mut incdirs: Vec<String> = Vec::new();
+    let mut with_files: Vec<String> = Vec::new();
     let mut cli_defines: Vec<String> = Vec::new();
     let mut instrument = false;
     let mut llvm = false;
@@ -47377,6 +47378,7 @@ fn real_main() {
             _ if a.starts_with("-D") || a.starts_with("-d") => cli_defines.push(a[2..].to_string()),
             "-I" => { ai += 1; incdirs.push(args.get(ai).expect("-I needs a directory").clone()); }
             _ if a.starts_with("-I") => incdirs.push(a[2..].to_string()),
+            _ if a.starts_with("--with=") => with_files.push(a["--with=".len()..].to_string()),
             "--version" => { println!("hbc {}", HBC_VERSION); process::exit(0); }
             _ if a.starts_with("--") => { eprintln!("usage: hbc <input.prg> [output] [--target=linux|windows|macho|macho-arm64] [-I dir]...
   target defaults to the compiler host (Linux: ELF, Windows: PE32+, Mac Intel: Mach-O)
@@ -47385,6 +47387,7 @@ fn real_main() {
   output ending in .s writes assembly; any other name writes the selected target executable directly
   -Dname[=value] or -D name[=value] defines an object-like macro before preprocessing; repeated names use the last value
   --hash-logical-case is obsolete and has no effect (the logical hash flag contract is the default)
+  --with=unit.prg compiles and links an extra source unit with the input (repeatable; calls resolve across unit boundaries, hbmk2 several .prg style)
   flag --external-as keeps the external as/ld path; --instrument, --no-arena, --no-prune, --no-peephole, --no-loopreg, --no-escape-analysis, --experimental-llvm[-no-trace]
   --harbour-rdd links Harbour 3.2's own VM + RDD for DBF access (Windows; needs MinGW gcc and --harbour-dir=<install> or HB_DIR; --harbour-dll links harbour-32-x64.dll)"); process::exit(2); }
             _ => pos.push(a),
@@ -47399,6 +47402,7 @@ fn real_main() {
   output ending in .s writes assembly; any other name writes the selected target executable directly
   -Dname[=value] or -D name[=value] defines an object-like macro before preprocessing; repeated names use the last value
   --hash-logical-case is obsolete and has no effect (the logical hash flag contract is the default)
+  --with=unit.prg compiles and links an extra source unit with the input (repeatable; calls resolve across unit boundaries, hbmk2 several .prg style)
   flag --external-as keeps the external as/ld path; --instrument, --no-arena, --no-prune, --no-peephole, --no-loopreg, --no-escape-analysis, --experimental-llvm[-no-trace]
   --harbour-rdd links Harbour 3.2's own VM + RDD for DBF access (Windows; needs MinGW gcc and --harbour-dir=<install> or HB_DIR; --harbour-dll links harbour-32-x64.dll)");
         process::exit(2);
@@ -47440,7 +47444,7 @@ fn real_main() {
     // Preprocessing runs automatically on every compile. Errors cite the
     // line in the ORIGINAL file for the main input; lines injected by an
     // #include report against that include file.
-    let mut pre = pp::Pp::new(incdirs, matches!(target, Target::Windows));
+    let mut pre = pp::Pp::new(incdirs.clone(), matches!(target, Target::Windows));
     for definition in &cli_defines {
         if let Err(m)=pre.define_cli(definition){eprintln!("error: {}",m);process::exit(2);}
     }
@@ -47448,6 +47452,26 @@ fn real_main() {
     if let Err(m) = pp::process(pos[0], &mut pre, &mut src, 0) {
         eprintln!("error: {}", m);
         process::exit(1);
+    }
+    // --with=FILE units (hbmk2 several .prg inputs, one binary): each unit
+    // is preprocessed on its OWN preprocessor - Harbour compiles each file
+    // separately, so a #define never leaks across units; only the CLI -D
+    // definitions and -I paths are shared. The combined source parses as
+    // one program, so a call in one unit resolves against a function
+    // defined in another (the hbnf inter-unit wall: month/qtr/week/dayofyr
+    // and the acct* pieces). Diagnostic origins keep the unit's own path.
+    for wf in &with_files {
+        let mut wpre = pp::Pp::new(incdirs.clone(), matches!(target, Target::Windows));
+        for definition in &cli_defines {
+            if let Err(m) = wpre.define_cli(definition) { eprintln!("error: {}", m); process::exit(2); }
+        }
+        if let Err(m) = pp::process(wf, &mut wpre, &mut src, 0) {
+            eprintln!("error: {}", m);
+            process::exit(1);
+        }
+        if wpre.has_bare_text { pre.has_bare_text = true; }
+        pre.origins.extend(wpre.origins);
+        pre.end_lines.extend(wpre.end_lines);
     }
 
     if llvm && pre.has_bare_text {
@@ -47484,6 +47508,19 @@ fn real_main() {
             Ok(p) => p,
             Err(msg) => { eprintln!("error: {}", msg); process::exit(1); }
         };
+    }
+    if !with_files.is_empty() {
+        // Two units defining the same function would silently shadow (the
+        // call lookup takes the first table entry) where Harbour's linker
+        // fails on the duplicate symbol. Multi-file only: the single-file
+        // path keeps its established semantics byte for byte.
+        let mut seen: std::collections::HashSet<String> = std::collections::HashSet::new();
+        for f in &prog.funcs {
+            if !seen.insert(f.name.to_ascii_lowercase()) {
+                eprintln!("error: function `{}` is defined in more than one input unit (Harbour link-time duplicate symbol)", f.name);
+                process::exit(1);
+            }
+        }
     }
     // FIELD declarations (D2): strip the parser's marker statements into a per-function table.
     let mut field_decls: std::collections::HashMap<String, Vec<(String, String)>> = std::collections::HashMap::new();

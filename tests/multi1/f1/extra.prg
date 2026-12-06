@@ -1,0 +1,2 @@
+FUNCTION TwiceOf(v)
+RETURN v * 2
