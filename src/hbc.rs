@@ -8218,7 +8218,30 @@ fn pin_params(f: &Func, sigs: &[Sig]) -> Result<(Vec<Option<Ty>>, Option<String>
                 pin[idx] = Some(Ty::Dyn);
                 Ok(())
             }
+            // The hbnf idiom `IF dGivenDate == NIL` + `dGivenDate := Date()`:
+            // the NIL comparison pins Dyn, the date assignment pins Date.
+            // A typed date slot can never HOLD Nil here - an omitted
+            // argument stays rejected by the nil_ev rule and `p := NIL`
+            // fails at the checker - so the date pin wins and the NIL
+            // comparison folds to .F. (Harbour: a date never equals NIL).
+            Some(t) if matches!((t, ty), (Ty::Dyn, Ty::Date) | (Ty::Date, Ty::Dyn)) => {
+                pin[idx] = Some(Ty::Date);
+                Ok(())
+            }
             Some(t) => Err(format!("line {}: parameter used as both {} and {}", n, tname(t), tname(ty))),
+        }
+    }
+    // Pin-local date detection: mirrors date_typed but needs only the
+    // pieces that can pin a parameter (locals are no-ops here, so `lit`
+    // is not consulted).
+    fn pin_dateish(e: &Expr, f: &Func, pin: &[Option<Ty>]) -> bool {
+        match e {
+            Expr::Var(v) => is_param(f, v).map(|i| pin[i] == Some(Ty::Date)).unwrap_or(false),
+            Expr::Call(id, _) => ["date", "stod", "hb_stod", "ctod"].iter().any(|b| is_builtin(id, b)),
+            Expr::Bin('+' | '-', a, b) => pin_dateish(a, f, pin) && !pin_dateish(b, f, pin),
+            Expr::Seq(es) => es.last().map_or(false, |e| pin_dateish(e, f, pin)),
+            Expr::Set(_, r) => pin_dateish(r, f, pin),
+            _ => false,
         }
     }
     // Pin parameter vars appearing directly (not under a call) in e.
@@ -8252,6 +8275,15 @@ fn pin_params(f: &Func, sigs: &[Sig]) -> Result<(Vec<Option<Ty>>, Option<String>
             }
             Expr::Inc(id, _, _) => { if let Some(i) = is_param(f, id) { setpin(pin, i, Ty::I64, n)?; } Ok(()) }
             Expr::Var(id) => { if let Some(i) = is_param(f, id) { setpin(pin, i, ty, n)?; } Ok(()) }
+            // Date arithmetic inside an integer context: `d - d` is an
+            // integer, but its operands stay dates - drilling I64 into
+            // the subtree would mis-pin a date parameter (hbnf idiom
+            // `n := dGivenDate - dGivenDate + 1`).
+            Expr::Bin(op, a, b) if matches!(op, '+' | '-') && pin_dateish(a, f, pin) => {
+                pin_vars(f, a, Ty::Date, pin, n)?;
+                if !pin_dateish(b, f, pin) { pin_vars(f, b, Ty::I64, pin, n)?; }
+                Ok(())
+            }
             Expr::Bin(op, a, b) => {
                 // A nested `+` in a string context is itself concatenation
                 // (clean-room Round increment: Show()'s chained OutStd);
@@ -13716,8 +13748,8 @@ fn type_expr(e: &Expr, env: &mut [Local], sigs: &mut Vec<Sig>, n: usize) -> Resu
                         }
                     }
                     let tother = type_expr(other, env, sigs, n)?;
-                    if matches!(tother, Ty::Str | Ty::StrOwn | Ty::I64 | Ty::Dyn) { return Ok(Ty::Bool); }
-                    return Err(format!("line {}: `==` against NIL is measured only for numbers, strings, NIL and dynamic casillas (hk128/hk129)", n));
+                    if matches!(tother, Ty::Str | Ty::StrOwn | Ty::I64 | Ty::Dyn | Ty::Date) { return Ok(Ty::Bool); }
+                    return Err(format!("line {}: `==` against NIL is measured only for numbers, strings, dates, NIL and dynamic casillas (hk128/hk129)", n));
                 }
                 let ta = type_expr(a, env, sigs, n)?;
                 let tb = type_expr(b, env, sigs, n)?;
@@ -28954,6 +28986,22 @@ fn cg_cond_jump(cond: &Expr, env: &[CgLocal], sigs: &[Sig], strs: &mut Vec<Strin
                 out.push_str(&format!("    jmp {}\n", true_label));
             }
             // Eq: the condition is never true - fall through.
+        }
+        Expr::Cmp(op, a, b) if matches!(op, CmpOp::Eq | CmpOp::Ne | CmpOp::EqEq)
+            && ((matches!(**a, Expr::Nil) && expr_ty(b, env, sigs) == Ty::Date)
+                || (matches!(**b, Expr::Nil) && expr_ty(a, env, sigs) == Ty::Date)) => {
+            // A typed date slot always holds a day number: NIL never
+            // reaches it (omitted-argument calls and `x := NIL` stay
+            // rejected), so against NIL `=`/`==` is constantly false and
+            // `!=`/`#` constantly true (Harbour: a date never equals
+            // NIL). Both operands still evaluate left to right - only
+            // the comparison folds, same contract as the string arm.
+            cg_value(a, env, sigs, strs, out, target);
+            cg_value(b, env, sigs, strs, out, target);
+            if matches!(op, CmpOp::Ne) {
+                out.push_str(&format!("    jmp {}\n", true_label));
+            }
+            // Eq/EqEq: the condition is never true - fall through.
         }
         Expr::Cmp(op, a, b) if {
             let cas = |e: &Expr| matches!(e, Expr::Index(v, _) if env.iter().any(|x| x.name == *v && matches!(x.ty, Ty::DArr2 | Ty::DArr3)));
