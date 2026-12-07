@@ -216,9 +216,9 @@ pos2 tests/t214_nil_mixed_branch.prg tests/expectations/qout/t214_nil_mixed_bran
 pos2 tests/t215_nil_reassign.prg tests/expectations/qout/t215_nil_reassign.linux.out tests/expectations/qout/t215_nil_reassign.windows.out
 pos2 tests/t216_nil_forward_call.prg tests/expectations/qout/t216_nil_forward_call.linux.out tests/expectations/qout/t216_nil_forward_call.windows.out
 pos2 tests/t217_nil_mixed_return.prg tests/expectations/qout/t217_nil_mixed_return.linux.out tests/expectations/qout/t217_nil_mixed_return.windows.out
-posxe tests/t218_nil_typeerr.prg 1 tests/expectations/rt1/t218_nil_typeerr.linux.out tests/expectations/rt1/t218_nil_typeerr.linux.err tests/expectations/rt1/t218_nil_typeerr.windows.out
+posx tests/t218_nil_typeerr.prg 1 Type error: NIL used as a number\nCallstack:\n  at main (tests/t218_nil_typeerr.prg:9)
 pos2 tests/t219_nil_mixed_return_rev.prg tests/expectations/qout/t219_nil_mixed_return_rev.linux.out tests/expectations/qout/t219_nil_mixed_return_rev.windows.out
-posxe tests/t220_nil_order_var_err.prg 1 tests/expectations/rt1/t220_nil_order_var_err.linux.out tests/expectations/rt1/t220_nil_order_var_err.linux.err tests/expectations/rt1/t220_nil_order_var_err.windows.out
+posx tests/t220_nil_order_var_err.prg 1 Type error: NIL used as a number\nCallstack:\n  at main (tests/t220_nil_order_var_err.prg:7)
 pos2 tests/t221_nil_loop_join.prg tests/expectations/qout/t221_nil_loop_join.linux.out tests/expectations/qout/t221_nil_loop_join.windows.out
 pos2 tests/t222_nil_min_fixed.prg tests/expectations/qout/t222_nil_min_fixed.linux.out tests/expectations/qout/t222_nil_min_fixed.windows.out
 pos2 tests/t223_nil_eval_effects.prg tests/expectations/qout/t223_nil_eval_effects.linux.out tests/expectations/qout/t223_nil_eval_effects.windows.out
@@ -742,7 +742,7 @@ pos2 tests/t744_div_fold.prg tests/expectations/qout/t744_div_fold.linux.out tes
 pos2 tests/t745_div_runtime.prg tests/expectations/qout/t745_div_runtime.linux.out tests/expectations/qout/t745_div_runtime.windows.out
 posx tests/t746_div_zero.prg 1 Error: division by zero\nCallstack:\n  at main (tests/t746_div_zero.prg:3)
 pos tests/t747_set_decimals.prg
-posxe tests/t748_dyn_div.prg 1 tests/expectations/rt1/t748_dyn_div.linux.out tests/expectations/rt1/t748_dyn_div.linux.err tests/expectations/rt1/t748_dyn_div.windows.out
+posx tests/t748_dyn_div.prg 1 Argument error: /\nCallstack:\n  at main (tests/t748_dyn_div.prg:6)
 pos2 tests/t749_div_length.prg tests/expectations/qout/t749_div_length.linux.out tests/expectations/qout/t749_div_length.windows.out
 pos2 tests/t750_float_arith_mixed.prg tests/expectations/qout/t750_float_arith_mixed.linux.out tests/expectations/qout/t750_float_arith_mixed.windows.out
 pos2 tests/t751_float_compare.prg tests/expectations/qout/t751_float_compare.linux.out tests/expectations/qout/t751_float_compare.windows.out
@@ -1022,7 +1022,7 @@ neg tests/t1026_default_unused_undef_neg.prg unknown function `hb_symbol_unused`
 neg tests/t1027_default_unused_missing_neg.prg undefined variable `missing`
 pos2 tests/t1028_default_unused_moved_neg.prg tests/expectations/qout/t1028_default_unused_moved_neg.linux.out tests/expectations/qout/t1028_default_unused_moved_neg.windows.out
 pos2 tests/t1029_default_unused_array_hash.prg tests/expectations/qout/t1029_default_unused_array_hash.linux.out tests/expectations/qout/t1029_default_unused_array_hash.windows.out
-posxe tests/t1030_original_errsys_failure.prg 1 tests/expectations/rt1/t1030_original_errsys_failure.linux.out tests/expectations/rt1/t1030_original_errsys_failure.linux.err tests/expectations/qout/t1030_original_errsys_failure.windows.out
+posx2 tests/t1030_original_errsys_failure.prg 1 tests/expectations/qout/t1030_original_errsys_failure.linux.out tests/expectations/qout/t1030_original_errsys_failure.windows.out
 pos2 tests/t1031_raw_double_quotes.prg tests/expectations/qout/t1031_raw_double_quotes.linux.out tests/expectations/qout/t1031_raw_double_quotes.windows.out
 pos2 tests/t1032_raw_quote_macro.prg tests/expectations/qout/t1032_raw_quote_macro.linux.out tests/expectations/qout/t1032_raw_quote_macro.windows.out
 neg tests/t1033_raw_quote_unterminated_neg.prg unterminated string

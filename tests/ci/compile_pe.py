@@ -12,7 +12,7 @@ import subprocess
 import sys
 
 ROOT = Path(__file__).resolve().parents[2]
-KINDS = {'pos', 'pos2', 'posx', 'posx2', 'posxe', 'streams', 'streams2', 'neg', 'posneg', 'cli'}
+KINDS = {'pos', 'pos2', 'posx', 'posx2', 'streams', 'streams2', 'neg', 'posneg', 'cli'}
 
 
 def digest(path):

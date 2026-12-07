@@ -1,3 +1,0 @@
-Type error: NIL used as a number
-Callstack:
-  at main (tests/t220_nil_order_var_err.prg:7)
