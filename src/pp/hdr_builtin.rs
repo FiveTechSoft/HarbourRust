@@ -171,6 +171,31 @@ static HBGTINFO: &[(&str, &str, V)] = &[
     ("HB_GTI_", "MOUSESTATUS", V::N(29)), ("HB_GTI_", "NOTIFIERBLOCK", V::N(51)), ("HB_GTI_", "ONLINE", V::N(64)), ("HB_GTI_", "VERSION", V::N(65)),
 ];
 
+static DBSTRUCT: &[(&str, &str, V)] = &[
+    ("DBS_NAME", "", V::N(1)), ("DBS_TYPE", "", V::N(2)), ("DBS_LEN", "", V::N(3)), ("DBS_DEC", "", V::N(4)),
+    ("DBS_ALEN", "", V::N(4)),
+];
+
+static HBVER: &[(&str, &str, V)] = &[
+    ("HB_VERSION_", "HARBOUR", V::N(0)), ("HB_VERSION_", "COMPILER", V::N(1)), ("HB_VERSION_", "PCODE_VER", V::N(9)), ("HB_VERSION_", "PCODE_VER_STR", V::N(10)),
+    ("HB_VERSION_", "CHANGELOG_LAST", V::N(7)), ("HB_VERSION_", "CHANGELOG_ID", V::N(8)), ("HB_VERSION_", "BUILD_DATE", V::N(12)), ("HB_VERSION_", "BUILD_TIME", V::N(13)),
+    ("HB_VERSION_", "FLAG_PRG", V::N(14)), ("HB_VERSION_", "FLAG_C", V::N(15)), ("HB_VERSION_", "FLAG_LINKER", V::N(16)), ("HB_VERSION_", "BITWIDTH", V::N(17)),
+    ("HB_VERSION_", "MAJOR", V::N(2)), ("HB_VERSION_", "MINOR", V::N(3)), ("HB_VERSION_", "RELEASE", V::N(4)), ("HB_VERSION_", "STATUS", V::N(5)),
+    ("HB_VERSION_", "REVISION", V::N(6)), ("HB_VERSION_", "COMMIT_INFO", V::N(7)), ("HB_VERSION_", "SHARED", V::N(26)), ("HB_VERSION_", "UNIX_COMPAT", V::N(20)),
+    ("HB_VERSION_", "PLATFORM", V::N(21)), ("HB_", "VERSION_CPU", V::N(24)), ("HB_VERSION_", "BUILD_PLAT", V::N(22)), ("HB_VERSION_", "BUILD_COMP", V::N(23)),
+    ("HB_VERSION_", "URL_SOURCE", V::N(28)), ("HB_VERSION_", "URL_BASE", V::N(27)), ("HB_", "VERSION_MT", V::N(19)), ("HB_", "VERSION_ID", V::N(8)),
+    ("HB_VERSION_", "BUILD_DATE_STR", V::N(11)),
+];
+
+static HBUSRRDD: &[(&str, &str, V)] = &[
+    ("UR_INIT", "", V::N(94)), ("UR_NEW", "", V::N(39)), ("UR_FLUSH", "", V::N(21)), ("UR_SKIP", "", V::N(9)),
+    ("UR_SEEK", "", V::N(8)), ("UR_GOTO", "", V::N(5)), ("UR_CLOSE", "", V::N(36)), ("UR_OPEN", "", V::N(40)),
+    ("UR_CREATE", "", V::N(37)), ("UR_EOF", "", V::N(2)), ("UR_BOF", "", V::N(1)), ("UR_FOUND", "", V::N(3)),
+    ("UR_RECNO", "", V::N(32)), ("UR_RECCOUNT", "", V::N(30)), ("UR_", "FIELDCOUNT", V::N(17)), ("UR_FIELDNAME", "", V::N(20)),
+    ("UR_FIELDINFO", "", V::N(19)), ("UR_DELETED", "", V::N(16)), ("UR_APPEND", "", V::N(13)), ("UR_SETFILTER", "", V::N(76)),
+    ("UR_ORDLSTADD", "", V::N(61)), ("UR_", "ORDLSTCLEAR", V::N(62)), ("UR_RDDINFO", "", V::N(99)),
+];
+
 fn compose(rows: &[(&str, &str, V)]) -> String {
     let mut s = String::new();
     for (n, m, v) in rows {
@@ -201,6 +226,9 @@ pub fn builtin_header(name: &str) -> Option<String> {
         "set.ch" => SET,
         "dbinfo.ch" => DBINFO,
         "hbgtinfo.ch" => HBGTINFO,
+        "dbstruct.ch" => DBSTRUCT,
+        "hbver.ch" => HBVER,
+        "hbusrrdd.ch" => HBUSRRDD,
         _ => return None,
     };
     Some(compose(rows))

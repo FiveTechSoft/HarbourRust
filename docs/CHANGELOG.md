@@ -4,6 +4,9 @@ Short notes on changes that alter published behavior. The tests have no README. 
 
 ## Unreleased
 
+### PUBLISHED SEMANTICS CHANGE: three more standard headers are built in: dbstruct, hbver, hbusrrdd (HDR-2; delegated decision of the parent agent)
+`#include "dbstruct.ch"`, `"hbver.ch"` and `"hbusrrdd.ch"` used to fail with `cannot find include`. They now resolve to data tables inside hbc (src/pp/hdr_builtin.rs) under the HDR-1 rules: a header on disk or the -I path always wins and every other missing header is still a named error. Only the names the public API documents and that the oracle accepted are defined (dbstruct 5, hbver 29, hbusrrdd 23 constants); each value was read by compiling a probe against the oracle. Not covered: button.ch (no constant from the public names compiled; it does not look like a constants header) and the RDDI_ group of hbusrrdd. tests/hdr/check.sh now has 16 header checks, each equal to a fresh oracle capture.
+
 ### PUBLISHED SEMANTICS CHANGE: eleven standard headers are built in (HDR-1; delegated decision of the parent agent, approved by the project owner)
 `#include "fileio.ch"` and ten other standard headers (directry, error, box, color, inkey, setcurs, hbmemvar, set, dbinfo, hbgtinfo) used to fail with `cannot find include`. They now resolve to headers written from scratch inside hbc (src/pp/hdr_builtin.rs) when the file is not found next to the including file or on the -I paths; a header found on disk always wins, and every other missing header is still a named error. Names are the public API names; each value was read by compiling a probe against the oracle and printing the constant, never by reading its headers. String constants (box.ch) are `Chr(n)+...` expressions. tests/hdr/check.sh compares each header's constants with the oracle capture of the same fixture (13 checks).
 
