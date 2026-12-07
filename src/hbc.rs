@@ -675,6 +675,7 @@ fn cg_f64_load(e: &Expr, env: &[CgLocal], sigs: &[Sig], strs: &mut Vec<String>, 
     if let Expr::Bin(_, a, b) = e {
         if operr_simple(a) && operr_simple(b) { if let Some(c) = operr_code_for_expr(e) { operr_rewrite(target, out, op_start, c); } }
     }
+    if let Expr::Call(id, args) = e { if args.iter().all(operr_simple) { if let Some(c) = operr_builtin_code(id, args.len()) { operr_rewrite(target, out, op_start, c); } } }
 }
 fn cg_f64_load_inner(e: &Expr, env: &[CgLocal], sigs: &[Sig], strs: &mut Vec<String>, out: &mut String, target: Target) {
     match e {
@@ -5150,12 +5151,14 @@ fn parse_stmts(lines: &[(usize, Vec<Tok>)], i: &mut usize, out: &mut Vec<Stmt>, 
                 // and `x op= e` desugars to `x := x op e` for +, -, *.
                 if toks.len() == 2 && toks[1] == Tok::IncTok {
                     check_ident(&id, n)?;
+                    INCDEC_LINES.with(|m| m.borrow_mut().insert(n, '+'));
                     out.push(Stmt::Assign(n, id.clone(), Expr::Bin('+', Box::new(Expr::Var(id.clone())), Box::new(Expr::Int("1".to_string())))));
                     *i += 1;
                     continue;
                 }
                 if toks.len() == 2 && toks[1] == Tok::DecTok {
                     check_ident(&id, n)?;
+                    INCDEC_LINES.with(|m| m.borrow_mut().insert(n, '-'));
                     out.push(Stmt::Assign(n, id.clone(), Expr::Bin('-', Box::new(Expr::Var(id.clone())), Box::new(Expr::Int("1".to_string())))));
                     *i += 1;
                     continue;
@@ -5326,7 +5329,8 @@ fn parse_stmts(lines: &[(usize, Vec<Tok>)], i: &mut usize, out: &mut Vec<Stmt>, 
                 if toks.len() == 2 {
                     if let Tok::Ident(pid) = &toks[1] {
                         check_ident(pid, n)?;
-                        out.push(Stmt::Assign(n, pid.clone(), Expr::Bin('+', Box::new(Expr::Var(pid.clone())), Box::new(Expr::Int("1".to_string())))));
+                        INCDEC_LINES.with(|m| m.borrow_mut().insert(n, '+'));
+                    out.push(Stmt::Assign(n, pid.clone(), Expr::Bin('+', Box::new(Expr::Var(pid.clone())), Box::new(Expr::Int("1".to_string())))));
                         *i += 1;
                         continue;
                     }
@@ -5338,7 +5342,8 @@ fn parse_stmts(lines: &[(usize, Vec<Tok>)], i: &mut usize, out: &mut Vec<Stmt>, 
                 if toks.len() == 2 {
                     if let Tok::Ident(pid) = &toks[1] {
                         check_ident(pid, n)?;
-                        out.push(Stmt::Assign(n, pid.clone(), Expr::Bin('-', Box::new(Expr::Var(pid.clone())), Box::new(Expr::Int("1".to_string())))));
+                        INCDEC_LINES.with(|m| m.borrow_mut().insert(n, '-'));
+                    out.push(Stmt::Assign(n, pid.clone(), Expr::Bin('-', Box::new(Expr::Var(pid.clone())), Box::new(Expr::Int("1".to_string())))));
                         *i += 1;
                         continue;
                     }
@@ -7312,6 +7317,7 @@ fn parse(src: &str) -> Result<Prog, String> {
                 if RTL_HB_NAMES.binary_search(&nm.to_ascii_lowercase().as_str()).is_ok() {
                     return Err("no main function: the first function has the name of a runtime hb_ function and may collide with it at link time (Harbour raises 9012 or fails to link; not measured in this increment)".to_string());
                 }
+                SYNTH_MAIN.with(|c| c.set(true));
                 funcs.push(Func { init: false, name: "main".to_string(), params: Vec::new(), ret: None, stmts: vec![Stmt::CallStmt(1, Expr::Call(nm, vec![]))], dyn_names: std::collections::HashSet::new() });
             }
             Some(_) => return Err("no main function: the first function is STATIC: Harbour raises runtime error 9012 at startup (not measured in this increment)".to_string()),
@@ -19826,6 +19832,8 @@ fn cg_expr(e: &Expr, env: &[CgLocal], sigs: &[Sig], strs: &mut Vec<String>, out:
     cg_expr_inner(e, env, sigs, strs, out, target);
     match e {
         Expr::Bin(op, a, b) if operr_simple(a) && operr_simple(b) => { if let Some(c) = operr_code_for_expr(e) { let _ = op; operr_rewrite(target, out, op_start, c); } }
+        Expr::Call(id, args) if args.iter().all(operr_simple) && operr_builtin_code(id, args.len()).is_some() => { operr_rewrite(target, out, op_start, operr_builtin_code(id, args.len()).unwrap()); }
+        Expr::Inc(_, d, _) => { operr_rewrite(target, out, op_start, if *d > 0 { 1086 } else { 1087 }); }
         Expr::Cmp(op, a, b) if operr_simple(a) && operr_simple(b) => { if let Some(c) = operr_code_for_cmp(op) { operr_rewrite(target, out, op_start, c); } }
         _ => {}
     }
@@ -27835,8 +27843,19 @@ hrm_contract_exit:
 // text on stderr (observed: "Error BASE/<code>  Argument error: <op>") and
 // the language frames, written by a relabelled copy of the hrm_fail writer.
 const OPERR_TABLE: &[(u32,&str)] = &[(1081,"+"),(1082,"-"),(1083,"*"),(1084,"/"),(1085,"%"),(1088,"^"),
-    (1073,"<"),(1074,"<="),(1075,">"),(1076,">="),(1086,"++"),(1087,"--"),(1080,"-"),(1077,".NOT."),(1066,"conditional")];
+    (1073,"<"),(1074,"<="),(1075,">"),(1076,">="),(1086,"++"),(1087,"--"),(1080,"-"),(1077,".NOT."),(1066,"conditional"),(1089,"ABS"),(1090,"INT"),(1093,"MAX"),(1094,"ROUND"),(1098,"VAL"),(1111,"LEN")];
+thread_local! {
+    static SYNTH_MAIN: std::cell::Cell<bool> = std::cell::Cell::new(false);
+    static INCDEC_LINES: std::cell::RefCell<std::collections::HashMap<usize, char>> = std::cell::RefCell::new(std::collections::HashMap::new());
+    static CUR_STMT_LINE: std::cell::Cell<usize> = std::cell::Cell::new(0);
+}
 fn operr_code_for_expr(e: &Expr) -> Option<u32> {
+    if let Expr::Bin(op, a, b) = e {
+        if matches!(&**a, Expr::Var(_)) && matches!(&**b, Expr::Int(t) if t == "1") {
+            let l = CUR_STMT_LINE.with(|c| c.get());
+            if INCDEC_LINES.with(|m| m.borrow().get(&l) == Some(op)) { return Some(if *op == '+' { 1086 } else { 1087 }); }
+        }
+    }
     match e {
         // The parser lowers unary minus to 0 - x.
         Expr::Bin('-', a, _) if matches!(&**a, Expr::Int(t) if t == "0") => Some(1080),
@@ -27863,25 +27882,35 @@ fn operr_rewrite(target: Target, out: &mut String, start: usize, code: u32) {
     let mut res = String::with_capacity(tail.len() + 64);
     for line in tail.split_inclusive('\n') {
         let t = line.trim_end_matches('\n');
+        let tgt = ["hbc_type_error", "hbc_len_error", "hbc_val_arg_error", "hbc_strarg_error"].iter().find(|g| t.ends_with(&format!(" {}", g))).copied();
+        let t2 = match tgt { Some(g) => t.replace(g, "hbc_type_error"), None => t.to_string() };
+        let t_orig = t;
+        let t = if t_orig.trim_start().starts_with("call") { t_orig } else { t2.as_str() };
         let inv = match t {
             "    jne hbc_type_error" => Some("je"),
             "    je hbc_type_error" => Some("jne"),
             "    jnz hbc_type_error" => Some("jz"),
             "    jmp hbc_type_error" => Some(""),
-            "    call hbc_divarg_error" => { res.push_str(&format!("    movq ${}, hbc_err_op(%rip)\n", code)); res.push_str(line); continue; }
+            "    call hbc_divarg_error" | "    call hbc_val_arg_error" => { res.push_str(&format!("    movq ${}, hbc_err_op(%rip)\n", code)); res.push_str(line); continue; }
             _ => None,
         };
         match inv {
-            Some("") => res.push_str(&format!("    movq ${}, hbc_err_op(%rip)\n    jmp hbc_type_error\n", code)),
-            Some(i) => { let l = fresh_lbl(); res.push_str(&format!("    {} .Lopok{}\n    movq ${}, hbc_err_op(%rip)\n    jmp hbc_type_error\n.Lopok{}:\n", i, l, code, l)); }
+            Some("") => res.push_str(&format!("    movq ${}, hbc_err_op(%rip)\n    jmp {}\n", code, tgt.unwrap_or("hbc_type_error"))),
+            Some(i) => { let l = fresh_lbl(); res.push_str(&format!("    {} .Lopok{}\n    movq ${}, hbc_err_op(%rip)\n    jmp {}\n.Lopok{}:\n", i, l, code, tgt.unwrap_or("hbc_type_error"), l)); }
             None => res.push_str(line),
         }
     }
     out.push_str(&res);
 }
+fn operr_builtin_code(id: &str, nargs: usize) -> Option<u32> {
+    for (name, code, n) in [("abs",1089u32,1usize),("int",1090,1),("max",1093,2),("round",1094,2),("val",1098,1),("len",1111,1)] {
+        if nargs == n && is_builtin(id, name) { return Some(code); }
+    }
+    None
+}
 fn operr_simple(e: &Expr) -> bool {
     match e {
-        Expr::Var(_) | Expr::Int(_) => true,
+        Expr::Var(_) | Expr::Int(_) | Expr::Str(_) => true,
         Expr::Bin(_, a, b) | Expr::Cmp(_, a, b) => operr_simple(a) && operr_simple(b),
         _ => false,
     }
@@ -27899,17 +27928,23 @@ fn operr_helper(target: Target) -> String {
     let body=format!("{}hrm_contract_exit:\n    movq $0, hbc_trace_top(%rip)\n{}{}",&fail[..a],tail,&fail[b..]);
     let body=body.replace("    .globl hrm_fail\n","").replace("hrm_fail","hbc_opf_fail")
         .replace(".Lhrmf_",".Lopf_").replace("hrm_contract_","hbc_opf_")
-        .replace("    mov 24(%rax), %rax\n",OPERR_LINE_PARSE);
+        .replace("    mov 24(%rax), %rax\n",OPERR_LINE_PARSE)
+        .replace(".Lopf_frame:\n    mov 80(%rsp), %rax\n    test %rax, %rax\n    jz hbc_opf_exit\n",".Lopf_frame:\n    mov 80(%rsp), %rax\n    test %rax, %rax\n    jz hbc_opf_exit\n    cmpq $0, (%rax)\n    jne .Lopf_notouter\n    cmpq $0, hbc_synth_main(%rip)\n    jne hbc_opf_exit\n.Lopf_notouter:\n");
     let rodata = if target == Target::Windows { ".section .rdata,\"r\"" } else { ".section .rodata" };
     let mut disp=String::from("\n    .text\nhbc_opf_dispatch:\n");
     let mut data=String::new();
     for (i,(c,t)) in OPERR_TABLE.iter().enumerate() {
         let msg=format!("Error BASE/{}  Argument error: {}",c,t);
-        disp.push_str(&format!("    cmp ${}, %r11\n    jne .Lopfd{}\n    lea .Lopfm{}(%rip), %rdi\n    mov ${}, %esi\n    jmp hbc_opf_fail\n.Lopfd{}:\n",c,i,i,msg.len(),i));
+        let frame = if t.chars().all(|ch| ch.is_ascii_uppercase()) && !t.is_empty() {
+            format!("    and $-16, %rsp\n    sub $64, %rsp\n    mov hbc_trace_top(%rip), %r10\n    mov %r10, (%rsp)\n    movq $0, 8(%rsp)\n    movq $0, 16(%rsp)\n    movq $0, 24(%rsp)\n    lea .Lopfn{}(%rip), %r10\n    mov %r10, 32(%rsp)\n    movq ${}, 40(%rsp)\n    mov %rsp, %r10\n    mov %r10, hbc_trace_top(%rip)\n", i, t.len())
+        } else { String::new() };
+        if !frame.is_empty() { data.push_str(&format!(".Lopfn{}:\n    .ascii \"{}\"\n", i, t)); }
+        disp.push_str(&format!("    cmp ${}, %r11\n    jne .Lopfd{}\n{}    lea .Lopfm{}(%rip), %rdi\n    mov ${}, %esi\n    jmp hbc_opf_fail\n.Lopfd{}:\n",c,i,frame,i,msg.len(),i));
         data.push_str(&format!(".Lopfm{}:\n    .ascii \"{}\"\n",i,msg));
     }
     disp.push_str("    jmp hbc_type_error_plain\n");
-    format!("{}{}\n{}\n    .text\n{}",disp,rodata,data,body)
+    let synth = if SYNTH_MAIN.with(|c| c.get()) { 1 } else { 0 };
+    format!("{}{}\n{}\n    .data\n    .align 8\nhbc_synth_main: .quad {}\n    .text\n{}",disp,rodata,data,synth,body)
 }
 // Str(Dyn) argument error in a threaded program (no macro context):
 // Harbour's terminal BASE/1099 text on stderr, "Called from STR(0)" then
@@ -31081,6 +31116,7 @@ fn cg_stmts(stmts: &[Stmt], env: &mut Vec<CgLocal>, frame: &mut usize, sigs: &[S
         if shared_local::active() {out.push_str("    call hbc_sarr_collect\n");}
         if open { ovf_stmt_end(strs); }
         let traced = stmt_may_raise_or_call(s, env, sigs);
+        CUR_STMT_LINE.with(|c| c.set(stmt_line(s)));
         let name = fname.split("__br").next().unwrap_or(fname);
         if traced {
             trace_location(name, stmt_line(s), strs, out);
@@ -41229,6 +41265,7 @@ hbc_dyn_to_log:
 hbc_dynlog_error:
     cmpq $0, hbc_seq_edepth(%rip)
     jne .Lseqx_dynlog
+    # @OPERR_GO3@
     lea .Llogmsg(%rip), %rsi
     mov $39, %edx
     mov $1, %eax
@@ -41803,8 +41840,10 @@ hbc_round_arg_error:
 # C/D sections). Without an enclosing BEGIN SEQUENCE/TRY: clean exit 1
 # (Harbour opens a dialog; registered failure-mode difference).
 hbc_val_arg_error:
+    # @OPERR_CLR@
     cmpq $0, hbc_seq_edepth(%rip)
     jne .Lseqt_valarg
+    # @OPERR_GO2@
     lea .Lroundargmsg(%rip), %rsi
     mov $15, %edx
     mov $1, %eax
@@ -41879,8 +41918,10 @@ hbc_divarg_error:
     syscall
 
 hbc_strarg_error:
+    # @OPERR_CLR@
     cmpq $0, hbc_seq_edepth(%rip)
     jne .Lseqt_strarg
+    # @OPERR_GO2@
     lea .Lstrargmsg(%rip), %rsi
     mov $18, %edx
     mov $1, %eax
@@ -42147,8 +42188,10 @@ hbc_asize_neg:
 # dialog hangs headless (oracle n2): this clean exit 1 is the registered
 # failure mode for the same error condition, not a compat success.
 hbc_len_error:
+    # @OPERR_CLR@
     cmpq $0, hbc_seq_edepth(%rip)
     jne .Lseqx_len
+    # @OPERR_GO2@
     lea .Llenerrmsg(%rip), %rsi
     mov $20, %edx
     mov $1, %eax
@@ -43549,14 +43592,15 @@ fn finalize_trace(mut out: String, target: Target) -> String {
             out.push_str("\n    .text\nhbc_cmp_error:\n    xor %eax, %eax\n    cmp $1, %r9d\n    jne 1f\n    mov $1073, %eax\n1:  cmp $2, %r9d\n    jne 2f\n    mov $1075, %eax\n2:  cmp $3, %r9d\n    jne 3f\n    mov $1074, %eax\n3:  cmp $4, %r9d\n    jne 4f\n    mov $1076, %eax\n4:  mov %rax, hbc_err_op(%rip)\n    jmp hbc_type_error\n");
         }
     }
-    if out.contains("hbc_err_op(%rip)") && operr_enabled(target) {
+    if (out.contains("hbc_err_op(%rip)") || out.contains("# @OPERR_GO3@")) && operr_enabled(target) {
         out = out.replace("    # @OPERR_CLR@\n","    mov hbc_err_op(%rip), %r11\n    movq $0, hbc_err_op(%rip)\n")
             .replace("    # @OPERR_GO@\n","    test %r11, %r11\n    jnz hbc_opf_dispatch\n    jmp hbc_type_error_plain\nhbc_type_error_plain:\n")
-            .replace("    # @OPERR_GO2@\n","    test %r11, %r11\n    jnz hbc_opf_dispatch\n");
+            .replace("    # @OPERR_GO2@\n","    test %r11, %r11\n    jnz hbc_opf_dispatch\n")
+            .replace("    # @OPERR_GO3@\n","    mov $1066, %r11d\n    jmp hbc_opf_dispatch\n");
         out.push_str(&operr_helper(target));
         out.push_str("\n    .bss\n    .align 8\nhbc_err_op: .skip 8\n    .text\n");
     } else {
-        out = out.replace("    # @OPERR_CLR@\n","").replace("    # @OPERR_GO@\n","").replace("    # @OPERR_GO2@\n","");
+        out = out.replace("    # @OPERR_CLR@\n","").replace("    # @OPERR_GO@\n","").replace("    # @OPERR_GO2@\n","").replace("    # @OPERR_GO3@\n","");
     }
     if out.contains("call hbc_str_dyn_fail") {
         out.push_str(&str_dyn_fail_helper(target));

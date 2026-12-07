@@ -1,0 +1,5 @@
+
+Error BASE/1089  Argument error: ABS
+Called from ABS(0)  
+Called from PROBE(6)  
+Called from MAIN(2)  

@@ -611,7 +611,7 @@ pos2 tests/t613_log_dyn_hcopy_hfill.prg tests/expectations/qout/t613_log_dyn_hco
 pos2 tests/t614_log_dyn_balance.prg tests/expectations/qout/t614_log_dyn_balance.linux.out tests/expectations/qout/t614_log_dyn_balance.windows.out
 posx tests/t615_valtype_hash_miss.prg 1 Bound error: array access\nCallstack:\n  at main (tests/t615_valtype_hash_miss.prg:6)
 posx tests/t616_hash_read_miss.prg 1 Bound error: array access\nCallstack:\n  at main (tests/t616_hash_read_miss.prg:5)
-posx tests/t617_dyn_nil_condition.prg 1 Type error: condition is not a logical\nCallstack:\n  at main (tests/t617_dyn_nil_condition.prg:7)
+posxe tests/t617_dyn_nil_condition.prg 1 tests/expectations/rt2/t617_dyn_nil_condition.linux.out tests/expectations/rt2/t617_dyn_nil_condition.linux.err tests/expectations/rt2/t617_dyn_nil_condition.windows.out
 pos2 tests/t618_log_dyn_if_cell.prg tests/expectations/qout/t618_log_dyn_if_cell.linux.out tests/expectations/qout/t618_log_dyn_if_cell.windows.out
 pos2 tests/t619_procedure_kw.prg tests/expectations/qout/t619_procedure_kw.linux.out tests/expectations/qout/t619_procedure_kw.windows.out
 pos2 tests/t620_comment_forms.prg tests/expectations/qout/t620_comment_forms.linux.out tests/expectations/qout/t620_comment_forms.windows.out
@@ -706,11 +706,11 @@ pos2 tests/t708_print_dyn_bool.prg tests/expectations/qout/t708_print_dyn_bool.l
 pos2 tests/t709_print_dyn_bool_return.prg tests/expectations/qout/t709_print_dyn_bool_return.linux.out tests/expectations/qout/t709_print_dyn_bool_return.windows.out
 pos2 tests/t710_print_dyn_all_scalars.prg tests/expectations/qout/t710_print_dyn_all_scalars.linux.out tests/expectations/qout/t710_print_dyn_all_scalars.windows.out
 pos2 tests/t712_dyn_cond_bool.prg tests/expectations/qout/t712_dyn_cond_bool.linux.out tests/expectations/qout/t712_dyn_cond_bool.windows.out
-posx2 tests/t713_dyn_cond_int.prg 1 tests/expectations/qout/t713_dyn_cond_int.linux.out tests/expectations/qout/t713_dyn_cond_int.windows.out
-posx2 tests/t714_dyn_cond_string.prg 1 tests/expectations/qout/t714_dyn_cond_string.linux.out tests/expectations/qout/t714_dyn_cond_string.windows.out
+posxe tests/t713_dyn_cond_int.prg 1 tests/expectations/rt2/t713_dyn_cond_int.linux.out tests/expectations/rt2/t713_dyn_cond_int.linux.err tests/expectations/qout/t713_dyn_cond_int.windows.out
+posxe tests/t714_dyn_cond_string.prg 1 tests/expectations/rt2/t714_dyn_cond_string.linux.out tests/expectations/rt2/t714_dyn_cond_string.linux.err tests/expectations/qout/t714_dyn_cond_string.windows.out
 neg tests/t715_dyn_cond_str_elem_neg.prg a bare value is not a condition in this PoC
 pos2 tests/t716_while_dyn_cond.prg tests/expectations/qout/t716_while_dyn_cond.linux.out tests/expectations/qout/t716_while_dyn_cond.windows.out
-posx2 tests/t717_while_dyn_int.prg 1 tests/expectations/qout/t717_while_dyn_int.linux.out tests/expectations/qout/t717_while_dyn_int.windows.out
+posxe tests/t717_while_dyn_int.prg 1 tests/expectations/rt2/t717_while_dyn_int.linux.out tests/expectations/rt2/t717_while_dyn_int.linux.err tests/expectations/qout/t717_while_dyn_int.windows.out
 pos2 tests/t718_dyn_pin_int_nil_call.prg tests/expectations/qout/t718_dyn_pin_int_nil_call.linux.out tests/expectations/qout/t718_dyn_pin_int_nil_call.windows.out
 pos2 tests/t719_dyn_pin_str_nil_call_neg.prg tests/expectations/qout/t719_dyn_pin_str_nil_call_neg.linux.out tests/expectations/qout/t719_dyn_pin_str_nil_call_neg.windows.out
 pos2 tests/t720_qq_basic.prg tests/expectations/qout/t720_qq_basic.linux.out tests/expectations/qout/t720_qq_basic.windows.out
@@ -891,7 +891,7 @@ pos2 tests/t891_inc_effects.prg tests/expectations/qout/t891_inc_effects.linux.o
 pos2 tests/t892_inc_effects.prg tests/expectations/qout/t892_inc_effects.linux.out tests/expectations/qout/t892_inc_effects.windows.out
 neg tests/t894_inc_capture_neg.prg codeblock captures are not in
 neg tests/t895_inc_float_neg.prg integer variable lvalues only
-posx tests/t896_inc_dyn_neg.prg 1 Type error: NIL used as a number\nCallstack:\n  at main (tests/t896_inc_dyn_neg.prg:3)
+posxe tests/t896_inc_dyn_neg.prg 1 tests/expectations/rt2/t896_inc_dyn_neg.linux.out tests/expectations/rt2/t896_inc_dyn_neg.linux.err tests/expectations/rt2/t896_inc_dyn_neg.windows.out
 pos tests/t897_inc_elem_neg.prg \n         1
 neg tests/t898_inc_literal_neg.prg requires a variable lvalue
 neg tests/t899_inc_readonly_neg.prg read-only variable

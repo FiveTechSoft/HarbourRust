@@ -1,0 +1,5 @@
+
+Error BASE/1094  Argument error: ROUND
+Called from ROUND(0)  
+Called from PROBE(6)  
+Called from MAIN(2)  

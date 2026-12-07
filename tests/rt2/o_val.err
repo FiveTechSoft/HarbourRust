@@ -1,0 +1,5 @@
+
+Error BASE/1098  Argument error: VAL
+Called from VAL(0)  
+Called from PROBE(6)  
+Called from MAIN(2)  

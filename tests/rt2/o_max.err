@@ -1,0 +1,5 @@
+
+Error BASE/1093  Argument error: MAX
+Called from MAX(0)  
+Called from PROBE(6)  
+Called from MAIN(2)  
