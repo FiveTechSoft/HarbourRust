@@ -34,7 +34,7 @@ fn expand(args: &[String], base: &Path, depth: usize, plan: &mut Plan) -> Result
     for a in args {
         let a = a.as_str();
         if a.contains('"') || a.contains('\'') { return Err(format!("quoted token `{}` (quotes in command lines or project files are not modelled)", a)); }
-        if !a.starts_with('-') {
+        if !a.starts_with('-') && !a.starts_with('@') {
             let low = a.to_ascii_lowercase();
             if low.ends_with(".hbp") || low.ends_with(".hbm") {
                 let path = resolve(base, a);
@@ -55,6 +55,24 @@ fn expand(args: &[String], base: &Path, depth: usize, plan: &mut Plan) -> Result
             continue;
         }
         match a {
+            // HBMK-1: options whose only effect in hbmk2 is on the C compile/link or a Windows resource;
+            // the observable program is the same as without them (probed against the oracle).
+            "-mt" | "-cpp" | "-gui" | "-debug" | "-ignore" => {}
+            "-gtcgi" => plan.gtstd = true,
+            _ if ["-warn=", "-cflag=", "-prgflag=", "-ldflag=", "-icon="].iter().any(|k| a.starts_with(k)) => {}
+            _ if a.eq_ignore_ascii_case("-main=main") || a == "-plat=linux" || a == "-comp=gcc" => {}
+            _ if a.starts_with('@') && a.len() > 1 => {
+                let path = resolve(base, &a[1..]);
+                let text = std::fs::read_to_string(&path).map_err(|_| format!("cannot open list file {}", a))?;
+                let dir = path.parent().map(|p| p.to_path_buf()).unwrap_or_else(|| PathBuf::from("."));
+                let mut toks: Vec<String> = Vec::new();
+                for line in text.lines() {
+                    let line = line.trim();
+                    if line.is_empty() || line.starts_with('#') { continue; }
+                    toks.extend(line.split_whitespace().map(|s| s.to_string()));
+                }
+                expand(&toks, &dir, depth + 1, plan)?;
+            }
             "-n" | "-n1" | "-n2" | "-hbexe" | "-std" | "-st" | "-static" | "-fullstatic"
             | "-optim" | "-optim-" | "-strip" | "-strip-" | "-inc" | "-inc-" | "-trace" | "-trace-" | "-debug-" | "-w0" | "-w1" | "-w2" | "-w3"
             | "-es0" | "-es1" | "-beep-" | "-ignore-" | "-nulrdd-" | "-pic" | "-pic-" | "-map-" | "-cpp-" | "-clean-" | "-rebuild-" => {
@@ -87,9 +105,17 @@ pub fn run(args: &[String]) -> i32 {
     let mut plan = Plan { sources: Vec::new(), out: None, incs: Vec::new(), defs: Vec::new(), run: false, gtstd: false, es2: false, warn_hi: false, quiet: false };
     if let Err(e) = expand(args, &base, 0, &mut plan) { return rej(&e); }
     if plan.sources.is_empty() { return rej("no source file"); }
-    if plan.sources.len() > 1 { return rej("more than one source file (hbc compiles one module, no linking of several .prg)"); }
     if plan.es2 && plan.warn_hi { return rej("-w2/-w3 with -es2 turns Harbour warnings into errors that hbc does not report"); }
     if !plan.gtstd { eprintln!("{}", GT_NOTE); }
+    // Several .prg: the module that defines Main is the entry (as with the oracle), the others are extra units.
+    let mut extra: Vec<PathBuf> = Vec::new();
+    if plan.sources.len() > 1 {
+        let has_main = |p: &PathBuf| std::fs::read_to_string(p).map(|t| t.lines().any(|l| { let w: Vec<String> = l.split_whitespace().map(|x| x.to_ascii_lowercase()).collect(); w.len() >= 2 && (w[0] == "procedure" || w[0] == "function") && (w[1] == "main" || w[1].starts_with("main(")) })).unwrap_or(false);
+        let k = plan.sources.iter().position(|p| has_main(p)).unwrap_or(0);
+        let first = plan.sources.remove(k);
+        extra = std::mem::take(&mut plan.sources);
+        plan.sources = vec![first];
+    }
     let src = plan.sources[0].clone();
     if !src.exists() { eprintln!("Cannot open {}, assumed external", src.display()); return 6; }
     let out = plan.out.clone().unwrap_or_else(|| PathBuf::from(src.file_stem().unwrap_or_default()));
@@ -100,6 +126,7 @@ pub fn run(args: &[String]) -> i32 {
     let mut c = Command::new(exe);
     c.arg("--hbc-compile");
     c.arg(&src).arg(&out);
+    for e in &extra { if !e.exists() { eprintln!("Cannot open {}, assumed external", e.display()); return 6; } c.arg(format!("--with={}", e.display())); }
     if let Some(d) = src.parent() { if !d.as_os_str().is_empty() { c.arg("-I").arg(d); } }
     for i in &plan.incs { c.arg("-I").arg(i); }
     for d in &plan.defs { c.arg(format!("-D{}", d)); }
