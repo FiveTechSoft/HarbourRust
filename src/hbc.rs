@@ -1622,7 +1622,7 @@ impl P {
                 let mut args = Vec::new();
                 if self.peek() != Some(&Tok::RParen) {
                     loop {
-                        args.push(self.expr()?);
+                        if matches!(self.peek(), Some(Tok::Comma | Tok::RParen)) { args.push(Expr::Nil); } else { args.push(self.expr()?); }
                         match self.bump() {
                             Some(Tok::Comma) => continue,
                             Some(Tok::RParen) => break,
@@ -1631,6 +1631,24 @@ impl P {
                     }
                 } else { self.pos += 1; }
                 e = Expr::Send(Box::new(Expr::SelfObj), name, args);
+            } else if self.peek() == Some(&Tok::LBracket) {
+                // `::slot[i]` (also `[i, j]` / `[i][j]`): the DATA read is indexed through
+                // the same appended helper as `f(args)[i]`, so the shared-array
+                // ownership rules of the helper's parameter apply to the temporary.
+                while self.peek() == Some(&Tok::LBracket) {
+                    self.pos += 1;
+                    let mut idx = self.expr()?;
+                    loop {
+                        AIDX_USED.with(|c| c.set(true));
+                        let hn = AIDX_NAME.with(|c| c.borrow().clone());
+                        e = Expr::Call(hn, vec![e, idx]);
+                        match self.bump() {
+                            Some(Tok::RBracket) => break,
+                            Some(Tok::Comma) => { idx = self.expr()?; }
+                            _ => return Err(format!("line {}: expected `]` after the index of a member read", self.n)),
+                        }
+                    }
+                }
             }
         }
         while self.peek() == Some(&Tok::Colon) {
@@ -1659,7 +1677,7 @@ impl P {
                 self.pos += 1;
                 if self.peek() != Some(&Tok::RParen) {
                     loop {
-                        args.push(self.expr()?);
+                        if matches!(self.peek(), Some(Tok::Comma | Tok::RParen)) { args.push(Expr::Nil); } else { args.push(self.expr()?); }
                         match self.bump() {
                             Some(Tok::Comma) => continue,
                             Some(Tok::RParen) => break,
@@ -4454,6 +4472,36 @@ fn parse_stmts(lines: &[(usize, Vec<Tok>)], i: &mut usize, out: &mut Vec<Stmt>, 
                         return Err(format!("line {}: expected `name[idx] := expr`", n));
                     }
                     let idx = parse_expr_tokens(toks[2..rb].to_vec(), n)?;
+                    // CHAIN-1: `a[i] := b[j] := ... := literal` (right-associative, one
+                    // element target per link, a bracket-free index, final value a
+                    // single literal token) stores the literal in the LAST target and
+                    // copies it leftwards; with a literal source there is nothing to
+                    // evaluate twice, so the order of the stores is unobservable.
+                    {
+                        let mut targets: Vec<(String, Vec<Tok>)> = vec![(id.clone(), toks[2..rb].to_vec())];
+                        let mut p = rb + 2;
+                        let mut chained = false;
+                        while p + 3 < toks.len() {
+                            let (Tok::Ident(nm), Tok::LBracket) = (&toks[p], &toks[p + 1]) else { break };
+                            let Some(off) = toks[p + 2..].iter().position(|t| matches!(t, Tok::RBracket | Tok::LBracket)) else { break };
+                            if !matches!(toks[p + 2 + off], Tok::RBracket) || !matches!(toks.get(p + 3 + off), Some(Tok::Assign | Tok::Eq)) { break; }
+                            targets.push((nm.clone(), toks[p + 2..p + 2 + off].to_vec()));
+                            p = p + 4 + off;
+                            chained = true;
+                        }
+                        if chained && p + 1 == toks.len() && matches!(toks[p], Tok::Int(_) | Tok::Str(_) | Tok::LogT | Tok::LogF) && targets.iter().all(|(_, t)| !t.is_empty()) {
+                            let lit = parse_expr_tokens(vec![toks[p].clone()], n)?;
+                            let mut prev: Option<(String, Expr)> = None;
+                            for (nm, it) in targets.iter().rev() {
+                                let ix = parse_expr_tokens(it.clone(), n)?;
+                                let val = match &prev { None => lit.clone(), Some((pn, pi)) => Expr::Index(pn.clone(), Box::new(pi.clone())) };
+                                out.push(Stmt::ArrSet(n, nm.clone(), ix.clone(), val));
+                                prev = Some((nm.clone(), ix));
+                            }
+                            *i += 1;
+                            continue;
+                        }
+                    }
                     let e = parse_expr_tokens(toks[rb + 2..].to_vec(), n)?;
                     out.push(Stmt::ArrSet(n, id, idx, e));
                     *i += 1;
@@ -4612,6 +4660,15 @@ fn parse_stmts(lines: &[(usize, Vec<Tok>)], i: &mut usize, out: &mut Vec<Stmt>, 
                     }
                     let e = parse_expr_tokens(inner[comma + 1..].to_vec(), n)?;
                     match head {
+                        // `AAdd(::slot, x)` / `ASize(::slot, n)` as a statement: shared arrays
+                        // keep identity across aliases, so growing a local alias of the DATA
+                        // read grows the member's array (B2: arrays in DATA).
+                        [Tok::ColonColon, Tok::Ident(m)] if is_builtin(&id, "aadd") || is_builtin(&id, "asize") => {
+                            check_ident(m, n)?;
+                            let tmp = format!("hbc_slotalias_{}_{}", n, out.len());
+                            out.push(Stmt::Local(n, tmp.clone(), Expr::SelfGet(m.clone())));
+                            if is_builtin(&id, "aadd") { out.push(Stmt::AAdd(n, tmp, e)); } else { out.push(Stmt::ASize(n, tmp, e)); }
+                        }
                         [Tok::Ident(v)] => {
                             check_ident(v, n)?;
                             if is_builtin(&id, "hb_hdel") {
@@ -5145,6 +5202,21 @@ fn parse_stmts(lines: &[(usize, Vec<Tok>)], i: &mut usize, out: &mut Vec<Stmt>, 
                         check_ident(mname, n)?;
                         let e = parse_expr_tokens(rest.to_vec(), n)?;
                         out.push(Stmt::SelfSet(n, mname.clone(), e));
+                        *i += 1;
+                    }
+                    [Tok::ColonColon, Tok::Ident(mname), Tok::LBracket, rest @ ..] if self_slot_store(rest).is_some() => {
+                        // `::slot[i] := e`, `::slot[i][j] := e`, `::slot[i,j] := e`: store
+                        // through an alias of the member array (shared arrays keep
+                        // identity; B2 arrays in DATA).
+                        check_ident(mname, n)?;
+                        let (idxs, vstart) = self_slot_store(rest).unwrap();
+                        let mut ix: Vec<Expr> = Vec::new();
+                        for t in idxs { ix.push(parse_expr_tokens(t, n)?); }
+                        let e = parse_expr_tokens(rest[vstart..].to_vec(), n)?;
+                        let tmp = format!("hbc_slotalias_{}_{}", n, out.len());
+                        out.push(Stmt::Local(n, tmp.clone(), Expr::SelfGet(mname.clone())));
+                        if ix.len() == 1 { out.push(Stmt::ArrSet(n, tmp, ix.remove(0), e)); }
+                        else { let b = ix.pop().unwrap(); let a = ix.pop().unwrap(); out.push(Stmt::ArrSet2(n, tmp, a, b, e)); }
                         *i += 1;
                     }
                     [Tok::ColonColon, Tok::Ident(mname), op_tok @ (Tok::Plus | Tok::Minus | Tok::Star), Tok::Eq, rest @ ..] => {
@@ -6723,12 +6795,21 @@ fn parse(src: &str) -> Result<Prog, String> {
                         if matches!(rest.get(end + 1), Some(Tok::Ident(word)) if word.eq_ignore_ascii_case("inline")) {
                             check_ident(name, ln)?;
                             let params = parse_param_names(&rest[..end], ln)?;
-                            let expr = parse_expr_tokens(rest[end + 2..].to_vec(), ln)?;
+                            // INLINE-ASSIGN: `::m := e` as the body stores and returns the NEW
+                            // slot value (oracle: Setn(7) prints 7, Bump() prints 8).
+                            let body = &rest[end + 2..];
+                            let stmts = match body {
+                                [Tok::ColonColon, Tok::Ident(m), Tok::Assign, r @ ..] if !r.is_empty() => vec![
+                                    Stmt::SelfSet(ln, m.clone(), parse_expr_tokens(r.to_vec(), ln)?),
+                                    Stmt::Ret(ln, Some(Expr::SelfGet(m.clone()))),
+                                ],
+                                _ => vec![Stmt::Ret(ln, Some(parse_expr_tokens(body.to_vec(), ln)?))],
+                            };
                             decl.methods.push((name.clone(), params.clone(), false));
                             decl.inline_methods.push(name.to_lowercase());
                             methods.push(MethodDef { class_name: decl.name.clone(), f: Func {
                                 init: false, name: format!("{}__{}", decl.name, name), params,
-                                ret: None, stmts: vec![Stmt::Ret(ln, Some(expr))],
+                                ret: None, stmts,
                                 dyn_names: std::collections::HashSet::new(),
                             }});
                             i += 1;
@@ -6872,6 +6953,21 @@ fn parse(src: &str) -> Result<Prog, String> {
                         decl.methods.push((m.clone(), ps, false));
                         i += 1;
                     }
+                    // SETGET method: one out-of-line method serves as both the ACCESS and
+                    // the ASSIGN route of a same-named virtual member (oracle: read calls
+                    // it with no argument, `o:m := v` calls it with v).
+                    [Tok::KwMethod, Tok::Ident(m), Tok::LParen, rest @ .., Tok::RParen, Tok::Ident(k)] if k.eq_ignore_ascii_case("setget") => {
+                        check_ident(m, ln)?;
+                        let ps = parse_param_names(rest, ln)?;
+                        let lname = m.to_lowercase();
+                        if decl.datas.iter().any(|(d, _)| d.eq_ignore_ascii_case(m)) || decl.virtuals.iter().any(|(n, _, _, _)| *n == lname) {
+                            return Err(format!("line {}: `METHOD {} SETGET` collides with a DATA or virtual member of the same name", ln, m));
+                        }
+                        decl.methods.push((m.clone(), ps, false));
+                        let cur_code = marks.last().map(|m| m.2).unwrap_or(0);
+                        decl.virtuals.push((lname.clone(), Some((lname.clone(), true)), Some((lname, true)), cur_code));
+                        i += 1;
+                    }
                     [Tok::KwMethod, Tok::Ident(m), Tok::LParen, rest @ .., Tok::RParen, Tok::KwConstructor] => {
                         check_ident(m, ln)?;
                         let ps = parse_param_names(rest, ln)?;
@@ -6936,6 +7032,12 @@ fn parse(src: &str) -> Result<Prog, String> {
                 // spelling of a method implementation (hbclass; oracle
                 // mf1: METHOD FUNCTION run() CLASS MFC prints 7).
                 [Tok::KwMethod, Tok::KwFunction, Tok::Ident(m), Tok::LParen, rest @ .., Tok::RParen, Tok::KwClass, Tok::Ident(c)] => {
+                    check_ident(m, n)?; check_ident(c, n)?;
+                    (m.clone(), parse_param_names(rest, n)?, c.clone())
+                }
+                // `METHOD Class:Name(params)` is hbclass's other spelling of the
+                // implementation header (same meaning as `METHOD Name(params) CLASS Class`).
+                [Tok::KwMethod, Tok::Ident(c), Tok::Colon, Tok::Ident(m), Tok::LParen, rest @ .., Tok::RParen] => {
                     check_ident(m, n)?; check_ident(c, n)?;
                     (m.clone(), parse_param_names(rest, n)?, c.clone())
                 }
@@ -7402,6 +7504,33 @@ fn static_dyn(id: &str) -> bool { STATIC_DYN.with(|s|s.borrow().contains(id)) }
 // heap object, Dyn casilla {tag 16, object pointer})?
 thread_local! {static SHARED_CALLBACK_IDS: std::cell::RefCell<std::collections::HashSet<usize>> = std::cell::RefCell::new(std::collections::HashSet::new());}
 thread_local! {static SHARED_BLOCK_PARAMS: std::cell::RefCell<Vec<String>> = std::cell::RefCell::new(Vec::new());}
+// `rest` starts after `::m[`. Returns the index token groups (1 or 2) and where the
+// right-hand side starts, for `i] := e`, `i][j] := e` and `i,j] := e`.
+fn self_slot_store(rest: &[Tok]) -> Option<(Vec<Vec<Tok>>, usize)> {
+    let mut groups: Vec<Vec<Tok>> = Vec::new();
+    let mut cur: Vec<Tok> = Vec::new();
+    let mut depth = 0usize;
+    let mut p = 0usize;
+    loop {
+        let t = rest.get(p)?;
+        match t {
+            Tok::LParen | Tok::LBrace => { depth += 1; cur.push(t.clone()); }
+            Tok::RParen | Tok::RBrace => { depth = depth.checked_sub(1)?; cur.push(t.clone()); }
+            Tok::LBracket if depth == 0 => return None,
+            Tok::Comma if depth == 0 => { if cur.is_empty() { return None; } groups.push(std::mem::take(&mut cur)); }
+            Tok::RBracket if depth == 0 => {
+                if cur.is_empty() { return None; }
+                groups.push(std::mem::take(&mut cur));
+                if matches!(rest.get(p + 1), Some(Tok::LBracket)) { p += 2; continue; }
+                if matches!(rest.get(p + 1), Some(Tok::Assign)) && rest.len() > p + 2 && groups.len() <= 2 { return Some((groups, p + 2)); }
+                return None;
+            }
+            _ => cur.push(t.clone()),
+        }
+        p += 1;
+    }
+}
+
 fn is_sarr(id: &str) -> bool { module_static::current(id) == Some(Ty::Dyn) || shared_local::current(id) || SHARED_BLOCK_PARAMS.with(|v|v.borrow().iter().any(|p|p==id)) }
 
 // S4 shared module array multi-level STORE. Harbour order (probes
