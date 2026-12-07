@@ -1,0 +1,3 @@
+Type error: NIL used as a number
+Callstack:
+  at main (tests/t896_inc_dyn_neg.prg:3)

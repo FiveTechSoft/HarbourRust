@@ -19,6 +19,7 @@ for target in ['linux','windows']:
   rc=int((d/'candidate.rc').read_text());out=(d/'candidate.stdout').read_bytes();err=(d/'candidate.stderr').read_bytes();want_rc=None;want_err=b''
   if kind=='streams':sp,ep=rest.split();want=(R/sp).read_bytes();want_err=(R/ep).read_bytes()
   elif kind=='streams2':lp,wp,ep=rest.split();want=(R/(lp if target=='linux'else wp)).read_bytes();want_err=(R/ep).read_bytes()
+  elif kind=='posxe':v,lp,ep,wp=rest.split();want_rc=int(v);want=(R/(lp if target=='linux'else wp)).read_bytes();want_err=(R/ep).read_bytes() if target=='linux' else b''
   elif kind=='posx2':v,lp,wp=rest.split();want_rc=int(v);want=(R/(lp if target=='linux'else wp)).read_bytes()
   elif kind=='pos2':sp=rest.split()[0 if target=='linux'else 1];want=(R/sp).read_bytes()
   else:

@@ -171,7 +171,7 @@
       "reason": "CurDir is outside the PE backend; includes diagnostic precedence differences."
     },
     {
-      "kind": "posx",
+      "kind": "posxe",
       "source": "tests/t896_inc_dyn_neg.prg",
       "rc": 1,
       "stderr": "error: line 3: Dyn expression ++/-- requires ordinary Linux non-macro local storage; PRIVATE/PUBLIC, static, shared and byref storage are outside this increment\n",

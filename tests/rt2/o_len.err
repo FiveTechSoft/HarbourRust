@@ -1,0 +1,5 @@
+
+Error BASE/1111  Argument error: LEN
+Called from LEN(0)  
+Called from PROBE(6)  
+Called from MAIN(2)  

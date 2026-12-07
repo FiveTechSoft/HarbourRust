@@ -1,0 +1,5 @@
+
+Error BASE/1102  Argument error: UPPER
+Called from UPPER(0)  
+Called from PROBE(6)  
+Called from MAIN(2)  

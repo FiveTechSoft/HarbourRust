@@ -8,7 +8,7 @@ pub fn init(ff:&[Func]){
  ACTIVE.with(|v|v.set(yes&&DECIMAL_LOCAL_PROFILE.with(|v|v.get())&&!MACRO_CONTEXT.with(|v|v.get())&&!EXTERNS.with(|v|!v.borrow().is_empty())&&!module_static::has_objects()));
 }
 pub fn expr(e:&Expr,own:&std::collections::HashSet<String>,ret:&std::collections::HashSet<String>)->bool{
- match e{Expr::Var(n)=>own.contains(n),Expr::DArrNew=>true,Expr::Call(id,_)=>ret.contains(id),Expr::Send(_,n,_)=>method_results::choices(n).iter().any(|(_,f)|ret.contains(f)),_=>false}
+ match e{Expr::Var(n)=>own.contains(n),Expr::DArrNew|Expr::SelfGet(_)=>true,Expr::Call(id,_)=>ret.contains(id),Expr::Send(_,n,_)=>method_results::choices(n).iter().any(|(_,f)|ret.contains(f)),_=>false}
 }
 
 pub fn runtime(s:String)->String{

@@ -1,0 +1,5 @@
+
+Error BASE/1110  Argument error: SUBSTR
+Called from SUBSTR(0)  
+Called from PROBE(6)  
+Called from MAIN(2)  

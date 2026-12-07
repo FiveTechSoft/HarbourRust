@@ -670,6 +670,14 @@ fn valtype_float_arithmetic(e: &Expr) -> bool {
 }
 
 fn cg_f64_load(e: &Expr, env: &[CgLocal], sigs: &[Sig], strs: &mut Vec<String>, out: &mut String, target: Target) {
+    let op_start = out.len();
+    cg_f64_load_inner(e, env, sigs, strs, out, target);
+    if let Expr::Bin(_, a, b) = e {
+        if operr_simple(a) && operr_simple(b) { if let Some(c) = operr_code_for_expr(e) { operr_rewrite(target, out, op_start, c); } }
+    }
+    if let Expr::Call(id, args) = e { if args.iter().all(operr_simple) { if let Some(c) = operr_builtin_code(id, args.len()) { operr_rewrite(target, out, op_start, c); } } }
+}
+fn cg_f64_load_inner(e: &Expr, env: &[CgLocal], sigs: &[Sig], strs: &mut Vec<String>, out: &mut String, target: Target) {
     match e {
         Expr::Set(..) => unreachable!("inline `:=` is restricted to integer/logical values in this increment (checked)"),
         Expr::Seq(es) => {
@@ -930,6 +938,7 @@ thread_local! {
     // set while a codeblock body is checked/emitted, where hb_PValue is a
     // named rejection (it would expose the block's own parameters).
     static CUR_FN: std::cell::RefCell<String> = std::cell::RefCell::new(String::new());
+    static THREADSTATIC_LINES: std::cell::RefCell<Vec<usize>> = std::cell::RefCell::new(Vec::new());
     static CUR_PARAMS: std::cell::RefCell<Vec<String>> = std::cell::RefCell::new(Vec::new());
     static RETAGGED_DATE: std::cell::RefCell<Vec<(String, String)>> = std::cell::RefCell::new(Vec::new());
     static IN_BLOCK: std::cell::Cell<bool> = std::cell::Cell::new(false);
@@ -1621,7 +1630,7 @@ impl P {
                 let mut args = Vec::new();
                 if self.peek() != Some(&Tok::RParen) {
                     loop {
-                        args.push(self.expr()?);
+                        if matches!(self.peek(), Some(Tok::Comma | Tok::RParen)) { args.push(Expr::Nil); } else { args.push(self.expr()?); }
                         match self.bump() {
                             Some(Tok::Comma) => continue,
                             Some(Tok::RParen) => break,
@@ -1630,6 +1639,24 @@ impl P {
                     }
                 } else { self.pos += 1; }
                 e = Expr::Send(Box::new(Expr::SelfObj), name, args);
+            } else if self.peek() == Some(&Tok::LBracket) {
+                // `::slot[i]` (also `[i, j]` / `[i][j]`): the DATA read is indexed through
+                // the same appended helper as `f(args)[i]`, so the shared-array
+                // ownership rules of the helper's parameter apply to the temporary.
+                while self.peek() == Some(&Tok::LBracket) {
+                    self.pos += 1;
+                    let mut idx = self.expr()?;
+                    loop {
+                        AIDX_USED.with(|c| c.set(true));
+                        let hn = AIDX_NAME.with(|c| c.borrow().clone());
+                        e = Expr::Call(hn, vec![e, idx]);
+                        match self.bump() {
+                            Some(Tok::RBracket) => break,
+                            Some(Tok::Comma) => { idx = self.expr()?; }
+                            _ => return Err(format!("line {}: expected `]` after the index of a member read", self.n)),
+                        }
+                    }
+                }
             }
         }
         while self.peek() == Some(&Tok::Colon) {
@@ -1658,7 +1685,7 @@ impl P {
                 self.pos += 1;
                 if self.peek() != Some(&Tok::RParen) {
                     loop {
-                        args.push(self.expr()?);
+                        if matches!(self.peek(), Some(Tok::Comma | Tok::RParen)) { args.push(Expr::Nil); } else { args.push(self.expr()?); }
                         match self.bump() {
                             Some(Tok::Comma) => continue,
                             Some(Tok::RParen) => break,
@@ -4097,6 +4124,76 @@ fn parse_stmts(lines: &[(usize, Vec<Tok>)], i: &mut usize, out: &mut Vec<Stmt>, 
                 }
                 *i+=1;
             }
+            Tok::Ident(id) if id.eq_ignore_ascii_case("dbcreate") && toks.get(1) == Some(&Tok::LParen) && toks.last() == Some(&Tok::RParen) => {
+                // DBC-1: `dbCreate("name", { {"F","C",n,d}, ... })` with literal arguments, as a
+                // statement, writes the DBF header with the ordinary file calls (the oracle's
+                // bytes: version 3, date, 0 records, 32-byte field entries, 0D 00, 1A).
+                let e = parse_expr_tokens(toks.clone(), n)?;
+                let Expr::Call(_, args) = &e else { return Err(format!("line {}: dbCreate expects (cFile, aStruct)", n)) };
+                let (Some(Expr::Str(name)), Some(Expr::ArrLit(rows)), 2) = (args.first(), args.get(1), args.len()) else {
+                    return Err(format!("line {}: dbCreate takes a literal file name and a literal array of {{name, type, len, dec}} rows in this increment", n));
+                };
+                if rows.is_empty() || rows.len() > 100 { return Err(format!("line {}: dbCreate takes 1 to 100 literal field rows in this increment", n)); }
+                let mut desc: Vec<u8> = Vec::new();
+                let mut reclen: usize = 1;
+                for r in rows {
+                    let Expr::ArrLit(f) = r else { return Err(format!("line {}: dbCreate field rows must be literal {{name, type, len, dec}} arrays in this increment", n)) };
+                    let (Some(Expr::Str(fname)), Some(Expr::Str(fty)), Some(Expr::Int(fl)), Some(Expr::Int(fd)), 4) = (f.first(), f.get(1), f.get(2), f.get(3), f.len()) else {
+                        return Err(format!("line {}: dbCreate field rows must be {{\"NAME\", \"C|N|D|L\", len, dec}} literals in this increment", n));
+                    };
+                    let (Ok(mut fl), Ok(fd)) = (fl.parse::<usize>(), fd.parse::<usize>()) else { return Err(format!("line {}: dbCreate length and decimals must be small non-negative integers", n)) };
+                    let ty = fty.to_ascii_uppercase();
+                    let fname = fname.to_ascii_uppercase();
+                    if fname.is_empty() || fname.len() > 10 || !fname.bytes().all(|b| b.is_ascii_uppercase() || b.is_ascii_digit() || b == b'_') || fname.as_bytes()[0].is_ascii_digit() {
+                        return Err(format!("line {}: dbCreate field names are 1 to 10 letters, digits or underscores, not starting with a digit, in this increment", n));
+                    }
+                    let (mut lo, mut hi) = (0u8, 0u8);
+                    match ty.as_str() {
+                        "C" => { if fd != 0 || fl == 0 || fl > 65535 { return Err(format!("line {}: dbCreate C fields take length 1..65535 and decimals 0 in this increment", n)); } lo = (fl % 256) as u8; hi = (fl / 256) as u8; }
+                        "N" => { if fl == 0 || fl > 20 || fd > 15 || (fd > 0 && fd + 1 >= fl) { return Err(format!("line {}: dbCreate N fields take length 1..20 and decimals below length-1 in this increment", n)); } lo = fl as u8; hi = fd as u8; }
+                        "D" => { fl = 8; lo = 8; }
+                        "L" => { fl = 1; lo = 1; }
+                        _ => return Err(format!("line {}: dbCreate field types C, N, D and L only in this increment (memo and others pending)", n)),
+                    }
+                    let mut e32 = [0u8; 32];
+                    e32[..fname.len()].copy_from_slice(fname.as_bytes());
+                    e32[11] = ty.as_bytes()[0]; e32[16] = lo; e32[17] = hi;
+                    desc.extend_from_slice(&e32);
+                    reclen += fl;
+                }
+                if reclen > 65535 { return Err(format!("line {}: dbCreate record length over 65535", n)); }
+                let hlen = 32 + desc.len() + 2;
+                let mut rest: Vec<u8> = vec![0, 0, 0, 0, (hlen % 256) as u8, (hlen / 256) as u8, (reclen % 256) as u8, (reclen / 256) as u8];
+                rest.extend_from_slice(&[0u8; 20]);
+                rest.extend_from_slice(&desc);
+                rest.extend_from_slice(&[0x0d, 0]);
+                // bytes >= 0x80 cannot ride a string literal (it is UTF-8): they go through Chr()
+                let mut rest_e: Option<Expr> = None;
+                let mut run = String::new();
+                let mut push_e = |acc: &mut Option<Expr>, x: Expr| { *acc = Some(match acc.take() { None => x, Some(p) => Expr::Bin('+', Box::new(p), Box::new(x)) }); };
+                for &b in &rest {
+                    if b < 0x80 { run.push(b as char); } else {
+                        if !run.is_empty() { push_e(&mut rest_e, Expr::Str(std::mem::take(&mut run))); }
+                        push_e(&mut rest_e, Expr::Call("chr".to_string(), vec![Expr::Int(b.to_string())]));
+                    }
+                }
+                if !run.is_empty() { push_e(&mut rest_e, Expr::Str(run)); }
+                let rest_x = rest_e.unwrap();
+                let last_seg = name.rsplit(|c| c == '/' || c == '\\').next().unwrap_or("");
+                let path = if last_seg.contains('.') { name.clone() } else { format!("{}.dbf", name) };
+                let h = format!("hbc_dbc_h_{}_{}", n, out.len());
+                let chr = |x: Expr| Expr::Call("chr".to_string(), vec![x]);
+                let dt = || Expr::Call("date".to_string(), vec![]);
+                let head = Expr::Bin('+', Box::new(Expr::Bin('+', Box::new(Expr::Bin('+', Box::new(Expr::Str("\u{3}".to_string())),
+                    Box::new(chr(Expr::Bin('-', Box::new(Expr::Call("year".to_string(), vec![dt()])), Box::new(Expr::Int("1900".to_string()))))))),
+                    Box::new(chr(Expr::Call("month".to_string(), vec![dt()]))))), Box::new(chr(Expr::Call("day".to_string(), vec![dt()]))));
+                out.push(Stmt::Local(n, h.clone(), Expr::Call("fcreate".to_string(), vec![Expr::Str(path)])));
+                out.push(Stmt::CallStmt(n, Expr::Call("fwrite".to_string(), vec![Expr::Var(h.clone()), head])));
+                out.push(Stmt::CallStmt(n, Expr::Call("fwrite".to_string(), vec![Expr::Var(h.clone()), rest_x])));
+                out.push(Stmt::CallStmt(n, Expr::Call("fwrite".to_string(), vec![Expr::Var(h.clone()), Expr::Str("\u{1a}".to_string())])));
+                out.push(Stmt::CallStmt(n, Expr::Call("fclose".to_string(), vec![Expr::Var(h)])));
+                *i += 1;
+            }
             Tok::Ident(id) => {
                 // DO CASE body terminators (oracles hk374-hk376): inside a
                 // nested body these hand control back to the enclosing
@@ -4453,6 +4550,36 @@ fn parse_stmts(lines: &[(usize, Vec<Tok>)], i: &mut usize, out: &mut Vec<Stmt>, 
                         return Err(format!("line {}: expected `name[idx] := expr`", n));
                     }
                     let idx = parse_expr_tokens(toks[2..rb].to_vec(), n)?;
+                    // CHAIN-1: `a[i] := b[j] := ... := literal` (right-associative, one
+                    // element target per link, a bracket-free index, final value a
+                    // single literal token) stores the literal in the LAST target and
+                    // copies it leftwards; with a literal source there is nothing to
+                    // evaluate twice, so the order of the stores is unobservable.
+                    {
+                        let mut targets: Vec<(String, Vec<Tok>)> = vec![(id.clone(), toks[2..rb].to_vec())];
+                        let mut p = rb + 2;
+                        let mut chained = false;
+                        while p + 3 < toks.len() {
+                            let (Tok::Ident(nm), Tok::LBracket) = (&toks[p], &toks[p + 1]) else { break };
+                            let Some(off) = toks[p + 2..].iter().position(|t| matches!(t, Tok::RBracket | Tok::LBracket)) else { break };
+                            if !matches!(toks[p + 2 + off], Tok::RBracket) || !matches!(toks.get(p + 3 + off), Some(Tok::Assign | Tok::Eq)) { break; }
+                            targets.push((nm.clone(), toks[p + 2..p + 2 + off].to_vec()));
+                            p = p + 4 + off;
+                            chained = true;
+                        }
+                        if chained && p + 1 == toks.len() && matches!(toks[p], Tok::Int(_) | Tok::Str(_) | Tok::LogT | Tok::LogF) && targets.iter().all(|(_, t)| !t.is_empty()) {
+                            let lit = parse_expr_tokens(vec![toks[p].clone()], n)?;
+                            let mut prev: Option<(String, Expr)> = None;
+                            for (nm, it) in targets.iter().rev() {
+                                let ix = parse_expr_tokens(it.clone(), n)?;
+                                let val = match &prev { None => lit.clone(), Some((pn, pi)) => Expr::Index(pn.clone(), Box::new(pi.clone())) };
+                                out.push(Stmt::ArrSet(n, nm.clone(), ix.clone(), val));
+                                prev = Some((nm.clone(), ix));
+                            }
+                            *i += 1;
+                            continue;
+                        }
+                    }
                     let e = parse_expr_tokens(toks[rb + 2..].to_vec(), n)?;
                     out.push(Stmt::ArrSet(n, id, idx, e));
                     *i += 1;
@@ -4611,6 +4738,15 @@ fn parse_stmts(lines: &[(usize, Vec<Tok>)], i: &mut usize, out: &mut Vec<Stmt>, 
                     }
                     let e = parse_expr_tokens(inner[comma + 1..].to_vec(), n)?;
                     match head {
+                        // `AAdd(::slot, x)` / `ASize(::slot, n)` as a statement: shared arrays
+                        // keep identity across aliases, so growing a local alias of the DATA
+                        // read grows the member's array (B2: arrays in DATA).
+                        [Tok::ColonColon, Tok::Ident(m)] if is_builtin(&id, "aadd") || is_builtin(&id, "asize") => {
+                            check_ident(m, n)?;
+                            let tmp = format!("hbc_slotalias_{}_{}", n, out.len());
+                            out.push(Stmt::Local(n, tmp.clone(), Expr::SelfGet(m.clone())));
+                            if is_builtin(&id, "aadd") { out.push(Stmt::AAdd(n, tmp, e)); } else { out.push(Stmt::ASize(n, tmp, e)); }
+                        }
                         [Tok::Ident(v)] => {
                             check_ident(v, n)?;
                             if is_builtin(&id, "hb_hdel") {
@@ -5015,12 +5151,14 @@ fn parse_stmts(lines: &[(usize, Vec<Tok>)], i: &mut usize, out: &mut Vec<Stmt>, 
                 // and `x op= e` desugars to `x := x op e` for +, -, *.
                 if toks.len() == 2 && toks[1] == Tok::IncTok {
                     check_ident(&id, n)?;
+                    INCDEC_LINES.with(|m| m.borrow_mut().insert(n, '+'));
                     out.push(Stmt::Assign(n, id.clone(), Expr::Bin('+', Box::new(Expr::Var(id.clone())), Box::new(Expr::Int("1".to_string())))));
                     *i += 1;
                     continue;
                 }
                 if toks.len() == 2 && toks[1] == Tok::DecTok {
                     check_ident(&id, n)?;
+                    INCDEC_LINES.with(|m| m.borrow_mut().insert(n, '-'));
                     out.push(Stmt::Assign(n, id.clone(), Expr::Bin('-', Box::new(Expr::Var(id.clone())), Box::new(Expr::Int("1".to_string())))));
                     *i += 1;
                     continue;
@@ -5050,7 +5188,33 @@ fn parse_stmts(lines: &[(usize, Vec<Tok>)], i: &mut usize, out: &mut Vec<Stmt>, 
                     continue;
                 }
                 if matches!(&toks[0], Tok::Ident(k) if k.eq_ignore_ascii_case("thread")) && matches!(toks.get(1), Some(Tok::Ident(k2)) if k2.eq_ignore_ascii_case("static")) {
-                    return Err(format!("line {}: THREAD STATIC is not supported: Harbour gives every thread its own copy of the variable and this compiler has no per-thread statics (a plain STATIC would silently share one copy)", n));
+                    if depth != 0 { return Err(format!("line {}: STATIC declarations inside a control-flow block are not in this increment", n)); }
+                    // TSTATIC-1: a program that never starts a thread has exactly
+                    // one thread at run time, so Harbour's per-thread copy IS the
+                    // single static slot (oracle probe t1: a THREAD STATIC
+                    // counter prints 1 2 3, the plain-STATIC behavior). Accepted
+                    // here as a plain STATIC through the same constant-init route
+                    // as `static`; the post-parse guard rejects the program when
+                    // it also starts a thread (hb_threadStart), where one shared
+                    // slot would diverge from Harbour's per-thread copies.
+                    THREADSTATIC_LINES.with(|l| l.borrow_mut().push(n));
+                    let mut declaration = toks.clone();
+                    declaration.remove(0);
+                    declaration[0] = Tok::KwLocal;
+                    let mut local = Vec::new();
+                    let saved_scan = (LAST_LOCATE.with(|l| l.borrow().clone()), SCAN_ST.with(|c| c.borrow().clone()));
+                    parse_stmts(&[(n, declaration)], &mut 0, &mut local, depth)?;
+                    LAST_LOCATE.with(|l| *l.borrow_mut() = saved_scan.0); SCAN_ST.with(|c| *c.borrow_mut() = saved_scan.1);
+                    for st in local {
+                        if let Stmt::Local(ln, name, value) = st {
+                            if !matches!(&value, Expr::Nil | Expr::Str(_) | Expr::DArrNew | Expr::Float(..) | Expr::FloatV(..) | Expr::Log(_)) && !matches!(&value, Expr::Int(v) if v.parse::<i64>().is_ok()) && !matches!(&value,Expr::ArrLit(es)if es.iter().all(const_array_init)) {
+                                return Err(format!("line {}: local STATIC requires NIL, folded i64, literal float/logical/string or constant shared array; hash initializers remain outside this increment", n));
+                            }
+                            out.push(Stmt::Static(ln, name, value));
+                        }
+                    }
+                    *i += 1;
+                    continue;
                 }
                 if toks.len() >= 5 && toks[1] == Tok::LParen {
                     // STMT1: assignment into the result of a call. Harbour keeps the
@@ -5120,6 +5284,21 @@ fn parse_stmts(lines: &[(usize, Vec<Tok>)], i: &mut usize, out: &mut Vec<Stmt>, 
                         out.push(Stmt::SelfSet(n, mname.clone(), e));
                         *i += 1;
                     }
+                    [Tok::ColonColon, Tok::Ident(mname), Tok::LBracket, rest @ ..] if self_slot_store(rest).is_some() => {
+                        // `::slot[i] := e`, `::slot[i][j] := e`, `::slot[i,j] := e`: store
+                        // through an alias of the member array (shared arrays keep
+                        // identity; B2 arrays in DATA).
+                        check_ident(mname, n)?;
+                        let (idxs, vstart) = self_slot_store(rest).unwrap();
+                        let mut ix: Vec<Expr> = Vec::new();
+                        for t in idxs { ix.push(parse_expr_tokens(t, n)?); }
+                        let e = parse_expr_tokens(rest[vstart..].to_vec(), n)?;
+                        let tmp = format!("hbc_slotalias_{}_{}", n, out.len());
+                        out.push(Stmt::Local(n, tmp.clone(), Expr::SelfGet(mname.clone())));
+                        if ix.len() == 1 { out.push(Stmt::ArrSet(n, tmp, ix.remove(0), e)); }
+                        else { let b = ix.pop().unwrap(); let a = ix.pop().unwrap(); out.push(Stmt::ArrSet2(n, tmp, a, b, e)); }
+                        *i += 1;
+                    }
                     [Tok::ColonColon, Tok::Ident(mname), op_tok @ (Tok::Plus | Tok::Minus | Tok::Star), Tok::Eq, rest @ ..] => {
                         // ::name op= e (S10, foreach2 line 86): desugars to
                         // `::name := ::name op e`, same as the local form
@@ -5150,7 +5329,8 @@ fn parse_stmts(lines: &[(usize, Vec<Tok>)], i: &mut usize, out: &mut Vec<Stmt>, 
                 if toks.len() == 2 {
                     if let Tok::Ident(pid) = &toks[1] {
                         check_ident(pid, n)?;
-                        out.push(Stmt::Assign(n, pid.clone(), Expr::Bin('+', Box::new(Expr::Var(pid.clone())), Box::new(Expr::Int("1".to_string())))));
+                        INCDEC_LINES.with(|m| m.borrow_mut().insert(n, '+'));
+                    out.push(Stmt::Assign(n, pid.clone(), Expr::Bin('+', Box::new(Expr::Var(pid.clone())), Box::new(Expr::Int("1".to_string())))));
                         *i += 1;
                         continue;
                     }
@@ -5162,7 +5342,8 @@ fn parse_stmts(lines: &[(usize, Vec<Tok>)], i: &mut usize, out: &mut Vec<Stmt>, 
                 if toks.len() == 2 {
                     if let Tok::Ident(pid) = &toks[1] {
                         check_ident(pid, n)?;
-                        out.push(Stmt::Assign(n, pid.clone(), Expr::Bin('-', Box::new(Expr::Var(pid.clone())), Box::new(Expr::Int("1".to_string())))));
+                        INCDEC_LINES.with(|m| m.borrow_mut().insert(n, '-'));
+                    out.push(Stmt::Assign(n, pid.clone(), Expr::Bin('-', Box::new(Expr::Var(pid.clone())), Box::new(Expr::Int("1".to_string())))));
                         *i += 1;
                         continue;
                     }
@@ -6595,6 +6776,17 @@ fn parse(src: &str) -> Result<Prog, String> {
             init_header[1] = Tok::Ident("init".to_string());
         }
         if exit_hook && init_header.get(1)==Some(&Tok::KwExit) {init_header[1]=Tok::Ident("exit".to_string());}
+        if matches!(&toks[0], Tok::Ident(id) if id.eq_ignore_ascii_case("thread")) && matches!(toks.get(1), Some(Tok::Ident(id2)) if id2.eq_ignore_ascii_case("static")) {
+            // TSTATIC-2: the module scope rides the same restricted constant
+            // route as a plain module STATIC (probes u1/u2: a module-scope
+            // THREAD STATIC integer and string match the oracle byte for
+            // byte in a thread-free program). The line is recorded so the
+            // post-parse guard still rejects the program when it also starts
+            // a thread; a declaration after the first function keeps the
+            // plain-static position diagnostic.
+            THREADSTATIC_LINES.with(|l| l.borrow_mut().push(n));
+            init_header.remove(0);
+        }
         let toks: &[Tok] = &init_header;
         // STATIC FUNCTION/PROCEDURE is plain visibility: a single-module
         // compiler has one visibility domain (oracle hk249). Module
@@ -6685,12 +6877,21 @@ fn parse(src: &str) -> Result<Prog, String> {
                         if matches!(rest.get(end + 1), Some(Tok::Ident(word)) if word.eq_ignore_ascii_case("inline")) {
                             check_ident(name, ln)?;
                             let params = parse_param_names(&rest[..end], ln)?;
-                            let expr = parse_expr_tokens(rest[end + 2..].to_vec(), ln)?;
+                            // INLINE-ASSIGN: `::m := e` as the body stores and returns the NEW
+                            // slot value (oracle: Setn(7) prints 7, Bump() prints 8).
+                            let body = &rest[end + 2..];
+                            let stmts = match body {
+                                [Tok::ColonColon, Tok::Ident(m), Tok::Assign, r @ ..] if !r.is_empty() => vec![
+                                    Stmt::SelfSet(ln, m.clone(), parse_expr_tokens(r.to_vec(), ln)?),
+                                    Stmt::Ret(ln, Some(Expr::SelfGet(m.clone()))),
+                                ],
+                                _ => vec![Stmt::Ret(ln, Some(parse_expr_tokens(body.to_vec(), ln)?))],
+                            };
                             decl.methods.push((name.clone(), params.clone(), false));
                             decl.inline_methods.push(name.to_lowercase());
                             methods.push(MethodDef { class_name: decl.name.clone(), f: Func {
                                 init: false, name: format!("{}__{}", decl.name, name), params,
-                                ret: None, stmts: vec![Stmt::Ret(ln, Some(expr))],
+                                ret: None, stmts,
                                 dyn_names: std::collections::HashSet::new(),
                             }});
                             i += 1;
@@ -6834,6 +7035,21 @@ fn parse(src: &str) -> Result<Prog, String> {
                         decl.methods.push((m.clone(), ps, false));
                         i += 1;
                     }
+                    // SETGET method: one out-of-line method serves as both the ACCESS and
+                    // the ASSIGN route of a same-named virtual member (oracle: read calls
+                    // it with no argument, `o:m := v` calls it with v).
+                    [Tok::KwMethod, Tok::Ident(m), Tok::LParen, rest @ .., Tok::RParen, Tok::Ident(k)] if k.eq_ignore_ascii_case("setget") => {
+                        check_ident(m, ln)?;
+                        let ps = parse_param_names(rest, ln)?;
+                        let lname = m.to_lowercase();
+                        if decl.datas.iter().any(|(d, _)| d.eq_ignore_ascii_case(m)) || decl.virtuals.iter().any(|(n, _, _, _)| *n == lname) {
+                            return Err(format!("line {}: `METHOD {} SETGET` collides with a DATA or virtual member of the same name", ln, m));
+                        }
+                        decl.methods.push((m.clone(), ps, false));
+                        let cur_code = marks.last().map(|m| m.2).unwrap_or(0);
+                        decl.virtuals.push((lname.clone(), Some((lname.clone(), true)), Some((lname, true)), cur_code));
+                        i += 1;
+                    }
                     [Tok::KwMethod, Tok::Ident(m), Tok::LParen, rest @ .., Tok::RParen, Tok::KwConstructor] => {
                         check_ident(m, ln)?;
                         let ps = parse_param_names(rest, ln)?;
@@ -6898,6 +7114,12 @@ fn parse(src: &str) -> Result<Prog, String> {
                 // spelling of a method implementation (hbclass; oracle
                 // mf1: METHOD FUNCTION run() CLASS MFC prints 7).
                 [Tok::KwMethod, Tok::KwFunction, Tok::Ident(m), Tok::LParen, rest @ .., Tok::RParen, Tok::KwClass, Tok::Ident(c)] => {
+                    check_ident(m, n)?; check_ident(c, n)?;
+                    (m.clone(), parse_param_names(rest, n)?, c.clone())
+                }
+                // `METHOD Class:Name(params)` is hbclass's other spelling of the
+                // implementation header (same meaning as `METHOD Name(params) CLASS Class`).
+                [Tok::KwMethod, Tok::Ident(c), Tok::Colon, Tok::Ident(m), Tok::LParen, rest @ .., Tok::RParen] => {
                     check_ident(m, n)?; check_ident(c, n)?;
                     (m.clone(), parse_param_names(rest, n)?, c.clone())
                 }
@@ -7095,6 +7317,7 @@ fn parse(src: &str) -> Result<Prog, String> {
                 if RTL_HB_NAMES.binary_search(&nm.to_ascii_lowercase().as_str()).is_ok() {
                     return Err("no main function: the first function has the name of a runtime hb_ function and may collide with it at link time (Harbour raises 9012 or fails to link; not measured in this increment)".to_string());
                 }
+                SYNTH_MAIN.with(|c| c.set(true));
                 funcs.push(Func { init: false, name: "main".to_string(), params: Vec::new(), ret: None, stmts: vec![Stmt::CallStmt(1, Expr::Call(nm, vec![]))], dyn_names: std::collections::HashSet::new() });
             }
             Some(_) => return Err("no main function: the first function is STATIC: Harbour raises runtime error 9012 at startup (not measured in this increment)".to_string()),
@@ -7364,6 +7587,33 @@ fn static_dyn(id: &str) -> bool { STATIC_DYN.with(|s|s.borrow().contains(id)) }
 // heap object, Dyn casilla {tag 16, object pointer})?
 thread_local! {static SHARED_CALLBACK_IDS: std::cell::RefCell<std::collections::HashSet<usize>> = std::cell::RefCell::new(std::collections::HashSet::new());}
 thread_local! {static SHARED_BLOCK_PARAMS: std::cell::RefCell<Vec<String>> = std::cell::RefCell::new(Vec::new());}
+// `rest` starts after `::m[`. Returns the index token groups (1 or 2) and where the
+// right-hand side starts, for `i] := e`, `i][j] := e` and `i,j] := e`.
+fn self_slot_store(rest: &[Tok]) -> Option<(Vec<Vec<Tok>>, usize)> {
+    let mut groups: Vec<Vec<Tok>> = Vec::new();
+    let mut cur: Vec<Tok> = Vec::new();
+    let mut depth = 0usize;
+    let mut p = 0usize;
+    loop {
+        let t = rest.get(p)?;
+        match t {
+            Tok::LParen | Tok::LBrace => { depth += 1; cur.push(t.clone()); }
+            Tok::RParen | Tok::RBrace => { depth = depth.checked_sub(1)?; cur.push(t.clone()); }
+            Tok::LBracket if depth == 0 => return None,
+            Tok::Comma if depth == 0 => { if cur.is_empty() { return None; } groups.push(std::mem::take(&mut cur)); }
+            Tok::RBracket if depth == 0 => {
+                if cur.is_empty() { return None; }
+                groups.push(std::mem::take(&mut cur));
+                if matches!(rest.get(p + 1), Some(Tok::LBracket)) { p += 2; continue; }
+                if matches!(rest.get(p + 1), Some(Tok::Assign)) && rest.len() > p + 2 && groups.len() <= 2 { return Some((groups, p + 2)); }
+                return None;
+            }
+            _ => cur.push(t.clone()),
+        }
+        p += 1;
+    }
+}
+
 fn is_sarr(id: &str) -> bool { module_static::current(id) == Some(Ty::Dyn) || shared_local::current(id) || SHARED_BLOCK_PARAMS.with(|v|v.borrow().iter().any(|p|p==id)) }
 
 // S4 shared module array multi-level STORE. Harbour order (probes
@@ -19578,7 +19828,15 @@ fn cg_expr(e: &Expr, env: &[CgLocal], sigs: &[Sig], strs: &mut Vec<String>, out:
             }
         }
     }
+    let op_start = out.len();
     cg_expr_inner(e, env, sigs, strs, out, target);
+    match e {
+        Expr::Bin(op, a, b) if operr_simple(a) && operr_simple(b) => { if let Some(c) = operr_code_for_expr(e) { let _ = op; operr_rewrite(target, out, op_start, c); } }
+        Expr::Call(id, args) if args.iter().all(operr_simple) && operr_builtin_code(id, args.len()).is_some() => { operr_rewrite(target, out, op_start, operr_builtin_code(id, args.len()).unwrap()); }
+        Expr::Inc(_, d, _) => { operr_rewrite(target, out, op_start, if *d > 0 { 1086 } else { 1087 }); }
+        Expr::Cmp(op, a, b) if operr_simple(a) && operr_simple(b) => { if let Some(c) = operr_code_for_cmp(op) { operr_rewrite(target, out, op_start, c); } }
+        _ => {}
+    }
     if expr_ty(e, env, sigs) != Ty::I64 { return; }
     match e {
         Expr::Var(id) => {
@@ -21689,6 +21947,13 @@ fn cg_expr_inner(e: &Expr, env: &[CgLocal], sigs: &[Sig], strs: &mut Vec<String>
         Expr::Str(_) => unreachable!("string literals are emitted via cg_str_ref"),
         Expr::Log(b) => {
             out.push_str(&format!("    mov ${}, %rax\n", if *b { 1 } else { 0 }));
+        }
+        Expr::LNot(a) if operr_enabled(target) && matches!(&**a, Expr::Var(_)) && expr_ty(a, env, sigs) == Ty::Dyn => {
+            // A Dyn operand of a logical NOT VALUE: a non-logical cell ends with the oracle's .NOT. error.
+            let k = fresh_lbl();
+            out.push_str("    movq $1077, hbc_err_op(%rip)\n");
+            cg_cond_jump(a, env, sigs, strs, out, target, &format!(".Lnv{}", k));
+            out.push_str(&format!("    movq $0, hbc_err_op(%rip)\n    mov $1, %rax\n    jmp .Lnve{k}\n.Lnv{k}:\n    movq $0, hbc_err_op(%rip)\n    xor %eax, %eax\n.Lnve{k}:\n"));
         }
         Expr::LNot(a) => {
             cg_expr(a, env, sigs, strs, out, target);
@@ -27580,6 +27845,114 @@ hrm_contract_exit:
     .ascii ")  "
     .text
 "#;
+
+// Operator argument errors (arithmetic, comparison): the oracle's terminal
+// text on stderr (observed: "Error BASE/<code>  Argument error: <op>") and
+// the language frames, written by a relabelled copy of the hrm_fail writer.
+const OPERR_TABLE: &[(u32,&str)] = &[(1081,"+"),(1082,"-"),(1083,"*"),(1084,"/"),(1085,"%"),(1088,"^"),
+    (1073,"<"),(1074,"<="),(1075,">"),(1076,">="),(1086,"++"),(1087,"--"),(1080,"-"),(1077,".NOT."),(1066,"conditional"),(1089,"ABS"),(1090,"INT"),(1093,"MAX"),(1094,"ROUND"),(1098,"VAL"),(1111,"LEN"),(1102,"UPPER"),(1110,"SUBSTR")];
+thread_local! {
+    static SYNTH_MAIN: std::cell::Cell<bool> = std::cell::Cell::new(false);
+    static INCDEC_LINES: std::cell::RefCell<std::collections::HashMap<usize, char>> = std::cell::RefCell::new(std::collections::HashMap::new());
+    static CUR_STMT_LINE: std::cell::Cell<usize> = std::cell::Cell::new(0);
+}
+fn operr_code_for_expr(e: &Expr) -> Option<u32> {
+    if let Expr::Bin(op, a, b) = e {
+        if matches!(&**a, Expr::Var(_)) && matches!(&**b, Expr::Int(t) if t == "1") {
+            let l = CUR_STMT_LINE.with(|c| c.get());
+            if INCDEC_LINES.with(|m| m.borrow().get(&l) == Some(op)) { return Some(if *op == '+' { 1086 } else { 1087 }); }
+        }
+    }
+    match e {
+        // The parser lowers unary minus to 0 - x.
+        Expr::Bin('-', a, _) if matches!(&**a, Expr::Int(t) if t == "0") => Some(1080),
+        Expr::Bin(op, _, _) => operr_code_for_bin(*op),
+        _ => None,
+    }
+}
+fn operr_code_for_bin(op: char) -> Option<u32> {
+    match op { '+'=>Some(1081),'-'=>Some(1082),'*'=>Some(1083),'/'=>Some(1084),'%'=>Some(1085),'^'=>Some(1088),_=>None }
+}
+fn operr_code_for_cmp(op: &CmpOp) -> Option<u32> {
+    match op { CmpOp::Lt=>Some(1073),CmpOp::Le=>Some(1074),CmpOp::Gt=>Some(1075),CmpOp::Ge=>Some(1076),_=>None }
+}
+// Rewrites the plain error jumps emitted since `start` into stubs that
+// record the operator code first. Sites already rewritten no longer match.
+// The oracle-format writer is ELF/Linux only: PE64 and both Mach-O targets keep the previous text.
+fn operr_enabled(target: Target) -> bool {
+    target == Target::Linux && !MACHO_MODE.with(|c| c.get()) && !MACHO_ARM64.with(|c| c.get())
+}
+fn operr_rewrite(target: Target, out: &mut String, start: usize, code: u32) {
+    if !operr_enabled(target) { return; }
+    if start > out.len() { return; }
+    let tail = out.split_off(start);
+    let mut res = String::with_capacity(tail.len() + 64);
+    for line in tail.split_inclusive('\n') {
+        let t = line.trim_end_matches('\n');
+        let tgt = ["hbc_type_error", "hbc_len_error", "hbc_val_arg_error", "hbc_strarg_error"].iter().find(|g| t.ends_with(&format!(" {}", g))).copied();
+        let t2 = match tgt { Some(g) => t.replace(g, "hbc_type_error"), None => t.to_string() };
+        let t_orig = t;
+        let t = if t_orig.trim_start().starts_with("call") { t_orig } else { t2.as_str() };
+        let inv = match t {
+            "    jne hbc_type_error" => Some("je"),
+            "    je hbc_type_error" => Some("jne"),
+            "    jnz hbc_type_error" => Some("jz"),
+            "    jmp hbc_type_error" => Some(""),
+            "    call hbc_divarg_error" | "    call hbc_val_arg_error" => { res.push_str(&format!("    movq ${}, hbc_err_op(%rip)\n", code)); res.push_str(line); continue; }
+            _ => None,
+        };
+        match inv {
+            Some("") => res.push_str(&format!("    movq ${}, hbc_err_op(%rip)\n    jmp {}\n", code, tgt.unwrap_or("hbc_type_error"))),
+            Some(i) => { let l = fresh_lbl(); res.push_str(&format!("    {} .Lopok{}\n    movq ${}, hbc_err_op(%rip)\n    jmp {}\n.Lopok{}:\n", i, l, code, tgt.unwrap_or("hbc_type_error"), l)); }
+            None => res.push_str(line),
+        }
+    }
+    out.push_str(&res);
+}
+fn operr_builtin_code(id: &str, nargs: usize) -> Option<u32> {
+    for (name, code, n) in [("abs",1089u32,1usize),("int",1090,1),("max",1093,2),("round",1094,2),("val",1098,1),("len",1111,1),("upper",1102,1)] {
+        if nargs == n && is_builtin(id, name) { return Some(code); }
+    }
+    None
+}
+fn operr_simple(e: &Expr) -> bool {
+    match e {
+        Expr::Var(_) | Expr::Int(_) | Expr::Str(_) => true,
+        Expr::Bin(_, a, b) | Expr::Cmp(_, a, b) => operr_simple(a) && operr_simple(b),
+        _ => false,
+    }
+}
+// The frame's line text is preformatted ("  at fn (file:LINE)"); read the
+// trailing number from it (the numeric line slot is not maintained).
+const OPERR_LINE_PARSE: &str = "    mov 16(%rax), %rcx\n    mov 8(%rax), %rsi\n    xor %eax, %eax\n    mov $1, %r10d\n.Lopfp_skip:\n    test %rcx, %rcx\n    jz .Lopfp_done\n    movzbl -1(%rsi,%rcx), %edx\n    sub $48, %edx\n    cmp $9, %edx\n    jbe .Lopfp_dig\n    dec %rcx\n    jmp .Lopfp_skip\n.Lopfp_dig:\n    test %rcx, %rcx\n    jz .Lopfp_done\n    movzbl -1(%rsi,%rcx), %edx\n    sub $48, %edx\n    cmp $9, %edx\n    ja .Lopfp_done\n    imul %r10, %rdx\n    add %rdx, %rax\n    imul $10, %r10\n    dec %rcx\n    jmp .Lopfp_dig\n.Lopfp_done:\n";
+fn operr_helper(target: Target) -> String {
+    let (fail,tail)=match target {
+        Target::Windows => (MACRO_FAIL_WINDOWS,"    call hbc_print_trace\n    call hbc_pflush\n    mov $1, %ecx\n    call ExitProcess\n"),
+        _ => (MACRO_FAIL_LINUX,"    call hbc_print_trace\n    mov $60, %eax\n    mov $1, %edi\n    syscall\n"),
+    };
+    let a=fail.find("hrm_contract_exit:\n").expect("hrm_contract_exit");
+    let b=fail[a..].find("\n\n").expect("exit end")+a+1;
+    let body=format!("{}hrm_contract_exit:\n    movq $0, hbc_trace_top(%rip)\n{}{}",&fail[..a],tail,&fail[b..]);
+    let body=body.replace("    .globl hrm_fail\n","").replace("hrm_fail","hbc_opf_fail")
+        .replace(".Lhrmf_",".Lopf_").replace("hrm_contract_","hbc_opf_")
+        .replace("    mov 24(%rax), %rax\n",OPERR_LINE_PARSE)
+        .replace(".Lopf_frame:\n    mov 80(%rsp), %rax\n    test %rax, %rax\n    jz hbc_opf_exit\n",".Lopf_frame:\n    mov 80(%rsp), %rax\n    test %rax, %rax\n    jz hbc_opf_exit\n    cmpq $0, (%rax)\n    jne .Lopf_notouter\n    cmpq $0, hbc_synth_main(%rip)\n    jne hbc_opf_exit\n.Lopf_notouter:\n");
+    let rodata = if target == Target::Windows { ".section .rdata,\"r\"" } else { ".section .rodata" };
+    let mut disp=String::from("\n    .text\nhbc_opf_dispatch:\n");
+    let mut data=String::new();
+    for (i,(c,t)) in OPERR_TABLE.iter().enumerate() {
+        let msg=format!("Error BASE/{}  Argument error: {}",c,t);
+        let frame = if t.chars().all(|ch| ch.is_ascii_uppercase()) && !t.is_empty() {
+            format!("    and $-16, %rsp\n    sub $64, %rsp\n    mov hbc_trace_top(%rip), %r10\n    mov %r10, (%rsp)\n    movq $0, 8(%rsp)\n    movq $0, 16(%rsp)\n    movq $0, 24(%rsp)\n    lea .Lopfn{}(%rip), %r10\n    mov %r10, 32(%rsp)\n    movq ${}, 40(%rsp)\n    mov %rsp, %r10\n    mov %r10, hbc_trace_top(%rip)\n", i, t.len())
+        } else { String::new() };
+        if !frame.is_empty() { data.push_str(&format!(".Lopfn{}:\n    .ascii \"{}\"\n", i, t)); }
+        disp.push_str(&format!("    cmp ${}, %r11\n    jne .Lopfd{}\n{}    lea .Lopfm{}(%rip), %rdi\n    mov ${}, %esi\n    jmp hbc_opf_fail\n.Lopfd{}:\n",c,i,frame,i,msg.len(),i));
+        data.push_str(&format!(".Lopfm{}:\n    .ascii \"{}\"\n",i,msg));
+    }
+    disp.push_str("    jmp hbc_type_error_plain\n");
+    let synth = if SYNTH_MAIN.with(|c| c.get()) { 1 } else { 0 };
+    format!("{}{}\n{}\n    .data\n    .align 8\nhbc_synth_main: .quad {}\n    .text\n{}",disp,rodata,data,synth,body)
+}
 // Str(Dyn) argument error in a threaded program (no macro context):
 // Harbour's terminal BASE/1099 text on stderr, "Called from STR(0)" then
 // the language frames, exactly like hrmacro_str_check + hrm_fail. The
@@ -30750,6 +31123,7 @@ fn cg_stmts(stmts: &[Stmt], env: &mut Vec<CgLocal>, frame: &mut usize, sigs: &[S
         if shared_local::active() {out.push_str("    call hbc_sarr_collect\n");}
         if open { ovf_stmt_end(strs); }
         let traced = stmt_may_raise_or_call(s, env, sigs);
+        CUR_STMT_LINE.with(|c| c.set(stmt_line(s)));
         let name = fname.split("__br").next().unwrap_or(fname);
         if traced {
             trace_location(name, stmt_line(s), strs, out);
@@ -40898,6 +41272,7 @@ hbc_dyn_to_log:
 hbc_dynlog_error:
     cmpq $0, hbc_seq_edepth(%rip)
     jne .Lseqx_dynlog
+    # @OPERR_GO3@
     lea .Llogmsg(%rip), %rsi
     mov $39, %edx
     mov $1, %eax
@@ -41472,8 +41847,10 @@ hbc_round_arg_error:
 # C/D sections). Without an enclosing BEGIN SEQUENCE/TRY: clean exit 1
 # (Harbour opens a dialog; registered failure-mode difference).
 hbc_val_arg_error:
+    # @OPERR_CLR@
     cmpq $0, hbc_seq_edepth(%rip)
     jne .Lseqt_valarg
+    # @OPERR_GO2@
     lea .Lroundargmsg(%rip), %rsi
     mov $15, %edx
     mov $1, %eax
@@ -41534,8 +41911,10 @@ hbc_objdyn_error:
 
 
 hbc_divarg_error:
+    # @OPERR_CLR@
     cmpq $0, hbc_seq_edepth(%rip)
     jne .Lseqt_divarg
+    # @OPERR_GO2@
     lea .Ldivargmsg(%rip), %rsi
     mov $18, %edx
     mov $1, %eax
@@ -41546,8 +41925,10 @@ hbc_divarg_error:
     syscall
 
 hbc_strarg_error:
+    # @OPERR_CLR@
     cmpq $0, hbc_seq_edepth(%rip)
     jne .Lseqt_strarg
+    # @OPERR_GO2@
     lea .Lstrargmsg(%rip), %rsi
     mov $18, %edx
     mov $1, %eax
@@ -41558,8 +41939,10 @@ hbc_strarg_error:
     syscall
 
 hbc_type_error:
+    # @OPERR_CLR@
     cmpq $0, hbc_seq_edepth(%rip)
     jne .Lseqt_type
+    # @OPERR_GO@
     lea .Ltypemsg(%rip), %rsi
     mov $33, %edx
     mov $1, %eax
@@ -41812,8 +42195,10 @@ hbc_asize_neg:
 # dialog hangs headless (oracle n2): this clean exit 1 is the registered
 # failure mode for the same error condition, not a compat success.
 hbc_len_error:
+    # @OPERR_CLR@
     cmpq $0, hbc_seq_edepth(%rip)
     jne .Lseqx_len
+    # @OPERR_GO2@
     lea .Llenerrmsg(%rip), %rsi
     mov $20, %edx
     mov $1, %eax
@@ -43199,6 +43584,31 @@ fn finalize_trace(mut out: String, target: Target) -> String {
         // result dec reads it, SET DECIMALS TO <n> writes it.
         out.push_str(".data\n.align 8\n.Lset_decimals: .quad 2\n.text\n");
     }
+    if operr_enabled(target) {
+        // Ordering errors raised inside the Dyn comparison helpers: the
+        // selector in r9d (1 <, 2 >, 3 <=, 4 >=) names the operator.
+        for name in ["hbc_dynxcmp_n:\n", "hbc_dynxcmp:\n"] {
+            if let Some(a) = out.find(&format!("\n{}", name)) {
+                let rest = &out[a + 1..];
+                let e = ["\n\nhbc_", "\n\n# ", "\n\n    ."].iter().filter_map(|m| rest.find(m)).min().unwrap_or(rest.len());
+                let body = rest[..e].replace("jne hbc_type_error\n", "jne hbc_cmp_error\n").replace("je hbc_type_error\n", "je hbc_cmp_error\n").replace("jmp hbc_type_error\n", "jmp hbc_cmp_error\n");
+                out.replace_range(a + 1..a + 1 + e, &body);
+            }
+        }
+        if out.contains(" hbc_cmp_error\n") {
+            out.push_str("\n    .text\nhbc_cmp_error:\n    xor %eax, %eax\n    cmp $1, %r9d\n    jne 1f\n    mov $1073, %eax\n1:  cmp $2, %r9d\n    jne 2f\n    mov $1075, %eax\n2:  cmp $3, %r9d\n    jne 3f\n    mov $1074, %eax\n3:  cmp $4, %r9d\n    jne 4f\n    mov $1076, %eax\n4:  mov %rax, hbc_err_op(%rip)\n    jmp hbc_type_error\n");
+        }
+    }
+    if (out.contains("hbc_err_op(%rip)") || out.contains("# @OPERR_GO3@")) && operr_enabled(target) {
+        out = out.replace("    # @OPERR_CLR@\n","    mov hbc_err_op(%rip), %r11\n    movq $0, hbc_err_op(%rip)\n")
+            .replace("    # @OPERR_GO@\n","    test %r11, %r11\n    jnz hbc_opf_dispatch\n    jmp hbc_type_error_plain\nhbc_type_error_plain:\n")
+            .replace("    # @OPERR_GO2@\n","    test %r11, %r11\n    jnz hbc_opf_dispatch\n")
+            .replace("    # @OPERR_GO3@\n","    mov hbc_err_op(%rip), %r11\n    movq $0, hbc_err_op(%rip)\n    mov $1066, %eax\n    test %r11, %r11\n    cmovz %rax, %r11\n    jmp hbc_opf_dispatch\n");
+        out.push_str(&operr_helper(target));
+        out.push_str("\n    .bss\n    .align 8\nhbc_err_op: .skip 8\n    .text\n");
+    } else {
+        out = out.replace("    # @OPERR_CLR@\n","").replace("    # @OPERR_GO@\n","").replace("    # @OPERR_GO2@\n","").replace("    # @OPERR_GO3@\n","");
+    }
     if out.contains("call hbc_str_dyn_fail") {
         out.push_str(&str_dyn_fail_helper(target));
     }
@@ -43457,7 +43867,7 @@ fn gtstd_terminal_boundaries(out: String) -> String {
         }
         // These terminal writers may be appended after finalize_trace and
         // write their message on stderr before reaching their exit helper.
-        if t=="hrm_fail:" || t=="hbc_sdf_fail:" {
+        if t=="hrm_fail:" || t=="hbc_sdf_fail:" || t=="hbc_opf_fail:" {
             result.push_str(line);result.push_str("\n    call hbc_gtstd_before_fatal\n");continue;
         }
         // Generated DBF has diagnostic writes in app_open and field get/set
@@ -47509,6 +47919,26 @@ fn real_main() {
             Err(msg) => { eprintln!("error: {}", msg); process::exit(1); }
         };
     }
+    {
+        // TSTATIC-1 guard: per-thread copies only matter once a second thread
+        // exists. A program that both declares THREAD STATIC and starts a
+        // thread keeps the pinned rejection; the single-threaded program
+        // above measured equal to the oracle.
+        let ts_lines = THREADSTATIC_LINES.with(|l| l.borrow().clone());
+        if !ts_lines.is_empty() {
+            let starts_thread = std::cell::Cell::new(false);
+            for f in &prog.funcs {
+                visit_stmts_ref(&f.stmts, &mut |st| {
+                    if let Stmt::CallStmt(_, Expr::Call(id, _)) = st { if is_builtin(id, "hb_threadstart") { starts_thread.set(true); } }
+                }, &mut |e| { if let Expr::Call(id, _) = e { if is_builtin(id, "hb_threadstart") { starts_thread.set(true); } } });
+            }
+            let starts_thread = starts_thread.get();
+            if starts_thread {
+                eprintln!("error: line {}: THREAD STATIC in a program that starts a thread is not in this increment: Harbour gives every thread its own copy of the variable and this compiler has no per-thread statics", ts_lines[0]);
+                process::exit(1);
+            }
+        }
+    }
     if !with_files.is_empty() {
         // Two units defining the same function would silently shadow (the
         // call lookup takes the first table entry) where Harbour's linker
@@ -51522,6 +51952,7 @@ fn cg_dyn_string_unary(id:&str,e:&Expr,env:&[CgLocal],sigs:&[Sig],strs:&mut Vec<
     out.push_str("    mov %rax, 16(%rsp)\n    mov %rdx, 24(%rsp)\n");cg_dyn_stack_release(out,0,false);
     out.push_str(&format!("    mov 16(%rsp), %rax\n    mov 24(%rsp), %rdx\n    add $32, %rsp\n    jmp .Ldsu_end{k}\n.Ldsu_limit{k}:\n"));
     cg_dyn_stack_release(out,0,false);let msg="Limit: Dyn string consumer requires a string value in this increment\n";let si=strs.len();strs.push(msg.to_string());
+    if is_builtin(id,"upper") && operr_enabled(target) {out.push_str(&format!("    cmpq $0, hbc_seq_edepth(%rip)\n    jne .Ldsu_orig{k}\n    add $32, %rsp\n    movq $1102, hbc_err_op(%rip)\n    jmp hbc_type_error\n.Ldsu_orig{k}:\n"));}
     out.push_str(&format!("    add $32, %rsp\n    cmpq $0, hbc_seq_edepth(%rip)\n    je .Ldsu_pr{k}\n    lea .LseqD_roundarg(%rip), %rsi\n    jmp hbc_seq_throw_error\n.Ldsu_pr{k}:\n    lea .Lstr{si}(%rip), %rax\n    mov ${}, %edx\n    call hbc_write_bytes\n    jmp hbc_panic_exit\n.Ldsu_end{k}:\n",msg.len()));
 }
 
@@ -51556,6 +51987,7 @@ fn cg_dyn_substr(args:&[Expr],env:&[CgLocal],sigs:&[Sig],strs:&mut Vec<String>,o
     cg_dyn_stack_release(out,0,false);out.push_str(&format!("    mov 16(%rsp), %rax\n    mov 24(%rsp), %rdx\n    add $64, %rsp\n    jmp .Ldss_end{k}\n.Ldss_catch{k}:\n"));
     cg_dyn_stack_release(out,0,false);out.push_str(&format!("    add $64, %rsp\n    jmp hbc_seq_unwind\n.Ldss_limit{k}:\n"));
     cg_dyn_stack_release(out,0,false);let msg="Limit: Dyn SubStr requires a string source in this increment\n";let si=strs.len();strs.push(msg.to_string());
+    if operr_enabled(target) {out.push_str(&format!("    cmpq $0, hbc_seq_edepth(%rip)\n    jne .Ldss_orig{k}\n    add $64, %rsp\n    movq $1110, hbc_err_op(%rip)\n    jmp hbc_type_error\n.Ldss_orig{k}:\n"));}
     out.push_str(&format!("    add $64, %rsp\n    cmpq $0, hbc_seq_edepth(%rip)\n    je .Ldss_pr{k}\n    lea .LseqD_roundarg(%rip), %rsi\n    jmp hbc_seq_throw_error\n.Ldss_pr{k}:\n    lea .Lstr{si}(%rip), %rax\n    mov ${}, %edx\n    call hbc_write_bytes\n    jmp hbc_panic_exit\n.Ldss_end{k}:\n",msg.len()));
 }
 

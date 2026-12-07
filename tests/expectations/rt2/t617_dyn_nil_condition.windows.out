@@ -1,0 +1,3 @@
+Type error: condition is not a logical
+Callstack:
+  at main (tests/t617_dyn_nil_condition.prg:7)
