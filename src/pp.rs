@@ -1,5 +1,7 @@
 #[path="group_plan.rs"]
 mod group_plan;
+#[path="pp/hdr_builtin.rs"]
+mod hdr_builtin;
 // pp - HarbourRust preprocessor engine (PoC, MIT, written from scratch).
 // Shared module: hbc runs it automatically on every compile; the hpp
 // binary is a thin standalone frontend over this same code.
@@ -1869,9 +1871,18 @@ fn split_statements(text: &str) -> Vec<&str> {
     parts
 }
 
+fn read_source(path: &str) -> Result<String, String> {
+    if let Some(nm) = path.strip_prefix("builtin:") {
+        if !std::path::Path::new(path).exists() {
+            return hdr_builtin::builtin_header(nm).ok_or_else(|| format!("cannot read {}", path));
+        }
+    }
+    fs::read_to_string(path).map_err(|e| format!("cannot read {}: {}", path, e))
+}
+
 pub fn process(path: &str, pp: &mut Pp, out: &mut String, depth: usize) -> Result<(), String> {
     if depth > 16 { return Err("too many nested #include levels".to_string()); }
-    let text = fs::read_to_string(path).map_err(|e| format!("cannot read {}: {}", path, e))?;
+    let text = read_source(path)?;
     let mut conds: Vec<Cond> = Vec::new();
     let mut emitting = true;
     // Harbour line continuation (probes b39/b39e, oracles hk357-hk368):
@@ -2238,7 +2249,11 @@ pub fn process(path: &str, pp: &mut Pp, out: &mut String, depth: usize) -> Resul
                     let mut full = None;
                     for c in cands { if fs::metadata(&c).is_ok() { full = Some(c); break; } }
                     if !skip {
-                        let f = full.ok_or_else(|| format!("line {}: cannot find include {}", line, name))?;
+        // Standard headers shipped inside hbc (src/pp/hdr_builtin.rs): used only when the file is not on
+                        // disk or the -I paths, so a user's own copy always wins.
+                        let f = full
+                            .or_else(|| hdr_builtin::builtin_header(&name).map(|_| format!("builtin:{}", name)))
+                            .ok_or_else(|| format!("line {}: cannot find include {}", line, name))?;
                         process(&f, pp, out, depth + 1)?;
                     }
                 }
