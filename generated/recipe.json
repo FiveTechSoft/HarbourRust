@@ -23,12 +23,12 @@
   "source_dependencies_sha256": {
     "runtime/hrcdx.c": "d08dc2649a263b05a039174e7f6132875800663ba025e7fc7be2316558761fb2",
     "runtime/hrcdx.h": "8d568fe0fdf18f5b650027f6fb6a5316d0a2a2c2522de90cc985cae79342bf03",
-    "runtime/hrdbf.c": "d4b03ac36e82e502c00ec46ecd120edafda33534fa99895d2ad75c9bd6a919d0",
-    "runtime/hrdbf.h": "88937be93d42a877b4c1f4a50df622d7482b42bd2bbdb3f56185d14cc00cd2e5",
-    "runtime/hrdbf_app.c": "d48150a3ab6ea7659535237d80fd14e7bcecf85eeb7ad0bfb01999c12cb1e87d",
+    "runtime/hrdbf.c": "9ba59edabfbbb2b54f594b14f5bb4f765a82201ee12e7945bf72a5e4ccb9ae23",
+    "runtime/hrdbf.h": "50e4e670c6d7152316b9a18d4718a5c2e4456ab93e8dd75d2ec3d97af6593ec5",
+    "runtime/hrdbf_app.c": "3ae0f032b6b977b32200363bf8ecaef31a5c5e5b67db80135032e1ee9080511f",
     "runtime/hrdbf_embedded_linux.c": "0eca1b515a4ee8092781eae36de64e2c8174642c85c07ebe876a3a1b5743e812",
-    "runtime/hrdbf_file.h": "e4551de20408ebd794bce24ab2a560299c5f9957413acee67eda776213d6a3b9",
-    "runtime/hrdbf_file_linux.c": "aa3e6d26281c4831beb1e91aeb28d9b9362ebbdb6ae63f7719113403a3e87dc2",
+    "runtime/hrdbf_file.h": "83bf9479e04f1060975899d2947c44eda7fc97a4a7e7eae3d9b96173fe6b31dd",
+    "runtime/hrdbf_file_linux.c": "7a0208ad045cd712cc1622a271dcf15321f3565f325991dee3570f819d3143ab",
     "runtime/hrdbf_write.c": "d65bac3c93e96d3b0745f1441387616f33c096be708f5ca4c96f4a1ab41c8446",
     "runtime/hrdbf_write.h": "6329f9264b1469b9e74eb6b9d5ca11823aaebc01a9bedd1f79e9d71219e8cd8b",
     "runtime/hrdyn.h": "d09ac5d22d93f07f9e67435b7cb9ef60e57ce9a41ba872be6e62cdd34593ac9d",
@@ -38,8 +38,8 @@
     "runtime/hrvalue.c": "bc4970cd86c7a2ac71ad8bd974908c4302aaa1b870fbaa3cba6ebaa5d83999d1",
     "runtime/hrvalue.h": "962dee2ca2d6f75dc45d4d6597a1e84e62568b869a897911c496501fdc8a4dfe"
   },
-  "asm_sha256": "eb6aed3a376ecce666336cd7fe57589bfda91af64791a554305c1b604577c633",
-  "labels": 1346,
+  "asm_sha256": "a744729bef6022c0eaa2c30f3919b73117a5ab473bfded6907f3c5311490a211",
+  "labels": 1397,
   "undefined_symbols": [],
   "local_label_namespace": ".Lhrdbf_",
   "notes": "Experimental compiler integration; separate non-DBF byte-identity evidence required. CWD-independent output: .file stripped."

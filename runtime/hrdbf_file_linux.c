@@ -27,6 +27,7 @@ hrdbf_error hrdbf_file_close(hrdbf_file *f){
  hrdbf_error e=HRDBF_OK;
  hrdbf_close(&f->area);f->writable=0;
  if(f->fd_open){long r=syscall3(3,f->fd,0,0);f->fd_open=0;f->fd=0;if(r<0)e=HRDBF_IO;}
+ if(f->memo_owned){long r=syscall3(11,(long)f->memo_owned,f->memo_size,0);if(r<0)return HRDBF_IO;f->memo_owned=0;f->memo_size=0;}
  if(f->owned){long r=syscall3(11,(long)f->owned,f->size,0);
  /* Do not silently abandon ownership when munmap fails; caller can retry. */
  if(r<0)return HRDBF_IO;f->owned=0;f->size=0;}
@@ -41,6 +42,22 @@ static __attribute__((optimize("no-tree-loop-ivcanon,no-ivopts"))) void fdec(hrd
 static __attribute__((optimize("no-tree-loop-ivcanon,no-ivopts"))) void ferr(hrdbf_file *f,const char *what,long code){
  fset(f,what);fcat(f," (errno ");
  if(code<0)code=-code;fdec(f,(uint64_t)code);fcat(f,")");
+}
+/* MEMO-1: snapshot of the sibling .dbt (the table path with its extension replaced by .dbt, as the oracle
+ * resolves it). Linux only; a version 0x83 table without a readable .dbt is rejected with the reason. */
+static hrdbf_error load_memo(hrdbf_file *f,const char *path){
+ char mp[4096];size_t n=0,dot=(size_t)-1,i;long fd,sz,r;size_t pos=0;
+ while(path[n]){if(n+5>=sizeof mp){fset(f,"memo file path too long");return HRDBF_LIMIT;}mp[n]=path[n];if(path[n]=='.')dot=n;if(path[n]=='/')dot=(size_t)-1;n++;}
+ i=dot==(size_t)-1?n:dot;mp[i]='.';mp[i+1]='d';mp[i+2]='b';mp[i+3]='t';mp[i+4]=0;
+ fd=open_dbf(mp,0);if(fd<0){ferr(f,"memo table: the .dbt file next to the table cannot be opened",fd);return HRDBF_IO;}
+ sz=syscall3(8,fd,0,2);
+ if(sz<0||syscall3(8,fd,0,0)<0){ferr(f,"OS seek failed on the .dbt",sz);syscall3(3,fd,0,0);return HRDBF_IO;}
+ if(sz==0){syscall3(3,fd,0,0);return HRDBF_OK;}
+ if(sz>(long)HRDBF_MAX_BYTES){syscall3(3,fd,0,0);fset(f,"the .dbt exceeds the 1 GiB limit");return HRDBF_LIMIT;}
+ f->memo_size=(size_t)sz;f->memo_owned=allocate(f->memo_size);
+ if(!f->memo_owned){f->memo_size=0;syscall3(3,fd,0,0);fset(f,"out of memory snapshotting the .dbt");return HRDBF_MEMORY;}
+ while(pos<f->memo_size){r=syscall3(0,fd,(long)(f->memo_owned+pos),f->memo_size-pos);if(r==-4)continue;if(r<=0){ferr(f,"OS read failed on the .dbt",r);syscall3(3,fd,0,0);return HRDBF_IO;}pos+=(size_t)r;}
+ syscall3(3,fd,0,0);return HRDBF_OK;
 }
 hrdbf_error hrdbf_file_open(hrdbf_file *f,const char *path,int writable){
  long fd,n,r;size_t pos=0;unsigned char extra;hrdbf_error err=HRDBF_OK;
@@ -60,7 +77,11 @@ hrdbf_error hrdbf_file_open(hrdbf_file *f,const char *path,int writable){
  while(pos<f->size){r=syscall3(0,fd,(long)(f->owned+pos),f->size-pos);if(r==-4)continue;if(r<=0){ferr(f,"OS read failed",r);err=HRDBF_IO;goto closefd;}pos+=(size_t)r;}
  do{r=syscall3(0,fd,(long)&extra,1);}while(r==-4);
  if(r!=0){fset(f,"file changed size while being read");err=HRDBF_IO;goto closefd;}
- err=hrdbf_open(&f->area,f->owned,f->size);
+ if(f->owned[0]==0x83){
+  if(writable==1){fset(f,"memo table (0x83) opened for writing: memo tables are read-only in this increment");err=HRDBF_VERSION;goto closefd;}
+  err=load_memo(f,path);if(err)goto closefd;
+ }
+ err=hrdbf_open_memo(&f->area,f->owned,f->size,f->memo_owned,f->memo_size);
 closefd:
  /* Writable opens retain the descriptor for immediate write-back (D2). */
  if(!err&&f->writable){f->fd=fd;f->fd_open=1;return HRDBF_OK;}

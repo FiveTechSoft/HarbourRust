@@ -5,6 +5,7 @@
 /* The whole table is snapshotted in memory: 1 GiB bounds that allocation. */
 #define HRDBF_MAX_BYTES (1024u*1024u*1024u)
 typedef struct { hrdbf_area area; unsigned char *owned; size_t size;
+ unsigned char *memo_owned; size_t memo_size; /* MEMO-1 (Linux): .dbt snapshot of a version 0x83 table */
  int writable; /* readonly=.F. open: field writes and appends admitted */
 #ifdef _WIN32
  void *handle; /* retained exclusive OS handle; no RDD lock protocol */

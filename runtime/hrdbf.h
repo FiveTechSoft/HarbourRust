@@ -17,6 +17,8 @@ typedef struct {
  uint32_t count; uint64_t recno;
  uint16_t header,record,nfields;
  unsigned char bof,eof,open;
+ /* MEMO-1: borrowed .dbt snapshot (DBT, 512-byte blocks) or NULL. Memo tables (version 0x83) open only with it. */
+ const unsigned char *memo; size_t msize;
  hrdbf_field fields[HRDBF_MAX_FIELDS];
  /* D1.1: exact rejection reason, filled by hrdbf_open on failure. Empty on
   * success. Diagnostic only; never part of the accepted-format contract. */
@@ -28,8 +30,10 @@ typedef struct {
  int64_t scaled; /* N: exact signed coefficient, divide by 10^decimals */
  uint32_t date; /* D: YYYYMMDD, 0 for blank */
  unsigned char logical;
+ size_t len; /* M: byte length of text (the text ends at the first 0x1A or the end of the .dbt) */
 } hrdbf_value;
 hrdbf_error hrdbf_open(hrdbf_area *,const unsigned char *,size_t);
+hrdbf_error hrdbf_open_memo(hrdbf_area *,const unsigned char *,size_t,const unsigned char *,size_t);
 void hrdbf_close(hrdbf_area *);
 hrdbf_error hrdbf_top(hrdbf_area *);
 hrdbf_error hrdbf_skip(hrdbf_area *,int64_t);
