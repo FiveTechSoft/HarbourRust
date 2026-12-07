@@ -4116,6 +4116,76 @@ fn parse_stmts(lines: &[(usize, Vec<Tok>)], i: &mut usize, out: &mut Vec<Stmt>, 
                 }
                 *i+=1;
             }
+            Tok::Ident(id) if id.eq_ignore_ascii_case("dbcreate") && toks.get(1) == Some(&Tok::LParen) && toks.last() == Some(&Tok::RParen) => {
+                // DBC-1: `dbCreate("name", { {"F","C",n,d}, ... })` with literal arguments, as a
+                // statement, writes the DBF header with the ordinary file calls (the oracle's
+                // bytes: version 3, date, 0 records, 32-byte field entries, 0D 00, 1A).
+                let e = parse_expr_tokens(toks.clone(), n)?;
+                let Expr::Call(_, args) = &e else { return Err(format!("line {}: dbCreate expects (cFile, aStruct)", n)) };
+                let (Some(Expr::Str(name)), Some(Expr::ArrLit(rows)), 2) = (args.first(), args.get(1), args.len()) else {
+                    return Err(format!("line {}: dbCreate takes a literal file name and a literal array of {{name, type, len, dec}} rows in this increment", n));
+                };
+                if rows.is_empty() || rows.len() > 100 { return Err(format!("line {}: dbCreate takes 1 to 100 literal field rows in this increment", n)); }
+                let mut desc: Vec<u8> = Vec::new();
+                let mut reclen: usize = 1;
+                for r in rows {
+                    let Expr::ArrLit(f) = r else { return Err(format!("line {}: dbCreate field rows must be literal {{name, type, len, dec}} arrays in this increment", n)) };
+                    let (Some(Expr::Str(fname)), Some(Expr::Str(fty)), Some(Expr::Int(fl)), Some(Expr::Int(fd)), 4) = (f.first(), f.get(1), f.get(2), f.get(3), f.len()) else {
+                        return Err(format!("line {}: dbCreate field rows must be {{\"NAME\", \"C|N|D|L\", len, dec}} literals in this increment", n));
+                    };
+                    let (Ok(mut fl), Ok(fd)) = (fl.parse::<usize>(), fd.parse::<usize>()) else { return Err(format!("line {}: dbCreate length and decimals must be small non-negative integers", n)) };
+                    let ty = fty.to_ascii_uppercase();
+                    let fname = fname.to_ascii_uppercase();
+                    if fname.is_empty() || fname.len() > 10 || !fname.bytes().all(|b| b.is_ascii_uppercase() || b.is_ascii_digit() || b == b'_') || fname.as_bytes()[0].is_ascii_digit() {
+                        return Err(format!("line {}: dbCreate field names are 1 to 10 letters, digits or underscores, not starting with a digit, in this increment", n));
+                    }
+                    let (mut lo, mut hi) = (0u8, 0u8);
+                    match ty.as_str() {
+                        "C" => { if fd != 0 || fl == 0 || fl > 65535 { return Err(format!("line {}: dbCreate C fields take length 1..65535 and decimals 0 in this increment", n)); } lo = (fl % 256) as u8; hi = (fl / 256) as u8; }
+                        "N" => { if fl == 0 || fl > 20 || fd > 15 || (fd > 0 && fd + 1 >= fl) { return Err(format!("line {}: dbCreate N fields take length 1..20 and decimals below length-1 in this increment", n)); } lo = fl as u8; hi = fd as u8; }
+                        "D" => { fl = 8; lo = 8; }
+                        "L" => { fl = 1; lo = 1; }
+                        _ => return Err(format!("line {}: dbCreate field types C, N, D and L only in this increment (memo and others pending)", n)),
+                    }
+                    let mut e32 = [0u8; 32];
+                    e32[..fname.len()].copy_from_slice(fname.as_bytes());
+                    e32[11] = ty.as_bytes()[0]; e32[16] = lo; e32[17] = hi;
+                    desc.extend_from_slice(&e32);
+                    reclen += fl;
+                }
+                if reclen > 65535 { return Err(format!("line {}: dbCreate record length over 65535", n)); }
+                let hlen = 32 + desc.len() + 2;
+                let mut rest: Vec<u8> = vec![0, 0, 0, 0, (hlen % 256) as u8, (hlen / 256) as u8, (reclen % 256) as u8, (reclen / 256) as u8];
+                rest.extend_from_slice(&[0u8; 20]);
+                rest.extend_from_slice(&desc);
+                rest.extend_from_slice(&[0x0d, 0]);
+                // bytes >= 0x80 cannot ride a string literal (it is UTF-8): they go through Chr()
+                let mut rest_e: Option<Expr> = None;
+                let mut run = String::new();
+                let mut push_e = |acc: &mut Option<Expr>, x: Expr| { *acc = Some(match acc.take() { None => x, Some(p) => Expr::Bin('+', Box::new(p), Box::new(x)) }); };
+                for &b in &rest {
+                    if b < 0x80 { run.push(b as char); } else {
+                        if !run.is_empty() { push_e(&mut rest_e, Expr::Str(std::mem::take(&mut run))); }
+                        push_e(&mut rest_e, Expr::Call("chr".to_string(), vec![Expr::Int(b.to_string())]));
+                    }
+                }
+                if !run.is_empty() { push_e(&mut rest_e, Expr::Str(run)); }
+                let rest_x = rest_e.unwrap();
+                let last_seg = name.rsplit(|c| c == '/' || c == '\\').next().unwrap_or("");
+                let path = if last_seg.contains('.') { name.clone() } else { format!("{}.dbf", name) };
+                let h = format!("hbc_dbc_h_{}_{}", n, out.len());
+                let chr = |x: Expr| Expr::Call("chr".to_string(), vec![x]);
+                let dt = || Expr::Call("date".to_string(), vec![]);
+                let head = Expr::Bin('+', Box::new(Expr::Bin('+', Box::new(Expr::Bin('+', Box::new(Expr::Str("\u{3}".to_string())),
+                    Box::new(chr(Expr::Bin('-', Box::new(Expr::Call("year".to_string(), vec![dt()])), Box::new(Expr::Int("1900".to_string()))))))),
+                    Box::new(chr(Expr::Call("month".to_string(), vec![dt()]))))), Box::new(chr(Expr::Call("day".to_string(), vec![dt()]))));
+                out.push(Stmt::Local(n, h.clone(), Expr::Call("fcreate".to_string(), vec![Expr::Str(path)])));
+                out.push(Stmt::CallStmt(n, Expr::Call("fwrite".to_string(), vec![Expr::Var(h.clone()), head])));
+                out.push(Stmt::CallStmt(n, Expr::Call("fwrite".to_string(), vec![Expr::Var(h.clone()), rest_x])));
+                out.push(Stmt::CallStmt(n, Expr::Call("fwrite".to_string(), vec![Expr::Var(h.clone()), Expr::Str("\u{1a}".to_string())])));
+                out.push(Stmt::CallStmt(n, Expr::Call("fclose".to_string(), vec![Expr::Var(h)])));
+                *i += 1;
+            }
             Tok::Ident(id) => {
                 // DO CASE body terminators (oracles hk374-hk376): inside a
                 // nested body these hand control back to the enclosing
