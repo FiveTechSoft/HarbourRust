@@ -470,11 +470,11 @@ static val binary_value(int op,val a,val b,int folding){
 /* No lookup is possible in this pass. Only literal-source values are cached.
  * Boolean constant elimination is allowed with an unresolved other subtree. */
 static int builtin_id(const unsigned char*s,size_t n){
- static const char names[][6]={"UPPER","LOWER","ROUND","CHR","ASC","SPACE"};
- for(int id=1;id<=6;id++){const char*t=names[id-1];size_t j=0;while(j<n&&t[j]&&upper(s[j])==t[j])j++;if(j==n&&!t[j])return id;}
+ static const char names[][6]={"UPPER","LOWER","ROUND","CHR","ASC","SPACE","LEFT","RIGHT"};
+ for(int id=1;id<=8;id++){const char*t=names[id-1];size_t j=0;while(j<n&&t[j]&&upper(s[j])==t[j])j++;if(j==n&&!t[j])return id;}
  return 0;
 }
-static val call_error(int id){val v=mkerr(id==1?"Error BASE/1102  Argument error: UPPER":id==2?"Error BASE/1103  Argument error: LOWER":id==4?"Error BASE/1104  Argument error: CHR":id==5?"Error BASE/1107  Argument error: ASC":id==6?"Error BASE/1105  Argument error: SPACE":"Error BASE/1094  Argument error: ROUND");v.builtin=id==1?"UPPER":id==2?"LOWER":id==4?"CHR":id==5?"ASC":id==6?"SPACE":"ROUND";return v;}
+static val call_error(int id){val v=mkerr(id==1?"Error BASE/1102  Argument error: UPPER":id==2?"Error BASE/1103  Argument error: LOWER":id==4?"Error BASE/1104  Argument error: CHR":id==5?"Error BASE/1107  Argument error: ASC":id==6?"Error BASE/1105  Argument error: SPACE":id==7?"Error BASE/1108  Argument error: LEFT":id==8?"Error BASE/1109  Argument error: RIGHT":"Error BASE/1094  Argument error: ROUND");v.builtin=id==1?"UPPER":id==2?"LOWER":id==4?"CHR":id==5?"ASC":id==6?"SPACE":id==7?"LEFT":id==8?"RIGHT":"ROUND";return v;}
 static node *fold(node*n){
  if(!n)return n;
  n->a=fold(n->a);n->b=fold(n->b);
@@ -551,6 +551,7 @@ static val evaluate_call(hrmacro_context*c,node*n,unsigned nesting){
     ||(id==4&&(count!=1||((argv[0].tag&255u)!=0&&(argv[0].tag&255u)!=5)))
     ||(id==5&&(count!=1||(argv[0].tag&255u)!=4))
     ||(id==6&&(count!=1||((argv[0].tag&255u)!=0&&(argv[0].tag&255u)!=5)))
+    ||((id==7||id==8)&&(count!=2||(argv[0].tag&255u)!=4||((argv[1].tag&255u)!=0&&(argv[1].tag&255u)!=5)))
     ||(id==3&&(count<2||((argv[0].tag&255u)!=0&&(argv[0].tag&255u)!=5)||((argv[1].tag&255u)!=0&&(argv[1].tag&255u)!=5)))){v=call_error(id);goto done;}
  if(id==3){
   double d;if((argv[1].tag&255u)==5)d=*(const double*)(uintptr_t)argv[1].payload;else d=(double)(int64_t)argv[1].payload;

@@ -26,6 +26,10 @@ hrm_call:
     je .Lhrm_call_asc
     cmp $6,%edi
     je .Lhrm_call_space
+    cmp $7,%edi
+    je .Lhrm_call_left
+    cmp $8,%edi
+    je .Lhrm_call_right
     xor %eax,%eax
     jmp .Lhrm_call_done
 .Lhrm_call_upper:
@@ -75,6 +79,34 @@ hrm_call:
     cvttsd2siq %xmm0,%rdi
 .Lhrm_call_space_int:
     call hbc_space
+    jmp .Lhrm_call_string
+.Lhrm_call_left:
+    # Validated: argv[0] is string (tag 4), argv[1] is numeric (tag 0 or 5).
+    # Left(cString, nLength) returns the leftmost nLength bytes.
+    mov 8(%rdx),%rdi          # rdi = string pointer
+    mov -8(%rdi),%rsi         # rsi = string length
+    mov 16(%rdx),%rax         # rax = argv[1] (count)
+    cmpb $5,16(%rdx)
+    jne .Lhrm_call_left_int
+    movsd (%rax),%xmm0
+    cvttsd2siq %xmm0,%rax
+.Lhrm_call_left_int:
+    mov %rax,%rdx             # rdx = count
+    call hbc_left
+    jmp .Lhrm_call_string
+.Lhrm_call_right:
+    # Validated: argv[0] is string (tag 4), argv[1] is numeric (tag 0 or 5).
+    # Right(cString, nLength) returns the rightmost nLength bytes.
+    mov 8(%rdx),%rdi          # rdi = string pointer
+    mov -8(%rdi),%rsi         # rsi = string length
+    mov 16(%rdx),%rax         # rax = argv[1] (count)
+    cmpb $5,16(%rdx)
+    jne .Lhrm_call_right_int
+    movsd (%rax),%xmm0
+    cvttsd2siq %xmm0,%rax
+.Lhrm_call_right_int:
+    mov %rax,%rdx             # rdx = count
+    call hbc_right
     jmp .Lhrm_call_string
 .Lhrm_call_round:
     mov 8(%rdx),%rax

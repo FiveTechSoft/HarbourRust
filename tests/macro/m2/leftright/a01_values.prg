@@ -1,0 +1,18 @@
+function main()
+private s:="Hello World", n:=5.7
+OutStd("p", Chr(10))
+OutStd(&('Left(s,5)'), Chr(10))
+OutStd(&('Right(s,5)'), Chr(10))
+OutStd(&('Left("ABC",2)'), Chr(10))
+OutStd(&('Right("ABC",2)'), Chr(10))
+OutStd(&('Left(s,n)'), Chr(10))
+OutStd(&('Right(s,n)'), Chr(10))
+OutStd(&('Left(s,0)'), Chr(10))
+OutStd(&('Right(s,0)'), Chr(10))
+OutStd(&('Left(s,100)'), Chr(10))
+OutStd(&('Right(s,100)'), Chr(10))
+OutStd(&('Left(s,-1)'), Chr(10))
+OutStd(&('Right(s,-1)'), Chr(10))
+OutStd(&('Left("",5)'), Chr(10))
+OutStd(&('Right("",5)'), Chr(10))
+return nil
