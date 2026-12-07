@@ -24,6 +24,8 @@ hrm_call:
     je .Lhrm_call_chr
     cmp $5,%edi
     je .Lhrm_call_asc
+    cmp $6,%edi
+    je .Lhrm_call_space
     xor %eax,%eax
     jmp .Lhrm_call_done
 .Lhrm_call_upper:
@@ -63,6 +65,17 @@ hrm_call:
     movq $0,(%rcx)
     mov %rax,8(%rcx)
     jmp .Lhrm_call_ok
+.Lhrm_call_space:
+    # Validated tag 0 (int) or 5 (heap float): Space(n) returns n spaces.
+    # Negative n yields an empty string (oracle-measured).
+    mov 8(%rdx),%rdi
+    cmpb $5,(%rdx)
+    jne .Lhrm_call_space_int
+    movsd (%rdi),%xmm0
+    cvttsd2siq %xmm0,%rdi
+.Lhrm_call_space_int:
+    call hbc_space
+    jmp .Lhrm_call_string
 .Lhrm_call_round:
     mov 8(%rdx),%rax
     cmpb $5,(%rdx)
