@@ -101,6 +101,8 @@ fn main_work() -> Result<bool, String> {
                 // oracle. Preserve this in the docs.
                 "pos2"=>{let(a,b)=spec.split_once(' ').ok_or("pos2 missing files")?;(0,bytes(Path::new(if target.as_deref()==Some("windows") {b} else {a}))?,Vec::new(),false)},
                 // posx2: like pos2 with an expected nonzero exit on both targets.
+                // posxe: nonzero rc, Linux/host stdout file A with exact stderr file E; Windows keeps stdout file W and an empty stderr.
+                "posxe"=>{let(r,rest)=spec.split_once(' ').ok_or("posxe missing rc")?;let mut f=rest.split(' ');let a=f.next().ok_or("posxe missing linux.out")?;let e=f.next().ok_or("posxe missing linux.err")?;let w=f.next().ok_or("posxe missing windows.out")?;let win=target.as_deref()==Some("windows");(r.parse().map_err(|_|"invalid posxe rc")?,bytes(Path::new(if win {w} else {a}))?,if win {Vec::new()} else {bytes(Path::new(e))?},false)},
                 "posx2"=>{let(r,rest)=spec.split_once(' ').ok_or("posx2 missing rc")?;let(a,b)=rest.split_once(' ').ok_or("posx2 missing files")?;(r.parse().map_err(|_|"invalid posx2 rc")?,bytes(Path::new(if target.as_deref()==Some("windows") {b} else {a}))?,Vec::new(),false)},
                 // streams2: per-target stdout plus one shared exact stderr file.
                 "streams2"=>{let(a,rest)=spec.split_once(' ').ok_or("streams2 missing files")?;let(b,e)=rest.split_once(' ').ok_or("streams2 missing stderr file")?;(0,bytes(Path::new(if target.as_deref()==Some("windows") {b} else {a}))?,bytes(Path::new(e))?,false)},

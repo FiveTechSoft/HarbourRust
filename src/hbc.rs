@@ -670,6 +670,13 @@ fn valtype_float_arithmetic(e: &Expr) -> bool {
 }
 
 fn cg_f64_load(e: &Expr, env: &[CgLocal], sigs: &[Sig], strs: &mut Vec<String>, out: &mut String, target: Target) {
+    let op_start = out.len();
+    cg_f64_load_inner(e, env, sigs, strs, out, target);
+    if let Expr::Bin(_, a, b) = e {
+        if operr_simple(a) && operr_simple(b) { if let Some(c) = operr_code_for_expr(e) { operr_rewrite(target, out, op_start, c); } }
+    }
+}
+fn cg_f64_load_inner(e: &Expr, env: &[CgLocal], sigs: &[Sig], strs: &mut Vec<String>, out: &mut String, target: Target) {
     match e {
         Expr::Set(..) => unreachable!("inline `:=` is restricted to integer/logical values in this increment (checked)"),
         Expr::Seq(es) => {
@@ -19815,7 +19822,13 @@ fn cg_expr(e: &Expr, env: &[CgLocal], sigs: &[Sig], strs: &mut Vec<String>, out:
             }
         }
     }
+    let op_start = out.len();
     cg_expr_inner(e, env, sigs, strs, out, target);
+    match e {
+        Expr::Bin(op, a, b) if operr_simple(a) && operr_simple(b) => { if let Some(c) = operr_code_for_expr(e) { let _ = op; operr_rewrite(target, out, op_start, c); } }
+        Expr::Cmp(op, a, b) if operr_simple(a) && operr_simple(b) => { if let Some(c) = operr_code_for_cmp(op) { operr_rewrite(target, out, op_start, c); } }
+        _ => {}
+    }
     if expr_ty(e, env, sigs) != Ty::I64 { return; }
     match e {
         Expr::Var(id) => {
@@ -27817,6 +27830,87 @@ hrm_contract_exit:
     .ascii ")  "
     .text
 "#;
+
+// Operator argument errors (arithmetic, comparison): the oracle's terminal
+// text on stderr (observed: "Error BASE/<code>  Argument error: <op>") and
+// the language frames, written by a relabelled copy of the hrm_fail writer.
+const OPERR_TABLE: &[(u32,&str)] = &[(1081,"+"),(1082,"-"),(1083,"*"),(1084,"/"),(1085,"%"),(1088,"^"),
+    (1073,"<"),(1074,"<="),(1075,">"),(1076,">="),(1086,"++"),(1087,"--"),(1080,"-"),(1077,".NOT."),(1066,"conditional")];
+fn operr_code_for_expr(e: &Expr) -> Option<u32> {
+    match e {
+        // The parser lowers unary minus to 0 - x.
+        Expr::Bin('-', a, _) if matches!(&**a, Expr::Int(t) if t == "0") => Some(1080),
+        Expr::Bin(op, _, _) => operr_code_for_bin(*op),
+        _ => None,
+    }
+}
+fn operr_code_for_bin(op: char) -> Option<u32> {
+    match op { '+'=>Some(1081),'-'=>Some(1082),'*'=>Some(1083),'/'=>Some(1084),'%'=>Some(1085),'^'=>Some(1088),_=>None }
+}
+fn operr_code_for_cmp(op: &CmpOp) -> Option<u32> {
+    match op { CmpOp::Lt=>Some(1073),CmpOp::Le=>Some(1074),CmpOp::Gt=>Some(1075),CmpOp::Ge=>Some(1076),_=>None }
+}
+// Rewrites the plain error jumps emitted since `start` into stubs that
+// record the operator code first. Sites already rewritten no longer match.
+// The oracle-format writer is ELF/Linux only: PE64 and both Mach-O targets keep the previous text.
+fn operr_enabled(target: Target) -> bool {
+    target == Target::Linux && !MACHO_MODE.with(|c| c.get()) && !MACHO_ARM64.with(|c| c.get())
+}
+fn operr_rewrite(target: Target, out: &mut String, start: usize, code: u32) {
+    if !operr_enabled(target) { return; }
+    if start > out.len() { return; }
+    let tail = out.split_off(start);
+    let mut res = String::with_capacity(tail.len() + 64);
+    for line in tail.split_inclusive('\n') {
+        let t = line.trim_end_matches('\n');
+        let inv = match t {
+            "    jne hbc_type_error" => Some("je"),
+            "    je hbc_type_error" => Some("jne"),
+            "    jnz hbc_type_error" => Some("jz"),
+            "    jmp hbc_type_error" => Some(""),
+            "    call hbc_divarg_error" => { res.push_str(&format!("    movq ${}, hbc_err_op(%rip)\n", code)); res.push_str(line); continue; }
+            _ => None,
+        };
+        match inv {
+            Some("") => res.push_str(&format!("    movq ${}, hbc_err_op(%rip)\n    jmp hbc_type_error\n", code)),
+            Some(i) => { let l = fresh_lbl(); res.push_str(&format!("    {} .Lopok{}\n    movq ${}, hbc_err_op(%rip)\n    jmp hbc_type_error\n.Lopok{}:\n", i, l, code, l)); }
+            None => res.push_str(line),
+        }
+    }
+    out.push_str(&res);
+}
+fn operr_simple(e: &Expr) -> bool {
+    match e {
+        Expr::Var(_) | Expr::Int(_) => true,
+        Expr::Bin(_, a, b) | Expr::Cmp(_, a, b) => operr_simple(a) && operr_simple(b),
+        _ => false,
+    }
+}
+// The frame's line text is preformatted ("  at fn (file:LINE)"); read the
+// trailing number from it (the numeric line slot is not maintained).
+const OPERR_LINE_PARSE: &str = "    mov 16(%rax), %rcx\n    mov 8(%rax), %rsi\n    xor %eax, %eax\n    mov $1, %r10d\n.Lopfp_skip:\n    test %rcx, %rcx\n    jz .Lopfp_done\n    movzbl -1(%rsi,%rcx), %edx\n    sub $48, %edx\n    cmp $9, %edx\n    jbe .Lopfp_dig\n    dec %rcx\n    jmp .Lopfp_skip\n.Lopfp_dig:\n    test %rcx, %rcx\n    jz .Lopfp_done\n    movzbl -1(%rsi,%rcx), %edx\n    sub $48, %edx\n    cmp $9, %edx\n    ja .Lopfp_done\n    imul %r10, %rdx\n    add %rdx, %rax\n    imul $10, %r10\n    dec %rcx\n    jmp .Lopfp_dig\n.Lopfp_done:\n";
+fn operr_helper(target: Target) -> String {
+    let (fail,tail)=match target {
+        Target::Windows => (MACRO_FAIL_WINDOWS,"    call hbc_print_trace\n    call hbc_pflush\n    mov $1, %ecx\n    call ExitProcess\n"),
+        _ => (MACRO_FAIL_LINUX,"    call hbc_print_trace\n    mov $60, %eax\n    mov $1, %edi\n    syscall\n"),
+    };
+    let a=fail.find("hrm_contract_exit:\n").expect("hrm_contract_exit");
+    let b=fail[a..].find("\n\n").expect("exit end")+a+1;
+    let body=format!("{}hrm_contract_exit:\n    movq $0, hbc_trace_top(%rip)\n{}{}",&fail[..a],tail,&fail[b..]);
+    let body=body.replace("    .globl hrm_fail\n","").replace("hrm_fail","hbc_opf_fail")
+        .replace(".Lhrmf_",".Lopf_").replace("hrm_contract_","hbc_opf_")
+        .replace("    mov 24(%rax), %rax\n",OPERR_LINE_PARSE);
+    let rodata = if target == Target::Windows { ".section .rdata,\"r\"" } else { ".section .rodata" };
+    let mut disp=String::from("\n    .text\nhbc_opf_dispatch:\n");
+    let mut data=String::new();
+    for (i,(c,t)) in OPERR_TABLE.iter().enumerate() {
+        let msg=format!("Error BASE/{}  Argument error: {}",c,t);
+        disp.push_str(&format!("    cmp ${}, %r11\n    jne .Lopfd{}\n    lea .Lopfm{}(%rip), %rdi\n    mov ${}, %esi\n    jmp hbc_opf_fail\n.Lopfd{}:\n",c,i,i,msg.len(),i));
+        data.push_str(&format!(".Lopfm{}:\n    .ascii \"{}\"\n",i,msg));
+    }
+    disp.push_str("    jmp hbc_type_error_plain\n");
+    format!("{}{}\n{}\n    .text\n{}",disp,rodata,data,body)
+}
 // Str(Dyn) argument error in a threaded program (no macro context):
 // Harbour's terminal BASE/1099 text on stderr, "Called from STR(0)" then
 // the language frames, exactly like hrmacro_str_check + hrm_fail. The
@@ -41771,8 +41865,10 @@ hbc_objdyn_error:
 
 
 hbc_divarg_error:
+    # @OPERR_CLR@
     cmpq $0, hbc_seq_edepth(%rip)
     jne .Lseqt_divarg
+    # @OPERR_GO2@
     lea .Ldivargmsg(%rip), %rsi
     mov $18, %edx
     mov $1, %eax
@@ -41795,8 +41891,10 @@ hbc_strarg_error:
     syscall
 
 hbc_type_error:
+    # @OPERR_CLR@
     cmpq $0, hbc_seq_edepth(%rip)
     jne .Lseqt_type
+    # @OPERR_GO@
     lea .Ltypemsg(%rip), %rsi
     mov $33, %edx
     mov $1, %eax
@@ -43436,6 +43534,30 @@ fn finalize_trace(mut out: String, target: Target) -> String {
         // result dec reads it, SET DECIMALS TO <n> writes it.
         out.push_str(".data\n.align 8\n.Lset_decimals: .quad 2\n.text\n");
     }
+    if operr_enabled(target) {
+        // Ordering errors raised inside the Dyn comparison helpers: the
+        // selector in r9d (1 <, 2 >, 3 <=, 4 >=) names the operator.
+        for name in ["hbc_dynxcmp_n:\n", "hbc_dynxcmp:\n"] {
+            if let Some(a) = out.find(&format!("\n{}", name)) {
+                let rest = &out[a + 1..];
+                let e = ["\n\nhbc_", "\n\n# ", "\n\n    ."].iter().filter_map(|m| rest.find(m)).min().unwrap_or(rest.len());
+                let body = rest[..e].replace("jne hbc_type_error\n", "jne hbc_cmp_error\n").replace("je hbc_type_error\n", "je hbc_cmp_error\n").replace("jmp hbc_type_error\n", "jmp hbc_cmp_error\n");
+                out.replace_range(a + 1..a + 1 + e, &body);
+            }
+        }
+        if out.contains(" hbc_cmp_error\n") {
+            out.push_str("\n    .text\nhbc_cmp_error:\n    xor %eax, %eax\n    cmp $1, %r9d\n    jne 1f\n    mov $1073, %eax\n1:  cmp $2, %r9d\n    jne 2f\n    mov $1075, %eax\n2:  cmp $3, %r9d\n    jne 3f\n    mov $1074, %eax\n3:  cmp $4, %r9d\n    jne 4f\n    mov $1076, %eax\n4:  mov %rax, hbc_err_op(%rip)\n    jmp hbc_type_error\n");
+        }
+    }
+    if out.contains("hbc_err_op(%rip)") && operr_enabled(target) {
+        out = out.replace("    # @OPERR_CLR@\n","    mov hbc_err_op(%rip), %r11\n    movq $0, hbc_err_op(%rip)\n")
+            .replace("    # @OPERR_GO@\n","    test %r11, %r11\n    jnz hbc_opf_dispatch\n    jmp hbc_type_error_plain\nhbc_type_error_plain:\n")
+            .replace("    # @OPERR_GO2@\n","    test %r11, %r11\n    jnz hbc_opf_dispatch\n");
+        out.push_str(&operr_helper(target));
+        out.push_str("\n    .bss\n    .align 8\nhbc_err_op: .skip 8\n    .text\n");
+    } else {
+        out = out.replace("    # @OPERR_CLR@\n","").replace("    # @OPERR_GO@\n","").replace("    # @OPERR_GO2@\n","");
+    }
     if out.contains("call hbc_str_dyn_fail") {
         out.push_str(&str_dyn_fail_helper(target));
     }
@@ -43694,7 +43816,7 @@ fn gtstd_terminal_boundaries(out: String) -> String {
         }
         // These terminal writers may be appended after finalize_trace and
         // write their message on stderr before reaching their exit helper.
-        if t=="hrm_fail:" || t=="hbc_sdf_fail:" {
+        if t=="hrm_fail:" || t=="hbc_sdf_fail:" || t=="hbc_opf_fail:" {
             result.push_str(line);result.push_str("\n    call hbc_gtstd_before_fatal\n");continue;
         }
         // Generated DBF has diagnostic writes in app_open and field get/set

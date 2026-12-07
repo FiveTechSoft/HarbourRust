@@ -14,7 +14,7 @@ total equals the expected total and (full battery) --thread-ref is given.
 """
 import argparse, codecs, collections, concurrent.futures as cf, os, re, subprocess, sys, tempfile, time
 
-KINDS = ('pos', 'posx', 'pos2', 'posx2', 'streams', 'streams2')
+KINDS = ('pos', 'posx', 'pos2', 'posx2', 'posxe', 'streams', 'streams2')
 
 # Expected suite shape (docs/ARM64-NATIVE-2026-11-16.md, run 43985696680):
 # the totals are fixed and every backend rejection must be named here.
@@ -218,6 +218,8 @@ def run_case(line, hbc, outdir):
         exp = rd(p[2]); ok = o == exp and code == 0 and e == b''
     elif kind == 'posx2':
         exp = rd(p[3]); ok = o == exp and code == int(p[2])
+    elif kind == 'posxe':
+        exp = rd(p[3]); ok = o == exp and e == rd(p[4]) and code == int(p[2])
     elif kind == 'streams':
         exp = rd(p[2]); ok = o == exp and e == rd(p[3]) and code == 0
     else:

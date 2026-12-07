@@ -67,6 +67,12 @@ for line in (root/'tests/manifest.txt').read_text().splitlines():
             if not x: rec(f,'BUILD-FAIL'); continue
             rc, o, e = sh([str(x)], 15)
             rec(f, 'PASS' if (rc == 0 and o==lexp and e==eexp) else 'FAIL', rc, o, e)
+        elif kind == 'posxe':
+            wantrc = int(parts[2]); lexp = (root/parts[3]).read_bytes(); eexp = (root/parts[4]).read_bytes()
+            x = build_linux(f, pathlib.Path(f).stem)
+            if not x: rec(f,'BUILD-FAIL'); continue
+            rc, o, e = sh([str(x)], 15)
+            rec(f, 'PASS' if (rc==wantrc and o==lexp and e==eexp) else 'FAIL', rc, o, e)
         elif kind == 'posx2':
             wantrc = int(parts[2]); lexp = (root/parts[3]).read_bytes()
             x = build_linux(f, pathlib.Path(f).stem)
