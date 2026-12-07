@@ -21948,6 +21948,13 @@ fn cg_expr_inner(e: &Expr, env: &[CgLocal], sigs: &[Sig], strs: &mut Vec<String>
         Expr::Log(b) => {
             out.push_str(&format!("    mov ${}, %rax\n", if *b { 1 } else { 0 }));
         }
+        Expr::LNot(a) if operr_enabled(target) && matches!(&**a, Expr::Var(_)) && expr_ty(a, env, sigs) == Ty::Dyn => {
+            // A Dyn operand of a logical NOT VALUE: a non-logical cell ends with the oracle's .NOT. error.
+            let k = fresh_lbl();
+            out.push_str("    movq $1077, hbc_err_op(%rip)\n");
+            cg_cond_jump(a, env, sigs, strs, out, target, &format!(".Lnv{}", k));
+            out.push_str(&format!("    movq $0, hbc_err_op(%rip)\n    mov $1, %rax\n    jmp .Lnve{k}\n.Lnv{k}:\n    movq $0, hbc_err_op(%rip)\n    xor %eax, %eax\n.Lnve{k}:\n"));
+        }
         Expr::LNot(a) => {
             cg_expr(a, env, sigs, strs, out, target);
             out.push_str("    xor $1, %rax\n");
@@ -27843,7 +27850,7 @@ hrm_contract_exit:
 // text on stderr (observed: "Error BASE/<code>  Argument error: <op>") and
 // the language frames, written by a relabelled copy of the hrm_fail writer.
 const OPERR_TABLE: &[(u32,&str)] = &[(1081,"+"),(1082,"-"),(1083,"*"),(1084,"/"),(1085,"%"),(1088,"^"),
-    (1073,"<"),(1074,"<="),(1075,">"),(1076,">="),(1086,"++"),(1087,"--"),(1080,"-"),(1077,".NOT."),(1066,"conditional"),(1089,"ABS"),(1090,"INT"),(1093,"MAX"),(1094,"ROUND"),(1098,"VAL"),(1111,"LEN")];
+    (1073,"<"),(1074,"<="),(1075,">"),(1076,">="),(1086,"++"),(1087,"--"),(1080,"-"),(1077,".NOT."),(1066,"conditional"),(1089,"ABS"),(1090,"INT"),(1093,"MAX"),(1094,"ROUND"),(1098,"VAL"),(1111,"LEN"),(1102,"UPPER"),(1110,"SUBSTR")];
 thread_local! {
     static SYNTH_MAIN: std::cell::Cell<bool> = std::cell::Cell::new(false);
     static INCDEC_LINES: std::cell::RefCell<std::collections::HashMap<usize, char>> = std::cell::RefCell::new(std::collections::HashMap::new());
@@ -27903,7 +27910,7 @@ fn operr_rewrite(target: Target, out: &mut String, start: usize, code: u32) {
     out.push_str(&res);
 }
 fn operr_builtin_code(id: &str, nargs: usize) -> Option<u32> {
-    for (name, code, n) in [("abs",1089u32,1usize),("int",1090,1),("max",1093,2),("round",1094,2),("val",1098,1),("len",1111,1)] {
+    for (name, code, n) in [("abs",1089u32,1usize),("int",1090,1),("max",1093,2),("round",1094,2),("val",1098,1),("len",1111,1),("upper",1102,1)] {
         if nargs == n && is_builtin(id, name) { return Some(code); }
     }
     None
@@ -43596,7 +43603,7 @@ fn finalize_trace(mut out: String, target: Target) -> String {
         out = out.replace("    # @OPERR_CLR@\n","    mov hbc_err_op(%rip), %r11\n    movq $0, hbc_err_op(%rip)\n")
             .replace("    # @OPERR_GO@\n","    test %r11, %r11\n    jnz hbc_opf_dispatch\n    jmp hbc_type_error_plain\nhbc_type_error_plain:\n")
             .replace("    # @OPERR_GO2@\n","    test %r11, %r11\n    jnz hbc_opf_dispatch\n")
-            .replace("    # @OPERR_GO3@\n","    mov $1066, %r11d\n    jmp hbc_opf_dispatch\n");
+            .replace("    # @OPERR_GO3@\n","    mov hbc_err_op(%rip), %r11\n    movq $0, hbc_err_op(%rip)\n    mov $1066, %eax\n    test %r11, %r11\n    cmovz %rax, %r11\n    jmp hbc_opf_dispatch\n");
         out.push_str(&operr_helper(target));
         out.push_str("\n    .bss\n    .align 8\nhbc_err_op: .skip 8\n    .text\n");
     } else {
@@ -51945,6 +51952,7 @@ fn cg_dyn_string_unary(id:&str,e:&Expr,env:&[CgLocal],sigs:&[Sig],strs:&mut Vec<
     out.push_str("    mov %rax, 16(%rsp)\n    mov %rdx, 24(%rsp)\n");cg_dyn_stack_release(out,0,false);
     out.push_str(&format!("    mov 16(%rsp), %rax\n    mov 24(%rsp), %rdx\n    add $32, %rsp\n    jmp .Ldsu_end{k}\n.Ldsu_limit{k}:\n"));
     cg_dyn_stack_release(out,0,false);let msg="Limit: Dyn string consumer requires a string value in this increment\n";let si=strs.len();strs.push(msg.to_string());
+    if is_builtin(id,"upper") && operr_enabled(target) {out.push_str(&format!("    cmpq $0, hbc_seq_edepth(%rip)\n    jne .Ldsu_orig{k}\n    add $32, %rsp\n    movq $1102, hbc_err_op(%rip)\n    jmp hbc_type_error\n.Ldsu_orig{k}:\n"));}
     out.push_str(&format!("    add $32, %rsp\n    cmpq $0, hbc_seq_edepth(%rip)\n    je .Ldsu_pr{k}\n    lea .LseqD_roundarg(%rip), %rsi\n    jmp hbc_seq_throw_error\n.Ldsu_pr{k}:\n    lea .Lstr{si}(%rip), %rax\n    mov ${}, %edx\n    call hbc_write_bytes\n    jmp hbc_panic_exit\n.Ldsu_end{k}:\n",msg.len()));
 }
 
@@ -51979,6 +51987,7 @@ fn cg_dyn_substr(args:&[Expr],env:&[CgLocal],sigs:&[Sig],strs:&mut Vec<String>,o
     cg_dyn_stack_release(out,0,false);out.push_str(&format!("    mov 16(%rsp), %rax\n    mov 24(%rsp), %rdx\n    add $64, %rsp\n    jmp .Ldss_end{k}\n.Ldss_catch{k}:\n"));
     cg_dyn_stack_release(out,0,false);out.push_str(&format!("    add $64, %rsp\n    jmp hbc_seq_unwind\n.Ldss_limit{k}:\n"));
     cg_dyn_stack_release(out,0,false);let msg="Limit: Dyn SubStr requires a string source in this increment\n";let si=strs.len();strs.push(msg.to_string());
+    if operr_enabled(target) {out.push_str(&format!("    cmpq $0, hbc_seq_edepth(%rip)\n    jne .Ldss_orig{k}\n    add $64, %rsp\n    movq $1110, hbc_err_op(%rip)\n    jmp hbc_type_error\n.Ldss_orig{k}:\n"));}
     out.push_str(&format!("    add $64, %rsp\n    cmpq $0, hbc_seq_edepth(%rip)\n    je .Ldss_pr{k}\n    lea .LseqD_roundarg(%rip), %rsi\n    jmp hbc_seq_throw_error\n.Ldss_pr{k}:\n    lea .Lstr{si}(%rip), %rax\n    mov ${}, %edx\n    call hbc_write_bytes\n    jmp hbc_panic_exit\n.Ldss_end{k}:\n",msg.len()));
 }
 
