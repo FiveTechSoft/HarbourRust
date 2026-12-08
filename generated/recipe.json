@@ -25,7 +25,7 @@
     "runtime/hrcdx.h": "8d568fe0fdf18f5b650027f6fb6a5316d0a2a2c2522de90cc985cae79342bf03",
     "runtime/hrdbf.c": "9ba59edabfbbb2b54f594b14f5bb4f765a82201ee12e7945bf72a5e4ccb9ae23",
     "runtime/hrdbf.h": "50e4e670c6d7152316b9a18d4718a5c2e4456ab93e8dd75d2ec3d97af6593ec5",
-    "runtime/hrdbf_app.c": "3ae0f032b6b977b32200363bf8ecaef31a5c5e5b67db80135032e1ee9080511f",
+    "runtime/hrdbf_app.c": "cf646d0eaa58f2c573799793adeca1cd4d7d7093699c24c69a072ee66b120634",
     "runtime/hrdbf_embedded_linux.c": "0eca1b515a4ee8092781eae36de64e2c8174642c85c07ebe876a3a1b5743e812",
     "runtime/hrdbf_file.h": "83bf9479e04f1060975899d2947c44eda7fc97a4a7e7eae3d9b96173fe6b31dd",
     "runtime/hrdbf_file_linux.c": "7a0208ad045cd712cc1622a271dcf15321f3565f325991dee3570f819d3143ab",
@@ -38,8 +38,8 @@
     "runtime/hrvalue.c": "bc4970cd86c7a2ac71ad8bd974908c4302aaa1b870fbaa3cba6ebaa5d83999d1",
     "runtime/hrvalue.h": "962dee2ca2d6f75dc45d4d6597a1e84e62568b869a897911c496501fdc8a4dfe"
   },
-  "asm_sha256": "a744729bef6022c0eaa2c30f3919b73117a5ab473bfded6907f3c5311490a211",
-  "labels": 1397,
+  "asm_sha256": "ae2930a5e5eabe38fef9a30febd38f4d2873de31cb6b22b2375c9e0d8fea2197",
+  "labels": 1435,
   "undefined_symbols": [],
   "local_label_namespace": ".Lhrdbf_",
   "notes": "Experimental compiler integration; separate non-DBF byte-identity evidence required. CWD-independent output: .file stripped."

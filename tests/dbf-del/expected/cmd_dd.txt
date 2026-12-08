@@ -1,0 +1,17 @@
+
+set .T.
+top          1   1 .F. .F. .F.
+  at          1   1
+  at          4   4
+  at          6   6
+end          7 .T. .F.
+bottom          6   6
+back          4   4 .F.
+back          1   1 .F.
+back          1   1 .T.
+goto2          2   2 .T. .F.
+skip          4   4
+g5back          4   4
+skip2          6   6
+skip5          7 .T.
+cnt          6

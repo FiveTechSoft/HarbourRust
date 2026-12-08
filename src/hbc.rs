@@ -4280,6 +4280,16 @@ fn parse_stmts(lines: &[(usize, Vec<Tok>)], i: &mut usize, out: &mut Vec<Stmt>, 
                         }
                         return Err(format!("line {}: SET DECIMALS requires TO <integer> in this increment", n));
                     }
+                    if matches!(toks.get(1), Some(Tok::Ident(name)) if name.eq_ignore_ascii_case("deleted")) {
+                        if toks.len() == 3
+                            && matches!(toks.get(2), Some(Tok::Ident(v)) if v.eq_ignore_ascii_case("on") || v.eq_ignore_ascii_case("off")) {
+                            let on=matches!(toks.get(2),Some(Tok::Ident(v))if v.eq_ignore_ascii_case("on"));
+                            out.push(Stmt::CallStmt(n,Expr::Call("hbc_set_deleted".into(),vec![Expr::Log(on)])));
+                            *i += 1;
+                            continue;
+                        }
+                        return Err(format!("line {}: SET DELETED requires ON or OFF in this increment", n));
+                    }
                     if matches!(toks.get(1), Some(Tok::Ident(name)) if name.eq_ignore_ascii_case("fixed")) {
                         if toks.len() == 3
                             && matches!(toks.get(2), Some(Tok::Ident(v)) if v.eq_ignore_ascii_case("on") || v.eq_ignore_ascii_case("off")) {
@@ -12573,6 +12583,13 @@ fn type_expr(e: &Expr, env: &mut [Local], sigs: &mut Vec<Sig>, n: usize) -> Resu
                 if args.len()>1 || !args.iter().all(|a|matches!(a,Expr::Str(_)|Expr::Log(_)|Expr::Int(_)|Expr::Nil)){return Err(format!("line {}: __SetCentury supports zero or one literal string/logical/integer/NIL argument in this increment",n));}
                 return Ok(Ty::Bool);
             }
+            if id=="hbc_set_deleted" || is_builtin(id,"set") && matches!(args.first(),Some(Expr::Int(v))if v=="11") {
+                // MEMO-2: SET DELETED (selector 11) over the DBF runtime; Linux only (the Windows blob has no such entry).
+                if !DBF_USED.with(|v|v.get()) || DBF_WINDOWS.with(|v|v.get()) || MACRO_CONTEXT.with(|v|v.get()) || args.len()>2 || args.is_empty() {return Err(format!("line {}: SET DELETED is supported after a DBF open, on the Linux target, without macros only",n));}
+                let value=if id=="hbc_set_deleted" {args.first()}else{args.get(1)};
+                if value.map_or(false,|a|!matches!(a,Expr::Log(_)|Expr::Nil)){return Err(format!("line {}: Set DELETED accepts literal logical or NIL only",n));}
+                return Ok(Ty::Bool);
+            }
             if id=="hbc_set_fixed" || is_builtin(id,"set") && matches!(args.first(),Some(Expr::Int(v))if v=="2") {
                 if !CURDIR_LINUX_NATIVE.with(|v|v.get()) || MACRO_CONTEXT.with(|v|v.get()) || args.len()>2 || args.is_empty() {return Err(format!("line {}: SET FIXED supports ordinary Linux without macros only",n));}
                 let value=if id=="hbc_set_fixed" {args.first()}else{args.get(1)};
@@ -18561,7 +18578,7 @@ fn apply_moves(e: &Expr, env: &mut [Local], sigs: &[Sig], moving: bool) {
             if is_builtin(id,"setcursor") {for a in args {apply_moves(a,env,sigs,false);}return;}
             if is_builtin(id,"transform") {for a in args {apply_moves(a,env,sigs,false);}return;}
             if is_builtin(id,"hb_sha1") || is_builtin(id,"hb_hmac_sha1") {for a in args {apply_moves(a,env,sigs,false);}return;}
-            if id=="hrbase_wait" || id=="hbc_set_fixed" {return;}
+            if id=="hrbase_wait" || id=="hbc_set_fixed" || id=="hbc_set_deleted" {return;}
             if id=="hbc_set_decimals" {return;}
             if id=="hbc_set_datefmt" || id=="hbc_set_century" || id=="hbc_set_epoch" || id=="hbc_quit" || id=="hbc_main_arg" || id=="hbc_blocknil" {return;}
             if is_builtin(id,"altd")||is_builtin(id,"ctinit")||is_builtin(id,"ctexit") {return;}
@@ -23407,6 +23424,11 @@ fn cg_expr_inner(e: &Expr, env: &[CgLocal], sigs: &[Sig], strs: &mut Vec<String>
                 let Expr::Str(mask)=&args[1]else{unreachable!()};let si=strs.len();strs.push(mask.clone());
                 out.push_str(&format!("    sub $16,%rsp\n    mov %rax,(%rsp)\n    mov %rdx,8(%rsp)\n    lea .Lstr{si}(%rip),%rdi\n    mov ${},%esi\n    mov ${fmt},%edx\n    mov ${},%ecx\n    call hbc_date_set_mask\n    movq ${fmt},.Ldate_pfmt(%rip)\n    mov (%rsp),%rax\n    mov 8(%rsp),%rdx\n    add $16,%rsp\n",mask.len(),if century{1}else{0}));
             }
+        }
+        Expr::Call(id,args) if id=="hbc_set_deleted" || is_builtin(id,"set") && matches!(args.first(),Some(Expr::Int(v))if v=="11") => {
+            let value=if id=="hbc_set_deleted"{args.first()}else{args.get(1)};
+            let v:i32=match value{Some(Expr::Log(true))=>1,Some(Expr::Log(false))=>0,_=>-1};
+            out.push_str(&format!("    mov ${}, %edi\n    call hrdbf_app_setdel\n    xor %edx, %edx\n",v));
         }
         Expr::Call(id,args) if id=="hbc_set_fixed" || is_builtin(id,"set") && matches!(args.first(),Some(Expr::Int(v))if v=="2") => {
             out.push_str("    mov .Lset_fixed(%rip), %rax\n    xor %edx, %edx\n");
@@ -28446,6 +28468,7 @@ fn expr_ty(e: &Expr, env: &[CgLocal], sigs: &[Sig]) -> Ty {
             if id=="hbc_set_datefmt" || id=="hbc_set_century" || id=="hbc_set_epoch" || id=="hbc_quit" {return Ty::I64;}
             if is_builtin(id,"__setcentury") {return Ty::Bool;}
             if id=="hbc_set_fixed" {return Ty::Bool;}
+            if id=="hbc_set_deleted" || is_builtin(id,"set") && matches!(args.first(),Some(Expr::Int(v))if v=="11") {return Ty::Bool;}
             if is_builtin(id,"set") {return if set_date_mask_call(args){Ty::StrOwn}else if matches!(args.first(),Some(Expr::Int(v))if v=="2"){Ty::Bool}else{Ty::I64};}
             if is_builtin(id,"altd")||is_builtin(id,"ctinit")||is_builtin(id,"ctexit") {return Ty::I64;}
             if is_builtin(id,"setcursor") || is_builtin(id,"dirmake") || is_builtin(id,"inkey") {return Ty::I64;}

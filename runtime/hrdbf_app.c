@@ -240,20 +240,65 @@ hrv_cell hrdbf_app_alias(int64_t n,void *(*copy)(const void*,size_t)){
  if(!c.payload)hrdbf_app_fail("hbc: DBF alias string allocation failed\n");
  return c;
 }
+/* MEMO-2 (SET DELETED): global flag, physical order only. Semantics measured on the oracle: top/bottom and every
+ * skip step land on the nearest record whose delete flag is blank; explicit goto is never filtered; running out
+ * forwards leaves Eof at count+1; running out backwards lands on the first visible record with Bof set (all
+ * records deleted: record count+1 with Bof set and Eof clear after a skip, both set after top/bottom). */
+static int hrdbf_app_set_del;
+int64_t hrdbf_app_setdel(int64_t v){int64_t o=hrdbf_app_set_del;if(v>=0)hrdbf_app_set_del=v!=0;return o;}
+static int hrdbf_app_dl(const hrdbf_area*d,uint64_t r){return d->bytes[d->header+(size_t)(r-1)*d->record]=='*';}
+static void hrdbf_app_del_index_check(void){
+ if(hrdbf_app_order.index.bytes&&hrdbf_app_order_active)hrdbf_app_fail("hbc: SET DELETED ON with an active index order is outside the admitted subset\n");
+}
+static void hrdbf_app_del_first(hrdbf_area*d){
+ uint64_t r=1;while(r<=d->count&&hrdbf_app_dl(d,r))r++;
+ d->recno=r;d->bof=d->eof=r>d->count;
+}
+static void hrdbf_app_del_last(hrdbf_area*d){
+ uint64_t r=d->count;while(r&&hrdbf_app_dl(d,r))r--;
+ if(r){d->recno=r;d->bof=d->eof=0;}else{d->recno=(uint64_t)d->count+1;d->bof=d->eof=1;}
+}
+static void hrdbf_app_del_skip(hrdbf_area*d,int64_t n){
+ uint64_t k,r;
+ if(!n)return;
+ d->bof=0;
+ if(n>0){
+  for(k=(uint64_t)n;k;k--){
+   r=d->recno;
+   if(r>d->count){d->eof=1;return;}
+   do r++;while(r<=d->count&&hrdbf_app_dl(d,r));
+   d->recno=r;
+   if(r>d->count){d->eof=1;return;}
+  }
+  d->eof=0;return;
+ }
+ for(k=(uint64_t)(-(n+1))+1;k;k--){
+  r=d->recno;if(r>d->count+1)r=d->count+1;
+  do r--;while(r&&hrdbf_app_dl(d,r));
+  if(!r){
+   hrdbf_app_del_first(d);d->bof=1;d->eof=0;return;
+  }
+  d->recno=r;
+ }
+ d->eof=0;
+}
 void hrdbf_app_top(void){
  hrdbf_app_require();hrdbf_app_found_flag=0;
+ if(hrdbf_app_set_del){hrdbf_app_del_index_check();hrdbf_app_del_first(&hrdbf_app_state.area);return;}
  if(!(hrdbf_app_order.index.bytes&&hrdbf_app_order_active)){hrdbf_top(&hrdbf_app_state.area);return;}
  hrdbf_app_pos=0;hrdbf_app_order_sync();hrdbf_app_state.area.bof=!hrdbf_app_order.index.count;
 }
 void hrdbf_app_bottom(void){
  hrdbf_area*d=&hrdbf_app_state.area;hrntx_index*x=&hrdbf_app_order.index;
  hrdbf_app_require();hrdbf_app_found_flag=0;
+ if(hrdbf_app_set_del){hrdbf_app_del_index_check();hrdbf_app_del_last(d);return;}
  if(!(x->bytes&&hrdbf_app_order_active)){d->recno=d->count?d->count:1;d->bof=d->eof=!d->count;return;}
  hrdbf_app_pos=x->count?x->count-1:0;hrdbf_app_order_sync();d->bof=!x->count;
 }
 void hrdbf_app_skip(int64_t n){
  hrdbf_area*d=&hrdbf_app_state.area;hrntx_index*x=&hrdbf_app_order.index;uint64_t m;
  hrdbf_app_require();hrdbf_app_found_flag=0;
+ if(hrdbf_app_set_del){hrdbf_app_del_index_check();hrdbf_app_del_skip(d,n);return;}
  if(!(x->bytes&&hrdbf_app_order_active)){hrdbf_skip(d,n);return;}
  if(!n)return;
  d->bof=0;

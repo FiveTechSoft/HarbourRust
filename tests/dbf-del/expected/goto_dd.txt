@@ -1,0 +1,7 @@
+
+g2s0          2 .F. .F. .T.
+g2          2 .T. .F. .F.
+g7          7 .T. .T.
+g7s-1          6 .F. .F.
+top s-1 rec          1 .T. .F.
+then s+1          4 .F. .F.

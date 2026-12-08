@@ -1,0 +1,17 @@
+
+top          1 .F. .F.
+s+1          4 .F. .F.
+s-1          1 .F. .F.
+s-1          1 .F. .T.
+bot          6 .F. .F.
+s+1          7 .T. .F.
+s-1          6 .F. .F.
+s-2          1 .F. .F.
+s+2          6 .F. .F.
+g1          1 .F. .F. .F.
+s+1          4 .F. .F.
+g1s-1          1 .F. .T.
+glast+          7 .T. .F.
+eof-1          6 .F. .F.
+s0          6 .F. .F.
+off          1
