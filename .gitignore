@@ -34,3 +34,23 @@ __pycache__/
 /target/
 /bin/
 /dist/
+
+# Test evidence and scratch build artifacts
+/evidence/
+/gen_dm/
+/gen_dt/
+/gen_i10/
+/gen_i11/
+/gen_i12/
+/gen_i13/
+/gen_i14/
+/gen_p1/
+
+# Temporary test files
+/hbc_t10.exe
+/t.cdx
+/t.dbf
+/w130.dbf
+/tests/tmp_probe_sysv.prg
+/tests/tmp_probe_sysv.py
+/2026-11-15-104023-local-command-caveatthe-command-below-was-run-d.txt
