@@ -27,7 +27,7 @@ HarbourRust does not support `.hrb` files, by design. A `.hrb` is precompiled pc
 
 **v0.11.5** (22 November 2026) is the latest release; it carries a Linux x86-64 compiler only. **v0.11.4** (16 November 2026) is the latest release with a Windows x86-64 compiler (`hbc_0.11.4.exe`), a Linux x86-64 compiler and a macOS Apple Silicon (arm64) compiler, plus `SHA256SUMS.txt`. See the [release notes](https://github.com/FiveTechSoft/HarbourRust/releases/tag/v0.11.4) for hashes, evidence and limits. The macOS arm64 binary is a compiler that runs on Apple Silicon. It was built from `2325feaf` (16 November 2026), before native ARM64 output reached main (`0b206021`, 16 November), so that release asset emits x86-64 programs; native ARM64 output is in main only (see "Native ARM64" below and the [ARM64 record](docs/ARM64-NATIVE-2026-11-16.md)). Windows results in the release notes were checked under Wine; native Windows runs are recorded where the sections below say so.
 
-Since the checkpoint described below, main also has: native ARM64 Mach-O output, threads, mutexes and one-shot initialisation on Windows, native DBF field writes and decimal arithmetic/comparison, classes on the Windows target (with limits), and a compile-time error for a fixed-size local array passed to a function that changes it. Each is described in its own bullet under Active development. Figures in this README carry their date and commit; the current main at the time of this edit is `9e150aee` (18 November 2026).
+Since the checkpoint described below, main also has: native ARM64 Mach-O output, threads, mutexes and one-shot initialisation on Windows, native DBF field writes and decimal arithmetic/comparison, classes on the Windows target (with limits), and a compile-time error for a fixed-size local array passed to a function that changes it. Each is described in its own bullet under Active development. Figures in this README carry their date and commit; the current main at the time of this edit is `2a10dc2` (8 December 2026).
 
 ## Current status
 
@@ -42,7 +42,7 @@ Against the pinned Harbour source (dated measurements, not re-run for this edit)
   The other two open error dialogues and time out; they are not passes.
 - Linux regression manifest, **1720/1720** instrumented: a historical marker from the 14 November hash-ownership slice (normal 1719/1720 with one base-identical mode gap), not the current inventory; the older 1661-case slice keeps its inherited `t110`.
   The hash-default and nested-array shrink fixes resolve `t592`, `t385` and `t419`.
-- Current inventory at main `9e150aee` (18 November 2026): `tests/manifest.txt` has **1892** rows (non-comment lines), of which **1261** are executable rows checked by `tests/run_macho_arm64.py` (`EXPECTED_MANIFEST_ROWS`). The rest are rejection rows and other non-runnable kinds. These are inventory counts, not pass counts.
+- Current inventory at main `2a10dc2` (8 December 2026): `tests/manifest.txt` has **2007** rows (non-comment lines), of which **1374** are executable rows checked by `tests/run_macho_arm64.py` (`EXPECTED_MANIFEST_ROWS`). The rest are rejection rows and other non-runnable kinds. These are inventory counts, not pass counts.
 - DBF hito 1: **8/8** same-source programs match real Harbour stdout, stderr
   and exit status byte-for-byte. A separate C bridge probe verifies copied
   field values after closing the DBF workarea.
@@ -397,7 +397,7 @@ hello.exe
 `--external-as` keeps the older MinGW-w64 `x86_64-w64-mingw32-as`/`-ld` path;
 that toolchain is also used by the test runner.
 The internal writer was exercised on Windows 11 x86-64 with an isolated
-native-manifest battery over the 1729-entry manifest of that run (an earlier snapshot, not the current 1892-row inventory): 1706 cases
+native-manifest battery over the 1729-entry manifest of that run (an earlier snapshot, not the current 2007-row inventory): 1706 cases
 passed, 23 Linux-only cases were skipped, and no case failed; no stream case
 needed CR normalization. The manifest snapshot and every per-case line are
 recorded in the run log. This is a bounded manifest result, not a general
