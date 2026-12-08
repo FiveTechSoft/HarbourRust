@@ -122,7 +122,9 @@ TARGET = '--target=macho-arm64'  # --target=macho runs the same battery on Intel
 # BORROW-1 promotes 41 negatives that the oracle runs to pos2 rows and adds
 # t313b (t313 with its LOCALs first): +42; t973 leaves the manifest (infinite loop).
 # Full total:1374+6+4+38+9 =1431,14 named REJ on both Mac targets.
-EXPECTED_MANIFEST_ROWS = 1374
+# LABEL-AUDIT-1 adds t1711_dyn_cstr_collision_pos (Dyn hb_CStr label
+# collision fixture): +1.
+EXPECTED_MANIFEST_ROWS = 1375
 # Post-run m_clie.dbf SHA-256 per DBF acceptance test (generated on Linux,
 # stdout checked against the committed expectations). t4 appends records:
 # dbAppend rewrites the header last-update date (bytes 1-3, YY MM DD of the

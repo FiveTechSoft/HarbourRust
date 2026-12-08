@@ -1921,6 +1921,7 @@ pos2 tests/t1706_nested_move_neg_same_call.prg tests/expectations/qout/t1706_nes
 pos2 tests/t1707_nested_move_neg_after.prg tests/expectations/qout/t1707_nested_move_neg_after.linux.out tests/expectations/qout/t1707_nested_move_neg_after.windows.out
 pos2 tests/t1708_nested_move_neg_twice.prg tests/expectations/qout/t1708_nested_move_neg_twice.linux.out tests/expectations/qout/t1708_nested_move_neg_twice.windows.out
 pos2 tests/t1709_nested_move_neg_loop.prg tests/expectations/qout/t1709_nested_move_neg_loop.linux.out tests/expectations/qout/t1709_nested_move_neg_loop.windows.out
+pos2 tests/t1711_dyn_cstr_collision_pos.prg tests/expectations/qout/t1711_dyn_cstr_collision_pos.linux.out tests/expectations/qout/t1711_dyn_cstr_collision_pos.windows.out
 pos2 tests/cb-logical/programs/ascan_block.prg tests/cb-logical/expected/ascan_block.linux.out tests/cb-logical/expected/ascan_block.windows.out
 pos2 tests/str-concat-assign/programs/accumulate.prg tests/str-concat-assign/expected/accumulate.linux.out tests/str-concat-assign/expected/accumulate.windows.out
 pos2 tests/loopreg/programs/edges.prg tests/loopreg/expected/edges.linux.out tests/loopreg/expected/edges.windows.out
