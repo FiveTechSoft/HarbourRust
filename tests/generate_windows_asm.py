@@ -4,10 +4,10 @@ from pathlib import Path
 import subprocess,re,json,hashlib,os
 root=Path(__file__).resolve().parents[1]
 cc=os.environ.get('HR_MINGW_CC','x86_64-w64-mingw32-gcc')
-flags=['-std=c99','-O2','-S','-ffreestanding','-fno-builtin','-fno-stack-protector','-fno-asynchronous-unwind-tables','-fno-unwind-tables','-fno-ident','-mno-red-zone','-fno-jump-tables','-Wall','-Wextra','-Werror','-Wno-misleading-indentation']
+flags=['-std=c99','-O2','-S','-ffreestanding','-fno-builtin','-fno-stack-protector','-fno-asynchronous-unwind-tables','-fno-unwind-tables','-fno-ident','-mno-red-zone','-fno-jump-tables','-fno-tree-vectorize','-Wall','-Wextra','-Werror','-Wno-misleading-indentation']
 raw=root/'generated/hrdbf_windows.raw.s'
 subprocess.run([cc,*flags,'runtime/hrdbf_embedded_windows.c','-o',raw],cwd=root,check=True)
-s=raw.read_text();s=re.sub(r'^\s*\.(file|def)\s+.*\n','',s,flags=re.M)
+s=raw.read_text(encoding='utf-8').replace('\r\n','\n').replace('\r','\n');s=re.sub(r'^\s*\.(file|def)\s+.*\n','',s,flags=re.M)
 s=re.sub(r'\.L([A-Za-z0-9_.$]+)',r'.Lhrdbfw_\1',s)
 # MinGW dllimport pointers: use ordinary named import thunks, which both the
 # native PE writer and development binutils understand.
@@ -136,7 +136,7 @@ hrdbfw_copy_callback:
 '''
 # The only callback passed by the compiler is hbc_strcpy. Its supplied pointer
 # is deliberately replaced with the Win64 bridge above; no generic callback API.
-(root/'generated/hrdbf_windows.s').write_text(s)
+(root/'generated/hrdbf_windows.s').write_bytes(s.replace('\r\n','\n').replace('\r','\n').encode('utf-8'))
 deps=subprocess.check_output([cc,*flags,'-MM','runtime/hrdbf_embedded_windows.c'],cwd=root,text=True)
 paths=sorted(set(deps.replace('\\\n',' ').split(':',1)[1].split()))
 ledger=dict(compiler=subprocess.check_output([cc,'--version'],text=True).splitlines()[0],flags=flags,source_dependencies_sha256={x:hashlib.sha256((root/x).read_bytes()).hexdigest() for x in paths},asm_sha256=hashlib.sha256(s.encode()).hexdigest(),notes='Win64 C bodies; explicit internal ABI and copy callback bridges; DLL import pointer references normalised to named thunks')

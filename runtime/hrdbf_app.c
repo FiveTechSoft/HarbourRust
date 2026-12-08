@@ -281,11 +281,10 @@ uint64_t hrdbf_app_order_add(const unsigned char*p,size_t len){
  if(hrdbf_app_shared)hrdbf_app_fail("hbc: DBF index on a shared=.T. open is outside this increment (index lock protocol)\n");
  if(hrdbf_app_order.index.bytes)hrdbf_app_fail("hbc: DBF index only one index is supported\n");
  if(!dot){path[len++]='.';path[len++]=hrdbf_app_cdx?'c':'n';path[len++]=hrdbf_app_cdx?'d':'t';path[len++]='x';}path[len]=0;
- err=hrntx_file_open(&hrdbf_app_order,path,&hrdbf_app_state.area,hrdbf_app_cdx);
- if(err)hrdbf_app_fail(hrdbf_app_cdx&&err==HRDBF_TYPE?"hbc: CDX direct character key field width must be <=240\n":"hbc: DBF index read-only open rejected (subset, format, DBF mismatch, size or I/O)\n");
- if(!hrdbf_app_cdx){size_t k;for(k=0;k<=len&&k<sizeof hrdbf_app_ntxpath;k++)hrdbf_app_ntxpath[k]=path[k];}
- else hrdbf_app_ntxpath[0]=0;
- hrdbf_app_order_active=1;hrdbf_app_top();return 1;
+  err=hrntx_file_open(&hrdbf_app_order,path,&hrdbf_app_state.area,hrdbf_app_cdx);
+  if(err)hrdbf_app_fail(hrdbf_app_cdx&&err==HRDBF_TYPE?"hbc: CDX direct character key field width must be <=240\n":"hbc: DBF index read-only open rejected (subset, format, DBF mismatch, size or I/O)\n");
+  {size_t k;for(k=0;k<=len&&k<sizeof hrdbf_app_ntxpath;k++)hrdbf_app_ntxpath[k]=path[k];}
+  hrdbf_app_order_active=1;hrdbf_app_top();return 1;
 }
 void hrdbf_app_order_clear(void){
  hrdbf_app_require();

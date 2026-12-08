@@ -1,5 +1,5 @@
 {
-  "compiler": "x86_64-w64-mingw32-gcc-10-posix (GCC) 10-posix 20220113",
+  "compiler": "x86_64-w64-mingw32-gcc.exe (MinGW-W64 x86_64-msvcrt-posix-seh, built by Brecht Sanders) 14.3.0",
   "flags": [
     "-std=c99",
     "-O2",
@@ -12,6 +12,7 @@
     "-fno-ident",
     "-mno-red-zone",
     "-fno-jump-tables",
+    "-fno-tree-vectorize",
     "-Wall",
     "-Wextra",
     "-Werror",
@@ -22,8 +23,8 @@
     "runtime/hrcdx.h": "8d568fe0fdf18f5b650027f6fb6a5316d0a2a2c2522de90cc985cae79342bf03",
     "runtime/hrdbf.c": "d4b03ac36e82e502c00ec46ecd120edafda33534fa99895d2ad75c9bd6a919d0",
     "runtime/hrdbf.h": "88937be93d42a877b4c1f4a50df622d7482b42bd2bbdb3f56185d14cc00cd2e5",
-    "runtime/hrdbf_app.c": "10c1c13b495e8bd71d759d9ff86791d85933bcc73cc97962b509ac4c31b20f45",
-    "runtime/hrdbf_embedded_windows.c": "f517552471bad33b076f8df6d49576f643dd8ae73972027b0276d4fe23e178aa",
+    "runtime/hrdbf_app.c": "d48150a3ab6ea7659535237d80fd14e7bcecf85eeb7ad0bfb01999c12cb1e87d",
+    "runtime/hrdbf_embedded_windows.c": "6d471ff04dff2ccbad5b383b101067e3d343b7f97cc8b4169fbcc6a31ebfa0ea",
     "runtime/hrdbf_file.h": "e4551de20408ebd794bce24ab2a560299c5f9957413acee67eda776213d6a3b9",
     "runtime/hrdbf_file_windows.c": "cd57737e31b042dc437a7309665bc5429949cb7e8775c506faddc54e79236f9c",
     "runtime/hrdbf_write.c": "d65bac3c93e96d3b0745f1441387616f33c096be708f5ca4c96f4a1ab41c8446",
@@ -35,6 +36,6 @@
     "runtime/hrvalue.c": "bc4970cd86c7a2ac71ad8bd974908c4302aaa1b870fbaa3cba6ebaa5d83999d1",
     "runtime/hrvalue.h": "962dee2ca2d6f75dc45d4d6597a1e84e62568b869a897911c496501fdc8a4dfe"
   },
-  "asm_sha256": "fa952db3d73c30f4fd5ea84ee4f5f3e1019ee80aea71476f1c6edd023dc032d7",
+  "asm_sha256": "886b0344548e06fb7a097c1f0675ef30298b7da917d870cb32691a411f3c2e0a",
   "notes": "Win64 C bodies; explicit internal ABI and copy callback bridges; DLL import pointer references normalised to named thunks"
 }
