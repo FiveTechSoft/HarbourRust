@@ -125,7 +125,7 @@ impl Parser {
         let mut cur = String::new();
         let mut neg = false;
         let mut started = false;
-        let mut push = |cur: &mut String, neg: bool, terms: &mut Vec<(bool, Term)>, seq: u64| -> Result<(), String> {
+        let push = |cur: &mut String, neg: bool, terms: &mut Vec<(bool, Term)>, seq: u64| -> Result<(), String> {
             let p = cur.trim().to_string();
             if p.is_empty() { return Err("expresión vacía".into()); }
             let bytes = p.as_bytes();
@@ -547,7 +547,7 @@ impl<'a> Enc<'a> {
     }
 
     // Calcula REX necesario para modrm_operand (regfield, rm) con ancho w.
-    fn rex_bits(rf: u8, rm: &Op) -> (u8, u8, bool) {
+    fn rex_bits(_rf: u8, rm: &Op) -> (u8, u8, bool) {
         // (x, b, force)
         match rm {
             Op::Reg(c, _, h) => (0, *c, *h),
@@ -1937,7 +1937,7 @@ impl Asm {
                 }
             }
         }
-        let mut relax = |near: &mut Vec<bool>, final_offs: &mut Vec<u64>| -> Result<u64, String> {
+        let relax = |near: &mut Vec<bool>, final_offs: &mut Vec<u64>| -> Result<u64, String> {
             loop {
                 let (byte_size, offs) = self.layout_offsets_only(near, &prov, &inv,&metadata,&fixed,&targets,&direct_lengths)?;
                 let lprov = prov_with_text(&prov, offs, byte_size);
@@ -2425,7 +2425,7 @@ fn build_elf(s: ElfSpec) -> Vec<u8> {
 
     // shstrtab
     let mut shstr: Vec<u8> = b"\0.shstrtab\0".to_vec();
-    let mut name_off = |name: &str, shstr: &mut Vec<u8>| -> u32 {
+    let name_off = |name: &str, shstr: &mut Vec<u8>| -> u32 {
         let o = shstr.len() as u32;
         shstr.extend_from_slice(name.as_bytes());
         shstr.push(0);

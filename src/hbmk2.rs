@@ -92,7 +92,7 @@ fn expand(args: &[String], base: &Path, depth: usize, plan: &mut Plan) -> Result
             _ if a.starts_with("-D") && a.len() > 2 => plan.defs.push(a[2..].to_string()),
             _ if a.starts_with("-gt") => return Err(format!("`{}`: only -gtstd output is modelled", a)),
             _ if a.starts_with("-l") || a.starts_with("-L") => return Err(format!("`{}`: libraries are not linked by hbc (no module linking)", a)),
-            "-mt" | "-shared" | "-fullshared" | "-fixshared" | "-gui" | "-hblib" | "-hbdyn" | "-hbdynvm" => return Err(format!("`{}` is not supported", a)),
+            "-shared" | "-fullshared" | "-fixshared" | "-hblib" | "-hbdyn" | "-hbdynvm" => return Err(format!("`{}` is not supported", a)),
             _ if a.starts_with("-main=") || a.starts_with("-request=") => return Err(format!("`{}` is not supported", a)),
             _ => return Err(format!("unknown or unmodelled option `{}`", a)),
         }

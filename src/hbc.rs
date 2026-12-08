@@ -1838,7 +1838,7 @@ impl P {
                 // with int <= 14, or int <= 9 with int+dec = 16, or
                 // int <= 2 with int+dec = 17; nonzero |x| >= 1e-17;
                 // <= 17 written decimals (checked at the lexer).
-                let v: f64 = harbour_parse_f64(&txt).ok_or_else(|| format!("line {}: bad float literal", self.n))?;
+                let _v: f64 = harbour_parse_f64(&txt).ok_or_else(|| format!("line {}: bad float literal", self.n))?;
                 // Clean-room Round increment: the spec exercises literals across the
                 // old artifact-zone frontier (F/M/G sections); admit them all.
                 Ok(Expr::Float(txt, dec))
@@ -2632,7 +2632,7 @@ fn param_mutated(callee: &str, i: usize) -> bool {
 // by-reference), or None when it needs an enclosing context it cannot
 // carry to another function (Self, nested codeblocks).
 fn expr_names(e: &Expr, out: &mut Vec<String>) -> bool {
-    let mut push = |n: &String, out: &mut Vec<String>| if !out.contains(n) { out.push(n.clone()); };
+    let push = |n: &String, out: &mut Vec<String>| if !out.contains(n) { out.push(n.clone()); };
     match e {
         Expr::Var(n) | Expr::Inc(n, _, _) | Expr::ByRef(n) => { push(n, out); true }
         Expr::Set(n, a) | Expr::Index(n, a) => { push(n, out); expr_names(a, out) }
@@ -4147,7 +4147,8 @@ fn parse_stmts(lines: &[(usize, Vec<Tok>)], i: &mut usize, out: &mut Vec<Stmt>, 
                     if fname.is_empty() || fname.len() > 10 || !fname.bytes().all(|b| b.is_ascii_uppercase() || b.is_ascii_digit() || b == b'_') || fname.as_bytes()[0].is_ascii_digit() {
                         return Err(format!("line {}: dbCreate field names are 1 to 10 letters, digits or underscores, not starting with a digit, in this increment", n));
                     }
-                    let (mut lo, mut hi) = (0u8, 0u8);
+                    let lo: u8;
+                    let mut hi = 0u8;
                     match ty.as_str() {
                         "C" => { if fd != 0 || fl == 0 || fl > 65535 { return Err(format!("line {}: dbCreate C fields take length 1..65535 and decimals 0 in this increment", n)); } lo = (fl % 256) as u8; hi = (fl / 256) as u8; }
                         "N" => { if fl == 0 || fl > 20 || fd > 15 || (fd > 0 && fd + 1 >= fl) { return Err(format!("line {}: dbCreate N fields take length 1..20 and decimals below length-1 in this increment", n)); } lo = fl as u8; hi = fd as u8; }
@@ -4170,7 +4171,7 @@ fn parse_stmts(lines: &[(usize, Vec<Tok>)], i: &mut usize, out: &mut Vec<Stmt>, 
                 // bytes >= 0x80 cannot ride a string literal (it is UTF-8): they go through Chr()
                 let mut rest_e: Option<Expr> = None;
                 let mut run = String::new();
-                let mut push_e = |acc: &mut Option<Expr>, x: Expr| { *acc = Some(match acc.take() { None => x, Some(p) => Expr::Bin('+', Box::new(p), Box::new(x)) }); };
+                let push_e = |acc: &mut Option<Expr>, x: Expr| { *acc = Some(match acc.take() { None => x, Some(p) => Expr::Bin('+', Box::new(p), Box::new(x)) }); };
                 for &b in &rest {
                     if b < 0x80 { run.push(b as char); } else {
                         if !run.is_empty() { push_e(&mut rest_e, Expr::Str(std::mem::take(&mut run))); }
@@ -7106,10 +7107,6 @@ fn parse(src: &str) -> Result<Prog, String> {
                     check_ident(m, n)?; check_ident(c, n)?;
                     (m.clone(), parse_param_names(rest, n)?, c.clone())
                 }
-                [Tok::KwMethod, Tok::Ident(m), Tok::LParen, Tok::RParen, Tok::KwClass, Tok::Ident(c)] => {
-                    check_ident(m, n)?; check_ident(c, n)?;
-                    (m.clone(), Vec::new(), c.clone())
-                }
                 // Harbour also accepts the two-word METHOD FUNCTION
                 // spelling of a method implementation (hbclass; oracle
                 // mf1: METHOD FUNCTION run() CLASS MFC prints 7).
@@ -8778,9 +8775,9 @@ fn pin_params(f: &Func, sigs: &[Sig]) -> Result<(Vec<Option<Ty>>, Option<String>
                     for a in args { pin_vars(f,a,Ty::Str,pin,n)?; walk(f,a,sigs,lit,pin,printed,n)?; }
                     return Ok(());
                 }
-                if (is_builtin(id,"wordrem")||is_builtin(id,"wordonly")||is_builtin(id,"wordone")||is_builtin(id,"charrepl")) {for (k,a) in args.iter().enumerate() {if k==3 {walk(f,a,sigs,lit,pin,printed,n)?;} else {pin_vars(f,a,Ty::Str,pin,n)?;walk(f,a,sigs,lit,pin,printed,n)?;}}return Ok(());}
-                if (is_builtin(id,"charodd")||is_builtin(id,"chareven")||is_builtin(id,"charmix")||is_builtin(id,"charshl")||is_builtin(id,"charshr")||is_builtin(id,"charrll")||is_builtin(id,"charrlr")) {for (k,a) in args.iter().enumerate() {if k==1 && !is_builtin(id,"charmix") {walk(f,a,sigs,lit,pin,printed,n)?;} else {pin_vars(f,a,Ty::Str,pin,n)?;walk(f,a,sigs,lit,pin,printed,n)?;}}return Ok(());}
-                if (is_builtin(id,"charswap")||is_builtin(id,"charrem")||is_builtin(id,"charone")||is_builtin(id,"charonly")||is_builtin(id,"charmirr")||is_builtin(id,"wordswap")) {for (k,a) in args.iter().enumerate() {if k==1 && (is_builtin(id,"charmirr")||is_builtin(id,"wordswap")) {walk(f,a,sigs,lit,pin,printed,n)?;} else {pin_vars(f,a,Ty::Str,pin,n)?;walk(f,a,sigs,lit,pin,printed,n)?;}}return Ok(());}
+                if is_builtin(id,"wordrem")||is_builtin(id,"wordonly")||is_builtin(id,"wordone")||is_builtin(id,"charrepl") {for (k,a) in args.iter().enumerate() {if k==3 {walk(f,a,sigs,lit,pin,printed,n)?;} else {pin_vars(f,a,Ty::Str,pin,n)?;walk(f,a,sigs,lit,pin,printed,n)?;}}return Ok(());}
+                if is_builtin(id,"charodd")||is_builtin(id,"chareven")||is_builtin(id,"charmix")||is_builtin(id,"charshl")||is_builtin(id,"charshr")||is_builtin(id,"charrll")||is_builtin(id,"charrlr") {for (k,a) in args.iter().enumerate() {if k==1 && !is_builtin(id,"charmix") {walk(f,a,sigs,lit,pin,printed,n)?;} else {pin_vars(f,a,Ty::Str,pin,n)?;walk(f,a,sigs,lit,pin,printed,n)?;}}return Ok(());}
+                if is_builtin(id,"charswap")||is_builtin(id,"charrem")||is_builtin(id,"charone")||is_builtin(id,"charonly")||is_builtin(id,"charmirr")||is_builtin(id,"wordswap") {for (k,a) in args.iter().enumerate() {if k==1 && (is_builtin(id,"charmirr")||is_builtin(id,"wordswap")) {walk(f,a,sigs,lit,pin,printed,n)?;} else {pin_vars(f,a,Ty::Str,pin,n)?;walk(f,a,sigs,lit,pin,printed,n)?;}}return Ok(());}
                 if is_builtin(id,"charadd")||is_builtin(id,"charand")||is_builtin(id,"charor")||is_builtin(id,"charxor")||is_builtin(id,"charsub") {for a in args {pin_vars(f,a,Ty::Str,pin,n)?;walk(f,a,sigs,lit,pin,printed,n)?;}return Ok(());}
                 if is_builtin(id,"hb_bat")||is_builtin(id,"hb_brat") {for a in args {pin_vars(f,a,Ty::Str,pin,n)?;walk(f,a,sigs,lit,pin,printed,n)?;}return Ok(());}
                 if is_builtin(id,"hb_bsubstr") {
@@ -10262,7 +10259,7 @@ fn val_quiet_arg(e: &Expr, env: &[Local]) -> bool {
         // quiet: the checker already rejects non-NIL Dyn/NumLocal
         // arguments, and a Dyn slot can hold a value whose discard
         // path (or later coercion) raises.
-        Expr::Var(v) => val_operand_concrete(e, env),
+        Expr::Var(_) => val_operand_concrete(e, env),
         // Aggregate DISCARD evaluates each element without coercing
         // it, so elements need only be quiet - but an element that is
         // itself a coercion (e.g. {"x" + NIL}) must pass the operand
@@ -11019,7 +11016,7 @@ fn type_expr(e: &Expr, env: &mut [Local], sigs: &mut Vec<Sig>, n: usize) -> Resu
                 for a in args {if !matches!(type_expr(a,env,sigs,n)?,Ty::Str|Ty::StrOwn) {return Err(format!("line {}: hbct CharAdd/CharAnd/CharOr/CharXor require typed strings",n));}}
                 return Ok(Ty::StrOwn);
             }
-            if (is_builtin(id,"charswap")||is_builtin(id,"charrem")||is_builtin(id,"charone")||is_builtin(id,"charonly")||is_builtin(id,"charmirr")||is_builtin(id,"wordswap")) {
+            if is_builtin(id,"charswap")||is_builtin(id,"charrem")||is_builtin(id,"charone")||is_builtin(id,"charonly")||is_builtin(id,"charmirr")||is_builtin(id,"wordswap") {
                 if !DECIMAL_LOCAL_PROFILE.with(|v|v.get()) || MACRO_CONTEXT.with(|v|v.get()) {return Err(format!("line {}: hbct CharSwap/CharRem/CharOne/CharOnly/CharMirr/WordSwap require ordinary Linux without threads or macros",n));}
                 let two_str = is_builtin(id,"charrem")||is_builtin(id,"charonly");
                 let ok = if two_str {args.len()==2} else if is_builtin(id,"charswap") {args.len()==1} else {args.len()==1||args.len()==2};
@@ -11032,7 +11029,7 @@ fn type_expr(e: &Expr, env: &mut [Local], sigs: &mut Vec<Sig>, n: usize) -> Resu
                 }
                 return Ok(Ty::StrOwn);
             }
-            if (is_builtin(id,"charodd")||is_builtin(id,"chareven")||is_builtin(id,"charmix")||is_builtin(id,"charshl")||is_builtin(id,"charshr")||is_builtin(id,"charrll")||is_builtin(id,"charrlr")) {
+            if is_builtin(id,"charodd")||is_builtin(id,"chareven")||is_builtin(id,"charmix")||is_builtin(id,"charshl")||is_builtin(id,"charshr")||is_builtin(id,"charrll")||is_builtin(id,"charrlr") {
                 if !DECIMAL_LOCAL_PROFILE.with(|v|v.get()) || MACRO_CONTEXT.with(|v|v.get()) {return Err(format!("line {}: hbct CharOdd/CharEven/CharMix/CharShl/CharShr/CharRll/CharRlr require ordinary Linux without threads or macros",n));}
                 let want = if is_builtin(id,"charodd")||is_builtin(id,"chareven") {1} else {2};
                 if args.len()!=want {return Err(format!("line {}: hbct string function argument count not in this increment (missing/extra arguments not measured)",n));}
@@ -11044,7 +11041,7 @@ fn type_expr(e: &Expr, env: &mut [Local], sigs: &mut Vec<Sig>, n: usize) -> Resu
                 }
                 return Ok(Ty::StrOwn);
             }
-            if (is_builtin(id,"wordrem")||is_builtin(id,"wordonly")||is_builtin(id,"wordone")||is_builtin(id,"charrepl")) {
+            if is_builtin(id,"wordrem")||is_builtin(id,"wordonly")||is_builtin(id,"wordone")||is_builtin(id,"charrepl") {
                 if !DECIMAL_LOCAL_PROFILE.with(|v|v.get()) || MACRO_CONTEXT.with(|v|v.get()) {return Err(format!("line {}: hbct WordRem/WordOnly/WordOne/CharRepl require ordinary Linux without threads or macros",n));}
                 let ok = if is_builtin(id,"charrepl") {args.len()==3||args.len()==4} else if is_builtin(id,"wordone") {args.len()==1||args.len()==2} else {args.len()==2};
                 if !ok {return Err(format!("line {}: hbct string function argument count not in this increment (missing/extra arguments not measured)",n));}
@@ -11288,7 +11285,7 @@ fn type_expr(e: &Expr, env: &mut [Local], sigs: &mut Vec<Sig>, n: usize) -> Resu
                     // (hk_ebase: "A"). The send itself is checked by the
                     // __enumbase arm (which also rejects the hash base).
                     Expr::Send(o,m,aa) if CURDIR_LINUX_NATIVE.with(|v|v.get()) && m.eq_ignore_ascii_case("__enumbase") && aa.is_empty()
-                        && matches!(o.as_ref(),Expr::Var(v) if ENUM_VALUE_CHECK.with(|v2|v2.borrow().iter().rev().find(|(n,_,_,_)|n==v).map_or(false,|(_,ok,_,k)|*ok)))
+                        && matches!(o.as_ref(),Expr::Var(v) if ENUM_VALUE_CHECK.with(|v2|v2.borrow().iter().rev().find(|(n,_,_,_)|n==v).map_or(false,|(_,ok,_,_)|*ok)))
                         && type_expr(&args[0],env,sigs,n)?==Ty::Dyn => {},
                     Expr::Int(_) | Expr::Float(..) | Expr::FloatV(..) | Expr::Str(_) | Expr::Nil | Expr::Log(_) | Expr::Var(_) => {}
                     Expr::Call(id,..) if id=="&" && checked_call_ty==Some(Ty::Dyn) => {}
@@ -11463,7 +11460,7 @@ fn type_expr(e: &Expr, env: &mut [Local], sigs: &mut Vec<Sig>, n: usize) -> Resu
                 // S13: len(x:__enumbase()) on an array enumerator reads the
                 // container's element count through the borrowed reference
                 // (hk_ebase: 2). The send is checked by the __enumbase arm.
-                if CURDIR_LINUX_NATIVE.with(|v|v.get()) && matches!(&args[0], Expr::Send(o,m,aa) if m.eq_ignore_ascii_case("__enumbase") && aa.is_empty() && matches!(o.as_ref(),Expr::Var(v) if ENUM_VALUE_CHECK.with(|v2|v2.borrow().iter().rev().find(|(n,_,_,_)|n==v).map_or(false,|(_,ok,_,k)|*ok)))) {
+                if CURDIR_LINUX_NATIVE.with(|v|v.get()) && matches!(&args[0], Expr::Send(o,m,aa) if m.eq_ignore_ascii_case("__enumbase") && aa.is_empty() && matches!(o.as_ref(),Expr::Var(v) if ENUM_VALUE_CHECK.with(|v2|v2.borrow().iter().rev().find(|(n,_,_,_)|n==v).map_or(false,|(_,ok,_,_)|*ok)))) {
                     type_expr(&args[0], env, sigs, n)?;
                     return Ok(Ty::I64);
                 }
@@ -13657,7 +13654,7 @@ fn type_expr(e: &Expr, env: &mut [Local], sigs: &mut Vec<Sig>, n: usize) -> Resu
                 // side of a `+`) is rejected like any other use-after-move.
                 if ta == Ty::Str || ta == Ty::StrOwn {
                     if let Expr::Var(v) = a {
-                        if let Some(x) = env.iter().find(|x| x.name == *v && x.byref && matches!(x.ty, Ty::Str | Ty::StrOwn) && module_static::current(&x.name) != Some(Ty::StrOwn)) {
+                        if let Some(_) = env.iter().find(|x| x.name == *v && x.byref && matches!(x.ty, Ty::Str | Ty::StrOwn) && module_static::current(&x.name) != Some(Ty::StrOwn)) {
                             return Err(format!("line {}: passing borrowed parameter `{}` by value moves it out of its owner - not Harbour semantics; derive a value instead (for example a concatenation)", n, v));
                         }
                         // A Dyn target CLONES at the boundary (the
@@ -16353,7 +16350,7 @@ fn check_stmts(stmts: &[Stmt], env: &mut Vec<Local>, sigs: &mut Vec<Sig>, ret: &
                     return Err(format!("line {}: dynamic logical cells are not in this increment (tag-L Dyn cells land separately)", n));
                 }
                 if let Expr::Var(v) = e {
-                    if let Some(x) = env.iter().find(|x| x.name == *v && x.byref && matches!(x.ty, Ty::Str | Ty::StrOwn) && module_static::current(&x.name) != Some(Ty::StrOwn)) {
+                    if let Some(_) = env.iter().find(|x| x.name == *v && x.byref && matches!(x.ty, Ty::Str | Ty::StrOwn) && module_static::current(&x.name) != Some(Ty::StrOwn)) {
                         return Err(format!("line {}: initializing from borrowed parameter `{}` moves it out of its owner - not Harbour semantics; derive a value instead (for example a concatenation)", n, v));
                     }
                 }
@@ -18272,7 +18269,7 @@ fn check_stmts(stmts: &[Stmt], env: &mut Vec<Local>, sigs: &mut Vec<Sig>, ret: &
                 let t = type_expr(e, env, sigs, *n)?;
                 if let Expr::Var(v) = e {
                     if *v != *id {
-                        if let Some(x) = env.iter().find(|x| x.name == *v && x.byref && matches!(x.ty, Ty::Str | Ty::StrOwn) && module_static::current(&x.name) != Some(Ty::StrOwn)) {
+                        if let Some(_) = env.iter().find(|x| x.name == *v && x.byref && matches!(x.ty, Ty::Str | Ty::StrOwn) && module_static::current(&x.name) != Some(Ty::StrOwn)) {
                             return Err(format!("line {}: copying borrowed parameter `{}` by move is not Harbour semantics; derive a value instead (for example a concatenation)", n, v));
                         }
                     }
@@ -18577,9 +18574,9 @@ fn apply_moves(e: &Expr, env: &mut [Local], sigs: &[Sig], moving: bool) {
                 for a in args { apply_moves(a,env,sigs,false); }
                 return;
             }
-            if (is_builtin(id,"wordrem")||is_builtin(id,"wordonly")||is_builtin(id,"wordone")||is_builtin(id,"charrepl")) {for a in args {apply_moves(a,env,sigs,false);}return;}
-            if (is_builtin(id,"charodd")||is_builtin(id,"chareven")||is_builtin(id,"charmix")||is_builtin(id,"charshl")||is_builtin(id,"charshr")||is_builtin(id,"charrll")||is_builtin(id,"charrlr")) {for a in args {apply_moves(a,env,sigs,false);}return;}
-            if (is_builtin(id,"charswap")||is_builtin(id,"charrem")||is_builtin(id,"charone")||is_builtin(id,"charonly")||is_builtin(id,"charmirr")||is_builtin(id,"wordswap")) {for a in args {apply_moves(a,env,sigs,false);}return;}
+            if is_builtin(id,"wordrem")||is_builtin(id,"wordonly")||is_builtin(id,"wordone")||is_builtin(id,"charrepl") {for a in args {apply_moves(a,env,sigs,false);}return;}
+            if is_builtin(id,"charodd")||is_builtin(id,"chareven")||is_builtin(id,"charmix")||is_builtin(id,"charshl")||is_builtin(id,"charshr")||is_builtin(id,"charrll")||is_builtin(id,"charrlr") {for a in args {apply_moves(a,env,sigs,false);}return;}
+            if is_builtin(id,"charswap")||is_builtin(id,"charrem")||is_builtin(id,"charone")||is_builtin(id,"charonly")||is_builtin(id,"charmirr")||is_builtin(id,"wordswap") {for a in args {apply_moves(a,env,sigs,false);}return;}
             if is_builtin(id,"charadd")||is_builtin(id,"charand")||is_builtin(id,"charor")||is_builtin(id,"charxor")||is_builtin(id,"charsub")||is_builtin(id,"ascpos")||is_builtin(id,"valpos") {for a in args {apply_moves(a,env,sigs,false);}return;}
             if is_builtin(id,"hb_bat")||is_builtin(id,"hb_brat")||is_builtin(id,"hb_bsubstr")||is_builtin(id,"hb_bleft")||is_builtin(id,"hb_bright") {for a in args {apply_moves(a,env,sigs,false);}return;}
             if is_builtin(id,"hb_fileexists")||is_builtin(id,"hb_direxists")||is_builtin(id,"hb_strisutf8")||is_builtin(id,"hb_blen") {for a in args {apply_moves(a,env,sigs,false);}return;}
@@ -28453,9 +28450,9 @@ fn expr_ty(e: &Expr, env: &[CgLocal], sigs: &[Sig]) -> Ty {
             if is_builtin(id,"altd")||is_builtin(id,"ctinit")||is_builtin(id,"ctexit") {return Ty::I64;}
             if is_builtin(id,"setcursor") || is_builtin(id,"dirmake") || is_builtin(id,"inkey") {return Ty::I64;}
             if is_builtin(id,"hb_bsubstr")||is_builtin(id,"hb_bleft")||is_builtin(id,"hb_bright") {return Ty::StrOwn;}
-            if (is_builtin(id,"wordrem")||is_builtin(id,"wordonly")||is_builtin(id,"wordone")||is_builtin(id,"charrepl")) {return Ty::StrOwn;}
-            if (is_builtin(id,"charodd")||is_builtin(id,"chareven")||is_builtin(id,"charmix")||is_builtin(id,"charshl")||is_builtin(id,"charshr")||is_builtin(id,"charrll")||is_builtin(id,"charrlr")) {return Ty::StrOwn;}
-            if (is_builtin(id,"charswap")||is_builtin(id,"charrem")||is_builtin(id,"charone")||is_builtin(id,"charonly")||is_builtin(id,"charmirr")||is_builtin(id,"wordswap")) {return Ty::StrOwn;}
+            if is_builtin(id,"wordrem")||is_builtin(id,"wordonly")||is_builtin(id,"wordone")||is_builtin(id,"charrepl") {return Ty::StrOwn;}
+            if is_builtin(id,"charodd")||is_builtin(id,"chareven")||is_builtin(id,"charmix")||is_builtin(id,"charshl")||is_builtin(id,"charshr")||is_builtin(id,"charrll")||is_builtin(id,"charrlr") {return Ty::StrOwn;}
+            if is_builtin(id,"charswap")||is_builtin(id,"charrem")||is_builtin(id,"charone")||is_builtin(id,"charonly")||is_builtin(id,"charmirr")||is_builtin(id,"wordswap") {return Ty::StrOwn;}
             if is_builtin(id,"ascpos")||is_builtin(id,"valpos") {return Ty::I64;}
             if is_builtin(id,"charadd")||is_builtin(id,"charand")||is_builtin(id,"charor")||is_builtin(id,"charxor")||is_builtin(id,"charsub") {return Ty::StrOwn;}
             if is_builtin(id,"hb_bat")||is_builtin(id,"hb_brat")||is_builtin(id,"hb_blen") {return Ty::I64;}
@@ -29021,7 +29018,7 @@ fn cg_dyn_dyn_plus(a:&Expr,b:&Expr,env:&[CgLocal],sigs:&[Sig],strs:&mut Vec<Stri
     out.push_str("    mov %rax, 32(%rsp)\n    mov %rdx, 40(%rsp)\n");
     cg_concat_drop(out,0);cg_concat_drop(out,16);
     let (ovf, ovfl) = if CHECKED_I64.with(|c| c.get()) { (format!("    jo .Lcsovf{}\n", k), format!(".Lcsovf{}:\n    add $64, %rsp\n    jmp hbc_static_overflow\n", k)) } else { (String::new(), String::new()) };
-    out.push_str(&format!("    mov 32(%rsp), %rdx\n    mov $4, %eax\n    add $64, %rsp\n    jmp .Lcsend{k}\n.Lcsint{k}:\n    @HBC_TAG_KIND@cmpq $0, (%rsp)@HBC_TAG_END@\n    je .Lcsi1{k}\n    @HBC_TAG_KIND@cmpq $9, (%rsp)@HBC_TAG_END@\n    jne .Lcsmix{k}\n.Lcsi1{k}:\n    @HBC_TAG_KIND@cmpq $0, 16(%rsp)@HBC_TAG_END@\n    je .Lcsi2{k}\n    @HBC_TAG_KIND@cmpq $9, 16(%rsp)@HBC_TAG_END@\n    jne .Lcsmix{k}\n.Lcsi2{k}:\n    mov 8(%rsp), %rdx\n    add 24(%rsp), %rdx\n{ovf}    xor %eax, %eax\n    add $64, %rsp\n    jmp .Lcsend{k}\n{ovfl}.Lcsmix{k}:\n    mov (%rsp), %rdi\n    mov 8(%rsp), %rsi\n    mov 16(%rsp), %rdx\n    mov 24(%rsp), %rcx\n    call hbc_dyn_addf\n    cmp $-1, %rax\n    je .Lcserror{k}\n    mov %rax, 32(%rsp)\n    mov %rdx, 40(%rsp)\n"));
+    out.push_str(&format!("    mov 32(%rsp), %rdx\n    mov $4, %eax\n    add $64, %rsp\n    jmp .Lcsend{k}\n.Lcsint{k}:\n    @HBC_TAG_KIND@cmpq $0, (%rsp)@HBC_TAG_END@\n    je .Lcsia{k}\n    @HBC_TAG_KIND@cmpq $9, (%rsp)@HBC_TAG_END@\n    jne .Lcsmix{k}\n.Lcsia{k}:\n    @HBC_TAG_KIND@cmpq $0, 16(%rsp)@HBC_TAG_END@\n    je .Lcsib{k}\n    @HBC_TAG_KIND@cmpq $9, 16(%rsp)@HBC_TAG_END@\n    jne .Lcsmix{k}\n.Lcsib{k}:\n    mov 8(%rsp), %rdx\n    add 24(%rsp), %rdx\n{ovf}    xor %eax, %eax\n    add $64, %rsp\n    jmp .Lcsend{k}\n{ovfl}.Lcsmix{k}:\n    mov (%rsp), %rdi\n    mov 8(%rsp), %rsi\n    mov 16(%rsp), %rdx\n    mov 24(%rsp), %rcx\n    call hbc_dyn_addf\n    cmp $-1, %rax\n    je .Lcserror{k}\n    mov %rax, 32(%rsp)\n    mov %rdx, 40(%rsp)\n"));
     cg_concat_drop(out,0);cg_concat_drop(out,16);
     out.push_str(&format!("    mov 32(%rsp), %rax\n    mov 40(%rsp), %rdx\n    add $64, %rsp\n    jmp .Lcsend{k}\n.Lcserror{k}:\n"));
     cg_concat_drop(out,0);cg_concat_drop(out,16);
@@ -29061,7 +29058,7 @@ fn cg_dyn_dyn_mul(op:char,a:&Expr,b:&Expr,env:&[CgLocal],sigs:&[Sig],strs:&mut V
     cg_mul_snapshot(b,env,sigs,strs,out,target);
     let (bmg, bml) = if op == '*' { (bigmul_guard("%rdx", &["8(%rsp)", "24(%rsp)"], &format!(".Lcsbm{}", k)), format!(".Lcsbm{}:\n    add $64, %rsp\n    jmp hbc_static_overflow\n", k)) } else { (String::new(), String::new()) };
     let (ovf, ovfl) = if CHECKED_I64.with(|c| c.get()) { (format!("    jo .Lcsovf{}\n", k), format!(".Lcsovf{}:\n    add $64, %rsp\n    jmp hbc_static_overflow\n", k)) } else { (String::new(), String::new()) };
-    out.push_str(&format!("    mov %rax, 16(%rsp)\n    mov %rdx, 24(%rsp)\n    cmpq $0, 48(%rsp)\n    je .Lcscheck{k}\n    call hbc_seq_pop\n.Lcscheck{k}:\n    @HBC_TAG_KIND@cmpq $0, (%rsp)@HBC_TAG_END@\n    je .Lcsi1{k}\n    @HBC_TAG_KIND@cmpq $9, (%rsp)@HBC_TAG_END@\n    jne .Lcsmix{k}\n.Lcsi1{k}:\n    @HBC_TAG_KIND@cmpq $0, 16(%rsp)@HBC_TAG_END@\n    je .Lcsi2{k}\n    @HBC_TAG_KIND@cmpq $9, 16(%rsp)@HBC_TAG_END@\n    jne .Lcsmix{k}\n.Lcsi2{k}:\n    mov 8(%rsp), %rdx\n    {iop} 24(%rsp), %rdx\n{ovf}{bmg}    xor %eax, %eax\n    add $64, %rsp\n    jmp .Lcsend{k}\n{ovfl}{bml}.Lcsmix{k}:\n    mov (%rsp), %rdi\n    mov 8(%rsp), %rsi\n    mov 16(%rsp), %rdx\n    mov 24(%rsp), %rcx\n    call {hf}\n    cmp $-1, %rax\n    je .Lcserror{k}\n    mov %rax, 32(%rsp)\n    mov %rdx, 40(%rsp)\n"));
+    out.push_str(&format!("    mov %rax, 16(%rsp)\n    mov %rdx, 24(%rsp)\n    cmpq $0, 48(%rsp)\n    je .Lcscheck{k}\n    call hbc_seq_pop\n.Lcscheck{k}:\n    @HBC_TAG_KIND@cmpq $0, (%rsp)@HBC_TAG_END@\n    je .Lcsia{k}\n    @HBC_TAG_KIND@cmpq $9, (%rsp)@HBC_TAG_END@\n    jne .Lcsmix{k}\n.Lcsia{k}:\n    @HBC_TAG_KIND@cmpq $0, 16(%rsp)@HBC_TAG_END@\n    je .Lcsib{k}\n    @HBC_TAG_KIND@cmpq $9, 16(%rsp)@HBC_TAG_END@\n    jne .Lcsmix{k}\n.Lcsib{k}:\n    mov 8(%rsp), %rdx\n    {iop} 24(%rsp), %rdx\n{ovf}{bmg}    xor %eax, %eax\n    add $64, %rsp\n    jmp .Lcsend{k}\n{ovfl}{bml}.Lcsmix{k}:\n    mov (%rsp), %rdi\n    mov 8(%rsp), %rsi\n    mov 16(%rsp), %rdx\n    mov 24(%rsp), %rcx\n    call {hf}\n    cmp $-1, %rax\n    je .Lcserror{k}\n    mov %rax, 32(%rsp)\n    mov %rdx, 40(%rsp)\n"));
     cg_concat_drop(out,0);cg_concat_drop(out,16);
     out.push_str(&format!("    mov 32(%rsp), %rax\n    mov 40(%rsp), %rdx\n    add $64, %rsp\n    jmp .Lcsend{k}\n.Lcserror{k}:\n"));
     cg_concat_drop(out,0);cg_concat_drop(out,16);
@@ -29275,7 +29272,7 @@ fn layout_locals(stmts: &[Stmt], env: &mut Vec<CgLocal>, sigs: &[Sig], frame: &m
                 }
             }
             Stmt::CatchBind(..) | Stmt::Break(..) => {}
-            Stmt::ForEach(n, var, coll, body, _) => {
+            Stmt::ForEach(_, var, coll, body, _) => {
                 // Object collection (S12a; own probes fe1-fe5): the
                 // protocol keeps the iteration state inside the object,
                 // so the only hidden cells are the loop variable's body
@@ -33778,9 +33775,9 @@ fn cg_stmts(stmts: &[Stmt], env: &mut Vec<CgLocal>, frame: &mut usize, sigs: &[S
 79:
     mov 56(%rsp), %rdi
     test %rdi, %rdi
-    jz .Lft2@K@
+    jz .Lftb@K@
     call hbc_freestr
-.Lft2@K@:
+.Lftb@K@:
     add $96, %rsp
 .Lfx@K@:
 "#.replace("@P@", &(v.off - 8).to_string()).replace("@T@", &v.off.to_string()).replace("@K@", &k.to_string());

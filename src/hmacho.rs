@@ -526,7 +526,7 @@ pub fn darwin_dyld_asm(src: &str, threaded: bool, ext: bool) -> Result<(String, 
         if let Some((n, _)) = t.split_once(" = ") { if !n.contains(char::is_whitespace) { defined.insert(n.to_string()); } }
     }
     let mut imports: Vec<(String, u8)> = Vec::new();
-    let mut imp = |s: &str, ord: u8, imports: &mut Vec<(String, u8)>| {
+    let imp = |s: &str, ord: u8, imports: &mut Vec<(String, u8)>| {
         if !imports.iter().any(|(n, _)| n == s) { imports.push((s.to_string(), ord)); }
     };
     let lines: Vec<&str> = text.lines().collect();

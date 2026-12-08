@@ -20,7 +20,7 @@ use std::collections::HashMap;
 use std::fs;
 
 #[derive(Clone)]
-struct Def {
+pub(crate) struct Def {
     params: Vec<String>,
     // true: function-like (the `(` touched the name at define time);
     // false: object-like. Distinct even with zero params (probe b42:

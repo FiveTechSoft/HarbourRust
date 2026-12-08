@@ -399,7 +399,7 @@ impl Ir {
  fn print_items(&mut self,es:&[Expr],inline:bool,raw:bool)->Result<(),String>{
   // Evaluate every item before emitting the outer newline or separator.
   let mut vals=Vec::new();
-  for (ei,e) in es.iter().enumerate() {
+  for (_ei,e) in es.iter().enumerate() {
    let borrowed=match e {
     // A literal NIL is rendered as fixed bytes only in direct print position.
     // It gains no scalar value, local storage or selection/argument ABI.
