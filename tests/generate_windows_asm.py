@@ -33,6 +33,10 @@ s=_resolve_set8(s)
 s=re.sub(r'^\s*#?\s*/?(?:NO_)?APP\s*\n','',s,flags=re.M)  # D5: GAS (linux) / GAS-PE (mingw) inline-asm markers
 s=re.sub(r'^\s*# \d+ "[^\n]*" \d+\s*\n','',s,flags=re.M)  # and their cpp line markers
 s=s.replace('movabsq','movabs')
+# hasm PE64 has no movsbw. This escape-copy sign-extends a DBF byte that is
+# unsigned data, so zero-extend it instead (verified against D7/D7b gates).
+s=re.sub(r'^\tmovsbw\t%al, %dx$', '\tmovzbl\t%al, %eax\n\tmovl\t%eax, %edx', s, flags=re.M)
+assert 'movsbw' not in s, 'unhandled movsbw remains'
 assert '__imp_' not in s
 # Normalise BSS and escaped literal bytes without changing bytes/alignments.
 s=re.sub(r'^\s*\.lcomm\s+(\S+),(\d+),(\d+)',lambda m: '\n.bss\n.balign '+m[3]+'\n'+m[1]+':\n.zero '+m[2]+'\n.text',s,flags=re.M)

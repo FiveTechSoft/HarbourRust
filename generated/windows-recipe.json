@@ -23,8 +23,8 @@
     "runtime/hrcdx.h": "8d568fe0fdf18f5b650027f6fb6a5316d0a2a2c2522de90cc985cae79342bf03",
     "runtime/hrdbf.c": "9ba59edabfbbb2b54f594b14f5bb4f765a82201ee12e7945bf72a5e4ccb9ae23",
     "runtime/hrdbf.h": "50e4e670c6d7152316b9a18d4718a5c2e4456ab93e8dd75d2ec3d97af6593ec5",
-    "runtime/hrdbf_app.c": "d78a6795961cd7fc7448be5d74329ce17ca269bef1a067e666459a1b19aadca6",
-    "runtime/hrdbf_embedded_windows.c": "720c6601598cc409a0c3d46d04946777dd70e47fbc62cd775cd3fbc61a7f2cb6",
+    "runtime/hrdbf_app.c": "b69aaae61fa2147c0bf3770ef235ab79dcd2527abac41b7b20f2fd2caeed7f96",
+    "runtime/hrdbf_embedded_windows.c": "5ca27d68534f8f48a2a07e86291b46ee607957432dcf635108c0762897c15463",
     "runtime/hrdbf_file.h": "83bf9479e04f1060975899d2947c44eda7fc97a4a7e7eae3d9b96173fe6b31dd",
     "runtime/hrdbf_file_windows.c": "cd57737e31b042dc437a7309665bc5429949cb7e8775c506faddc54e79236f9c",
     "runtime/hrdbf_write.c": "d65bac3c93e96d3b0745f1441387616f33c096be708f5ca4c96f4a1ab41c8446",
@@ -36,6 +36,6 @@
     "runtime/hrvalue.c": "bc4970cd86c7a2ac71ad8bd974908c4302aaa1b870fbaa3cba6ebaa5d83999d1",
     "runtime/hrvalue.h": "962dee2ca2d6f75dc45d4d6597a1e84e62568b869a897911c496501fdc8a4dfe"
   },
-  "asm_sha256": "96dfa7eda03bba561bd4aa193b199a87bc4ee37a7d9602a567ed927e26174ca2",
+  "asm_sha256": "3d68fd8c9738808d76319e91b8ec1d725fab5dc92a22494f43f72e58a284738f",
   "notes": "Win64 C bodies; explicit internal ABI and copy callback bridges; DLL import pointer references normalised to named thunks"
 }

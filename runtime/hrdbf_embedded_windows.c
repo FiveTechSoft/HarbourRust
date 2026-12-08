@@ -59,4 +59,10 @@
 #define hrdbf_app_alias hrdbfw_app_alias
 #define hrdbf_app_close_all hrdbfw_app_close_all
 #define hrdbf_app_fieldpos hrdbfw_app_fieldpos
+#define hrdbf_app_select hrdbfw_app_select
+#define hrdbf_app_alias_area hrdbfw_app_alias_area
+#define hrdbf_app_select_alias hrdbfw_app_select_alias
+#define hrdbf_app_alias_enter hrdbfw_app_alias_enter
+#define hrdbf_app_selected hrdbfw_app_selected
+#define hrdbf_app_used hrdbfw_app_used
 #include "hrdbf_app.c"
