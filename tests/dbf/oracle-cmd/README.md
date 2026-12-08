@@ -61,7 +61,7 @@ DELETE/RECALL NEXT/ALL/REST/FOR/WHILE scopes (named rejection; oracle behavior r
 Runtime (runtime/hrdbf_app.c): the per-area state of the adapter (file snapshot, NTX/CDX order state, position, found flag, base name, shared flag, alias) now lives in
 an 8-slot table behind the old names, so slot 0 runs the same code as before. New entry points: select, select_alias, alias_area, selected, used, alias, alias_stage, close_all.
 `USE ... NEW` takes the first free slot (oracle-measured); a USE without NEW opens in the selected slot; duplicate alias among open areas is a runtime failure with a named message.
-`hrdbf_app_fieldpos` moved into the runtime on Linux (it must read the selected area); Windows keeps the standalone generated/hrdbf_fieldpos.s.
+`hrdbf_app_fieldpos` is compiled from C inside the unity build for every target (it must read the selected area) and exported through the SysV→Win64 wrapper.
 Compiler: `SELECT n | alias | (expr)`, `CLOSE DATABASES|ALL`, Select([alias]), Alias([n]), Used() (a user function of the same name wins), and the literal ALIAS is staged to the runtime.
 Probes executed identically to the oracle: d6_select_basic, d6_select_reuse, d6_max_areas, d6_areas_write (writes, deletes and appends in two areas, persistence after reopen).
 Declared limits: 8 areas (the oracle allows 300+: SELECT/USE NEW beyond that is a named runtime failure); `alias->(expr)` and `alias->field` against a non-selected area are D6b

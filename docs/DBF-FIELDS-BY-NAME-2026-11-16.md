@@ -24,12 +24,10 @@ RETURN
     `dbUseArea` aliases, or with the area closed: `Error BASE/1002  Alias does not exist: ALIAS`
   - followed by the `Called from` frames and exit code 1, through the same
     terminal error writer (`hrm_fail`) as the macro evaluator.
-- **Lookup:** `hrdbf_app_fieldpos` (runtime/hrdbf_fieldpos.c,
-  generated/hrdbf_fieldpos.s) returns -1 (no area), 0 (no field) or the
-  ordinal; the value is then read like `FieldGet`. The unit is OS-free and
-  compiled with hbc's SysV ABI for every target, so the per-OS DBF blobs are
-  unchanged. Regenerate with
-  `HR_FIELDPOS_CC=<mingw gcc> python tests/generate_dbf_fieldpos_asm.py`.
+- **Lookup:** `hrdbf_app_fieldpos` (runtime/hrdbf_app.c) returns -1 (no area),
+  0 (no field) or the ordinal; the value is then read like `FieldGet`. The
+  function is compiled from C inside the unity build for every target and
+  exported through the SysV→Win64 wrapper in `generated/hrdbf_windows.s`.
   The adapter's `hrdbf_app_get_name` is no longer called; the pruner drops it.
 
 ## Verification

@@ -56,5 +56,7 @@
 #define hrdbf_app_arith hrdbfw_app_arith
 #define hrdbf_app_unsupported hrdbfw_app_unsupported
 #define hrdbf_app_alias_stage hrdbfw_app_alias_stage
+#define hrdbf_app_alias hrdbfw_app_alias
 #define hrdbf_app_close_all hrdbfw_app_close_all
+#define hrdbf_app_fieldpos hrdbfw_app_fieldpos
 #include "hrdbf_app.c"

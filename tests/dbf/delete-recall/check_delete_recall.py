@@ -12,11 +12,12 @@ Covers (oracle-measured 2026-11-24, probes d6_sem/d6_eof/d6_ro/d6_commit):
 - dbCommit()/dbCommit(1) on a writable exclusive open: accepted, no output
   (differential rows live in d01 with one call each).
 
-hbc named rejections (compile-time, this compiler only, not differential):
-readonly open, open index, wrong arity, non-integer dbCommit argument.
+hbc named rejections (this compiler only, not differential): readonly
+open is a runtime named failure; wrong arity and non-integer dbCommit
+argument are compile-time named rejections.
 
-Out of scope (unchanged rejections, D7/D8): writes with an open index,
-ordCreate, ordSetFocus, shared opens, dbDelete with arguments.
+Out of scope (unchanged rejections, D7/D8): ordCreate, ordSetFocus,
+shared opens, dbDelete with arguments.
 """
 import argparse, re, shutil, subprocess, tempfile
 from pathlib import Path
@@ -68,6 +69,12 @@ def main():
     progs = sorted((here / 'programs').glob('*.prg'))
     for prg in progs:
         name = prg.stem
+        # Rebuild fixture before each run so Harbour and hbc see the same
+        # clean table: each program mutates del_rec.dbf, and comparing a
+        # dirty second run against a clean first run would fake a diff.
+        fixture_exe = hb_build(here / 'build_fixture.prg', 'fixture_' + name)
+        fx_run = run(fixture_exe)
+        assert fx_run[0] == 0, ('fixture rebuild failed for ' + name, fx_run)
         h = run(hb_build(prg, name))
         shutil.copy(prg, out / (name + '.prg'))
         c = subprocess.run([a.compiler, name + '.prg', name + '_hbc.exe', '--target=windows'], cwd=out, capture_output=True)
@@ -75,6 +82,9 @@ def main():
             print('FAIL', name, 'hbc compile:', c.stderr.decode(errors='replace').strip())
             bad += 1
             continue
+        # Re-run the fixture so hbc starts from the same clean table Harbour did.
+        fx_run = run(fixture_exe)
+        assert fx_run[0] == 0, ('fixture rebuild failed before hbc run ' + name, fx_run)
         g = run(out / (name + '_hbc.exe'))
         hout = alert.sub(b'', h[1])
         ok = h[0] == g[0] and h[2] == g[2] and hout == g[1]
@@ -92,8 +102,6 @@ def main():
     runtime_rows = [
         ('r01_readonly', 'function main()\n dbUseArea(.T., "DBFNTX", "del_rec.dbf", "X", .F., .T.)\n dbGoTop()\n dbDelete()\nreturn nil\n',
          b'hbc: DBF delete/recall requires a readonly=.F. open\n'),
-        ('r02_open_index', 'function main()\n dbUseArea(.T., "DBFNTX", "del_rec.dbf", "X", .F., .F.)\n ordListAdd("del_tag.ntx")\n dbGoTop()\n dbDelete()\nreturn nil\n',
-         b'hbc: DBF delete/recall with an open index is outside this increment\n'),
     ]
     for name, src, needle in runtime_rows:
         p = out / (name + '.prg')

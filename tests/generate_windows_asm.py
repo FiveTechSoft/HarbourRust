@@ -43,7 +43,7 @@ for label in re.findall(r'^([A-Za-z_.$][A-Za-z0-9_.$]*):',s,re.M):
   s=re.sub(r'(?<![A-Za-z0-9_.$])'+re.escape(label)+r'(?![A-Za-z0-9_.$])','hrdbfw_local_'+label,s)
 assert not re.search(r'__chkstk|__stack_chk|GOT|PLT|\.seh|\.cfi|\.eh_frame',s)
 # Export compiler-facing internal ABI wrappers. The C bodies use Win64.
-arity={'close':0,'open':5,'top':0,'bottom':0,'skip':1,'order_add':2,'order_clear':0,'found':0,'seek':4,'seek_dyn':4,'recno':0,'lastrec':0,'fcount':0,'goto':1,'ordselect':1,'bof':0,'eof':0,'deleted':0,'fieldput':3,'append':0,'delete':0,'recall':0,'commit':0,'render':3,'integer':2,'equal':4,'compare':4,'empty':2,'unsupported':0,'alias_stage':2,'close_all':0}
+arity={'close':0,'open':5,'top':0,'bottom':0,'skip':1,'order_add':2,'order_clear':0,'found':0,'seek':4,'seek_dyn':4,'recno':0,'lastrec':0,'fcount':0,'goto':1,'ordselect':1,'bof':0,'eof':0,'deleted':0,'fieldput':3,'append':0,'delete':0,'recall':0,'commit':0,'render':3,'integer':2,'equal':4,'compare':4,'empty':2,'unsupported':0,'alias_stage':2,'close_all':0,'fieldpos':2,'select':1,'alias_area':2,'select_alias':2,'alias_enter':2,'selected':0,'used':0}
 s+='\n.text\n'
 for name,n in arity.items():
  s+='\nhrdbf_app_'+name+':\n    push %rbp\n    mov %rsp, %rbp\n    sub $'+str(48 if n>=5 else 32)+', %rsp\n'
@@ -57,6 +57,18 @@ for name,n in arity.items():
  if n>=1:s+='    mov %rdi, %rcx\n'
  s+='    call hrdbfw_app_'+name+'\n    leave\n    ret\n'
 s+='''
+hrdbf_app_alias:
+    push %rbp
+    mov %rsp, %rbp
+    sub $48, %rsp
+    mov %rdi, %rdx
+    lea 32(%rsp), %rcx
+    lea hrdbfw_copy_callback(%rip), %r8
+    call hrdbfw_app_alias
+    mov 32(%rsp), %rax
+    mov 40(%rsp), %rdx
+    leave
+    ret
 hrdbf_app_get:
     push %rbp
     mov %rsp, %rbp

@@ -280,7 +280,7 @@ HR_SYSV hrv_cell hrdbf_app_get( int64_t n, hr_copy_fn copy )
    PHB_ITEM i = hb_itemPutNInt( NULL, n ), r = hr_doC( "FIELDGET", 1, i ); hrv_cell c = hr_cell( r, copy );
    hb_itemRelease( r ); hb_itemRelease( i ); return c;
 }
-/* Same contract as runtime/hrdbf_fieldpos.c: -1 no work area, 0 no such
+/* Same contract as runtime/hrdbf_app.c: -1 no work area, 0 no such
  * field, else the 1-based ordinal (current work area). */
 HR_SYSV int64_t hrdbf_app_fieldpos( const unsigned char * name, uint64_t len )
 {

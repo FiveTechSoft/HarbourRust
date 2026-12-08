@@ -22,9 +22,8 @@ Windows 11, Harbour 3.2 r2104281802 -gtcgi):
   no output; admitted as a named no-op (writes are already synchronous).
 - A readonly open: the oracle raises DBFNTX/1025 "Write not allowed" at a
   positioned record; hbc fails fast at runtime with its own named line
-  (r01). An open index stays a runtime named rejection (r02; index
-  propagation is D7). Arity/type errors are compile-time named
-  rejections (r03-r05).
+  (r01). Writes with an open index are supported (d04; index propagation
+  is D7). Arity/type errors are compile-time named rejections (r03-r05).
 
 One measured oddity kept out of the gate: alias "D" is not released by
 the oracle's dbCloseArea after a delete (DBCMD/1011 "Alias already in

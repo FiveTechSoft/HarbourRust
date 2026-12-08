@@ -572,11 +572,11 @@ void hrdbf_app_fieldput(int64_t n,uint64_t tag,uint64_t pay){
  * field writes (D2); Deleted() reports it through the existing reader.
  * At EOF (recno > LastRec) the oracle dbDelete is a silent no-op
  * (d6_eof probe: Eof()=.T., Deleted() stays .F., rc=0), so the
- * positioned-record check of the field-write path is NOT a named
- * failure here. A readonly open keeps the named rejection (the oracle
- * raises DBFCDX/1025 "Write not allowed" at a positioned record;
- * hbc names it at compile time like every write in this increment).
- * Writes with an open index stay rejected (index propagation is D7). */
+  * positioned-record check of the field-write path is NOT a named
+  * failure here. A readonly open keeps the named rejection (the oracle
+  * raises DBFCDX/1025 "Write not allowed" at a positioned record;
+  * hbc names it at runtime with its own line). Writes with an open
+  * index are supported (index propagation is D7). */
 static void hrdbf_app_require_flag_writable(void){
  hrdbf_app_require();
  if(!hrdbf_app_state.writable)hrdbf_app_fail("hbc: DBF delete/recall requires a readonly=.F. open\n");
@@ -671,10 +671,8 @@ hrv_cell hrdbf_app_arith(uint64_t op,uint64_t ta,uint64_t pa,uint64_t tb,uint64_
 }
 void hrdbf_app_unsupported(void){hrdbf_app_fail("hbc: DBF-active dynamic scalar consumer is outside the admitted subset\n");}
 
-#ifndef _WIN32
-/* D6a: field lookup by name over the SELECTED work area (Linux). On Windows the standalone
- * generated/hrdbf_fieldpos.s still reads the old single hrdbf_app_state symbol until the Windows
- * blob is regenerated. -1: no workarea is open; 0: no such field; else the 1-based ordinal. */
+/* D6a: field lookup by name over the SELECTED work area. -1: no workarea is open;
+ * 0: no such field; else the 1-based ordinal. */
 int64_t hrdbf_app_fieldpos(const unsigned char *name,uint64_t len){
  const hrdbf_area *a=&hrdbf_app_state.area;unsigned f;
  if(!a->open)return -1;
@@ -687,4 +685,3 @@ int64_t hrdbf_app_fieldpos(const unsigned char *name,uint64_t len){
  }
  return 0;
 }
-#endif

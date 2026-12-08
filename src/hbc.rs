@@ -22186,7 +22186,7 @@ fn cg_expr_inner(e: &Expr, env: &[CgLocal], sigs: &[Sig], strs: &mut Vec<String>
                     cg_data_value(&args[2],env,sigs,strs,out,target);
                     out.push_str("    sub $32, %rsp\n    mov %rax, (%rsp)\n    mov %rdx, 8(%rsp)\n    movq $0, 16(%rsp)\n");
                     if !alias.is_empty() {
-                        out.push_str(&format!("    lea .Lstr{}(%rip), %rdi\n    mov ${}, %esi\n    call hrdbf_app_alias_select\n    test %rax, %rax\n    jnz .Ldbfput_alias{}\n    lea .Lstr{}(%rip), %rdi\n    mov ${}, %esi\n    call hrm_fail\n.Ldbfput_alias{}:\n    mov %rax, 16(%rsp)\n", ial, alias.len(), k, ia, alias_msg.len(), k));
+                        out.push_str(&format!("    lea .Lstr{}(%rip), %rdi\n    mov ${}, %esi\n    call hrdbf_app_alias_enter\n    test %rax, %rax\n    jnz .Ldbfput_alias{}\n    lea .Lstr{}(%rip), %rdi\n    mov ${}, %esi\n    call hrm_fail\n.Ldbfput_alias{}:\n    mov %rax, 16(%rsp)\n", ial, alias.len(), k, ia, alias_msg.len(), k));
                     }
                     out.push_str(&format!("    lea .Lstr{}(%rip), %rdi\n    mov ${}, %esi\n    call hrdbf_app_fieldpos\n    test %rax, %rax\n    jg .Ldbfput_ok{}\n    lea .Lstr{}(%rip), %rdi\n    mov ${}, %esi\n    call hrm_fail\n.Ldbfput_ok{}:\n    mov %rax, %rdi\n    mov (%rsp), %rsi\n    mov 8(%rsp), %rdx\n    call hrdbf_app_put\n", iname, name.len(), k, ifd, field_msg.len(), k));
                     if !alias.is_empty() { out.push_str("    mov 16(%rsp), %rdi\n    call hrdbf_app_area_restore\n"); }
@@ -22236,7 +22236,7 @@ fn cg_expr_inner(e: &Expr, env: &[CgLocal], sigs: &[Sig], strs: &mut Vec<String>
                     let k=DBF_FIELD_SITE.with(|c|{let k=c.get();c.set(k+1);k});
                     out.push_str("    sub $32, %rsp\n");
                     if !alias.is_empty() {
-                        out.push_str(&format!("    lea .Lstr{}(%rip), %rdi\n    mov ${}, %esi\n    call hrdbf_app_alias_select\n    test %rax, %rax\n    jnz .Ldbffield_alias{}\n    lea .Lstr{}(%rip), %rdi\n    mov ${}, %esi\n    call hrm_fail\n.Ldbffield_alias{}:\n    mov %rax, (%rsp)\n", ial, alias.len(), k, ia, alias_msg.len(), k));
+                        out.push_str(&format!("    lea .Lstr{}(%rip), %rdi\n    mov ${}, %esi\n    call hrdbf_app_alias_enter\n    test %rax, %rax\n    jnz .Ldbffield_alias{}\n    lea .Lstr{}(%rip), %rdi\n    mov ${}, %esi\n    call hrm_fail\n.Ldbffield_alias{}:\n    mov %rax, (%rsp)\n", ial, alias.len(), k, ia, alias_msg.len(), k));
                     }
                     out.push_str(&format!("    lea .Lstr{}(%rip), %rdi\n    mov ${}, %esi\n    call hrdbf_app_fieldpos\n    test %rax, %rax\n    jg .Ldbffield_ok{}\n    lea .Lstr{}(%rip), %rdi\n    mov ${}, %esi\n    call hrm_fail\n.Ldbffield_ok{}:\n    mov %rax, %rdi\n    lea hbc_strcpy(%rip), %rsi\n    call hrdbf_app_get\n", iname, name.len(), k, ifd, field_msg.len(), k));
                     if !alias.is_empty() { out.push_str("    mov %rax, 8(%rsp)\n    mov %rdx, 16(%rsp)\n    mov (%rsp), %rdi\n    call hrdbf_app_area_restore\n    mov 8(%rsp), %rax\n    mov 16(%rsp), %rdx\n"); }
@@ -40659,9 +40659,8 @@ hbc_dbf_eprint:
                 if !MACRO_CONTEXT.with(|c|c.get()) {result.push_str(MACRO_FAIL_WINDOWS);}
             } else {
             result.push_str(lf_str!("../generated/hrdbf_windows.s"));
-            if result.contains("call hrdbf_app_fieldpos") || (result.contains("call hrm_fail") && !MACRO_CONTEXT.with(|c|c.get())) {
-                result.push_str(lf_str!("../generated/hrdbf_fieldpos.s"));
-                if !MACRO_CONTEXT.with(|c|c.get()) {result.push_str(MACRO_FAIL_WINDOWS);}
+            if result.contains("call hrm_fail") && !MACRO_CONTEXT.with(|c|c.get()) {
+                result.push_str(MACRO_FAIL_WINDOWS);
             }
             }
         }
