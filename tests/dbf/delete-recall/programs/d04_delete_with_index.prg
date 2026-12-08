@@ -1,0 +1,20 @@
+function main()
+ dbUseArea(.T., "DBFNTX", "del_rec.dbf", "X", .F., .F.)
+ ordListAdd("del_tag.ntx")
+ dbGoTop()
+ ? Deleted(), RecNo()
+ dbDelete()
+ ? Deleted(), RecNo()
+ dbGoTop()
+ do while !Eof()
+  ? RecNo(), Deleted()
+  dbSkip()
+ enddo
+ dbRecall()
+ ? Deleted(), RecNo()
+ dbGoTop()
+ do while !Eof()
+  ? RecNo(), Deleted()
+  dbSkip()
+ enddo
+return nil
