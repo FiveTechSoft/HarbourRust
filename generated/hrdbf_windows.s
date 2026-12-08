@@ -10736,8 +10736,8 @@ hrdbfw_app_close:
 	leaq	.Lhrdbfw_C95(%rip), %rcx
 	call	hrdbf_app_fail
 	.p2align 4
-	.globl	hrdbf_app_close_all
-hrdbf_app_close_all:
+	.globl	hrdbfw_app_close_all
+hrdbfw_app_close_all:
 	pushq	%rbx
 	xorl	%ebx, %ebx
 	subq	$32, %rsp
@@ -10754,8 +10754,18 @@ hrdbf_app_close_all:
 	popq	%rbx
 	ret
 	.p2align 4
-	.globl	hrdbf_app_alias_stage
-hrdbf_app_alias_stage:
+	.globl	hrdbf_app_close_all
+hrdbf_app_close_all:
+	push %rbp
+	mov %rsp, %rbp
+	sub $32, %rsp
+	call hrdbfw_app_close_all
+	leave
+	ret
+
+	.p2align 4
+	.globl	hrdbfw_app_alias_stage
+hrdbfw_app_alias_stage:
 	cmpq	$63, %rdx
 	ja	.Lhrdbfw_2346
 	movq	%rcx, %r8
@@ -10776,6 +10786,18 @@ hrdbf_app_alias_stage:
 	movq	%rcx, hrdbf_app_stage_len(%rip)
 	movl	$1, hrdbf_app_stage_set(%rip)
 	ret
+	.p2align 4
+	.globl	hrdbf_app_alias_stage
+hrdbf_app_alias_stage:
+	push %rbp
+	mov %rsp, %rbp
+	sub $32, %rsp
+	mov %rsi, %rdx
+	mov %rdi, %rcx
+	call hrdbfw_app_alias_stage
+	leave
+	ret
+
 .Lhrdbfw_2346:
 	subq	$40, %rsp
 	leaq	.Lhrdbfw_C89(%rip), %rcx

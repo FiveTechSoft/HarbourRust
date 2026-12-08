@@ -55,4 +55,6 @@
 #define hrdbf_app_empty hrdbfw_app_empty
 #define hrdbf_app_arith hrdbfw_app_arith
 #define hrdbf_app_unsupported hrdbfw_app_unsupported
+#define hrdbf_app_alias_stage hrdbfw_app_alias_stage
+#define hrdbf_app_close_all hrdbfw_app_close_all
 #include "hrdbf_app.c"

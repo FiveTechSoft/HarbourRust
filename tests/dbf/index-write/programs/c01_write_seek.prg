@@ -1,0 +1,10 @@
+function main()
+ dbUseArea(.T., "DBFCDX", "ixw_cdx.dbf", "IXC", .F., .F.)
+ ordListAdd("ixw_tag.cdx")
+ ? dbSeek("K00003"), RecNo()
+ FieldPut(1, "K00009")
+ ? dbSeek("K00003"), RecNo()
+ ? dbSeek("K00009"), RecNo()
+ dbGoTop()
+ ? RecNo()
+return nil
