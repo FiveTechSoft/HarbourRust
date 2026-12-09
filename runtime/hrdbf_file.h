@@ -12,6 +12,9 @@ typedef struct { hrdbf_area area; unsigned char *owned; size_t size;
 #else
  long fd; /* retained O_RDWR descriptor in writable opens (fd_open set) */
  unsigned char fd_open;
+ /* MEMO-2: retained O_RDWR descriptor on the sibling .dbt in writable
+  * memo opens (memo_fd_open set); appends land there. */
+ long memo_fd; unsigned char memo_fd_open;
 #endif
  /* D1.1: OS-layer rejection reason (path, size, I/O). Empty on success.
   * Survives hrdbf_file_close so the caller can report after cleanup. */
@@ -42,5 +45,18 @@ hrdbf_error hrdbf_file_write_record(hrdbf_file *,uint64_t recno);
  * count/cursor move to it. Rejected with HRDBF_CLOSED when not writable,
  * HRDBF_LIMIT past HRDBF_MAX_BYTES, HRDBF_MEMORY on allocation failure. */
 hrdbf_error hrdbf_file_append(hrdbf_file *,uint32_t *recno);
+
+/* MEMO-2 (Linux): appends one memo value (len bytes) plus the 0x1A 0x1A
+ * terminators to the .dbt at the header next-block pointer, oracle-measured:
+ * the value always goes at the end (freed blocks are never reused), the file
+ * is truncated right after the last terminator written (not block-aligned),
+ * and the header next pointer (bytes 0-3 LE) advances by the blocks used.
+ * The owned snapshot grows with the same bytes so reads in the same session
+ * see the new value. On success *block receives the block the value went to.
+ * Rejected with HRDBF_CLOSED when not a writable memo open, HRDBF_LIMIT past
+ * HRDBF_MAX_BYTES, HRDBF_MEMORY on allocation failure, HRDBF_IO on OS
+ * failure. The Windows adapter stubs it HRDBF_CLOSED (memo tables never open
+ * there). */
+hrdbf_error hrdbf_file_write_memo(hrdbf_file *,const unsigned char *,size_t,uint32_t *block);
 
 #endif
