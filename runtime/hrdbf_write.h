@@ -44,12 +44,6 @@ hrdbf_error hrdbf_write_logical(unsigned char *rec, const hrdbf_field *f,
 /* Blank-fill one field (encode_field_null port): spaces. */
 hrdbf_error hrdbf_write_blank(unsigned char *rec, const hrdbf_field *f);
 
-/* MEMO-2: M <- memo block pointer: the block number right-justified with
- * leading spaces in the 10-byte field; block 0 writes all spaces (empty
- * memo). Own code from the oracle-measured bytes. */
-hrdbf_error hrdbf_write_memo_ptr(unsigned char *rec, const hrdbf_field *f,
-                                 uint32_t block);
-
 /* Delete flag (set_record_deleted port): rec[0] = '*' or ' '. */
 void hrdbf_write_deleted(unsigned char *rec, unsigned char deleted);
 

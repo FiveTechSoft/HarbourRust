@@ -27,7 +27,6 @@ hrdbf_error hrdbf_file_close(hrdbf_file *f){
  hrdbf_error e=HRDBF_OK;
  hrdbf_close(&f->area);f->writable=0;
  if(f->fd_open){long r=syscall3(3,f->fd,0,0);f->fd_open=0;f->fd=0;if(r<0)e=HRDBF_IO;}
- if(f->memo_fd_open){long r=syscall3(3,f->memo_fd,0,0);f->memo_fd_open=0;f->memo_fd=0;if(r<0)e=HRDBF_IO;}
  if(f->memo_owned){long r=syscall3(11,(long)f->memo_owned,f->memo_size,0);if(r<0)return HRDBF_IO;f->memo_owned=0;f->memo_size=0;}
  if(f->owned){long r=syscall3(11,(long)f->owned,f->size,0);
  /* Do not silently abandon ownership when munmap fails; caller can retry. */
@@ -45,13 +44,12 @@ static __attribute__((optimize("no-tree-loop-ivcanon,no-ivopts"))) void ferr(hrd
  if(code<0)code=-code;fdec(f,(uint64_t)code);fcat(f,")");
 }
 /* MEMO-1: snapshot of the sibling .dbt (the table path with its extension replaced by .dbt, as the oracle
- * resolves it). Linux only; a version 0x83 table without a readable .dbt is rejected with the reason.
- * MEMO-2: writable opens retain an O_RDWR descriptor on the .dbt for memo appends. */
-static hrdbf_error load_memo(hrdbf_file *f,const char *path,int writable){
+ * resolves it). Linux only; a version 0x83 table without a readable .dbt is rejected with the reason. */
+static hrdbf_error load_memo(hrdbf_file *f,const char *path){
  char mp[4096];size_t n=0,dot=(size_t)-1,i;long fd,sz,r;size_t pos=0;
  while(path[n]){if(n+5>=sizeof mp){fset(f,"memo file path too long");return HRDBF_LIMIT;}mp[n]=path[n];if(path[n]=='.')dot=n;if(path[n]=='/')dot=(size_t)-1;n++;}
  i=dot==(size_t)-1?n:dot;mp[i]='.';mp[i+1]='d';mp[i+2]='b';mp[i+3]='t';mp[i+4]=0;
- fd=open_dbf(mp,writable);if(fd<0){ferr(f,"memo table: the .dbt file next to the table cannot be opened",fd);return HRDBF_IO;}
+ fd=open_dbf(mp,0);if(fd<0){ferr(f,"memo table: the .dbt file next to the table cannot be opened",fd);return HRDBF_IO;}
  sz=syscall3(8,fd,0,2);
  if(sz<0||syscall3(8,fd,0,0)<0){ferr(f,"OS seek failed on the .dbt",sz);syscall3(3,fd,0,0);return HRDBF_IO;}
  if(sz==0){syscall3(3,fd,0,0);return HRDBF_OK;}
@@ -59,7 +57,6 @@ static hrdbf_error load_memo(hrdbf_file *f,const char *path,int writable){
  f->memo_size=(size_t)sz;f->memo_owned=allocate(f->memo_size);
  if(!f->memo_owned){f->memo_size=0;syscall3(3,fd,0,0);fset(f,"out of memory snapshotting the .dbt");return HRDBF_MEMORY;}
  while(pos<f->memo_size){r=syscall3(0,fd,(long)(f->memo_owned+pos),f->memo_size-pos);if(r==-4)continue;if(r<=0){ferr(f,"OS read failed on the .dbt",r);syscall3(3,fd,0,0);return HRDBF_IO;}pos+=(size_t)r;}
- if(writable){f->memo_fd=fd;f->memo_fd_open=1;return HRDBF_OK;}
  syscall3(3,fd,0,0);return HRDBF_OK;
 }
 hrdbf_error hrdbf_file_open(hrdbf_file *f,const char *path,int writable){
@@ -80,7 +77,10 @@ hrdbf_error hrdbf_file_open(hrdbf_file *f,const char *path,int writable){
  while(pos<f->size){r=syscall3(0,fd,(long)(f->owned+pos),f->size-pos);if(r==-4)continue;if(r<=0){ferr(f,"OS read failed",r);err=HRDBF_IO;goto closefd;}pos+=(size_t)r;}
  do{r=syscall3(0,fd,(long)&extra,1);}while(r==-4);
  if(r!=0){fset(f,"file changed size while being read");err=HRDBF_IO;goto closefd;}
- if(f->owned[0]==0x83){err=load_memo(f,path,writable==1);if(err)goto closefd;}
+ if(f->owned[0]==0x83){
+  if(writable==1){fset(f,"memo table (0x83) opened for writing: memo tables are read-only in this increment");err=HRDBF_VERSION;goto closefd;}
+  err=load_memo(f,path);if(err)goto closefd;
+ }
  err=hrdbf_open_memo(&f->area,f->owned,f->size,f->memo_owned,f->memo_size);
 closefd:
  /* Writable opens retain the descriptor for immediate write-back (D2). */
@@ -157,35 +157,4 @@ hrdbf_error hrdbf_file_append(hrdbf_file *f,uint32_t *recno){
 fail:
  {long r=syscall3(11,(long)grown,newsize,0);(void)r;}
  return e;
-}
-/* MEMO-2: memo append (oracle-measured write semantics, own code): the value
- * plus 0x1A 0x1A goes at the header next-block offset, the file is truncated
- * right after the last terminator, and the next pointer advances by the
- * blocks used. Data first, header pointer second, truncate last, so a peer
- * reading between writes sees either the old or the new consistent state. */
-hrdbf_error hrdbf_file_write_memo(hrdbf_file *f,const unsigned char *val,size_t len,uint32_t *block){
- uint32_t next,nn;size_t off,end,blocks,i,left;unsigned char *grown;const unsigned char *p;long w;uint64_t at;
- if(!f->writable||!f->memo_fd_open||!f->area.open)return HRDBF_CLOSED;
- if(!f->memo_owned||f->memo_size<8)return HRDBF_FORMAT;
- next=(uint32_t)f->memo_owned[0]|((uint32_t)f->memo_owned[1]<<8)|((uint32_t)f->memo_owned[2]<<16)|((uint32_t)f->memo_owned[3]<<24);
- if(!next)return HRDBF_FORMAT;
- off=(size_t)next*512;end=off+len+2;
- if(end>HRDBF_MAX_BYTES)return HRDBF_LIMIT;
- grown=allocate(end);if(!grown)return HRDBF_MEMORY;
- for(i=0;i<f->memo_size;i++)grown[i]=f->memo_owned[i];
- for(i=f->memo_size;i<off;i++)grown[i]=0;
- for(i=0;i<len;i++)grown[off+i]=val[i];
- grown[end-2]=26;grown[end-1]=26;
- blocks=(len+2+511)/512;nn=next+(uint32_t)blocks;
- grown[0]=(unsigned char)nn;grown[1]=(unsigned char)(nn>>8);
- grown[2]=(unsigned char)(nn>>16);grown[3]=(unsigned char)(nn>>24);
- p=grown+off;left=len+2;at=off;
- while(left){w=syscall4(18,f->memo_fd,(long)p,left,(long)at);if(w==-4)continue;if(w<=0||(size_t)w>left){syscall3(11,(long)grown,end,0);return HRDBF_IO;}p+=w;at+=w;left-=(size_t)w;}
- p=grown;left=4;at=0;
- while(left){w=syscall4(18,f->memo_fd,(long)p,left,(long)at);if(w==-4)continue;if(w<=0||(size_t)w>left){syscall3(11,(long)grown,end,0);return HRDBF_IO;}p+=w;at+=w;left-=(size_t)w;}
- if(syscall3(77,f->memo_fd,(long)end,0)<0){syscall3(11,(long)grown,end,0);return HRDBF_IO;}
- if(syscall3(11,(long)f->memo_owned,f->memo_size,0)<0){syscall3(11,(long)grown,end,0);return HRDBF_IO;}
- f->memo_owned=grown;f->memo_size=end;
- f->area.memo=f->memo_owned;f->area.msize=f->memo_size;
- *block=next;return HRDBF_OK;
 }

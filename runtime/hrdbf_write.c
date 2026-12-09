@@ -412,18 +412,6 @@ hrdbf_error hrdbf_write_blank(unsigned char *rec, const hrdbf_field *f){
  return HRDBF_OK;
 }
 
-/* MEMO-2: M <- memo block pointer. dBASE III format, own code from the
- * oracle-measured bytes: the block number right-justified in the 10-byte
- * field with leading spaces; block 0 (empty value) writes all spaces, the
- * same state an untouched memo field carries. */
-hrdbf_error hrdbf_write_memo_ptr(unsigned char *rec, const hrdbf_field *f, uint32_t block){
- unsigned char *dst=rec+f->offset;unsigned i=10;
- if(f->type!='M'||f->width!=10)return HRDBF_TYPE;
- fill(dst,10,' ');
- while(block&&i){i--;dst[i]=(unsigned char)('0'+block%10);block/=10;}
- return HRDBF_OK;
-}
-
 void hrdbf_write_deleted(unsigned char *rec, unsigned char deleted){
  rec[0]=deleted?'*':' ';
 }

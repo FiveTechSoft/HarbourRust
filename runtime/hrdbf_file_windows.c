@@ -141,9 +141,3 @@ fail:
  hrdbfw_release(grown);
  return e;
 }
-/* MEMO-2 stub: memo tables (0x83) never open on this adapter (hrdbf_open
- * rejects the version byte without a memo snapshot), so a memo write is
- * unreachable; HRDBF_CLOSED keeps the shared hrdbf_app.c switch linked. */
-hrdbf_error hrdbf_file_write_memo(hrdbf_file*f,const unsigned char*val,size_t len,uint32_t*block){
- (void)f;(void)val;(void)len;(void)block;return HRDBF_CLOSED;
-}
