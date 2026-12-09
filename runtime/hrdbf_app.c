@@ -559,6 +559,27 @@ void hrdbf_app_fieldput(int64_t n,uint64_t tag,uint64_t pay){
   else if(k==HRV_NIL)e=hrdbf_write_blank(rec,fd);
   else e=HRDBF_TYPE;
   break;
+ /* MEMO-2: M <- string. The value appends to the .dbt (hrdbf_file_write_memo:
+  * end append, truncate after the last terminator, header next-block advance,
+  * all oracle-measured) and the record field takes the new block pointer.
+  * An empty string or NIL writes no block: the field goes back to spaces,
+  * the state an untouched memo field carries (oracle w5). A 0x1A inside the
+  * value is written whole; reads cut there (oracle w9), which the existing
+  * memo reader already does. */
+ case 'M':
+  if(k==HRV_STR_OWN||k==HRV_STR_BORROW){
+   size_t vl=((const uint64_t*)pay)[-1];
+   if(!vl)e=hrdbf_write_memo_ptr(rec,fd,0);
+   else{
+    uint32_t blk;hrdbf_error we=hrdbf_file_write_memo(f,(const unsigned char*)pay,vl,&blk);
+    if(we==HRDBF_CLOSED)hrdbf_app_fail("hbc: DBF memo write requires a writable memo table open\n");
+    if(we)hrdbf_app_fail("hbc: DBF memo write commit failed\n");
+    e=hrdbf_write_memo_ptr(rec,fd,blk);
+   }
+  }
+  else if(k==HRV_NIL)e=hrdbf_write_memo_ptr(rec,fd,0);
+  else e=HRDBF_TYPE;
+  break;
  default:e=HRDBF_TYPE;break;
  }
  if(e==HRDBF_TYPE)hrdbf_app_fail("hbc: DBF field write type mismatch\n");
