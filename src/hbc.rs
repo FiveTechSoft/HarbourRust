@@ -252,7 +252,7 @@ static BLOCK_ID: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize
 // just before each release is published - a step of the release pipeline;
 // between releases it carries the next version with a "-dev" suffix.
 // `hbc --version` prints "hbc <HBC_VERSION>" on stdout and exits 0.
-const HBC_VERSION: &str = "0.11.7";
+const HBC_VERSION: &str = "0.11.8";
 
 // Set only while a bare call STATEMENT is type-checked: a procedure-style
 // call (no return value) is legal in statement position (hk216) even
