@@ -85,7 +85,7 @@ hrm_call:
     # Left(cString, nLength) returns the leftmost nLength bytes.
     mov 8(%rdx),%rdi          # rdi = string pointer
     mov -8(%rdi),%rsi         # rsi = string length
-    mov 16(%rdx),%rax         # rax = argv[1] (count)
+    mov 24(%rdx),%rax         # rax = argv[1] payload (count); tag at 16(%rdx)
     cmpb $5,16(%rdx)
     jne .Lhrm_call_left_int
     movsd (%rax),%xmm0
@@ -99,7 +99,7 @@ hrm_call:
     # Right(cString, nLength) returns the rightmost nLength bytes.
     mov 8(%rdx),%rdi          # rdi = string pointer
     mov -8(%rdi),%rsi         # rsi = string length
-    mov 16(%rdx),%rax         # rax = argv[1] (count)
+    mov 24(%rdx),%rax         # rax = argv[1] payload (count); tag at 16(%rdx)
     cmpb $5,16(%rdx)
     jne .Lhrm_call_right_int
     movsd (%rax),%xmm0

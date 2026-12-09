@@ -72,3 +72,29 @@ The error codes `BASE/1108` and `BASE/1109` are placeholders based on the patter
 ## Commit
 
 `M2-LEFTRIGHT-1: add Left/Right builtins (IDs 7,8) to M2 dispatcher`
+
+## Addendum 2026-12-09: blob regeneration, shim fix and native verification
+
+The "Next Steps" above were never executed until now, and two of them
+revealed real gaps:
+
+1. **The embedded blob was stale.** `generated/hrmacro.s` still recorded
+   source sha `b8bf9643...` (the Chr/Asc state); this increment, M2 Space
+   (`f735178b`) and M3 field-first (`fb57f37a`) changed `runtime/hrmacro.c`
+   without regenerating it. Regenerated 2026-12-09 with
+   `tests/generate_macro_asm.py` and the bundled MinGW-W64 16.2.0 (the same
+   compiler as the recipe); new source sha `e5673233...`.
+2. **The shim handlers were broken.** With the names finally reaching the
+   dispatcher, `a01_values.prg` returned empty strings for integer counts and
+   segfaulted (0xC0000005) on the float count: `.Lhrm_call_left`/`.Lhrm_call_right`
+   loaded `16(%rdx)` (argv[1] tag) instead of `24(%rdx)` (argv[1] payload),
+   unlike the correct Round handler. Both fixed.
+3. **Native Windows PE verification (release build, opt-level=1):** a01 prints
+   all 15 documented values; a02 ends on stderr with `Error BASE/1108  Argument
+   error: LEFT`, rc=1; Space byte-exact (0/3/-1/2.9 -> 0/3/0/2); Chr/Asc
+   fixtures still pass; `values.prg` runs with `hb_memcheck()` = 0.
+
+Still open: BASE/1108/BASE/1109 are unconfirmed against a real Harbour oracle
+and `checkleftright.py` was not run (no Harbour 3.2 install on this host; the
+recorded gate environment is in REPRODUCE.md). The debug-profile compiler
+build overflows its stack on `values.prg`; use the recorded release recipe.

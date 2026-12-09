@@ -4,6 +4,18 @@ Short notes on changes that alter published behavior. The tests have no README. 
 
 ## Unreleased
 
+### FIX: embedded macro blob was stale - Space/Left/Right and M3 field-first were source-only (M2-BLOB-1)
+
+`generated/hrmacro.s` last recorded in `hrmacro_recipe.json` at source sha `b8bf9643...` (the Chr/Asc increment `eeb71d24`). Three later increments changed `runtime/hrmacro.c` without regenerating the blob: `fb57f37a` (M3 field-first bare-name resolution in macro text), `f735178b` (M2 Space, ID 6) and `773df32e` (M2 Left/Right, IDs 7/8). In a shipped binary the embedded evaluator therefore did not know those names: Space/Left/Right in macro text fell through as unsupported calls and the M3 field-first contract never ran. Regenerated with `tests/generate_macro_asm.py` using the bundled MinGW-W64 16.2.0 (the same compiler recorded in the recipe); the new recipe records source sha `e5673233...`.
+
+Running the Left/Right fixtures natively on Windows PE after the regeneration exposed a latent bug in `src/macro_call_shims.s`: `.Lhrm_call_left` and `.Lhrm_call_right` loaded `16(%rdx)` (the argv[1] tag byte) instead of `24(%rdx)` (the argv[1] payload), unlike the correct Round handler. An integer count was therefore read as 0 (empty result) and a heap-float count dereferenced the address stored in the tag (5), segfaulting with 0xC0000005. Both handlers now load the payload; the tag check at `16(%rdx)` is unchanged.
+
+Verified on native Windows PE with the release build (`cargo build --release`, opt-level=1 per the recorded recipe): `tests/macro/m2/leftright/a01_values.prg` prints all 15 documented values (float count truncates toward zero, count <= 0 yields empty, count > len yields the full string); `a02_error_cases.prg` ends on stderr with `Error BASE/1108  Argument error: LEFT` and rc=1; Space is byte-exact (Space(0)/Space(3)/Space(-1)/Space(2.9) yield 0/3/0/2 spaces); the Chr/Asc fixtures still pass; `tests/macro/m2/values.prg` compiles and runs with `hb_memcheck()` = 0. Not verified here: BASE/1108/BASE/1109 against a real Harbour oracle and the `checkleftright.py` differential gate (this host has no Harbour 3.2 install; REPRODUCE.md records the oracle/Wine environment). The debug-profile build overflows its stack on `values.prg`; the recorded recipe is the release profile.
+
+### FIX: hbc --version printed 0.11.5-dev through three releases (VER-1)
+
+`src/hbc.rs` carried `HBC_VERSION = "0.11.5-dev"` since it was introduced between v0.11.4 and v0.11.5 (`f866afce`); the v0.11.5, v0.11.6 and v0.11.7 bumps updated `Cargo.toml` only, so `hbc --version` printed the wrong string on every release since. Now set to `0.11.7` per the constant's own convention (the release tag's version, without the `v`). Verified: `hbc --version` prints `hbc 0.11.7`.
+
 ### FIX: SELECT(alias) crash on Windows target (SEL-FIX; delegated decision of the parent agent)
 
 The Windows embedded runtime was missing 6 #defines in runtime/hrdbf_embedded_windows.c: select, alias_area, select_alias, alias_enter, selected, and used. These defines are required to rename the hrdbf_app_* functions to hrdbfw_app_* in the unity build. Without them, the wrappers emitted by tests/generate_windows_asm.py called hrdbfw_app_select* symbols that were never defined, causing SELECT("alias") to crash with access violation (exit code -1073741819 = 0xC0000005) on the Windows target.
