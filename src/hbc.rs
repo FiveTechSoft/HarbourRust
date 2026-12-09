@@ -47810,7 +47810,7 @@ fn real_main() {
             _ if a.starts_with("--with=") => with_files.push(a["--with=".len()..].to_string()),
             "--version" => { println!("hbc {}", HBC_VERSION); process::exit(0); }
             _ if a.starts_with("--") => { eprintln!("usage: hbc <input.prg> [output] [--target=linux|windows|macho|macho-arm64] [-I dir]...
-  target defaults to the compiler host (Linux: ELF, Windows: PE32+, Mac Intel: Mach-O)
+  target defaults to the compiler host (Linux: ELF, Windows: PE32+, macOS: Mach-O for the host CPU)
   --target overrides it; macho-arm64 emits a native Apple Silicon executable
   omitted output uses the input stem in the current directory (.exe on Windows target), preserving case
   output ending in .s writes assembly; any other name writes the selected target executable directly
@@ -47825,7 +47825,7 @@ fn real_main() {
     }
     if pos.is_empty() || pos.len() > 2 {
         eprintln!("usage: hbc <input.prg> [output] [--target=linux|windows|macho|macho-arm64] [-I dir]...
-  target defaults to the compiler host (Linux: ELF, Windows: PE32+, Mac Intel: Mach-O)
+  target defaults to the compiler host (Linux: ELF, Windows: PE32+, macOS: Mach-O for the host CPU)
   --target overrides it; macho-arm64 emits a native Apple Silicon executable
   omitted output uses the input stem in the current directory (.exe on Windows target), preserving case
   output ending in .s writes assembly; any other name writes the selected target executable directly

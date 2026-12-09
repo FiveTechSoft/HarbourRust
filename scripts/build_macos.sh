@@ -8,6 +8,6 @@ RUSTC=${RUSTC:-rustc}
 "$RUSTC" --edition=2021 -O tools/run_native_manifest.rs -o run_native_manifest
 case "$(uname -m)" in
   x86_64) echo 'Build complete. Intel Mach-O execution still needs the hardware smoke test in BUILDING.md.';;
-  arm64) echo 'Compiler built. Native ARM64 output is not implemented; default compilation reports that limit.';;
+  arm64) echo 'Build complete. Default target is native Mach-O ARM64 (Apple Silicon); override with --target.';;
   *) echo 'Host architecture is unverified; no native output support is claimed.';;
 esac
