@@ -4,7 +4,37 @@ This is an index of agreed work, not a completion percentage or a claim that
 an entire Harbour application already runs unchanged. Detailed scope and
 evidence live in the linked records. No delivery dates are promised here.
 
-## Published source checkpoint: 2026-11-16
+## Published source checkpoint: 2026-12-09
+
+Checked against main `dace2f7115eb7479dbcb6749e62ba775730ea5e6` (tag
+`v0.11.7`). "Published" here means source in main, not that every downloadable
+compiler or release asset has been rebuilt. Tests under Wine, external GAS, the
+internal executable writers and native hardware are distinct evidence.
+
+| Unit in main | Commit | Admitted scope and remaining limits |
+| --- | --- | --- |
+| M2 catalog reaches eight builtins | `eeb71d24`, `f735178b`, `773df32e` | Chr/Asc (IDs 4/5), Space (ID 6) and Left/Right (IDs 7/8) join Upper/Lower/Round on the M2 dispatcher (`runtime/hrmacro.c`). Oracle-measured argument classes and BASE/11xx error texts; the rest of the catalog remains unbuilt. Space and Left/Right were source-only until 2026-12-09 (the embedded blob was stale); the blob was regenerated, a Left/Right shim payload bug fixed, and both verified on native Windows PE. BASE/1108/1109 remain unconfirmed against the oracle. [Space record](MACRO-M2-SPACE-2026-12-07.md), [Left/Right record](MACRO-M2-LEFT-RIGHT-2026-12-07.md). |
+| Oracle error format for NIL operands | `00925416`, `f3c8ff46`, `0c93ea80` | RT-1..3: stderr oracle-format errors for NIL operands of arithmetic/ordering, ++/--, conditions, builtins and string concatenation. ELF only; PE64 and macho untouched. |
+| dbCreate statement | `a1922c3e` | Literal file name and literal field rows write the oracle's DBF header. |
+| TOK-2 member-slot stores | `3256604c` | Member-slot array stores, SETGET, `METHOD Class:Name` header, inline member assignment value, skipped message arguments, chained literal array stores. |
+| THREAD STATIC | `8dd7aa4d` | TSTATIC-2: module-scope THREAD STATIC rides the module-static route (TSTATIC-1 landed earlier). |
+| Built-in standard headers | `f83a1e24`, `6459a96b` | HDR-1/2: fourteen standard headers built in as data; names public, values probed on the oracle. |
+| hbmk2 mode widened | `71d3a029` | HBMK-1: several .prg units, @list files and no-effect options. Still not Windows and not .hbp/.hbc projects. |
+| Multi-unit builds | `11fbdc86` | MULTI-1: `--with=unit.prg` links extra source units into the build. |
+| D6a work-area table | `730ca489`, `ce57eba9` | Eight-slot work-area table, SELECT/Select()/Alias()/Used()/CLOSE DATABASES, USE NEW; Linux blob regenerated, Windows alias staging unconditional but emit-only (PE gate 1957 PASS / 0 FAIL), no Windows execution. [Field-context record](FIELD-CONTEXT-2026-12-01.md). |
+| D6b alias->field | `800beeee` | `alias->field` and `alias->(expr)` select the alias's own area on Linux, restored after the access; Windows alias->field reads remain compile-time-only. |
+| D7 query commands | `aac5b860` | COUNT, SUM, LOCATE, CONTINUE expanded over SKIP loops; LOCATE sets Found(). |
+| D7/D7b index maintenance on write | `47c7bbd9`, `fa5899e2`, `ae7ce1b5`, `1c426d3d`, `2a10dc2d`, `06bbd293` | NTX and CDX index updates on write via bounded rebuild; structural CDX opens on a writable open; differential gate; Windows calling-convention and flush fixes. Locking (RLock/FLock) remains explicitly out of scope (`src/hbc.rs`). |
+| MEMO-1 memo tables | `a3a133e7` | dBASE III memo tables (0x83 + .dbt) read-only on Linux; Windows blob unchanged. |
+| DEL-1 SET DELETED | `dfe12029` | SET DELETED / Set(11) for DBF reads in physical order, Linux. |
+| Windows DBF runtime corrections | `36579161`, `69fc8390`, `d13f5f75` | SELECT() crash fix (missing hrdbf_app_* defines in the Windows unity build), Win64 ABI fixes (ALIAS() struct-return, six symbols), SELECT() regression test. |
+| Label-collision audit | `45f6b8ca`, `d2f3ee1b` | Audit script and t1711 fixture; AFill/Dyn label collisions fixed; [inherited-failures record](INHERITED-FAILURES-2026-12-08.md) closed. |
+
+None of these rows establishes that a full ERP application runs. The ERP
+battery repeat (issue #1), DBF locking and the real-application goal below
+remain open.
+
+## Previous published source checkpoint: 2026-11-16
 
 Checked against main `5cdc4d50dbef708802b4611e65569362ea334b8b`.
 "Published" here means source in main, not that every downloadable compiler
@@ -32,19 +62,29 @@ its record. No project-completion percentage follows from those counts.
 
 ## Immediate macro sequence
 
-1. **Extend the builtin catalog on the M2 dispatcher.** The first trio is in
-   main; it is not the whole catalog. Select the next bounded unit from
-   measured coverage and dependencies, then repeat oracle, ownership, error
-   ordering, ABI, limits and regression review before publication. No fixed
-   order for the remaining individual builtins is promised here.
-2. **Field-context semantics (M3)** remain separate: field lookup/precedence,
-   aliases and workarea lifetime need an explicit design and evidence. The
-   scoped MEMVAR context alone does not implement them.
+1. **Extend the builtin catalog on the M2 dispatcher.** The catalog now
+   reaches eight builtins (Upper/Lower/Round, Chr/Asc, Space, Left/Right;
+   IDs 1-8 in `runtime/hrmacro.c`); it is not the whole catalog. Select the
+   next bounded unit from measured coverage and dependencies, then repeat
+   oracle, ownership, error ordering, ABI, limits and regression review
+   before publication. No fixed order for the remaining individual builtins
+   is promised here.
+2. **Field-context semantics (M3)** remain separate: the design record
+   [FIELD-CONTEXT-2026-12-01](FIELD-CONTEXT-2026-12-01.md) captures the
+   field-first bare-name contract, the D6a/D6b work-area landings and the
+   remaining gates. The bounded first unit — field-first resolution of
+   macro-text bare names through an optional DBF callback — landed at the
+   source layer (`fb57f37a`) and its macro blob was regenerated 2026-12-09;
+   it is wired only in DBF-using programs, rejects N fields with decimals and
+   D fields by name, and has no dedicated test program yet. Windows alias->field
+   execution remains emit-only (D6a) and the BASE/1002/1003 error contracts are
+   uncaptured. The scoped MEMVAR context alone does not implement them.
 3. **Later macro forms (M4)** include assignments and array/hash/codeblock
-   literals. User-code calls, recoverable ErrorBlock/BREAK/RECOVER and thread
-   context propagation are not unlocked by the scalar builtin dispatcher.
-   Their scope and order need separate measured units, not an implied grant
-   of general macro compatibility.
+   literals. TOK-2 member-slot stores, SETGET and `METHOD Class:Name` headers
+   plus TSTATIC-1/2 THREAD STATIC have landed; user-code calls, recoverable
+   ErrorBlock/BREAK/RECOVER and thread context propagation are not unlocked by
+   them. Their scope and order need separate measured units, not an implied
+   grant of general macro compatibility.
 
 This records the macro lane without replacing the application/DBF goals
 below or claiming that their independent work has been completed.
@@ -72,14 +112,23 @@ below or claiming that their independent work has been completed.
    functions or the DBF adapter have landed. The generic probe kit, not private
    ERP source, is the intended first input; recovering the original kit and
    agreeing the repeat environment are prerequisites to a full-battery claim.
+   As of 2026-12-09 the issue remains OPEN; the newest run recorded on it
+   tested v0.11.1 and no repeat with a newer compiler is recorded here.
 
-3. **DBF writes, index updates and locking.** A separate design and measured
-   increment after the read-only work and coverage repeat. Define the admitted
-   write/index operations, consistency and error recovery, and shared/record
-   locking semantics before enabling them. The existing read-only snapshot
-   adapter is not a write-capable RDD or a locking implementation. See the
-   current exclusions in [DBF](DBF-READONLY.md), [NTX](NTX-READONLY.md) and
-   [CDX](CDX-READONLY.md). No general writes or locking support is claimed now.
+3. **DBF writes, index updates and locking.** Record writes (REPLACE, APPEND
+   BLANK, DELETE/RECALL command forms), record-state flags (dbDelete/dbRecall/
+   dbCommit), the D7 query commands and NTX/CDX index maintenance on write have
+   landed in main (see the 2026-12-09 checkpoint). The opt-in `--harbour-rdd`
+   mode (`8fbc6bad`; Windows, requires a Harbour 3.2 install and gcc) serves
+   reads, writes, memos, index creation with VM-evaluated keys, seeks and
+   several work areas behind the same seam, byte-checked against Harbour 3.2 by
+   `tests/dbf/harbour-rdd/`. **Locking remains open:** RLock/FLock and the file
+   lock protocol are explicitly outside the landed increments (`src/hbc.rs`),
+   and Windows write execution evidence is still limited (D6a Windows is
+   emit-only). The read-only snapshot adapter alone is not a write-capable RDD
+   or a locking implementation. See the current exclusions in
+   [DBF](DBF-READONLY.md), [NTX](NTX-READONLY.md) and
+   [CDX](CDX-READONLY.md). No general locking support is claimed now.
 
 4. **Compile and run a real Harbour application on Windows without rewriting
    its code.** This is the application-level goal, not a capability already
@@ -105,14 +154,17 @@ below or claiming that their independent work has been completed.
   named limits](EXTEND-BRIDGE.md#not-in-milestone-1-named-limits) and the
   [current hbmk2 adapter](HBMK2-ADAPTER.md), whose own limits still apply.
 - **hbmk2:** the [bounded external adapter](HBMK2-ADAPTER.md) exists for Linux
-  x86-64, one Harbour module, and optional supported C/object inputs. Official
-  hbmk2 remains an external tool. This is not a Windows adapter or a port of
-  the whole hbmk2 interface; existing .hbp/.hbc projects, plugins/resources,
-  general libraries and multi-PRG linking are not made compatible by it.
-- **Native ARM64:** not implemented. It needs an actual instruction backend
-  and a suitable loader/signing path, not a changed CPU header. Experimental
-  Intel Mach-O or Rosetta execution is not native ARM64. See [platform
-  evidence and limits](MACHO-INTEL.md).
+  x86-64 with optional supported C/object inputs; HBMK-1 (`71d3a029`) widened
+  it to several .prg units, @list files and no-effect options. Official hbmk2
+  remains an external tool. This is not a Windows adapter or a port of the
+  whole hbmk2 interface; existing .hbp/.hbc projects, plugins/resources and
+  general libraries are not made compatible by it.
+- **Native ARM64:** output is in main with named limits — `hbc` writes a native
+  arm64 Mach-O executable instead of rejecting ([ARM64 record](ARM64-NATIVE-2026-11-16.md),
+  updated 2026-11-17) — but it is not in a release asset. Remaining work: the
+  loader/signing path and retiring the named limits. Experimental Intel Mach-O
+  or Rosetta execution is not native ARM64. See [platform evidence and
+  limits](MACHO-INTEL.md).
 - **Platform and backend scope:** [build instructions](../BUILDING.md),
   [host target defaults](HOST-TARGET-DEFAULT.md), [experimental Intel Mach-O
   and ARM64 limits](MACHO-INTEL.md), [classes](CLASSES.md) and
