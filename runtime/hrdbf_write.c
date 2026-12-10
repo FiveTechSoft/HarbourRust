@@ -303,7 +303,7 @@ static void fill(unsigned char *dst,unsigned n,unsigned char c){
 static hrdbf_error put_number(unsigned char *rec, const hrdbf_field *f,
                               const unsigned char *num, unsigned len){
  unsigned char *dst=rec+f->offset;unsigned pad,i;
- if(f->type!='N')return HRDBF_TYPE;
+ if(f->type!='N'&&f->type!='F')return HRDBF_TYPE; /* TYPES-1: F stores like N */
  if(len>(unsigned)f->width){fill(dst,f->width,'*');return HRDBF_OK;}
  pad=(unsigned)f->width-len;
  fill(dst,pad,' ');
@@ -326,7 +326,7 @@ hrdbf_error hrdbf_write_number_scaled(unsigned char *rec, const hrdbf_field *f,
                                       int64_t scaled, unsigned decimals){
  unsigned char num[64],digits[40];unsigned nd=0,pos=0,i,neg=0;
  uint64_t mag,div=1;
- if(f->type!='N')return HRDBF_TYPE;
+ if(f->type!='N'&&f->type!='F')return HRDBF_TYPE; /* TYPES-1: F stores like N */
  if(f->decimals>17||f->decimals>=f->width)return HRDBF_LIMIT;
  if(decimals>17)return HRDBF_LIMIT;
  if(scaled<0){neg=1;mag=(uint64_t)(-(scaled+1))+1;}
@@ -369,7 +369,7 @@ hrdbf_error hrdbf_write_number_scaled(unsigned char *rec, const hrdbf_field *f,
 hrdbf_error hrdbf_write_number_double(unsigned char *rec, const hrdbf_field *f,
                                       double value){
  unsigned char num[400];unsigned len;
- if(f->type!='N')return HRDBF_TYPE;
+ if(f->type!='N'&&f->type!='F')return HRDBF_TYPE; /* TYPES-1: F stores like N */
  if(f->decimals>17||f->decimals>=f->width)return HRDBF_LIMIT;
  len=hrdbf_fmt_harbour(num,sizeof num,value,f->decimals);
  if(!len)return HRDBF_DATA; /* inf/nan unencodable */
@@ -407,7 +407,7 @@ hrdbf_error hrdbf_write_logical(unsigned char *rec, const hrdbf_field *f,
 
 hrdbf_error hrdbf_write_blank(unsigned char *rec, const hrdbf_field *f){
  unsigned char *dst=rec+f->offset;
- if(f->type!='C'&&f->type!='N'&&f->type!='D'&&f->type!='L')return HRDBF_TYPE;
+ if(f->type!='C'&&f->type!='N'&&f->type!='D'&&f->type!='L'&&f->type!='F')return HRDBF_TYPE;
  fill(dst,f->width,' ');
  return HRDBF_OK;
 }

@@ -478,7 +478,7 @@ static hrv_cell hrdbf_app_get_ord(int64_t n,void *(*copy)(const void*,size_t)){
   unsigned char none[1];none[0]=0;
   c.tag=HRV_STR_OWN;c.payload=(uint64_t)copy(v.text?v.text:none,v.len);if(!c.payload)hrdbf_app_fail("hbc: DBF memo string allocation failed\n");return c;
  }
- if(v.type=='N')return hrv_number(v.scaled,v.width,v.decimals);
+ if(v.type=='N'||v.type=='F')return hrv_number(v.scaled,v.width,v.decimals);
  if(v.type=='D')return hrv_date(v.date);
  c.tag=HRV_LOGICAL;c.payload=v.logical;return c;
 }
@@ -505,7 +505,7 @@ hrv_cell hrdbf_app_get_name(const unsigned char *p,size_t len,void *(*copy)(cons
  * Writes mutate the owned snapshot through hrdbf_write_* and commit back
  * immediately (hrdbf_file_write_record), matching Harbour exclusive-mode
  * visibility. Admitted value matrix is same-type only: C<-string,
- * N<-numeric kinds, D<-Date, L<-logical; anything else fails fast naming
+ * N/F<-numeric kinds, D<-Date, L<-logical; anything else fails fast naming
  * the mismatch, never a silent conversion. A write with an open index is
  * outside this increment (indexes stay read-only snapshots). */
 #include "hrdbf_write.h"
@@ -542,6 +542,9 @@ void hrdbf_app_fieldput(int64_t n,uint64_t tag,uint64_t pay){
   else if(k==HRV_NIL)e=hrdbf_write_blank(rec,fd);
   else e=HRDBF_TYPE;
   break;
+ /* TYPES-1: F (Float) takes the same numeric values as N; it is the same
+  * right-justified decimal text on disk (oracle byte dumps). */
+ case 'F':
  case 'N':
   if(k==HRV_FIELD_NUMERIC)e=hrdbf_write_number_scaled(rec,fd,(int64_t)pay,hrv_decimals(c));
   else if(k==HRV_I64||k==HRV_I64_LITERAL)e=hrdbf_write_number_scaled(rec,fd,(int64_t)pay,0);

@@ -71,7 +71,9 @@ hrdbf_error hrdbf_get(const hrdbf_area *a,unsigned n,hrdbf_value *v){
  if(a->recno>a->count)return HRDBF_OK; /* blank record at EOF; C text=NULL */
  p=a->bytes+a->header+(size_t)(a->recno-1)*a->record+f->offset;
  if(f->type=='C'){v->text=p;return HRDBF_OK;}
- if(f->type=='N')return number(p,f,&v->scaled);
+ /* TYPES-1: F (Float) stores right-justified decimal text like N (oracle
+  * byte dumps), so it reads through the same parser and reports ValType N. */
+ if(f->type=='N'||f->type=='F')return number(p,f,&v->scaled);
  if(f->type=='M')return memo_text(a,p,v);
  if(f->type=='D')return hrdbf_parse_date(p,&v->date);
  c=*p;if(c=='T'||c=='t'||c=='Y'||c=='y')v->logical=1;
@@ -118,10 +120,11 @@ hrdbf_error hrdbf_open_memo(hrdbf_area *a,const unsigned char *b,size_t size,con
   if(!f->width){dset(a,"field '");dname(a,f->name);dcat(a,"' has zero width");return HRDBF_FORMAT;}
   if(f->type=='C'){if(f->decimals){dset(a,"C field '");dname(a,f->name);dcat(a,"' declares decimals");return HRDBF_TYPE;}}
   else if(f->type=='N'){if(f->decimals>17||f->decimals>=f->width){dset(a,"N field '");dname(a,f->name);dcat(a,"' width ");ddec(a,f->width);dcat(a," / decimals ");ddec(a,f->decimals);dcat(a," outside supported range");return HRDBF_LIMIT;}}
+  else if(f->type=='F'){if(f->decimals>17||f->decimals>=f->width){dset(a,"F field '");dname(a,f->name);dcat(a,"' width ");ddec(a,f->width);dcat(a," / decimals ");ddec(a,f->decimals);dcat(a," outside supported range");return HRDBF_LIMIT;}}
   else if(f->type=='L'){if(f->width!=1||f->decimals){dset(a,"L field '");dname(a,f->name);dcat(a,"' width must be 1 with no decimals");return HRDBF_FORMAT;}}
   else if(f->type=='D'){if(f->width!=8||f->decimals){dset(a,"D field '");dname(a,f->name);dcat(a,"' width must be 8 with no decimals");return HRDBF_FORMAT;}}
   else if(f->type=='M'&&memo){if(f->width!=10||f->decimals){dset(a,"M field '");dname(a,f->name);dcat(a,"' width must be 10 with no decimals");return HRDBF_FORMAT;}}
-  else{dset(a,"field '");dname(a,f->name);dcat(a,"' has unsupported type '");{char c[2]={(char)f->type,0};if(f->type<32||f->type>126)c[0]='?';dcat(a,c);}dcat(a,"' (only C/N/D/L, no memo)");return HRDBF_TYPE;}
+  else{dset(a,"field '");dname(a,f->name);dcat(a,"' has unsupported type '");{char c[2]={(char)f->type,0};if(f->type<32||f->type>126)c[0]='?';dcat(a,c);}dcat(a,"' (only C/N/D/L/F, no memo)");return HRDBF_TYPE;}
   off+=f->width;if(off>65535){dset(a,"field widths exceed the 65535 record limit");return HRDBF_LIMIT;}pos+=32;
  }
  if(!terminated){dset(a,"field descriptors not terminated by 0x0D");return HRDBF_FORMAT;}
