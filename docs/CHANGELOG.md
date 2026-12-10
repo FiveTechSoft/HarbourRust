@@ -4,6 +4,9 @@ Short notes on changes that alter published behavior. The tests have no README. 
 
 ## Unreleased
 
+### PUBLISHED SEMANTICS CHANGE: `IndexKey()` for native Linux NTX (technical decision delegated by the owner, taken by the agent)
+The zero-argument form returns an owned copy of the active NTX expression exactly as stored. Natural order and an open workarea with no controlling order return an empty string. No workarea gives a named terminal DBCMD/2001 ORDKEY error. CDX orders, arguments and programs that start threads are outside this increment. Computed key creation and multiple orders are unchanged.
+
 ### PUBLISHED SEMANTICS CHANGE: preserve bare NTX key spelling on native Linux (technical decision delegated by the owner, taken by the agent)
 `INDEX ON <field> TO <file>` now records the field spelling written in the command. Field lookup remains case-insensitive and the index layout and sort are unchanged. This does not add `IndexKey()`, computed keys, or CDX changes.
 

@@ -659,6 +659,23 @@ void hrdbf_app_ordselect(int64_t n){
  if(n!=1||!x->bytes){hrdbf_app_order_active=0;return;}
  hrdbf_app_order_active=1;hrdbf_app_cursor_replant(d->recno);
 }
+#ifndef _WIN32
+/* Return a view of the validated snapshot. The caller copies it before
+ * running any other operation that can close or switch the order. */
+typedef struct {const unsigned char *text;size_t length;} hrdbf_key_view;
+hrdbf_key_view hrdbf_app_indexkey(void){
+ const hrntx_index *index=&hrdbf_app_order.index;
+ hrdbf_key_view key={(const unsigned char *)"",0};
+ if(!hrdbf_app_state.area.open)
+  hrdbf_app_fail("hbc: DBCMD/2001 ORDKEY: Workarea not in use\n");
+ if(!hrdbf_app_order_active||!index->bytes)return key;
+ if(hrdbf_app_order.cdx)hrdbf_app_fail("hbc: IndexKey() requires an active NTX order, not CDX\n");
+ key.text=index->bytes+22;
+ while(key.length<256&&key.text[key.length])key.length++;
+ if(key.length==256)hrdbf_app_fail("hbc: IndexKey() encountered an invalid NTX expression\n");
+ return key;
+}
+#endif
 uint64_t hrdbf_app_bof(void){hrdbf_app_require();return hrdbf_app_state.area.bof;}
 uint64_t hrdbf_app_eof(void){hrdbf_app_require();return hrdbf_app_state.area.eof;}
 uint64_t hrdbf_app_deleted(void){unsigned char d;hrdbf_app_require();hrdbf_deleted(&hrdbf_app_state.area,&d);return d;}

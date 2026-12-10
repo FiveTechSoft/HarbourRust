@@ -2470,6 +2470,9 @@ const ASM_RESERVED: &[&str] = &[
 ];
 
 fn dbf_result(id: &str) -> Option<Ty> {
+    if is_builtin(id,"indexkey") && !EXTERNS.with(|names| names.borrow().contains(id)) {
+        return Some(Ty::StrOwn);
+    }
     if hb_rdd() {
         match id {
             "dbappend" | "dbcommit" | "dbdelete" | "dbrecall" | "dbgoto" | "fieldput" | "ordcreate" | "ordsetfocus" | "dbsetorder" | "dbffieldput" => return Some(Ty::Dyn),
@@ -8018,6 +8021,7 @@ thread_local! {
     static AIDX_NAME: std::cell::RefCell<String> = std::cell::RefCell::new(String::from("__hbc_aidx"));
     static CLASSES: std::cell::RefCell<Vec<ClassInfo>> = std::cell::RefCell::new(Vec::new());
     static THREADS: std::cell::Cell<bool> = std::cell::Cell::new(false);
+    static INDEXKEY_INTRINSIC: std::cell::Cell<bool> = std::cell::Cell::new(false);
     static MUTEX: std::cell::Cell<bool> = std::cell::Cell::new(false);
     static THUNK_TEXT: std::cell::RefCell<Vec<(String, String)>> = std::cell::RefCell::new(Vec::new());
     static METHOD_CLASS: std::cell::RefCell<std::collections::HashMap<String, u32>> = std::cell::RefCell::new(std::collections::HashMap::new());
@@ -10734,6 +10738,13 @@ fn type_expr(e: &Expr, env: &mut [Local], sigs: &mut Vec<Sig>, n: usize) -> Resu
                 for a in args {if type_expr(a,env,sigs,n)?==Ty::Dyn{return Err(format!("line {}: B1 Dyn builtin consumer `{}` is not covered; use ValType, output, or a direct function",n,id));}}
             }
             if let Some(ty) = dbf_result(id) {
+                if id=="indexkey" {
+                    INDEXKEY_INTRINSIC.with(|used|used.set(true));
+                    if !DYN_SEND_LINUX.with(|v|v.get()) || hb_rdd() {
+                        return Err(format!("line {}: IndexKey() requires the native Linux DBF adapter",n));
+                    }
+                    if !args.is_empty() { return Err(format!("line {}: IndexKey() supports no arguments in this increment",n)); }
+                }
                 if !DBF_NATIVE.with(|v|v.get()) {return Err(format!("line {}: DBF file adapter requires the Linux/Windows x86-64 ordinary native backend",n));}
                 DBF_USED.with(|v|v.set(true));
                 if DBF_WINDOWS.with(|v|v.get()) {
@@ -22262,6 +22273,9 @@ fn cg_expr_inner(e: &Expr, env: &[CgLocal], sigs: &[Sig], strs: &mut Vec<String>
         }
         Expr::Call(id,args) if dbf_result(id).is_some() => {
             match id.as_str() {
+                "indexkey" => {
+                    out.push_str("    call hrdbf_app_indexkey\n    mov %rax, %rdi\n    mov %rdx, %rsi\n    call hbc_strcpy\n");
+                },
                 "dbusearea" if !hb_rdd() => {
                     if let Expr::Str(al)=&args[3] {
                         // D6a: the literal alias reaches the runtime work-area slot.
@@ -22922,6 +22936,11 @@ fn cg_expr_inner(e: &Expr, env: &[CgLocal], sigs: &[Sig], strs: &mut Vec<String>
                         Ty::StrOwn=>{out.push_str("    mov %rax, %rdi\n    call hbc_freestr\n");vt_letter(strs,out,"C");},
                         _=>unreachable!(),
                     }
+                }
+                Expr::Call(id,_) if dbf_result(id)==Some(Ty::StrOwn) => {
+                    cg_value(&args[0],env,sigs,strs,out,target);
+                    out.push_str("    mov %rax, %rdi\n    call hbc_freestr\n");
+                    vt_letter(strs,out,"C");
                 }
                 Expr::Call(id,_) if matches!(dbf_result(id),Some(Ty::Bool)|Some(Ty::I64)) => {
                     cg_value(&args[0],env,sigs,strs,out,target);
@@ -40141,6 +40160,7 @@ fn emit_asm_inner(funcs: &[Func], sigs: &[Sig], externs: &[String], target: Targ
     if uses_macro_runtime() { MACRO_CONTEXT.with(|state| state.set(true)); }
     FRAME_UNWIND.with(|v|v.set(recoverable && matches!(target,Target::Linux|Target::Windows) && !MACHO_MODE.with(|v|v.get()) && !THREADS.with(|c|c.get()) && !MACRO_CONTEXT.with(|c|c.get())));
     if MACRO_CONTEXT.with(|c|c.get())&&THREADS.with(|c|c.get()){eprintln!("error: MEMVAR/macro contexts with threads are outside this stage");process::exit(1);}
+    if INDEXKEY_INTRINSIC.with(|used|used.get())&&THREADS.with(|c|c.get()){eprintln!("error: IndexKey() does not support programs that start threads: the DBF adapter state is unlocked");process::exit(1);}
     if QUIT_USED.with(|v|v.get()) {
         if THREADS.with(|c|c.get()) {eprintln!("error: QUIT in a program with threads is outside this increment (it would return on the main thread's stack)");process::exit(1);}
         if !EXIT_QUIT_ROUTE.with(|v|v.get()) && funcs.iter().any(|f| f.init && format!("{:?}", f.stmts).contains("\"hbc_quit\"")) {eprintln!("error: QUIT inside an INIT procedure is outside this increment (Main has not been entered)");process::exit(1);}
