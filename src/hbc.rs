@@ -111,6 +111,7 @@ thread_local! {
     static AMP_STRINGS: std::cell::RefCell<Vec<(String, usize)>> = std::cell::RefCell::new(Vec::new());
     static AMP_MEMVARS: std::cell::RefCell<std::collections::HashSet<String>> = std::cell::RefCell::new(std::collections::HashSet::new());
     static PARSE_MEMVARS: std::cell::RefCell<std::collections::HashSet<String>> = std::cell::RefCell::new(std::collections::HashSet::new());
+    static RAW_TERMCP_USE: std::cell::Cell<Option<usize>> = const {std::cell::Cell::new(None)};
     static LITERAL_GT_USE: std::cell::Cell<Option<(usize, &'static str)>> = const {std::cell::Cell::new(None)};
     static MACRO_CONTEXT: std::cell::Cell<bool> = const {std::cell::Cell::new(false)};
     // Str(Dyn) seen by the checker. Single-thread programs validate it
@@ -1905,6 +1906,9 @@ impl P {
                     } else if id.eq_ignore_ascii_case("hb_cdpselect") &&
                         matches!(&self.toks[self.pos..], [Tok::Str(page), Tok::RParen, ..] if page == "EN") {
                         INTERNAL_CDPSELECT.to_string()
+                    } else if id.eq_ignore_ascii_case("hb_settermcp") &&
+                        matches!(&self.toks[self.pos..], [Tok::Str(page), Tok::RParen, ..] if page == "EN") {
+                        INTERNAL_SETTERMCP.to_string()
                     } else { id };
                     let mut args: Vec<Expr> = Vec::new();
                     if self.peek() != Some(&Tok::RParen) {
@@ -2714,6 +2718,7 @@ const INTERNAL_VALTYPE: &str = "\0valtype";
 const INTERNAL_STOD: &str = "\0date_literal";
 const INTERNAL_GTINFO: &str = "\0gtinfo_literal";
 const INTERNAL_CDPSELECT: &str = "\0cdpselect_en";
+const INTERNAL_SETTERMCP: &str = "\0settermcp_raw_en";
 
 fn gtinfo_literal_args(toks: &[Tok]) -> bool {
     fn literal(toks: &[Tok]) -> Option<(&str, &[Tok])> {
@@ -5569,12 +5574,14 @@ impl Prog {
         };
         let gtinfo = is_declared("hb_gtinfo");
         let cdpselect = is_declared("hb_cdpselect");
-        if !gtinfo && !cdpselect { return; }
+        let settermcp = is_declared("hb_settermcp");
+        if !gtinfo && !cdpselect && !settermcp { return; }
 
         let mut restore = |e: &mut Expr, _: usize| {
             if let Expr::Call(id, _) = e {
                 if id == INTERNAL_GTINFO && gtinfo { *id = "hb_gtinfo".to_string(); }
                 if id == INTERNAL_CDPSELECT && cdpselect { *id = "hb_cdpselect".to_string(); }
+                if id == INTERNAL_SETTERMCP && settermcp { *id = "hb_settermcp".to_string(); }
             }
         };
         fn body(f: &mut Func, restore: &mut dyn FnMut(&mut Expr, usize)) {
@@ -10961,6 +10968,16 @@ fn type_expr(e: &Expr, env: &mut [Local], sigs: &mut Vec<Sig>, n: usize) -> Resu
                 if expr_mentions(&args[0],vn) {return Err(format!("line {}: FRead cannot alias its buffer in the handle expression",n));}
                 if !matches!(&args[2],Expr::Int(v) if v.parse::<u64>().map_or(false,|v|v<=1048576)) {return Err(format!("line {}: FRead count must be a literal in 0..1048576",n));}
                 return Ok(Ty::I64);
+            }
+            if id==INTERNAL_SETTERMCP || is_builtin(id,"hb_settermcp") && !EXTERNS.with(|v|v.borrow().contains(id)) {
+                if !DYN_SEND_LINUX.with(|v|v.get()) {
+                    return Err(format!("line {}: hb_setTermCP requires native Linux raw output with fixed EN",n));
+                }
+                if id!=INTERNAL_SETTERMCP {
+                    return Err(format!("line {}: hb_setTermCP supports only a single literal EN argument; terminal conversion is not supported",n));
+                }
+                RAW_TERMCP_USE.with(|state| { if state.get().is_none() { state.set(Some(n)); } });
+                return Ok(Ty::Dyn);
             }
             if id==INTERNAL_CDPSELECT || is_builtin(id,"hb_cdpselect") && !EXTERNS.with(|v|v.borrow().contains(id)) {
                 if !DYN_SEND_LINUX.with(|v|v.get()) {
@@ -18638,7 +18655,7 @@ fn apply_moves(e: &Expr, env: &mut [Local], sigs: &[Sig], moving: bool) {
             if id==INTERNAL_CELL_INC {apply_moves(&args[0],env,sigs,false);return;}
             if dbf_result(id).is_some(){for a in args{apply_moves(a,env,sigs,false);}return;}
 
-            if id==INTERNAL_GTINFO || id==INTERNAL_CDPSELECT {return;} // checked literal operands only
+            if matches!(id.as_str(), INTERNAL_GTINFO | INTERNAL_CDPSELECT | INTERNAL_SETTERMCP) {return;} // checked literal operands only
             if is_builtin(id,"dispbox") {return;} // validated inert literal expressions
             if is_builtin(id, "hb_memcheck") {
                 return;
@@ -23769,7 +23786,7 @@ fn cg_expr_inner(e: &Expr, env: &[CgLocal], sigs: &[Sig], strs: &mut Vec<String>
             // The native profile has no codepage setter. The previous ID is EN.
             cg_value(&args[0],env,sigs,strs,out,target);
         }
-        Expr::Call(id,_) if id==INTERNAL_GTINFO => {
+        Expr::Call(id,_) if id==INTERNAL_GTINFO || id==INTERNAL_SETTERMCP => {
             cg_expr_inner(&Expr::Nil,env,sigs,strs,out,target);
         }
         Expr::Call(id,args) if is_builtin(id,"dispbox") => {
@@ -28740,7 +28757,7 @@ fn expr_ty(e: &Expr, env: &[CgLocal], sigs: &[Sig]) -> Ty {
             if is_builtin(id,"file") {return Ty::Bool;}
             if id=="hrfile_setdefault"||id=="hrfile_setpath" {return Ty::Dyn;}
             if id==INTERNAL_CDPSELECT {return Ty::Str;}
-            if id==INTERNAL_GTINFO || is_builtin(id,"dispbox") {return Ty::Dyn;}
+            if id==INTERNAL_GTINFO || id==INTERNAL_SETTERMCP || is_builtin(id,"dispbox") {return Ty::Dyn;}
             if is_builtin(id,"hb_memoread") {return Ty::StrOwn;}
             if is_builtin(id,"freadstr") {return Ty::StrOwn;}
             if is_builtin(id,"fclose") {return Ty::Bool;}
@@ -49238,6 +49255,14 @@ fn real_main() {
     if uses_macro_runtime() {
         if let Some((line, requirement)) = LITERAL_GT_USE.with(|state| state.get()) {
             eprintln!("error: line {}: {}; the program uses the macro or MEMVAR runtime", line, requirement);
+            process::exit(1);
+        }
+    }
+    // The byte-stream runtime is closed: neither a macro/VM nor a linked
+    // extension can supply an alternate codepage or terminal driver.
+    if let Some(line) = RAW_TERMCP_USE.with(|state| state.get()) {
+        if uses_macro_runtime() || !externs.is_empty() || hb_rdd() {
+            eprintln!("error: line {}: hb_setTermCP requires native Linux raw output with fixed EN; the program uses the macro or MEMVAR runtime or an external runtime", line);
             process::exit(1);
         }
     }

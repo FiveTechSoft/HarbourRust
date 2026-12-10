@@ -4,6 +4,9 @@ Short notes on changes that alter published behavior. The tests have no README. 
 
 ## Unreleased
 
+### PUBLISHED SEMANTICS CHANGE: literal `hb_setTermCP("EN")` with raw Linux output (technical decision delegated by the owner, taken by the agent)
+The native Linux byte-stream profile with fixed EN host accepts one literal EN argument and returns NIL without changing the emitted bytes. The builtin rejects other argument shapes, non-Linux targets, macros and programs that link C extensions. A local or EXTERNAL implementation of the same name still uses ordinary call resolution. Terminal conversion and driver emulation are not provided.
+
 ### PUBLISHED SEMANTICS CHANGE: literal `hb_cdpSelect("EN")` on native Linux (technical decision delegated by the owner, taken by the agent)
 The native Linux fixed-EN profile accepts the one-argument literal EN call, returns the previous ID as the string EN, and changes no state. This is not general codepage support: the getter, other IDs, computed arguments and non-Linux targets are rejected. Programs that need the macro or MEMVAR runtime reject the intrinsic regardless of declaration order. Local functions and C extensions with the same name keep normal resolution.
 
