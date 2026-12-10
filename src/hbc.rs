@@ -113,11 +113,14 @@ thread_local! {
     static PARSE_MEMVARS: std::cell::RefCell<std::collections::HashSet<String>> = std::cell::RefCell::new(std::collections::HashSet::new());
     static RAW_TERMCP_USE: std::cell::Cell<Option<usize>> = const {std::cell::Cell::new(None)};
     static LITERAL_GT_USE: std::cell::Cell<Option<(usize, &'static str)>> = const {std::cell::Cell::new(None)};
+    static LITERAL_CDPSELECT_USED: std::cell::Cell<bool> = const {std::cell::Cell::new(false)};
     static MACRO_CONTEXT: std::cell::Cell<bool> = const {std::cell::Cell::new(false)};
     // Str(Dyn) seen by the checker. Single-thread programs validate it
     // through the macro context (hrmacro_str_check); threaded programs use
     // the context-free hbc_str_dyn_fail path instead (emit_asm decides).
     static STR_DYN: std::cell::Cell<bool> = const {std::cell::Cell::new(false)};
+    // Str(Dyn) of the generated ATSAY prelude only: no macro context, but the guards and FRAME_UNWIND keep the contract they had when this counted as STR_DYN.
+    static STR_PRELUDE: std::cell::Cell<bool> = const {std::cell::Cell::new(false)};
     // I2 (Goose hybrid): true while emit_asm must carry the scope arena.
     static ARENA_ACTIVE: std::cell::Cell<bool> = std::cell::Cell::new(false);
     // I2: per-function arena routing map (set after eligibility; consumed by cg).
@@ -2731,6 +2734,8 @@ thread_local! {
 // This name cannot be produced by the identifier lexer. Compiler-created
 // ValType calls implement predicate semantics, not source-level RTL lookup.
 const INTERNAL_VALTYPE: &str = "\0valtype";
+// Str() calls of the generated ATSAY prelude (unspellable in source, like the other internal ids): they sit behind ValType(v) == "N", so the macro-context error path of Str(Dyn) is unreachable there.
+pub(crate) const INTERNAL_STR_PRELUDE: &str = "\0str_prelude";
 const INTERNAL_STOD: &str = "\0date_literal";
 const INTERNAL_GTINFO: &str = "\0gtinfo_literal";
 const INTERNAL_CDPSELECT: &str = "\0cdpselect_en";
@@ -2791,6 +2796,7 @@ fn strformat_parts(e:&Expr)->Option<Vec<String>> {
 fn is_builtin(id: &str, name: &str) -> bool {
     if id==INTERNAL_DECL_ARRAY || id==INTERNAL_STR_ARRAY {return name.eq_ignore_ascii_case("array");}
     if id == INTERNAL_VALTYPE { return name.eq_ignore_ascii_case("valtype"); }
+    if id == INTERNAL_STR_PRELUDE { return name.eq_ignore_ascii_case("str"); }
     if id == INTERNAL_STOD {return name.eq_ignore_ascii_case("stod");}
     if USER_FUNC_NAMES.with(|u| { let u = u.borrow(); !u.is_empty() && u.contains(&id.to_ascii_lowercase()) }) { return false; }
     id.eq_ignore_ascii_case(name)
@@ -11010,6 +11016,7 @@ fn type_expr(e: &Expr, env: &mut [Local], sigs: &mut Vec<Sig>, n: usize) -> Resu
                 if id!=INTERNAL_CDPSELECT {
                     return Err(format!("line {}: hb_cdpSelect supports only a single literal EN argument; a getter and codepage changes are not supported",n));
                 }
+                LITERAL_CDPSELECT_USED.with(|state| state.set(true));
                 record_literal_gt_use(n, "hb_cdpSelect requires the native Linux fixed-EN profile");
                 return Ok(Ty::Str);
             }
@@ -27655,7 +27662,7 @@ fn check_str_num_args(id: &str, args: &[Expr], env: &mut [Local], sigs: &mut Vec
     for (i,a) in args.iter().enumerate() {
         let t=if i==0 && is_builtin(id,"str") { dyn_num_arg_ty(a,env,sigs,n)? } else { type_expr(a,env,sigs,n)? };
         let ok=if i==0 {matches!(t,Ty::I64|Ty::F64)||(is_builtin(id,"str")&&t==Ty::Dyn)} else {t==Ty::I64};
-        if i==0&&t==Ty::Dyn&&is_builtin(id,"str"){STR_DYN.with(|c|c.set(true));}
+        if i==0&&t==Ty::Dyn&&is_builtin(id,"str"){if id==INTERNAL_STR_PRELUDE{STR_PRELUDE.with(|c|c.set(true));}else{STR_DYN.with(|c|c.set(true));}}
         if !ok { return Err(format!("line {}: `{}` argument {} must be {} in this increment",n,id,i+1,if i==0 {"an integer or a float"} else {"an integer"})); }
     }
     Ok(())
@@ -40158,7 +40165,7 @@ fn emit_asm_inner(funcs: &[Func], sigs: &[Sig], externs: &[String], target: Targ
         process::exit(1);
     }
     if uses_macro_runtime() { MACRO_CONTEXT.with(|state| state.set(true)); }
-    FRAME_UNWIND.with(|v|v.set(recoverable && matches!(target,Target::Linux|Target::Windows) && !MACHO_MODE.with(|v|v.get()) && !THREADS.with(|c|c.get()) && !MACRO_CONTEXT.with(|c|c.get())));
+    FRAME_UNWIND.with(|v|v.set(recoverable && matches!(target,Target::Linux|Target::Windows) && !MACHO_MODE.with(|v|v.get()) && !THREADS.with(|c|c.get()) && !MACRO_CONTEXT.with(|c|c.get()) && !(STR_PRELUDE.with(|c|c.get()) && !THREADS.with(|c|c.get()))));
     if MACRO_CONTEXT.with(|c|c.get())&&THREADS.with(|c|c.get()){eprintln!("error: MEMVAR/macro contexts with threads are outside this stage");process::exit(1);}
     if INDEXKEY_INTRINSIC.with(|used|used.get())&&THREADS.with(|c|c.get()){eprintln!("error: IndexKey() does not support programs that start threads: the DBF adapter state is unlocked");process::exit(1);}
     if QUIT_USED.with(|v|v.get()) {
@@ -49134,10 +49141,10 @@ fn real_main() {
         }
     }
     if let Err(m) = fd1_final_check() { eprintln!("error: {}", m); process::exit(1); }
-    if funcs.iter().any(|f|f.stmts.iter().any(|st|matches!(st,Stmt::Static(_,_,Expr::Float(..)|Expr::FloatV(..))))) && (THREADS.with(|v|v.get()) || MACRO_CONTEXT.with(|v|v.get()) || STR_DYN.with(|v|v.get())) {eprintln!("error: module STATIC float lifecycle guard excludes threads/macros");process::exit(1);}
-    if ERRORLEVEL_USED.with(|v|v.get()) && (THREADS.with(|v|v.get()) || MACRO_CONTEXT.with(|v|v.get()) || STR_DYN.with(|v|v.get())) {eprintln!("error: ErrorLevel lifecycle guard excludes threads and macros");process::exit(1);}
+    if funcs.iter().any(|f|f.stmts.iter().any(|st|matches!(st,Stmt::Static(_,_,Expr::Float(..)|Expr::FloatV(..))))) && (THREADS.with(|v|v.get()) || MACRO_CONTEXT.with(|v|v.get()) || (STR_DYN.with(|v|v.get()) || STR_PRELUDE.with(|v|v.get()))) {eprintln!("error: module STATIC float lifecycle guard excludes threads/macros");process::exit(1);}
+    if ERRORLEVEL_USED.with(|v|v.get()) && (THREADS.with(|v|v.get()) || MACRO_CONTEXT.with(|v|v.get()) || (STR_DYN.with(|v|v.get()) || STR_PRELUDE.with(|v|v.get()))) {eprintln!("error: ErrorLevel lifecycle guard excludes threads and macros");process::exit(1);}
     EXIT_QUIT_ROUTE.with(|v|v.set(funcs.iter().any(|f|f.init || f.name.ends_with("$exit")) && QUIT_USED.with(|q|q.get())));
-    if EXIT_QUIT_ROUTE.with(|v|v.get()) && (THREADS.with(|v|v.get()) || MACRO_CONTEXT.with(|v|v.get()) || STR_DYN.with(|v|v.get())) {
+    if EXIT_QUIT_ROUTE.with(|v|v.get()) && (THREADS.with(|v|v.get()) || MACRO_CONTEXT.with(|v|v.get()) || (STR_DYN.with(|v|v.get()) || STR_PRELUDE.with(|v|v.get()))) {
         eprintln!("error: startup QUIT lifecycle guard requires ordinary Linux without threads/macros");process::exit(1);
     }
     if funcs.iter().any(|f|f.name.ends_with("$exit")) {
@@ -49150,7 +49157,7 @@ fn real_main() {
             eprintln!("error: EXIT hook error guard excludes BREAK/TRY until exceptional teardown is integrated");process::exit(1);
         }
     }
-    if VARIADIC_HEADERS.with(|v|!v.borrow().is_empty()) && (THREADS.with(|v|v.get()) || MACRO_CONTEXT.with(|v|v.get()) || STR_DYN.with(|v|v.get())) {
+    if VARIADIC_HEADERS.with(|v|!v.borrow().is_empty()) && (THREADS.with(|v|v.get()) || MACRO_CONTEXT.with(|v|v.get()) || (STR_DYN.with(|v|v.get()) || STR_PRELUDE.with(|v|v.get()))) {
         eprintln!("error: variadic header lifecycle guard excludes threads and macros in this increment");process::exit(1);
     }
     // Thread use is discovered during inference, after parser guards.
@@ -49285,7 +49292,12 @@ fn real_main() {
     }
     // DATA INIT type checks above can still request MEMVAR support. Reject
     // only after those checks and before emitting any native output.
-    if uses_macro_runtime() {
+    let uses_macro = uses_macro_runtime();
+    let single_thread_atsay = STR_PRELUDE.with(|v| v.get()) && !THREADS.with(|v| v.get());
+    let raw_termcp = RAW_TERMCP_USE.with(|state| state.get());
+    // Lift only the hb_gtInfo restriction. With either other intrinsic,
+    // keep the former first-use diagnostic even if hb_gtInfo came first.
+    if uses_macro || (single_thread_atsay && (LITERAL_CDPSELECT_USED.with(|v| v.get()) || raw_termcp.is_some())) {
         if let Some((line, requirement)) = LITERAL_GT_USE.with(|state| state.get()) {
             eprintln!("error: line {}: {}; the program uses the macro or MEMVAR runtime", line, requirement);
             process::exit(1);
@@ -49293,8 +49305,8 @@ fn real_main() {
     }
     // The byte-stream runtime is closed: neither a macro/VM nor a linked
     // extension can supply an alternate codepage or terminal driver.
-    if let Some(line) = RAW_TERMCP_USE.with(|state| state.get()) {
-        if uses_macro_runtime() || !externs.is_empty() || hb_rdd() {
+    if let Some(line) = raw_termcp {
+        if uses_macro || single_thread_atsay || !externs.is_empty() || hb_rdd() {
             eprintln!("error: line {}: hb_setTermCP requires native Linux raw output with fixed EN; the program uses the macro or MEMVAR runtime or an external runtime", line);
             process::exit(1);
         }

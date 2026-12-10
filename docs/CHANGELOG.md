@@ -4,6 +4,9 @@ Short notes on changes that alter published behavior. The tests have no README. 
 
 ## Unreleased
 
+### PUBLISHED SEMANTICS CHANGE: literal `hb_gtInfo` with native Linux ATSAY (technical decision delegated by the owner, taken by the agent)
+The five existing literal `hb_gtInfo` forms no longer reject a program solely because the injected screen formatter uses `Str(Dyn)`. The formatter still uses the same numeric rendering, but its own `Str` calls no longer start the macro runtime. The five forms return NIL in the measured redirected GTSTD case. Real macro or MEMVAR use, user `Str(Dyn)`, and the existing ATSAY restrictions on `hb_cdpSelect`, `hb_setTermCP` and `ErrorLevel` are unchanged. Without macro context, trace records omit the macro fields and sequence handlers omit macro frame hooks; native callstack reporting and the existing frame unwind choice are preserved in the measured controls. `? NIL` with cursor emulation still encounters the pre-existing numeric type error. This change does not add a terminal driver or SetMode support.
+
 ### PUBLISHED SEMANTICS CHANGE: `IndexKey()` for native Linux NTX (technical decision delegated by the owner, taken by the agent)
 The zero-argument form returns an owned copy of the active NTX expression exactly as stored. Natural order and an open workarea with no controlling order return an empty string. No workarea gives a named terminal DBCMD/2001 ORDKEY error. CDX orders, arguments and programs that start threads are outside this increment. Computed key creation and multiple orders are unchanged.
 

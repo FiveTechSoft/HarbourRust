@@ -1,0 +1,116 @@
+{
+  "cdpselect": {
+    "phase": "compile",
+    "rc": 1,
+    "stdout": "",
+    "stderr": "error: line 3: hb_cdpSelect requires the native Linux fixed-EN profile; the program uses the macro or MEMVAR runtime\n"
+  },
+  "cdpselect_before_gtinfo": {
+    "phase": "compile",
+    "rc": 1,
+    "stdout": "",
+    "stderr": "error: line 3: hb_cdpSelect requires the native Linux fixed-EN profile; the program uses the macro or MEMVAR runtime\n"
+  },
+  "cursor_errorlevel": {
+    "phase": "compile",
+    "rc": 1,
+    "stdout": "",
+    "stderr": "error: ErrorLevel lifecycle guard excludes threads and macros\n"
+  },
+  "cursor_macro": {
+    "phase": "compile",
+    "rc": 1,
+    "stdout": "",
+    "stderr": "error: line 4: PUBLIC / PRIVATE / macro (&) in a program that also uses @ SAY / @ TO / @ BOX / Row() / Col() is not modelled (the oracle accepts it; hbc cannot yet combine the memvar/macro runtime with the screen emulation; other limits of the program may also apply)\n"
+  },
+  "cursor_memvar": {
+    "phase": "compile",
+    "rc": 1,
+    "stdout": "",
+    "stderr": "error: line 900226: Dyn string slices require ordinary Linux without threads or macros in this increment\n"
+  },
+  "cursor_public": {
+    "phase": "compile",
+    "rc": 1,
+    "stdout": "",
+    "stderr": "error: line 2: PUBLIC / PRIVATE / macro (&) in a program that also uses @ SAY / @ TO / @ BOX / Row() / Col() is not modelled (the oracle accepts it; hbc cannot yet combine the memvar/macro runtime with the screen emulation; other limits of the program may also apply)\n"
+  },
+  "cursor_user_str_dyn": {
+    "phase": "compile",
+    "rc": 1,
+    "stdout": "",
+    "stderr": "error: line 2: hb_gtInfo literal GT calls require ordinary Linux; the program uses the macro or MEMVAR runtime\n"
+  },
+  "gtinfo_before_cdpselect": {
+    "phase": "compile",
+    "rc": 1,
+    "stdout": "",
+    "stderr": "error: line 3: hb_gtInfo literal GT calls require ordinary Linux; the program uses the macro or MEMVAR runtime\n"
+  },
+  "gtinfo_before_settermcp": {
+    "phase": "compile",
+    "rc": 1,
+    "stdout": "",
+    "stderr": "error: line 3: hb_gtInfo literal GT calls require ordinary Linux; the program uses the macro or MEMVAR runtime\n"
+  },
+  "literal_gtinfo": {
+    "phase": "oracle",
+    "rc": 0,
+    "stdout": "\nUUUUU\nrows = 24\ncols = 80\ncolshi 80",
+    "stderr": ""
+  },
+  "memvar": {
+    "phase": "compile",
+    "rc": 1,
+    "stdout": "",
+    "stderr": "error: line 2: hb_gtInfo literal GT calls require ordinary Linux; the program uses the macro or MEMVAR runtime\n"
+  },
+  "nested_break": {
+    "phase": "oracle",
+    "rc": 0,
+    "stdout": "\nin          0\nunreached inner",
+    "stderr": ""
+  },
+  "recover_using": {
+    "phase": "oracle",
+    "rc": 0,
+    "stdout": "\nstart         23\ndeep          3\ndeep          2\ndeep          1\ndeep          0\nrecovered boom\nafter",
+    "stderr": ""
+  },
+  "settermcp": {
+    "phase": "compile",
+    "rc": 1,
+    "stdout": "",
+    "stderr": "error: line 3: hb_setTermCP requires native Linux raw output with fixed EN; the program uses the macro or MEMVAR runtime or an external runtime\n"
+  },
+  "settermcp_before_gtinfo": {
+    "phase": "compile",
+    "rc": 1,
+    "stdout": "",
+    "stderr": "error: line 4: hb_gtInfo literal GT calls require ordinary Linux; the program uses the macro or MEMVAR runtime\n"
+  },
+  "uncaught_trace": {
+    "phase": "base",
+    "rc": 1,
+    "stdout": "\nbefore         23",
+    "stderr": "\nError BASE/1081  Argument error: +\nCalled from DEEP(10)  \nCalled from MID(7)  \nCalled from MAIN(3)  "
+  },
+  "user_str_dyn": {
+    "phase": "compile",
+    "rc": 1,
+    "stdout": "",
+    "stderr": "error: line 2: hb_gtInfo literal GT calls require ordinary Linux; the program uses the macro or MEMVAR runtime\n"
+  },
+  "valtype_global": {
+    "phase": "compile",
+    "rc": 1,
+    "stdout": "",
+    "stderr": "error: line 900542: parameter used as both a NIL-capable value and a value of another type\n"
+  },
+  "valtype_static": {
+    "phase": "compile",
+    "rc": 1,
+    "stdout": "",
+    "stderr": "error: line 900542: parameter used as both a NIL-capable value and a value of another type\n"
+  }
+}

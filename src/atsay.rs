@@ -953,8 +953,14 @@ pub fn desugar(lines: Vec<(usize, Vec<Tok>)>) -> Result<Vec<(usize, Vec<Tok>)>, 
     }
     for (k, raw) in prelude.lines().enumerate() {
         let n = 900000 + k;
-        let t = crate::tokenize(raw, n)?;
+        let mut t = crate::tokenize(raw, n)?;
         if t.is_empty() { continue; }
+        // The prelude's own Str( calls get the internal callee, so typing keeps their provenance.
+        for i in 0..t.len().saturating_sub(1) {
+            if matches!(&t[i], Tok::Ident(w) if w.eq_ignore_ascii_case("str")) && t[i + 1] == Tok::LParen {
+                t[i] = Tok::Ident(crate::INTERNAL_STR_PRELUDE.to_string());
+            }
+        }
         if raw.starts_with("STATIC ") { head.push((n, t)); } else { out.push((n, t)); }
     }
     head.extend(out);
