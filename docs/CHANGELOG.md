@@ -4,6 +4,10 @@ Short notes on changes that alter published behavior. The tests have no README. 
 
 ## Unreleased
 
+### PUBLISHED SEMANTICS CHANGE: preserve bare NTX key spelling on native Linux (technical decision delegated by the owner, taken by the agent)
+`INDEX ON <field> TO <file>` now records the field spelling written in the command. Field lookup remains case-insensitive and the index layout and sort are unchanged. This does not add `IndexKey()`, computed keys, or CDX changes.
+
+
 ### PUBLISHED SEMANTICS CHANGE: literal `hb_setTermCP("EN")` with raw Linux output (technical decision delegated by the owner, taken by the agent)
 The native Linux byte-stream profile with fixed EN host accepts one literal EN argument and returns NIL without changing the emitted bytes. The builtin rejects other argument shapes, non-Linux targets, macros and programs that link C extensions. A local or EXTERNAL implementation of the same name still uses ordinary call resolution. Terminal conversion and driver emulation are not provided.
 

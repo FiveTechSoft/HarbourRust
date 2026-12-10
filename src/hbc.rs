@@ -1084,6 +1084,7 @@ fn tokenize(line: &str, n: usize) -> Result<Vec<Tok>, String> {
     }
 
     let mut toks = Vec::new();
+    let mut index_field_spelling = None;
     let mut it = line.char_indices().peekable();
     while let Some(&(i, c)) = it.peek() {
         if let Some(end)=pp::escape_literal_end(line,i) {
@@ -1257,6 +1258,9 @@ fn tokenize(line: &str, n: usize) -> Result<Vec<Tok>, String> {
                 // does `if` as a METHOD name. `METHOD Init()` stays a rejection too: Harbour calls Init from :New(),
                 // which this compiler does not do yet (C11); accepting the name would compile it silently
                 // without that call.
+                if matches!(toks.as_slice(), [Tok::Ident(cmd), Tok::Ident(on)] if cmd == "index" && on == "on") {
+                    index_field_spelling = Some(id.clone());
+                }
                 let lw = id.to_ascii_lowercase();
                 let member_pos = match toks.last() {
                     Some(Tok::Colon) | Some(Tok::ColonColon) => !matches!(lw.as_str(), "class" | "nil"),
@@ -1435,6 +1439,15 @@ fn tokenize(line: &str, n: usize) -> Result<Vec<Tok>, String> {
             if matches!(w.as_str(), "function" | "func" | "procedure" | "proc") && toks[2] != Tok::LParen { toks[1] = Tok::KwFunction; }
         }
     }
+    // Only the existing bare-field NTX command stores source spelling.
+    // Its field is a disk expression, not an identifier resolved by hbc.
+    if DYN_SEND_LINUX.with(|native| native.get()) {
+        if let (Some(spelling), [_, _, Tok::Ident(field), Tok::KwTo, ..]) =
+            (index_field_spelling, toks.as_mut_slice()) {
+            *field = spelling;
+        }
+    }
+
     Ok(toks)
 }
 
@@ -3983,8 +3996,8 @@ fn parse_stmts(lines: &[(usize, Vec<Tok>)], i: &mut usize, out: &mut Vec<Stmt>, 
                 // closed, the new order becomes the active one and the pointer moves to its
                 // top. Subset: the key is one bare field identifier; a computed key
                 // expression (UPPER(f), f+f, ...) is a named rejection here. The
-                // oracle stores the expression with the typed case (probe k5); hbc
-                // normalizes it to upper case (the lexer already lost the case).
+                // native Linux keeps the written expression for the NTX header;
+                // the unchanged runtime resolves the field case-insensitively.
                 if let [_, _, Tok::Ident(field), Tok::Ident(keyword), Tok::Ident(tag)] = toks.as_slice() {
                     if keyword.eq_ignore_ascii_case("tag") {
                         out.push(Stmt::CallStmt(n, Expr::Call("dbfindextag".to_string(), vec![Expr::Str(field.to_ascii_uppercase()), Expr::Str(tag.to_ascii_uppercase()), Expr::Log(false)])));
@@ -4013,7 +4026,7 @@ fn parse_stmts(lines: &[(usize, Vec<Tok>)], i: &mut usize, out: &mut Vec<Stmt>, 
                 } // DESCENDING is the only admitted clause
                 let base = file.rsplit(|c| c == '/' || c == '\\').next().unwrap_or("");
                 let path = if base.contains('.') { file.clone() } else { format!("{}.ntx", file) };
-                out.push(Stmt::CallStmt(n, Expr::Call("dbfindexon".to_string(), vec![Expr::Str(field.to_ascii_uppercase()), Expr::Str(path), Expr::Log(desc)])));
+                out.push(Stmt::CallStmt(n, Expr::Call("dbfindexon".to_string(), vec![Expr::Str(if DYN_SEND_LINUX.with(|native| native.get()) { field } else { field.to_ascii_uppercase() }), Expr::Str(path), Expr::Log(desc)])));
                 *i += 1;
                 continue; // the desugared call replaces the command line
             } // end of the INDEX ON command arm
