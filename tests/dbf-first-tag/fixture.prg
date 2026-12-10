@@ -1,0 +1,15 @@
+REQUEST DBFCDX
+PROCEDURE SeedTagTable()
+   dbCreate("ledger.dbf", {{"NAME","C",8,0},{"CODE","C",5,0}}, "DBFCDX")
+   dbUseArea(.T., "DBFCDX", "ledger.dbf", "LEDGER", .F., .F.)
+   dbAppend()
+   FieldPut(1, "BEA")
+   FieldPut(2, "B1")
+   dbAppend()
+   FieldPut(1, "ANA")
+   FieldPut(2, "Z9")
+   dbAppend()
+   FieldPut(1, "CAL")
+   FieldPut(2, "A2")
+   dbCloseArea()
+RETURN NIL

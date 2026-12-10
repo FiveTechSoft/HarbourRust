@@ -71,7 +71,7 @@ static hrdbf_error hrntx_file_rebuild(hrntx_file*f,const hrdbf_area*d){
   img=allocate(imgcap);if(!img)return HRDBF_MEMORY;
   work2=allocate(sortbytes+np+nr);
   if(!work2){syscall3(11,(long)img,imgcap,0);return HRDBF_MEMORY;}
-  got=hrcdx_build(img,(const unsigned char*)f->bytes,&f->index,d,work2,sortbytes);
+  got=hrcdx_build(img,(const unsigned char*)f->bytes,f->size,&f->index,d,work2,sortbytes);
   if(!got){syscall3(11,(long)img,imgcap,0);syscall3(11,(long)work2,sortbytes+np+nr,0);return HRDBF_FORMAT;}
   fresh=(hrntx_index){0};
   e=hrcdx_open(&fresh,img,got,d,(hrntx_entry*)work2,d->count,work2+entrycap,np+nr);

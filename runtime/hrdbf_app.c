@@ -31,6 +31,9 @@ typedef struct {
 } hrdbf_wa;
 static hrdbf_wa hrdbf_wa_tab[HRDBF_NAREAS];
 static unsigned hrdbf_wa_cur;
+#ifndef _WIN32
+static char hrdbf_app_struct_path[HRDBF_NAREAS][HRDBF_APP_PATH_MAX];
+#endif
 #define hrdbf_app_state (hrdbf_wa_tab[hrdbf_wa_cur].state)
 #define hrdbf_app_order (hrdbf_wa_tab[hrdbf_wa_cur].order)
 #define hrdbf_app_pos (hrdbf_wa_tab[hrdbf_wa_cur].pos)
@@ -210,8 +213,14 @@ static void hrdbf_app_open_impl(const unsigned char *p,size_t len,uint64_t new_a
             e==HRDBF_DATA?"record content invalid":"table format not supported";
   hrdbf_app_fail2("hbc: DBF open rejected: ",d);
  }
+#ifndef _WIN32
+ hrdbf_app_struct_path[hrdbf_wa_cur][0]=0;
+#endif
   if(hrdbf_app_cdx&&end+4<sizeof path){
    path[end]='.';path[end+1]='c';path[end+2]='d';path[end+3]='x';path[end+4]=0;
+#ifndef _WIN32
+   for(size_t off=0;off<=end+4;off++)hrdbf_app_struct_path[hrdbf_wa_cur][off]=path[off];
+#endif
    if(!hrntx_file_missing(path)){
     /* D7b: a structural CDX on a writable open opens like the readonly
      * case - index maintenance now covers it. The shared-open lock
@@ -398,6 +407,62 @@ uint64_t hrdbf_app_indexon(const unsigned char*fp,size_t flen,const unsigned cha
  {size_t k;for(k=0;k<=plen&&k<sizeof hrdbf_app_ntxpath;k++)hrdbf_app_ntxpath[k]=path[k];}
  hrdbf_app_order_active=1;hrdbf_app_top();return 1;
 }
+
+#ifndef _WIN32
+uint64_t hrdbf_app_indextag(const unsigned char *field,size_t fl,const unsigned char *tag,size_t tl){
+ hrdbf_file *f=&hrdbf_app_state;hrdbf_area *d=&f->area;
+ const char *path=hrdbf_app_struct_path[hrdbf_wa_cur];
+ size_t pos,which=d->nfields,got,sort_size;unsigned width;
+ unsigned char *image,*work,flag;hrntx_index shape={0};
+ hrdbf_app_require();
+ if(!hrdbf_app_cdx)hrdbf_app_fail("hbc: INDEX ON TAG requires a DBFCDX workarea\n");
+ if(!f->writable||hrdbf_app_shared||!*path)hrdbf_app_fail("hbc: INDEX ON TAG requires a writable exclusive DBFCDX workarea\n");
+ if(hrdbf_app_order.index.bytes||!hrntx_file_missing(path))hrdbf_app_fail("hbc: adding a tag to an existing CDX is outside this increment\n");
+ if(tl==0||tl>10||fl==0||fl>10)hrdbf_app_fail("hbc: CDX field and tag names must be 1 to 10 characters\n");
+ for(pos=0;pos<tl;pos++){
+  unsigned ch=tag[pos];
+  if(!(ch=='_'||(ch>='A'&&ch<='Z')||(ch>='0'&&ch<='9')))hrdbf_app_fail("hbc: CDX tag requires an ordinary identifier\n");
+ } /* The directory entry stores the normalized tag. */
+ for(pos=0;pos<d->nfields;pos++){
+  const unsigned char *nm=d->fields[pos].name;size_t k=0;
+  while(k<fl&&cxupper(nm[k])==field[k])++k;
+  if(k==fl&&nm[k]==0){which=pos;break;}
+ } /* Resolve the declared field in the current table. */
+ if(which==d->nfields||d->fields[which].type!='C')hrdbf_app_fail("hbc: first structural CDX tag requires a character field\n");
+ width=d->fields[which].width;
+ /* The existing writer uses at most four entry bytes when the count is
+  * this small. Bound by its uncompressed leaf capacity, not the oracle's
+  * larger compressed capacity. */
+ if(width>240||d->count>488u/(width+4u))hrdbf_app_fail("hbc: first structural CDX tag exceeds the single-leaf subset\n");
+ flag=f->owned[28];
+ if(flag&1)hrdbf_app_fail("hbc: DBF already declares a structural index\n");
+ image=allocate(3072);sort_size=(size_t)(d->count+1)*16;work=allocate(sort_size);
+ if(!image||!work)hrdbf_app_fail("hbc: CDX creation allocation failed\n");
+ shape.width=(uint16_t)width;shape.field=(uint16_t)which;
+ hrcdx_seed_first(image,tag,tl,field,fl,width);
+ got=hrcdx_build(image,image,3072,&shape,d,work,sort_size);
+ if(got!=3072)hrdbf_app_fail("hbc: CDX single-leaf image construction failed\n");
+ {int made=hrdbf_app_create_new(path,image,got);
+  if(made<0)hrdbf_app_fail("hbc: CDX creation failed and the incomplete new index could not be removed\n");
+  if(!made)hrdbf_app_fail("hbc: CDX exclusive creation failed; existing files are not replaced\n");
+ } /* A failed exclusive open never owns an existing path. */
+ syscall3(11,(long)image,3072,0);syscall3(11,(long)work,sort_size,0);
+ if(hrntx_file_open(&hrdbf_app_order,path,d,1)){
+  if(syscall3(87,(long)path,0,0)<0)hrdbf_app_fail("hbc: CDX reopen failed and the new index could not be removed\n");
+  hrdbf_app_fail("hbc: CDX creation could not reopen the new tag\n");
+ } /* Do not mark the DBF before its new index can be read. */
+ {long r;unsigned char marked=(unsigned char)(flag|1);
+  do{r=syscall4(18,f->fd,(long)&marked,1,28);}while(r==-4);
+  if(r!=1){
+   if(syscall3(87,(long)path,0,0)<0)hrdbf_app_fail("hbc: DBF structural flag write failed and the new CDX could not be removed\n");
+   hrdbf_app_fail("hbc: CDX creation could not mark the DBF header\n");
+  } /* On error remove only the index exclusively created above. */
+  f->owned[28]=marked;
+ }
+ for(size_t off=0;;off++){hrdbf_app_ntxpath[off]=path[off];if(!path[off])break;}
+ hrdbf_app_struct=1;hrdbf_app_order_active=1;hrdbf_app_top();return 1;
+} /* end of first structural CDX creation */
+#endif
 
 uint64_t hrdbf_app_order_add(const unsigned char*p,size_t len){
  char path[HRDBF_APP_PATH_MAX];size_t i,last=0,end;int dot=0,same=1;hrdbf_error err;

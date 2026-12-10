@@ -128,19 +128,19 @@ static void cxput16(unsigned char*p,uint16_t v){p[0]=(unsigned char)v;p[1]=(unsi
 static void cxput32(unsigned char*p,uint32_t v){p[0]=(unsigned char)v;p[1]=(unsigned char)(v>>8);p[2]=(unsigned char)(v>>16);p[3]=(unsigned char)(v>>24);}
 static void cxputbe(unsigned char*p,uint32_t v){p[0]=(unsigned char)(v>>24);p[1]=(unsigned char)(v>>16);p[2]=(unsigned char)(v>>8);p[3]=(unsigned char)v;}
 static unsigned cxbits(unsigned x){unsigned b=1;while(b<32&&((1u<<b)-1)<x)b++;return b;}
-size_t hrcdx_build(unsigned char*img,const unsigned char*in,const hrntx_index*shape,
+size_t hrcdx_build(unsigned char*img,const unsigned char*in,size_t input_size,const hrntx_index*shape,
                    const hrdbf_area*d,void*sort,size_t sortbytes){
  uint16_t width=shape->width,field=shape->field;
  size_t n=d->count,m,i,j,dir,header,leafbase,root,ncap,icap;
  unsigned db,tb,rb,bytes,rbits;cxsortitem*s;
- if(!img||!in||!d->open||!width||!sort||sortbytes<16*n)return 0;
+ if(!img||!in||input_size<4||!d->open||!width||!sort||sortbytes<16*n)return 0;
  dir=cx32(in);
- if(!cxpage(dir,d->size)||cx16(in+dir)!=3||cx16(in+dir+2)!=1)return 0;
+ if(!cxpage(dir,input_size)||cx16(in+dir)!=3||cx16(in+dir+2)!=1)return 0;
  {cxleaf l;unsigned char key[255];size_t end=512;uint32_t rec;hrntx_error e;
   e=cxleaf_header(in+dir,10,&l);if(e)return 0;
   e=cxkey(in+dir,&l,0,10,key,&end,&rec);if(e)return 0;
   header=rec;
-  if(!cxpage(header,d->size))return 0;
+  if(!cxpage(header,input_size)||input_size-header<1024)return 0;
  }
  rbits=cxbits((unsigned)(n?n:1));
  if(rbits<16)rbits=16;
@@ -204,3 +204,25 @@ size_t hrcdx_build(unsigned char*img,const unsigned char*in,const hrntx_index*sh
  cxput32(img+header,(uint32_t)root);
  return leafbase+512*(size_t)(m+(m>1?1:0));
 }
+
+#ifndef _WIN32
+/* Seed the structural directory and tag header from the measured one-tag
+ * layout. The normal CDX writer supplies the sorted root leaf. */
+static void hrcdx_seed_first(unsigned char*img, const unsigned char*tag,size_t tl,
+                             const unsigned char*field,size_t fl,unsigned width){
+ unsigned char *dir=img+1024,*hdr=img+1536;
+ cxput32(img,1024);cxput16(img+12,10);
+ img[14]=0xe0;img[15]=1;cxput16(img+16,1024);cxput16(img+18,512);
+ img[20]='R';img[21]='C';img[22]='H';img[23]='B';
+ cxput16(img+504,1);cxput16(img+506,1);cxput16(img+510,1);
+ cxput16(dir,3);cxput16(dir+2,1);cxput32(dir+4,UINT32_MAX);cxput32(dir+8,UINT32_MAX);
+ cxput16(dir+12,(uint16_t)(485-tl));cxput32(dir+14,65535);
+ dir[18]=15;dir[19]=15;dir[20]=16;dir[21]=4;dir[22]=4;dir[23]=3;
+ cxput16(dir+24,1536);dir[26]=(unsigned char)((10-tl)<<4);
+ for(size_t n=0;n<tl;n++)dir[512-tl+n]=tag[n];
+ cxput32(hdr,2560);cxput16(hdr+12,(uint16_t)width);
+ hdr[14]=0x60;hdr[15]=1;cxput16(hdr+16,1024);cxput16(hdr+18,512);
+ cxput16(hdr+504,(uint16_t)(fl+1));cxput16(hdr+506,1);cxput16(hdr+510,(uint16_t)(fl+1));
+ for(size_t n=0;n<fl;n++)hdr[512+n]=field[n];
+} /* first structural CDX layout */
+#endif

@@ -2453,7 +2453,7 @@ fn dbf_result(id: &str) -> Option<Ty> {
     }
     match id { "dbselect" | "dbselectalias" | "dbaliasfn" | "dbcloseall" | "dbaliasexpr" | "dbsetfound" => Some(Ty::Dyn), "dbselectfn" => Some(Ty::I64), "dbusedfn" => Some(Ty::Bool),
         "fieldget" | "dbclosearea" | "dbgotop" | "dbgobottom" | "ordlistclear" | "dbskip" | "dbffieldref" | "dbappend" | "fieldput" | "dbffieldput" | "dbcommit" | "dbdelete" | "dbrecall" | "dbgoto" | "ordcreate" | "ordsetfocus" | "dbsetorder" => Some(Ty::Dyn),
-        "recno" | "lastrec" | "reccount" | "fcount" => Some(Ty::I64), "bof" | "eof" | "deleted" | "dbusearea" | "ordlistadd" | "dbseek" | "found" | "dbfindexon" | "dbfcreatememo" => Some(Ty::Bool), _ => None }
+        "recno" | "lastrec" | "reccount" | "fcount" => Some(Ty::I64), "bof" | "eof" | "deleted" | "dbusearea" | "ordlistadd" | "dbseek" | "found" | "dbfindexon" | "dbfcreatememo" | "dbfindextag" => Some(Ty::Bool), _ => None }
 }
 
 // Generic post-order visitor over every expression of a statement list
@@ -3948,6 +3948,13 @@ fn parse_stmts(lines: &[(usize, Vec<Tok>)], i: &mut usize, out: &mut Vec<Stmt>, 
                 // expression (UPPER(f), f+f, ...) is a named rejection here. The
                 // oracle stores the expression with the typed case (probe k5); hbc
                 // normalizes it to upper case (the lexer already lost the case).
+                if let [_, _, Tok::Ident(field), Tok::Ident(keyword), Tok::Ident(tag)] = toks.as_slice() {
+                    if keyword.eq_ignore_ascii_case("tag") {
+                        out.push(Stmt::CallStmt(n, Expr::Call("dbfindextag".to_string(), vec![Expr::Str(field.to_ascii_uppercase()), Expr::Str(tag.to_ascii_uppercase()), Expr::Log(false)])));
+                        *i += 1;
+                        continue; // the selected workarea supplies the driver and file path
+                    } // one literal structural tag; TO and other clauses stay separate
+                } // finished testing the TAG-only shape
                 let to = match toks.iter().position(|t| matches!(t, Tok::KwTo)) {
                     Some(p) => p,
                     None => return Err(format!("line {}: INDEX ON expects TO <file>", n)),
@@ -10702,6 +10709,9 @@ fn type_expr(e: &Expr, env: &mut [Local], sigs: &mut Vec<Sig>, n: usize) -> Resu
                     if DBF_WINDOWS.with(|v|v.get()) || hb_rdd() {return Err(format!("line {}: dbCreate M(4,0) requires ordinary Linux", n));}
                     if args.len()!=2 {return Err(format!("line {}: internal memo creation expects a path and header", n));}
                     for a in args {if !matches!(type_expr(a,env,sigs,n)?,Ty::Str|Ty::StrOwn){return Err(format!("line {}: memo creation requires a typed string path and header", n));}}
+                } else if id=="dbfindextag" {
+                    if DBF_WINDOWS.with(|v|v.get()) || hb_rdd() {return Err(format!("line {}: structural INDEX ON TAG requires ordinary Linux", n));}
+                    if !matches!(args.as_slice(), [Expr::Str(_), Expr::Str(_), Expr::Log(false)]) {return Err(format!("line {}: INDEX ON TAG expects a literal field and tag", n));}
                 } else if id=="dbfindexon" {
                     // TYPES-10: desugared INDEX ON target; a hand-written call follows the same shape.
                     if args.len()!=3 || !matches!(&args[0],Expr::Str(_)) || !matches!(&args[1],Expr::Str(_)) || !matches!(&args[2],Expr::Log(_)) {return Err(format!("line {}: internal index creation expects a literal field name, filename and descending flag",n));}
@@ -22167,7 +22177,7 @@ fn cg_expr_inner(e: &Expr, env: &[CgLocal], sigs: &[Sig], strs: &mut Vec<String>
                     } // The result is true on return; a failure stops with a diagnostic.
                     out.push_str("    add $32, %rsp\n    mov $1, %eax\n    xor %edx, %edx\n");
                 }, // end of memo table creation emission
-                "dbfindexon" => {
+                "dbfindexon" | "dbfindextag" => {
                     // TYPES-10 INDEX ON: hrdbf_app_indexon(field ptr,len, file
                     // ptr,len, descending) in the SysV order of every other
                     // hrdbf_app_* call; all three arguments are literals
@@ -22177,7 +22187,8 @@ fn cg_expr_inner(e: &Expr, env: &[CgLocal], sigs: &[Sig], strs: &mut Vec<String>
                     cg_value(&args[1],env,sigs,strs,out,target);
                     out.push_str("    mov %rax, 16(%rsp)\n    mov %rdx, 24(%rsp)\n");
                     out.push_str(if matches!(&args[2],Expr::Log(true)){"    mov $1, %eax\n"}else{"    xor %eax, %eax\n"});
-                    out.push_str("    mov %eax, 32(%rsp)\n    mov (%rsp), %rdi\n    mov 8(%rsp), %rsi\n    mov 16(%rsp), %rdx\n    mov 24(%rsp), %rcx\n    mov 32(%rsp), %r8d\n    call hrdbf_app_indexon\n");
+                    out.push_str("    mov %eax, 32(%rsp)\n    mov (%rsp), %rdi\n    mov 8(%rsp), %rsi\n    mov 16(%rsp), %rdx\n    mov 24(%rsp), %rcx\n    mov 32(%rsp), %r8d\n");
+                    out.push_str(if id=="dbfindextag" {"    call hrdbf_app_indextag\n"} else {"    call hrdbf_app_indexon\n"});
                     out.push_str("    xor %edx, %edx\n    add $48, %rsp\n");
                 }, // end of the dbfindexon emission
                 "ordlistadd" | "dbseek" => {
