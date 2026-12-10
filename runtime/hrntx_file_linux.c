@@ -79,18 +79,21 @@ static hrdbf_error hrntx_file_rebuild(hrntx_file*f,const hrdbf_area*d){
  if(m>max)return HRDBF_LIMIT; /* bounded two-level subset */
  imgcap=1024*(size_t)(m+(m>1?2:1));
  np=(imgcap/1024+7)/8;nr=((size_t)d->count+7)/8;
+ /* TYPES-8: timestamp key fields need 17 encode-scratch bytes per record
+  * for the rebuild sort; character fields need none. */
+ {size_t tsbytes=(d->fields[f->index.field].type=='@'||d->fields[f->index.field].type=='T')?17*(size_t)d->count:0;
  img=allocate(imgcap);if(!img)return HRDBF_MEMORY;
- work2=allocate(sortbytes+np+nr);
+ work2=allocate(sortbytes+np+nr+tsbytes);
  if(!work2){syscall3(11,(long)img,imgcap,0);return HRDBF_MEMORY;}
- got=hrntx_build(img,(const unsigned char*)f->index.bytes,&f->index,d,work2,sortbytes);
+ got=hrntx_build(img,(const unsigned char*)f->index.bytes,&f->index,d,work2,sortbytes,tsbytes?work2+sortbytes+np+nr:0);
  if(!got){syscall3(11,(long)img,imgcap,0);syscall3(11,(long)work2,entrycap+np+nr,0);return HRDBF_FORMAT;}
  fresh=(hrntx_index){0};
  e=hrntx_open(&fresh,img,got,d,(hrntx_entry*)work2,d->count,work2+entrycap,np+nr);
  if(e){syscall3(11,(long)img,imgcap,0);syscall3(11,(long)work2,entrycap+np+nr,0);return HRDBF_FORMAT;}
  if(f->bytes)syscall3(11,(long)f->bytes,f->size,0);
  if(f->work)syscall3(11,(long)f->work,f->work_size,0);
- f->bytes=img;f->size=got;f->work=work2;f->work_size=sortbytes+np+nr;f->index=fresh;f->dirty=1;
- return HRDBF_OK;
+ f->bytes=img;f->size=got;f->work=work2;f->work_size=sortbytes+np+nr+tsbytes;f->index=fresh;f->dirty=1;
+ return HRDBF_OK;}
 }
 /* D7: write the live image back to the index file (open writable,
  * truncate to the new size, pwrite, close). The caller flushes at

@@ -24,9 +24,11 @@ uint32_t hrntx_seek(const hrntx_index*,const unsigned char*,size_t,int,int,int*)
  * copy of in's 1024-byte header page (root pointer rewritten) and new pages;
  * shape supplies width/field of the admitted single-key character index.
  * sort is scratch needing 16 bytes per record (recno + pointer items).
- * Returns the image size in bytes, 0 on any failure or when the leaf count
- * exceeds one interior page (bounded subset: count <= max*max). Insertion
- * sort: bounded counts only. */
+ * TYPES-8: when the key field is a timestamp ('@'/'T'), tskeys must supply
+ * 17 scratch bytes per record for the encoded ASCII keys; it is ignored
+ * otherwise. Returns the image size in bytes, 0 on any failure or when the
+ * leaf count exceeds one interior page (bounded subset: count <= max*max).
+ * Insertion sort: bounded counts only. */
 size_t hrntx_build(unsigned char*img,const unsigned char*in,const hrntx_index*shape,
-                   const hrdbf_area*d,void*sort,size_t sortbytes);
+                   const hrdbf_area*d,void*sort,size_t sortbytes,unsigned char*tskeys);
 #endif

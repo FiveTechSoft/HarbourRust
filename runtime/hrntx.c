@@ -9,7 +9,32 @@ typedef struct {
  hrntx_index *out;const hrdbf_area*dbf;
  unsigned char *pages,*records;
  uint16_t max,item;uint32_t used;int leaf_depth;
+ int tstype; /* TYPES-8: key field is '@'/'T'; verify compares encoded keys */
 } nxwalk;
+/* TYPES-8: timestamp index keys. An oracle-written .ntx over a '@'/'T'
+ * field carries the key as 17 ASCII bytes "YYYYMMDDhhmmssfff"; an all-zero
+ * field keys as seventeen '0' bytes (byte dump of an oracle index, t8
+ * probes). Own civil-from-days conversion: the blob links no hbc date
+ * helper, so the days algorithm mirrors the header-flush conversion. */
+static void hrntx_ts_key(uint32_t j,uint32_t msec,unsigned char*dst){
+ uint64_t z,era,doe,yoe,y,doy,mp,d,m;uint32_t hh,mm,ss,ff,i;
+ if(!j&&!msec){for(i=0;i<17;i++)dst[i]='0';return;}
+ z=(uint64_t)j-2440588+719468;era=z/146097;doe=z-era*146097;
+ yoe=(doe-doe/1460+doe/36524-doe/146096)/365;
+ y=yoe+era*400;doy=doe-(365*yoe+yoe/4-yoe/100);
+ mp=(5*doy+2)/153;d=doy-(153*mp+2)/5+1;m=mp<10?mp+3:mp-9;if(m<=2)y++;
+ ff=msec%1000;msec/=1000;ss=msec%60;msec/=60;mm=msec%60;hh=msec/60;
+ dst[0]=(unsigned char)('0'+(unsigned)(y/1000)%10);
+ dst[1]=(unsigned char)('0'+(unsigned)(y/100)%10);
+ dst[2]=(unsigned char)('0'+(unsigned)(y/10)%10);
+ dst[3]=(unsigned char)('0'+(unsigned)y%10);
+ dst[4]=(unsigned char)('0'+(unsigned)(m/10));dst[5]=(unsigned char)('0'+(unsigned)(m%10));
+ dst[6]=(unsigned char)('0'+(unsigned)(d/10));dst[7]=(unsigned char)('0'+(unsigned)(d%10));
+ dst[8]=(unsigned char)('0'+hh/10);dst[9]=(unsigned char)('0'+hh%10);
+ dst[10]=(unsigned char)('0'+mm/10);dst[11]=(unsigned char)('0'+mm%10);
+ dst[12]=(unsigned char)('0'+ss/10);dst[13]=(unsigned char)('0'+ss%10);
+ dst[14]=(unsigned char)('0'+ff/100);dst[15]=(unsigned char)('0'+ff/10%10);dst[16]=(unsigned char)('0'+ff%10);
+}
 static hrntx_error nxvisit(nxwalk*w,uint32_t page,unsigned depth){
  const unsigned char*b=w->out->bytes,*p;uint16_t n,i,off,j,other;uint32_t child,rec,key;hrntx_error e;
  if(depth>63||!page||page%1024||page>w->out->size-1024||!nxmark(w->pages,page/1024))return HRNTX_FORMAT;
@@ -30,7 +55,10 @@ static hrntx_error nxvisit(nxwalk*w,uint32_t page,unsigned depth){
   if(i==n)break;
   rec=nx32(p+off+4);key=page+off+8;
   if(!rec||rec>w->dbf->count||w->used>=w->dbf->count||!nxmark(w->records,rec-1))return HRNTX_MISMATCH;
-  if(nxcmp(b+key,w->dbf->bytes+w->dbf->header+(size_t)(rec-1)*w->dbf->record+w->dbf->fields[w->out->field].offset,w->out->width))return HRNTX_MISMATCH;
+  {const unsigned char*fb=w->dbf->bytes+w->dbf->header+(size_t)(rec-1)*w->dbf->record+w->dbf->fields[w->out->field].offset;
+   if(w->tstype){unsigned char ek[17];hrntx_ts_key(nx32(fb),nx32(fb+4),ek);
+    if(nxcmp(b+key,ek,17))return HRNTX_MISMATCH;}
+   else if(nxcmp(b+key,fb,w->out->width))return HRNTX_MISMATCH;}
   if(w->used){hrntx_entry prev=w->out->entries[w->used-1];int c=nxcmp(b+prev.key_offset,b+key,w->out->width);if(c>0||(c==0&&prev.recno>=rec))return HRNTX_FORMAT;}
   w->out->entries[w->used].recno=rec;w->out->entries[w->used].key_offset=key;w->used++;
  }
@@ -53,7 +81,17 @@ hrntx_error hrntx_open(hrntx_index*x,const unsigned char*b,size_t size,const hrd
   for(j=0;j<len&&j<11&&d->fields[i].name[j]&&nxupper(d->fields[i].name[j])==nxupper(b[22+j]);j++);
   if(j==len&&(j==11||!d->fields[i].name[j])){field=(uint16_t)i;break;}
  }
- if(field==d->nfields||d->fields[field].type!='C'||d->fields[field].width!=width)return HRNTX_SUBSET;
+ if(field==d->nfields)return HRNTX_SUBSET;
+ if(d->fields[field].type=='@'||d->fields[field].type=='T'){
+  /* TYPES-8: a timestamp field admits a 17-byte key ("YYYYMMDDhhmmssfff",
+   * oracle .ntx dump); the verify pass encodes each record before
+   * comparing. */
+  if(width!=17)return HRNTX_SUBSET;
+  w.tstype=1;
+ }else{
+  if(d->fields[field].type!='C'||d->fields[field].width!=width)return HRNTX_SUBSET;
+  w.tstype=0;
+ }
  if(cap<d->count||(!entries&&d->count))return HRNTX_SPACE;
  np=(size/1024+7)/8;nr=((size_t)d->count+7)/8;
  if(!scratch||scratch_size<np+nr)return HRNTX_SPACE;
@@ -110,11 +148,13 @@ static void nxputslot(unsigned char*page,size_t slot,size_t base,size_t item,
  for(i=0;i<width;i++)page[off+8+i]=key?key[i]:0;
 }
 size_t hrntx_build(unsigned char*img,const unsigned char*in,const hrntx_index*shape,
-                   const hrdbf_area*d,void*sort,size_t sortbytes){
+                   const hrdbf_area*d,void*sort,size_t sortbytes,unsigned char*tskeys){
  uint16_t max,width=shape->width,field=shape->field;
  size_t base,item=(size_t)width+8,n=d->count,m,i,j,root;
- nxsortitem*s;
+ nxsortitem*s;int ts;
  if(!img||!in||!d->open||!width||!sort||sortbytes<16*n)return 0;
+ ts=d->fields[field].type=='@'||d->fields[field].type=='T';
+ if(ts&&!tskeys)return 0; /* timestamp keys need count*17 encode bytes */
  max=nx16(in+18);
  base=2+2*(size_t)(max+1);
  if(!max||(size_t)base+(size_t)max*item>1024)return 0;
@@ -122,8 +162,10 @@ size_t hrntx_build(unsigned char*img,const unsigned char*in,const hrntx_index*sh
  (void)sort;
  s=(nxsortitem*)sort;
  for(i=0;i<n;i++){
+  const unsigned char*fb=d->bytes+d->header+i*(size_t)d->record+d->fields[field].offset;
   s[i].recno=(uint32_t)(i+1);
-  s[i].key=d->bytes+d->header+i*(size_t)d->record+d->fields[field].offset;
+  if(ts){hrntx_ts_key(nx32(fb),nx32(fb+4),tskeys+i*17);s[i].key=tskeys+i*17;}
+  else s[i].key=fb;
  }
  for(i=1;i<n;i++){nxsortitem e=s[i];j=i;
   while(j&&nxentry_lt(&e,&s[j-1],width)){s[j]=s[j-1];j--;}

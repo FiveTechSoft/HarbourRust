@@ -403,6 +403,29 @@ uint64_t hrdbf_app_seek_dyn(uint64_t tag,uint64_t pay,uint64_t soft,uint64_t las
   n=hrdbf_app_pad_ll(r,x->width,buf);
   return hrdbf_app_seek((const unsigned char*)buf,n,soft,last);
  }
+ if((k==17||k==HRV_DATE)&&!pay){hrdbf_app_seek_miss_end(x);return 0;}
+ /* TYPES-8: an empty date or timestamp cell never seeks, even though the
+  * blank record's key is all zeros (oracle capture types8 p5). */
+ if(k==17){
+  /* TYPES-8: a timestamp cell (static hb_DateTime or '@'/'T' field read)
+   * seeks by its 17-byte ASCII index key (oracle capture t8-i2: exact hit;
+   * a 500 ms miss lands past the last entry). hrntx_ts_key is visible here
+   * through the unity build (hrntx.c is included first). */
+  unsigned char buf[17];
+  hrntx_ts_key((uint32_t)(pay>>32),(uint32_t)pay,buf);
+  return hrdbf_app_seek(buf,17,soft,last);
+ }
+ if(k==HRV_DATE&&x->field<HRDBF_MAX_FIELDS&&(hrdbf_app_state.area.fields[x->field].type=='@'||hrdbf_app_state.area.fields[x->field].type=='T')){
+  /* TYPES-8: on a timestamp index a date cell seeks by its 8-byte day
+   * prefix "YYYYMMDD" (oracle captures: CToD("12/10/2026") hits the first
+   * entry of that day, a day with no entries misses; earlier 2-digit-year
+   * probes missed because CToD("12/10/26") parses as 1926). The payload is
+   * the packed YYYYMMDD integer, so the key is its zero-padded decimal.
+   * On a character index a date cell stays a guaranteed miss below. */
+  unsigned char buf[8];unsigned v=(unsigned)pay,i;
+  for(i=8;i>0;i--){buf[i-1]=(unsigned char)('0'+v%10);v/=10;}
+  return hrdbf_app_seek(buf,8,soft,last);
+ }
  hrdbf_app_seek_miss_end(x);return 0;
 }
 uint64_t hrdbf_app_recno(void){hrdbf_app_require();return hrdbf_app_state.area.recno;}
