@@ -101,6 +101,55 @@ static void hrdbf_app_fail(const char *msg){hrdbf_app_write(msg);hrdbf_app_exit(
 static void hrdbf_app_fail2(const char *prefix,const char *detail){
  hrdbf_app_write(prefix);hrdbf_app_write(detail);hrdbf_app_write("\n");hrdbf_app_exit();
 }
+#ifndef _WIN32
+/* Create new files only. Finish the auxiliary first and never truncate an
+ * existing path. Roll back only names this call created. */
+static int hrdbf_app_create_new(const char *path,const unsigned char *data,size_t len){
+ long fd,w;size_t pos=0;
+ do{fd=syscall3(2,(long)path,0x800c1,0666);}while(fd==-4); /* CLOEXEC|EXCL|CREAT|WRONLY */
+ if(fd<0)return 0;
+ while(pos<len){
+  w=syscall3(1,fd,(long)(data+pos),len-pos);
+  if(w==-4)continue;
+  if(w<=0)break;
+  pos+=(size_t)w;
+ } /* A successful write must cover every byte. */
+ w=syscall3(3,fd,0,0);
+ if(pos==len&&w>=0)return 1;
+ if(syscall3(87,(long)path,0,0)<0)return -1;
+ return 0;
+} /* end of exclusive single-file creation */
+static const unsigned char hrdbf_app_empty_memo[512]={1,0,0,0,0,2,0,0,72,97,114,98,111,117,114};
+uint64_t hrdbf_app_creatememo(const unsigned char *name,size_t len,const unsigned char *dbf,size_t size){
+ char path[HRDBF_APP_PATH_MAX],memo[HRDBF_APP_PATH_MAX];size_t stem=len;int result;
+ if(!len||len>sizeof(path)-5||name[len-1]=='/')hrdbf_app_fail("hbc: DBF memo creation path is invalid\n");
+ for(size_t i=0;i!=len;++i){
+  unsigned char ch=name[i];
+  if(ch==0)hrdbf_app_fail("hbc: DBF memo creation path contains NUL\n");
+  path[i]=(char)ch;
+ } /* Copy and validate the complete path before looking for its suffix. */
+ path[len]=0;
+ for(size_t cursor=len;cursor!=0;){
+  const char ch=path[--cursor];
+  if(ch=='/')break;
+  if(ch=='.'){stem=cursor;break;}
+ } /* Scan backward so an earlier dot or directory cannot replace the final suffix. */
+ if(len-stem==4&&path[stem+1]=='d'&&path[stem+2]=='b'&&path[stem+3]=='t')
+  hrdbf_app_fail("hbc: DBF and memo paths must differ\n");
+ for(size_t prefix=0;prefix!=stem;++prefix)memo[prefix]=path[prefix];
+ memo[stem]='.';memo[stem+1]='d';memo[stem+2]='b';memo[stem+3]='t';memo[stem+4]=0;
+ result=hrdbf_app_create_new(memo,hrdbf_app_empty_memo,sizeof hrdbf_app_empty_memo);
+ if(result<0)hrdbf_app_fail("hbc: DBF memo auxiliary creation failed and its incomplete file could not be removed\n");
+ if(!result)hrdbf_app_fail("hbc: DBF memo auxiliary creation failed (new files only)\n");
+ result=hrdbf_app_create_new(path,dbf,size);
+ if(result<=0){
+  int failed=syscall3(87,(long)memo,0,0)<0;
+  if(result<0||failed)hrdbf_app_fail("hbc: DBF memo table creation failed and rollback could not remove all new files\n");
+  hrdbf_app_fail("hbc: DBF memo table creation failed (new files only)\n");
+ } /* Never replace an existing DBF, even if its DBT was missing. */
+ return 1;
+} /* end of DBF+DBT creation */
+#endif
 static void hrdbf_app_require(void){if(!hrdbf_app_state.area.open)hrdbf_app_fail("hbc: DBF no workarea is open\n");}
 void hrdbf_app_close(void){
  hrdbf_error a,b;
@@ -621,15 +670,17 @@ hrv_cell hrdbf_app_get_name(const unsigned char *p,size_t len,void *(*copy)(cons
 #include "hrdbf_write.h"
 /* The oracle updates modification stamps at record commit. Until that
  * lifecycle is supported, no record mutation may leave a stale stamp. */
-static void hrdbf_app_guard_modstamp(void){
+static void hrdbf_app_guard_record_layout(void){
  const hrdbf_area *a=&hrdbf_app_state.area;unsigned i;
  for(i=0;i<a->nfields;i++)if(a->fields[i].type=='=')
   hrdbf_app_fail("hbc: DBF record mutation on a table with a modification stamp is outside this increment\n");
-} /* end of modification-stamp guard */
+ for(i=0;i<a->nfields;i++)if(a->fields[i].type=='M'&&a->fields[i].width==4)
+  hrdbf_app_fail("hbc: DBF record mutation on a table with a four-byte memo pointer is outside this increment\n");
+} /* end of record-layout write guard */
 static void hrdbf_app_require_writable(void){
  hrdbf_app_require();
  if(!hrdbf_app_state.writable)hrdbf_app_fail("hbc: DBF field write requires a readonly=.F. open\n");
- hrdbf_app_guard_modstamp();
+ hrdbf_app_guard_record_layout();
  /* D7: an open NTX or CDX index is maintained on writes (rebuild at the
   * key write, flush at close; D7b extends the rebuild to the CDX codec). */
 }
@@ -777,7 +828,7 @@ void hrdbf_app_delete(void){
  unsigned char *rec;
  hrdbf_app_require_flag_writable();
  if(hrdbf_app_state.area.recno>hrdbf_app_state.area.count)return;
- hrdbf_app_guard_modstamp();
+ hrdbf_app_guard_record_layout();
  rec=hrdbf_app_state.owned+hrdbf_app_state.area.header+(size_t)(hrdbf_app_state.area.recno-1)*hrdbf_app_state.area.record;
  hrdbf_write_deleted(rec,1);
  if(hrdbf_file_write_record(&hrdbf_app_state,hrdbf_app_state.area.recno))hrdbf_app_fail("hbc: DBF delete commit failed\n");
@@ -786,7 +837,7 @@ void hrdbf_app_recall(void){
  unsigned char *rec;
  hrdbf_app_require_flag_writable();
  if(hrdbf_app_state.area.recno>hrdbf_app_state.area.count)return;
- hrdbf_app_guard_modstamp();
+ hrdbf_app_guard_record_layout();
  rec=hrdbf_app_state.owned+hrdbf_app_state.area.header+(size_t)(hrdbf_app_state.area.recno-1)*hrdbf_app_state.area.record;
  hrdbf_write_deleted(rec,0);
  if(hrdbf_file_write_record(&hrdbf_app_state,hrdbf_app_state.area.recno))hrdbf_app_fail("hbc: DBF recall commit failed\n");

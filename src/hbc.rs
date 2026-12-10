@@ -2453,7 +2453,7 @@ fn dbf_result(id: &str) -> Option<Ty> {
     }
     match id { "dbselect" | "dbselectalias" | "dbaliasfn" | "dbcloseall" | "dbaliasexpr" | "dbsetfound" => Some(Ty::Dyn), "dbselectfn" => Some(Ty::I64), "dbusedfn" => Some(Ty::Bool),
         "fieldget" | "dbclosearea" | "dbgotop" | "dbgobottom" | "ordlistclear" | "dbskip" | "dbffieldref" | "dbappend" | "fieldput" | "dbffieldput" | "dbcommit" | "dbdelete" | "dbrecall" | "dbgoto" | "ordcreate" | "ordsetfocus" | "dbsetorder" => Some(Ty::Dyn),
-        "recno" | "lastrec" | "reccount" | "fcount" => Some(Ty::I64), "bof" | "eof" | "deleted" | "dbusearea" | "ordlistadd" | "dbseek" | "found" | "dbfindexon" => Some(Ty::Bool), _ => None }
+        "recno" | "lastrec" | "reccount" | "fcount" => Some(Ty::I64), "bof" | "eof" | "deleted" | "dbusearea" | "ordlistadd" | "dbseek" | "found" | "dbfindexon" | "dbfcreatememo" => Some(Ty::Bool), _ => None }
 }
 
 // Generic post-order visitor over every expression of a statement list
@@ -4182,10 +4182,11 @@ fn parse_stmts(lines: &[(usize, Vec<Tok>)], i: &mut usize, out: &mut Vec<Stmt>, 
                 if rows.is_empty() || rows.len() > 100 { return Err(format!("line {}: dbCreate takes 1 to 100 literal field rows in this increment", n)); }
                 let mut desc: Vec<u8> = Vec::new();
                 let mut reclen: usize = 1;
+                let mut memo = false;
                 for r in rows {
                     let Expr::ArrLit(f) = r else { return Err(format!("line {}: dbCreate field rows must be literal {{name, type, len, dec}} arrays in this increment", n)) };
                     let (Some(Expr::Str(fname)), Some(Expr::Str(fty)), Some(Expr::Int(fl)), Some(Expr::Int(fd)), 4) = (f.first(), f.get(1), f.get(2), f.get(3), f.len()) else {
-                        return Err(format!("line {}: dbCreate field rows must be {{\"NAME\", \"C|N|D|L|=\", len, dec}} literals in this increment", n));
+                        return Err(format!("line {}: dbCreate field rows must be {{\"NAME\", \"C|N|D|L|=|M\", len, dec}} literals in this increment", n));
                     };
                     let (Ok(mut fl), Ok(fd)) = (fl.parse::<usize>(), fd.parse::<usize>()) else { return Err(format!("line {}: dbCreate length and decimals must be small non-negative integers", n)) };
                     let ty = fty.to_ascii_uppercase();
@@ -4202,7 +4203,9 @@ fn parse_stmts(lines: &[(usize, Vec<Tok>)], i: &mut usize, out: &mut Vec<Stmt>, 
                         "D" => { fl = 8; lo = 8; }
                         "L" => { fl = 1; lo = 1; }
                         "=" => { fl = 8; lo = 8; flags = 4; } // measured DBFNTX modification stamp descriptor
-                        _ => return Err(format!("line {}: dbCreate field types C, N, D, L and = only in this increment (memo and others pending)", n)),
+                        "M" if fl == 4 && fd == 0 => { lo = 4; memo = true; } // measured compact memo descriptor
+                        "M" => return Err(format!("line {}: dbCreate memo requires width 4 and decimals 0 in this increment", n)),
+                        _ => return Err(format!("line {}: dbCreate field types C, N, D, L, = and M(4,0) only in this increment", n)),
                     }
                     let mut e32 = [0u8; 32];
                     e32[..fname.len()].copy_from_slice(fname.as_bytes());
@@ -4246,9 +4249,15 @@ fn parse_stmts(lines: &[(usize, Vec<Tok>)], i: &mut usize, out: &mut Vec<Stmt>, 
                 }; // finished the file-name lowering
                 let chr = |x: Expr| Expr::Call("chr".to_string(), vec![x]);
                 let dt = || Expr::Call("date".to_string(), vec![]);
-                let head = Expr::Bin('+', Box::new(Expr::Bin('+', Box::new(Expr::Bin('+', Box::new(Expr::Str("\u{3}".to_string())),
+                let head = Expr::Bin('+', Box::new(Expr::Bin('+', Box::new(Expr::Bin('+', Box::new(if memo { chr(Expr::Int("131".to_string())) } else { Expr::Str("\u{3}".to_string()) }),
                     Box::new(chr(Expr::Bin('-', Box::new(Expr::Call("year".to_string(), vec![dt()])), Box::new(Expr::Int("1900".to_string()))))))),
                     Box::new(chr(Expr::Call("month".to_string(), vec![dt()]))))), Box::new(chr(Expr::Call("day".to_string(), vec![dt()]))));
+                if memo {
+                    let bytes = Expr::Bin('+', Box::new(Expr::Bin('+', Box::new(head), Box::new(rest_x))), Box::new(Expr::Str("\u{1a}".to_string())));
+                    out.push(Stmt::CallStmt(n, Expr::Call("dbfcreatememo".to_string(), vec![path, bytes])));
+                    *i += 1;
+                    continue; // The paired-file runtime owns all writes for this table.
+                } // Non-memo creation keeps its existing lowering.
                 out.push(Stmt::Local(n, h.clone(), Expr::Call("fcreate".to_string(), vec![path])));
                 out.push(Stmt::CallStmt(n, Expr::Call("fwrite".to_string(), vec![Expr::Var(h.clone()), head])));
                 out.push(Stmt::CallStmt(n, Expr::Call("fwrite".to_string(), vec![Expr::Var(h.clone()), rest_x])));
@@ -10689,6 +10698,10 @@ fn type_expr(e: &Expr, env: &mut [Local], sigs: &mut Vec<Sig>, n: usize) -> Resu
                         if !matches!(type_expr(&args[0],env,sigs,n)?,Ty::Str|Ty::StrOwn|Ty::Dyn|Ty::I64|Ty::F64|Ty::Bool|Ty::Date){return Err(format!("line {}: NTX dbseek expects a statically typed string or a scalar Dyn value",n));}
                     } else if !matches!(type_expr(&args[0],env,sigs,n)?,Ty::Str|Ty::StrOwn){return Err(format!("line {}: NTX {} expects a statically typed string (Dyn queries are outside this increment)",n,id));}
                     for a in &args[1..]{if type_expr(a,env,sigs,n)?!=Ty::Bool{return Err(format!("line {}: NTX seek flags must be logical",n));}}
+                } else if id=="dbfcreatememo" {
+                    if DBF_WINDOWS.with(|v|v.get()) || hb_rdd() {return Err(format!("line {}: dbCreate M(4,0) requires ordinary Linux", n));}
+                    if args.len()!=2 {return Err(format!("line {}: internal memo creation expects a path and header", n));}
+                    for a in args {if !matches!(type_expr(a,env,sigs,n)?,Ty::Str|Ty::StrOwn){return Err(format!("line {}: memo creation requires a typed string path and header", n));}}
                 } else if id=="dbfindexon" {
                     // TYPES-10: desugared INDEX ON target; a hand-written call follows the same shape.
                     if args.len()!=3 || !matches!(&args[0],Expr::Str(_)) || !matches!(&args[1],Expr::Str(_)) || !matches!(&args[2],Expr::Log(_)) {return Err(format!("line {}: internal index creation expects a literal field name, filename and descending flag",n));}
@@ -22142,6 +22155,18 @@ fn cg_expr_inner(e: &Expr, env: &[CgLocal], sigs: &[Sig], strs: &mut Vec<String>
                     if expr_ty(&args[2],env,sigs)==Ty::StrOwn && !matches!(&args[2],Expr::Var(_)) {out.push_str("    mov (%rsp), %rdi\n    call hbc_freestr\n");}
                     out.push_str("    add $16, %rsp\n    mov $1, %eax\n    xor %edx, %edx\n");
                 },
+                "dbfcreatememo" => {
+                    out.push_str("    sub $32, %rsp\n");
+                    for (i,a) in args.iter().enumerate(){
+                        cg_value(a,env,sigs,strs,out,target);
+                        out.push_str(&format!("    mov %rax, {}(%rsp)\n    mov %rdx, {}(%rsp)\n",i*16,i*16+8));
+                    } // Both strings stay live until the write completes.
+                    out.push_str("    mov (%rsp), %rdi\n    mov 8(%rsp), %rsi\n    mov 16(%rsp), %rdx\n    mov 24(%rsp), %rcx\n    call hrdbf_app_creatememo\n");
+                    for (i,a) in args.iter().enumerate(){
+                        if expr_ty(a,env,sigs)==Ty::StrOwn && !matches!(a,Expr::Var(_)) {out.push_str(&format!("    mov {}(%rsp), %rdi\n    call hbc_freestr\n",i*16));}
+                    } // The result is true on return; a failure stops with a diagnostic.
+                    out.push_str("    add $32, %rsp\n    mov $1, %eax\n    xor %edx, %edx\n");
+                }, // end of memo table creation emission
                 "dbfindexon" => {
                     // TYPES-10 INDEX ON: hrdbf_app_indexon(field ptr,len, file
                     // ptr,len, descending) in the SysV order of every other

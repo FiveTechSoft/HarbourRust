@@ -55,8 +55,11 @@ hrdbf_error hrdbf_skip(hrdbf_area *a,int64_t n){
  * A block past the end of the file reads as an empty memo (oracle probe). Any other byte is HRDBF_DATA. */
 static hrdbf_error memo_text(const hrdbf_area *a,const unsigned char *p,hrdbf_value *v){
  unsigned i=0;uint64_t n=0;size_t off,e;
- while(i<10&&p[i]==' ')i++;
- for(;i<10;i++){if(p[i]<'0'||p[i]>'9')return HRDBF_DATA;n=n*10+(p[i]-'0');}
+ if(v->width==4)n=u32(p);
+ else {
+  while(i<10&&p[i]==' ')i++;
+  for(;i<10;i++){if(p[i]<'0'||p[i]>'9')return HRDBF_DATA;n=n*10+(p[i]-'0');}
+ } /* Width 10 retains the existing decimal pointer codec. */
  if(!n)return HRDBF_OK;
  if(n>(uint64_t)a->msize/512)return HRDBF_OK;
  off=(size_t)n*512;if(off>=a->msize)return HRDBF_OK;
@@ -156,7 +159,7 @@ hrdbf_error hrdbf_open_memo(hrdbf_area *a,const unsigned char *b,size_t size,con
   else if(f->type=='F'){if(f->decimals>17||f->decimals>=f->width){dset(a,"F field '");dname(a,f->name);dcat(a,"' width ");ddec(a,f->width);dcat(a," / decimals ");ddec(a,f->decimals);dcat(a," outside supported range");return HRDBF_LIMIT;}}
   else if(f->type=='L'){if(f->width!=1||f->decimals){dset(a,"L field '");dname(a,f->name);dcat(a,"' width must be 1 with no decimals");return HRDBF_FORMAT;}}
   else if(f->type=='D'){if(f->width!=8||f->decimals){dset(a,"D field '");dname(a,f->name);dcat(a,"' width must be 8 with no decimals");return HRDBF_FORMAT;}}
-  else if(f->type=='M'&&memo){if(f->width!=10||f->decimals){dset(a,"M field '");dname(a,f->name);dcat(a,"' width must be 10 with no decimals");return HRDBF_FORMAT;}}
+  else if(f->type=='M'&&memo){if((f->width!=4&&f->width!=10)||f->decimals){dset(a,"M field '");dname(a,f->name);dcat(a,"' width must be 4 or 10 with no decimals");return HRDBF_FORMAT;}}
   else if(f->type=='I'){if((f->width!=4&&f->width!=8)||f->decimals>17){dset(a,"I field '");dname(a,f->name);dcat(a,"' width must be 4 or 8 with no more than 17 decimals (binary integer)");return HRDBF_FORMAT;}}
   else if(f->type=='B'){if(f->width!=8||f->decimals>17){dset(a,"B field '");dname(a,f->name);dcat(a,"' width must be 8 with no more than 17 decimals (IEEE double)");return HRDBF_FORMAT;}}
   else if(f->type=='@'||f->type=='T'){if(f->width!=8){dset(a,"timestamp field '");dname(a,f->name);dcat(a,"' width must be 8 (Julian day plus milliseconds)");return HRDBF_FORMAT;}}
