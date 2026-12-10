@@ -12541,6 +12541,19 @@ fn type_expr(e: &Expr, env: &mut [Local], sigs: &mut Vec<Sig>, n: usize) -> Resu
                 if !ORDINARY_NATIVE.with(|v|v.get()) || THREADS.with(|v|v.get()) {return Err(format!("line {}: Transform is measured only on ordinary Linux or Windows native without threads",n));}
                 if args.len()!=2 {return Err(format!("line {}: `Transform` takes a typed value and a typed string picture in this increment",n));}
                 let vt=type_expr(&args[0],env,sigs,n)?;
+                // TYPES-7: a timestamp value (a tracked hb_DateTime/SToT/DToT
+                // cell, or a Dyn cell in a Linux DBF program, where a field
+                // read rides as tag 17) takes a literal picture: without '@'
+                // the oracle renders the default "MM/DD/YY HH:MM:SS.mmm" and
+                // ignores digit templates of any length (probes p6/p8); a
+                // leading @D clips to the date part (probes p4/p5/p9). Other
+                // pictures stay a named rejection.
+                if timestamp::known(&args[0]) || (vt==Ty::Dyn && DBF_USED.with(|v|v.get()) && !DBF_WINDOWS.with(|v|v.get())) {
+                    let okp=match &args[1] { Expr::Str(s)=>{let u=s.to_ascii_uppercase(); !u.contains('@') || u.starts_with("@D")}, _=>false };
+                    if !okp {return Err(format!("line {}: `Transform` of a timestamp takes a literal picture with no '@' (default rendering) or a leading @D (date part) in this increment",n));}
+                    apply_moves(&args[0],env,sigs,false);
+                    return Ok(Ty::StrOwn);
+                } // end of the TYPES-7 timestamp picture check
                 if !matches!(vt,Ty::I64|Ty::F64|Ty::Str|Ty::StrOwn|Ty::Date|Ty::Bool) {return Err(format!("line {}: `Transform` takes a typed number, string, date or logical value in this increment ({})",n,ty_name(vt)));}
                 let pt=type_expr(&args[1],env,sigs,n)?;
                 if !matches!(pt,Ty::Str|Ty::StrOwn) {return Err(format!("line {}: `Transform` picture must be a typed string in this increment ({})",n,ty_name(pt)));}
@@ -23321,6 +23334,25 @@ fn cg_expr_inner(e: &Expr, env: &[CgLocal], sigs: &[Sig], strs: &mut Vec<String>
             // The value is rendered to text first (Str with the picture
             // width, DToC), hrtransform.s only lays the text out.
             let vt=expr_ty(&args[0],env,sigs);
+            // TYPES-7: timestamp arm. The render is the default 21-byte text
+            // (or its 8-byte date part under a leading @D); the picture never
+            // reaches hbc_tr_apply in this arm.
+            if timestamp::known(&args[0]) || (vt==Ty::Dyn && DBF_USED.with(|v|v.get()) && !DBF_WINDOWS.with(|v|v.get())) {
+                let dpart=matches!(&args[1],Expr::Str(s) if s.to_ascii_uppercase().starts_with("@D"));
+                let k=fresh_lbl();
+                out.push_str("    sub $64, %rsp\n");
+                cg_value(&args[0],env,sigs,strs,out,target);
+                // a timestamp rides as the (17, payload) pair in rax:rdx on
+                // both arms (known static cell or DBF Dyn field read).
+                if !timestamp::known(&args[0]) {
+                    let m=strs.len();strs.push("Transform of this Dyn cell is measured only for a timestamp field value".to_string());
+                    out.push_str(&format!("    cmp $17, %rax\n    je .Ltrts{k}\n    lea .Lstr{}(%rip), %rdi\n    mov ${}, %esi\n    call hrm_fail\n.Ltrts{k}:\n",m,strs[m].len()));
+                } // end of the Dyn tag-17 guard
+                out.push_str("    mov %rdx, %rdi\n    mov %rsp, %rsi\n    call hbc_ts_render\n");
+                if dpart {out.push_str("    mov $8, %eax\n");}
+                out.push_str("    mov %rsp, %rdi\n    mov %rax, %rsi\n    call hbc_strcpy\n    add $64, %rsp\n");
+                return; // timestamp Transform is served
+            } // TYPES-7 timestamp arm
             let vown=vt==Ty::StrOwn && !matches!(&args[0],Expr::Var(_));
             let pown=expr_ty(&args[1],env,sigs)==Ty::StrOwn && !matches!(&args[1],Expr::Var(_));
             let k=fresh_lbl();
