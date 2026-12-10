@@ -10,6 +10,7 @@ typedef struct {
  unsigned char *pages,*records;
  uint16_t max,item;uint32_t used;int leaf_depth;
  int tstype; /* TYPES-8: key field is '@'/'T'; verify compares encoded keys */
+ int desc;   /* TYPES-9: -1 undetected (no differing keys yet), 0 asc, 1 desc */
 } nxwalk;
 /* TYPES-8: timestamp index keys. An oracle-written .ntx over a '@'/'T'
  * field carries the key as 17 ASCII bytes "YYYYMMDDhhmmssfff"; an all-zero
@@ -59,12 +60,18 @@ static hrntx_error nxvisit(nxwalk*w,uint32_t page,unsigned depth){
    if(w->tstype){unsigned char ek[17];hrntx_ts_key(nx32(fb),nx32(fb+4),ek);
     if(nxcmp(b+key,ek,17))return HRNTX_MISMATCH;}
    else if(nxcmp(b+key,fb,w->out->width))return HRNTX_MISMATCH;}
-  if(w->used){hrntx_entry prev=w->out->entries[w->used-1];int c=nxcmp(b+prev.key_offset,b+key,w->out->width);if(c>0||(c==0&&prev.recno>=rec))return HRNTX_FORMAT;}
+  if(w->used){hrntx_entry prev=w->out->entries[w->used-1];int c=nxcmp(b+prev.key_offset,b+key,w->out->width);
+   /* TYPES-9: the first differing key pair fixes the direction (an oracle
+    * descending NTX carries no header flag); every later pair must follow
+    * it. Ties keep recno ascending in both directions (oracle dumps). */
+   if(w->desc<0&&c)w->desc=c>0;
+   if(w->desc>0){if(c<0||(c==0&&prev.recno>=rec))return HRNTX_FORMAT;}
+   else if(c>0||(c==0&&prev.recno>=rec))return HRNTX_FORMAT;}
   w->out->entries[w->used].recno=rec;w->out->entries[w->used].key_offset=key;w->used++;
  }
  return HRNTX_OK;
 }
-void hrntx_close(hrntx_index*x){x->bytes=0;x->size=0;x->entries=0;x->count=0;x->width=0;x->field=0;}
+void hrntx_close(hrntx_index*x){x->bytes=0;x->size=0;x->entries=0;x->count=0;x->width=0;x->field=0;x->desc=0;}
 hrntx_error hrntx_open(hrntx_index*x,const unsigned char*b,size_t size,const hrdbf_area*d,hrntx_entry*entries,size_t cap,unsigned char*scratch,size_t scratch_size){
  uint16_t width,max,field;size_t i,j,len,np,nr;nxwalk w;hrntx_error e;
  hrntx_close(x);
@@ -72,7 +79,13 @@ hrntx_error hrntx_open(hrntx_index*x,const unsigned char*b,size_t size,const hrd
  /* Only standard ascending, nonunique, unconditional, noncustom NTX.
   * Reject every nonzero extension flag rather than assume its semantics. */
  if(nx16(b)!=6||nx16(b+16)!=0)return HRNTX_SUBSET;
- for(i=278;i<1024;i++)if((i<538||i>=550)&&b[i])return HRNTX_SUBSET;
+ /* TYPES-9: header word 280 is the written descending flag (oracle dump:
+  * 1 in descending files, 0 in ascending ones). The oracle admits both and
+  * DETECTS the walk direction from the entry order regardless of the flag
+  * (flipped-flag probe t9-fl), so the reader admits both and nxvisit fixes
+  * the direction from the first differing key pair. */
+ if(nx16(b+280)>1)return HRNTX_SUBSET;
+ for(i=278;i<1024;i++)if(i!=280&&i!=281&&(i<538||i>=550)&&b[i])return HRNTX_SUBSET;
  width=nx16(b+14);max=nx16(b+18);
  if(!width||width>255||nx16(b+12)!=width+8||!max||max>510||nx16(b+20)!=max/2||(size_t)2+2*(max+1)+(size_t)(max+1)*(width+8)>1024)return HRNTX_FORMAT;
  for(len=0;len<256&&b[22+len];len++);if(!len||len==256)return HRNTX_SUBSET;
@@ -97,14 +110,29 @@ hrntx_error hrntx_open(hrntx_index*x,const unsigned char*b,size_t size,const hrd
  if(!scratch||scratch_size<np+nr)return HRNTX_SPACE;
  for(i=0;i<np+nr;i++)scratch[i]=0;
  x->bytes=b;x->size=size;x->entries=entries;x->width=width;x->field=field;
- w.out=x;w.dbf=d;w.pages=scratch;w.records=scratch+np;w.max=max;w.item=width+8;w.used=0;w.leaf_depth=-1;
+ w.out=x;w.dbf=d;w.pages=scratch;w.records=scratch+np;w.max=max;w.item=width+8;w.used=0;w.leaf_depth=-1;w.desc=-1;
  e=nxvisit(&w,nx32(b+4),0);
  if(!e&&w.used!=d->count)e=HRNTX_MISMATCH;
- if(e){hrntx_close(x);return e;}x->count=w.used;return HRNTX_OK;
+ if(e){hrntx_close(x);return e;}x->count=w.used;x->desc=w.desc>0;return HRNTX_OK;
 }
 uint32_t hrntx_seek(const hrntx_index*x,const unsigned char*q,size_t n,int soft,int last,int*found){
  uint32_t lo=0,hi=x->count,first,after;int c;
  *found=0;if(n>x->width)n=x->width;
+ if(x->desc>0){
+  /* TYPES-9: descending walk. The exact hit is the FIRST of the run in
+   * walk order (oracle d2), findLast the last; a soft miss lands on the
+   * first entry at or below the key in walk order (d1/d2/d5), and
+   * findLast reverses the miss direction (d5: the entry above). */
+  while(lo<hi){uint32_t mid=lo+(hi-lo)/2;c=nxcmp(x->bytes+x->entries[mid].key_offset,q,n);if(c>0)lo=mid+1;else hi=mid;}
+  first=lo;
+  if(first<x->count&&!nxcmp(x->bytes+x->entries[first].key_offset,q,n)){
+   *found=1;if(!last)return first;
+   hi=x->count;while(lo<hi){uint32_t mid=lo+(hi-lo)/2;c=nxcmp(x->bytes+x->entries[mid].key_offset,q,n);if(c>=0)lo=mid+1;else hi=mid;}return lo-1;
+  }
+  if(!soft)return x->count;
+  if(last)return first?first-1:x->count;
+  return first;
+ }
  while(lo<hi){uint32_t mid=lo+(hi-lo)/2;c=nxcmp(x->bytes+x->entries[mid].key_offset,q,n);if(c<0)lo=mid+1;else hi=mid;}
  first=lo;
  if(first<x->count&&!nxcmp(x->bytes+x->entries[first].key_offset,q,n)){
@@ -135,6 +163,13 @@ typedef struct {uint32_t recno;const unsigned char*key;} nxsortitem;
 static int nxentry_lt(const nxsortitem*a,const nxsortitem*b,uint16_t width){
  int c=nxcmp(a->key,b->key,width);
  if(c)return c<0;
+ return a->recno<b->recno;
+}
+/* TYPES-9: descending order sorts by key descending; ties keep recno
+ * ascending, matching the oracle's descending dumps. */
+static int nxentry_lt_desc(const nxsortitem*a,const nxsortitem*b,uint16_t width){
+ int c=nxcmp(a->key,b->key,width);
+ if(c)return c>0;
  return a->recno<b->recno;
 }
 static void nxput8(unsigned char*p,uint32_t v){p[0]=(unsigned char)v;p[1]=(unsigned char)(v>>8);p[2]=(unsigned char)(v>>16);p[3]=(unsigned char)(v>>24);}
@@ -168,7 +203,8 @@ size_t hrntx_build(unsigned char*img,const unsigned char*in,const hrntx_index*sh
   else s[i].key=fb;
  }
  for(i=1;i<n;i++){nxsortitem e=s[i];j=i;
-  while(j&&nxentry_lt(&e,&s[j-1],width)){s[j]=s[j-1];j--;}
+  if(shape->desc)while(j&&nxentry_lt_desc(&e,&s[j-1],width)){s[j]=s[j-1];j--;}
+  else while(j&&nxentry_lt(&e,&s[j-1],width)){s[j]=s[j-1];j--;}
   s[j]=e;
  }
  /* Partition measured from the oracle's 200-record tree: leaf i starts at
@@ -178,6 +214,7 @@ size_t hrntx_build(unsigned char*img,const unsigned char*in,const hrntx_index*sh
   * entry. m = ceil((n+1)/(max+1)). */
  m=n?(size_t)((n+1+max)/(max+1)):1;
  if(m>max)return 0; /* bounded two-level subset */
+ if(m>1&&shape->desc)return 0; /* TYPES-9: multi-page descending rebuild unmeasured */
  for(i=0;i<1024;i++)img[i]=in[i];
  for(i=0;i<m;i++){
   unsigned char*p=img+1024*(1+i);

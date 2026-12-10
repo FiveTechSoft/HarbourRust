@@ -416,6 +416,11 @@ uint64_t hrdbf_app_seek_dyn(uint64_t tag,uint64_t pay,uint64_t soft,uint64_t las
   return hrdbf_app_seek(buf,17,soft,last);
  }
  if(k==HRV_DATE&&x->field<HRDBF_MAX_FIELDS&&(hrdbf_app_state.area.fields[x->field].type=='@'||hrdbf_app_state.area.fields[x->field].type=='T')){
+  /* TYPES-9: on a DESCENDING timestamp index the oracle's date seeks are
+   * internally inconsistent (an exact seek for a day with a midnight
+   * record misses it, the next day hits it); fail by name instead of
+   * guessing (declared gap, t9 probes d5/d6/iso). */
+  if(x->desc>0)hrdbf_app_fail("hbc: DBF date seek on a descending timestamp index is unmeasured\n");
   /* TYPES-8: on a timestamp index a date cell seeks by its 8-byte day
    * prefix "YYYYMMDD" (oracle captures: CToD("12/10/2026") hits the first
    * entry of that day, a day with no entries misses; earlier 2-digit-year

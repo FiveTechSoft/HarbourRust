@@ -71,7 +71,7 @@ static hrdbf_error hrntx_file_rebuild(hrntx_file*f,const hrdbf_area*d){
   if(e){syscall3(11,(long)img,imgcap,0);syscall3(11,(long)work2,sortbytes+np+nr,0);return HRDBF_FORMAT;}
   if(f->bytes)syscall3(11,(long)f->bytes,f->size,0);
   if(f->work)syscall3(11,(long)f->work,f->work_size,0);
-  f->bytes=img;f->size=got;f->work=work2;f->work_size=sortbytes+np+nr;f->index=fresh;f->dirty=1;
+  f->bytes=img;f->size=got;f->work=work2;f->work_size=sortbytes+np+nr;hrntx_index_move(&f->index,&fresh);f->dirty=1;
   return HRDBF_OK;
  }
  max=(uint16_t)(((const unsigned char*)f->index.bytes)[18]|(((const unsigned char*)f->index.bytes)[19]<<8));
@@ -92,7 +92,7 @@ static hrdbf_error hrntx_file_rebuild(hrntx_file*f,const hrdbf_area*d){
  if(e){syscall3(11,(long)img,imgcap,0);syscall3(11,(long)work2,entrycap+np+nr,0);return HRDBF_FORMAT;}
  if(f->bytes)syscall3(11,(long)f->bytes,f->size,0);
  if(f->work)syscall3(11,(long)f->work,f->work_size,0);
- f->bytes=img;f->size=got;f->work=work2;f->work_size=sortbytes+np+nr+tsbytes;f->index=fresh;f->dirty=1;
+ f->bytes=img;f->size=got;f->work=work2;f->work_size=sortbytes+np+nr+tsbytes;hrntx_index_move(&f->index,&fresh);f->dirty=1;
  return HRDBF_OK;}
 }
 /* D7: write the live image back to the index file (open writable,

@@ -10,6 +10,10 @@ typedef struct {
  const unsigned char *bytes;size_t size;
  hrntx_entry *entries;uint32_t count;
  uint16_t width,field;
+ int desc; /* TYPES-9: entries walk in descending key order (an oracle
+            * descending NTX stores plain keys in reverse and its header
+            * flags stay zero, so the reader detects the direction from
+            * the entry order) */
 } hrntx_index;
 /* Caller provides at least dbf->count entries and scratch bytes equal to
  * ceil(file_size/1024/8) + ceil(dbf->count/8). All storage remains caller owned.
@@ -17,6 +21,12 @@ typedef struct {
 hrntx_error hrntx_open(hrntx_index*,const unsigned char*,size_t,const hrdbf_area*,
                      hrntx_entry*,size_t,unsigned char*,size_t);
 void hrntx_close(hrntx_index*);
+/* Field-wise move: a whole-struct copy compiles to `rep movsl`, which the
+ * internal assembler does not cover. */
+static inline void hrntx_index_move(hrntx_index*dst,const hrntx_index*src){
+ dst->bytes=src->bytes;dst->size=src->size;dst->entries=src->entries;
+ dst->count=src->count;dst->width=src->width;dst->field=src->field;dst->desc=src->desc;
+}
 /* Prefix semantics; a query longer than key width is truncated as in oracle.
  * Result is [0,count]; count denotes no match/end. found is always set. */
 uint32_t hrntx_seek(const hrntx_index*,const unsigned char*,size_t,int,int,int*);

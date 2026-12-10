@@ -64,7 +64,7 @@ static hrdbf_error hrntx_file_rebuild(hrntx_file*f,const hrdbf_area*d){
   if(f->handle){HANDLE h=f->handle;f->handle=0;CloseHandle(h);}
   if(f->bytes)hrdbfw_release(f->bytes);
   if(f->work)hrdbfw_release(f->work);
-  f->bytes=img;f->size=got;f->work=work2;f->work_size=sortbytes+np+nr;f->index=fresh;f->dirty=1;
+  f->bytes=img;f->size=got;f->work=work2;f->work_size=sortbytes+np+nr;hrntx_index_move(&f->index,&fresh);f->dirty=1;
   return HRDBF_OK;
  }
  max=(uint16_t)(((const unsigned char*)f->index.bytes)[18]|(((const unsigned char*)f->index.bytes)[19]<<8));
@@ -72,10 +72,14 @@ static hrdbf_error hrntx_file_rebuild(hrntx_file*f,const hrdbf_area*d){
  if(m>max)return HRDBF_LIMIT; /* bounded two-level subset */
  imgcap=1024*(size_t)(m+(m>1?2:1));
  np=(imgcap/1024+7)/8;nr=((size_t)d->count+7)/8;
+ /* TYPES-8/9: timestamp key fields need 17 encode-scratch bytes per
+  * record, mirroring the Linux port (the frozen Windows blob predates
+  * this; regenerate with mingw before it takes effect). */
+ {size_t tsbytes=(d->fields[f->index.field].type=='@'||d->fields[f->index.field].type=='T')?17*(size_t)d->count:0;
  img=allocate(imgcap);if(!img)return HRDBF_MEMORY;
- work2=allocate(sortbytes+np+nr);
+ work2=allocate(sortbytes+np+nr+tsbytes);
  if(!work2){hrdbfw_release(img);return HRDBF_MEMORY;}
- got=hrntx_build(img,(const unsigned char*)f->index.bytes,&f->index,d,work2,sortbytes);
+ got=hrntx_build(img,(const unsigned char*)f->index.bytes,&f->index,d,work2,sortbytes,tsbytes?work2+sortbytes+np+nr:0);
  if(!got){hrdbfw_release(img);hrdbfw_release(work2);return HRDBF_FORMAT;}
  fresh=(hrntx_index){0};
  e=hrntx_open(&fresh,img,got,d,(hrntx_entry*)work2,d->count,work2+entrycap,np+nr);
@@ -83,8 +87,8 @@ static hrdbf_error hrntx_file_rebuild(hrntx_file*f,const hrdbf_area*d){
  if(f->handle){HANDLE h=f->handle;f->handle=0;CloseHandle(h);}
  if(f->bytes)hrdbfw_release(f->bytes);
  if(f->work)hrdbfw_release(f->work);
- f->bytes=img;f->size=got;f->work=work2;f->work_size=sortbytes+np+nr;f->index=fresh;f->dirty=1;
- return HRDBF_OK;
+ f->bytes=img;f->size=got;f->work=work2;f->work_size=sortbytes+np+nr+tsbytes;hrntx_index_move(&f->index,&fresh);f->dirty=1;
+ return HRDBF_OK;}
 }
 /* D7: write the live image back to the index file. The snapshot's read
  * handle (share mode 0) is closed first so the exclusive write handle can
