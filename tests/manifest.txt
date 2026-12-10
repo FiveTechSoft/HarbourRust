@@ -2038,3 +2038,4 @@ neg tests/t1099_date_array_neg.hb array elements must be integers or logicals
 neg tests/t1100_date_hash_neg.hb hash values are tagged scalars
 neg tests/t1101_date_retmix_neg.hb return type mismatch
 neg tests/t1102_date_byref_neg.hb cannot infer the type of parameter
+neg tests/t1994_indexon_computed_expr.prg INDEX ON with a computed key expression is outside this increment

@@ -2453,7 +2453,7 @@ fn dbf_result(id: &str) -> Option<Ty> {
     }
     match id { "dbselect" | "dbselectalias" | "dbaliasfn" | "dbcloseall" | "dbaliasexpr" | "dbsetfound" => Some(Ty::Dyn), "dbselectfn" => Some(Ty::I64), "dbusedfn" => Some(Ty::Bool),
         "fieldget" | "dbclosearea" | "dbgotop" | "dbgobottom" | "ordlistclear" | "dbskip" | "dbffieldref" | "dbappend" | "fieldput" | "dbffieldput" | "dbcommit" | "dbdelete" | "dbrecall" | "dbgoto" | "ordcreate" | "ordsetfocus" | "dbsetorder" => Some(Ty::Dyn),
-        "recno" | "lastrec" | "reccount" | "fcount" => Some(Ty::I64), "bof" | "eof" | "deleted" | "dbusearea" | "ordlistadd" | "dbseek" | "found" => Some(Ty::Bool), _ => None }
+        "recno" | "lastrec" | "reccount" | "fcount" => Some(Ty::I64), "bof" | "eof" | "deleted" | "dbusearea" | "ordlistadd" | "dbseek" | "found" | "dbfindexon" => Some(Ty::Bool), _ => None }
 }
 
 // Generic post-order visitor over every expression of a statement list
@@ -3938,6 +3938,41 @@ fn parse_stmts(lines: &[(usize, Vec<Tok>)], i: &mut usize, out: &mut Vec<Stmt>, 
                 *i += 1;
                 continue;
             }
+            Tok::Ident(id) if id.eq_ignore_ascii_case("index")
+                && matches!(toks.get(1), Some(Tok::Ident(w)) if w.eq_ignore_ascii_case("on")) => {
+                // INDEX ON <field> TO <file> [DESCENDING] (TYPES-10), desugared onto dbfindexon.
+                // Measured on the pinned oracle (probes t10 c1/c2/e1/o1/o2/st2/k5/mp1): the
+                // file is created or silently overwritten (open or not), any open order is
+                // closed, the new order becomes the active one and the pointer moves to its
+                // top. Subset: the key is one bare field identifier; a computed key
+                // expression (UPPER(f), f+f, ...) is a named rejection here. The
+                // oracle stores the expression with the typed case (probe k5); hbc
+                // normalizes it to upper case (the lexer already lost the case).
+                let to = match toks.iter().position(|t| matches!(t, Tok::KwTo)) {
+                    Some(p) => p,
+                    None => return Err(format!("line {}: INDEX ON expects TO <file>", n)),
+                }; // TO separates the key from the target file
+                let field = match &toks[2..to] {
+                    [Tok::Ident(f)] => f.clone(),
+                    _ => return Err(format!("line {}: INDEX ON with a computed key expression is outside this increment (single field name)", n)),
+                }; // the key of this increment is one bare field name
+                let file = match toks.get(to + 1) {
+                    Some(Tok::Ident(f)) | Some(Tok::Str(f)) => f.clone(),
+                    _ => return Err(format!("line {}: INDEX ON TO takes one index file name (identifier or string)", n)),
+                }; // the target file follows the TO word
+                let (mut desc, mut k) = (false, to + 2);
+                while k < toks.len() {
+                    match &toks[k] {
+                        Tok::Ident(w) if w.eq_ignore_ascii_case("descending") && !desc => { desc = true; k += 1; }
+                        _ => return Err(format!("line {}: INDEX ON clause outside this increment (only DESCENDING)", n)),
+                    } // one clause at a time
+                } // DESCENDING is the only admitted clause
+                let base = file.rsplit(|c| c == '/' || c == '\\').next().unwrap_or("");
+                let path = if base.contains('.') { file.clone() } else { format!("{}.ntx", file) };
+                out.push(Stmt::CallStmt(n, Expr::Call("dbfindexon".to_string(), vec![Expr::Str(field.to_ascii_uppercase()), Expr::Str(path), Expr::Log(desc)])));
+                *i += 1;
+                continue; // the desugared call replaces the command line
+            } // end of the INDEX ON command arm
             Tok::Ident(id) if id.eq_ignore_ascii_case("seek") && toks.len() >= 2
                 && !matches!(toks.get(1), Some(Tok::Assign) | Some(Tok::LParen) | Some(Tok::Colon) | Some(Tok::Eq)) => {
                 // SEEK <expr> [SOFTSEEK] -> dbSeek(expr[, .T.]); LAST stays rejected.
@@ -10628,6 +10663,9 @@ fn type_expr(e: &Expr, env: &mut [Local], sigs: &mut Vec<Sig>, n: usize) -> Resu
                         if !matches!(type_expr(&args[0],env,sigs,n)?,Ty::Str|Ty::StrOwn|Ty::Dyn|Ty::I64|Ty::F64|Ty::Bool|Ty::Date){return Err(format!("line {}: NTX dbseek expects a statically typed string or a scalar Dyn value",n));}
                     } else if !matches!(type_expr(&args[0],env,sigs,n)?,Ty::Str|Ty::StrOwn){return Err(format!("line {}: NTX {} expects a statically typed string (Dyn queries are outside this increment)",n,id));}
                     for a in &args[1..]{if type_expr(a,env,sigs,n)?!=Ty::Bool{return Err(format!("line {}: NTX seek flags must be logical",n));}}
+                } else if id=="dbfindexon" {
+                    // TYPES-10: desugared INDEX ON target; a hand-written call follows the same shape.
+                    if args.len()!=3 || !matches!(&args[0],Expr::Str(_)) || !matches!(&args[1],Expr::Str(_)) || !matches!(&args[2],Expr::Log(_)) {return Err(format!("line {}: internal index creation expects a literal field name, filename and descending flag",n));}
                 } else if id=="dbskip" || id=="fieldget" {
                     if args.len()>1 || (id=="fieldget"&&args.is_empty()) {return Err(format!("line {}: {} expects {} integer argument",n,id,if id=="dbskip" {"zero or one"} else {"one"}));}
                     for a in args {if !matches!(type_expr(a,env,sigs,n)?,Ty::I64|Ty::Dyn){return Err(format!("line {}: {} expects integer position",n,id));}}
@@ -22078,6 +22116,19 @@ fn cg_expr_inner(e: &Expr, env: &[CgLocal], sigs: &[Sig], strs: &mut Vec<String>
                     if expr_ty(&args[2],env,sigs)==Ty::StrOwn && !matches!(&args[2],Expr::Var(_)) {out.push_str("    mov (%rsp), %rdi\n    call hbc_freestr\n");}
                     out.push_str("    add $16, %rsp\n    mov $1, %eax\n    xor %edx, %edx\n");
                 },
+                "dbfindexon" => {
+                    // TYPES-10 INDEX ON: hrdbf_app_indexon(field ptr,len, file
+                    // ptr,len, descending) in the SysV order of every other
+                    // hrdbf_app_* call; all three arguments are literals
+                    // (checked above), so there is nothing to release.
+                    cg_value(&args[0],env,sigs,strs,out,target);
+                    out.push_str("    sub $48, %rsp\n    mov %rax, (%rsp)\n    mov %rdx, 8(%rsp)\n");
+                    cg_value(&args[1],env,sigs,strs,out,target);
+                    out.push_str("    mov %rax, 16(%rsp)\n    mov %rdx, 24(%rsp)\n");
+                    out.push_str(if matches!(&args[2],Expr::Log(true)){"    mov $1, %eax\n"}else{"    xor %eax, %eax\n"});
+                    out.push_str("    mov %eax, 32(%rsp)\n    mov (%rsp), %rdi\n    mov 8(%rsp), %rsi\n    mov 16(%rsp), %rdx\n    mov 24(%rsp), %rcx\n    mov 32(%rsp), %r8d\n    call hrdbf_app_indexon\n");
+                    out.push_str("    xor %edx, %edx\n    add $48, %rsp\n");
+                }, // end of the dbfindexon emission
                 "ordlistadd" | "dbseek" => {
                     if id=="dbseek" && !matches!(expr_ty(&args[0],env,sigs),Ty::Str|Ty::StrOwn) {
                         // cg_data_value normalizes the Dyn operand to an

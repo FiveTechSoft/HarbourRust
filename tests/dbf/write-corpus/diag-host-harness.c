@@ -25,6 +25,7 @@ long hrdbf_test_open_dbf(const char *path,int writable){
  return open(path,writable?O_RDWR:O_RDONLY);
 }
 void *hrdbf_test_allocate(size_t n){return mmap(0,n,PROT_READ|PROT_WRITE,MAP_PRIVATE|MAP_ANONYMOUS,-1,0);}
+long hrdbf_test_open_create(const char *path){return open(path,O_WRONLY|O_CREAT|O_TRUNC,0666);}
 #define HRDBF_TEST_SEAMS 1
 #include "hrdbf.c"
 #include "hrdbf_file_linux.c"

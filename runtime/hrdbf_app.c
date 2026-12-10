@@ -306,6 +306,50 @@ void hrdbf_app_skip(int64_t n){
  else{m=(uint64_t)(-(n+1))+1;if(m>hrdbf_app_pos){hrdbf_app_pos=0;d->bof=1;}else hrdbf_app_pos-=m;}
  hrdbf_app_order_sync();
 }
+
+/* TYPES-10: INDEX ON <field> TO <file> [DESCENDING], native creation. The
+ * oracle (probes t10 c1/o1/o2/st2/x1) creates or silently truncates the
+ * file (open or not), closes any open order, installs the new one as the
+ * active order and leaves the pointer at its top; without an open table it
+ * raises DBCMD/2001 (a GUI box that hangs under -gtstd, so a named failure
+ * here). The key is one bare field: character (raw bytes), date (8 raw
+ * bytes) or timestamp (17-byte encoded, TYPES-8). Numeric keys are
+ * measured but unimplemented (negative-key complement code, probe k3). */
+uint64_t hrdbf_app_indexon(const unsigned char*fp,size_t flen,const unsigned char*pp,size_t plen,uint64_t desc){
+ char path[HRDBF_APP_PATH_MAX];size_t i,dot=0,last=0;unsigned field;hrdbf_error err;
+ hrdbf_app_require();
+ if(!plen||plen>sizeof(path)-5)hrdbf_app_fail("hbc: DBF index filename length outside supported range\n");
+ for(i=0;i<plen;i++){if(!pp[i])hrdbf_app_fail("hbc: DBF index filename contains NUL\n");path[i]=(char)pp[i];if(pp[i]=='/'
+#ifdef _WIN32
+ ||pp[i]=='\\'
+#endif
+ )last=i+1;}
+ for(i=last;i<plen;i++)if(pp[i]=='.')dot=1;
+ if(!dot){path[plen++]='.';path[plen++]='n';path[plen++]='t';path[plen++]='x';}path[plen]=0;
+ field=HRDBF_MAX_FIELDS;
+ for(i=0;i<hrdbf_app_state.area.nfields&&flen<=11;i++){
+  size_t j;const hrdbf_field*fd=&hrdbf_app_state.area.fields[i];
+  for(j=0;j<flen&&j<11&&fd->name[j]&&cxupper(fp[j])==cxupper(fd->name[j]);j++);
+  if(j==flen&&(j==11||!fd->name[j])){field=(unsigned)i;break;}
+ }
+ if(field==HRDBF_MAX_FIELDS)hrdbf_app_fail("hbc: DBF index key field not found in the open table\n");
+ {unsigned ty=hrdbf_app_state.area.fields[field].type;
+  if(ty=='N')hrdbf_app_fail("hbc: DBF INDEX ON over a numeric field is outside this increment (negative-key encoding measured, unimplemented)\n");
+  if(ty!='C'&&ty!='D'&&ty!='@'&&ty!='T')hrdbf_app_fail("hbc: DBF INDEX ON over this field type is outside this increment (character, date and timestamp keys)\n");}
+ if(hrdbf_app_shared)hrdbf_app_fail("hbc: DBF index creation on a shared=.T. open is outside this increment (index lock protocol)\n");
+ {unsigned ty=hrdbf_app_state.area.fields[field].type;uint32_t w=(ty=='@'||ty=='T')?17:hrdbf_app_state.area.fields[field].width;uint32_t mx=(1022/(w+8+2))-1;mx&=~1u;
+  if((uint32_t)hrdbf_app_state.area.count>mx)hrdbf_app_fail("hbc: DBF INDEX ON over more than one index page is outside this increment (the oracle's page split follows the physical record order, probe mp1)\n");}
+ if(hrdbf_app_order.index.bytes){
+  if(hrntx_file_flush(&hrdbf_app_order,hrdbf_app_ntxpath))hrdbf_app_fail("hbc: DBF index flush failed\n");
+  if(hrntx_file_close(&hrdbf_app_order))hrdbf_app_fail("hbc: DBF index close failed\n");
+  hrdbf_app_order_active=0;hrdbf_app_pos=0;hrdbf_app_ntxpath[0]=0;
+ }
+ err=hrntx_file_create(&hrdbf_app_order,path,&hrdbf_app_state.area,field,fp,flen,desc?1:0);
+ if(err)hrdbf_app_fail(err==HRDBF_LIMIT?"hbc: DBF INDEX ON over more than one index page is outside this increment (the oracle's page split follows the physical record order, probe mp1)\n":err==HRDBF_TYPE?"hbc: DBF INDEX ON over this field type is outside this increment (character, date and timestamp keys)\n":"hbc: DBF index creation failed (format or I/O)\n");
+ {size_t k;for(k=0;k<=plen&&k<sizeof hrdbf_app_ntxpath;k++)hrdbf_app_ntxpath[k]=path[k];}
+ hrdbf_app_order_active=1;hrdbf_app_top();return 1;
+}
+
 uint64_t hrdbf_app_order_add(const unsigned char*p,size_t len){
  char path[HRDBF_APP_PATH_MAX];size_t i,last=0,end;int dot=0,same=1;hrdbf_error err;
  hrdbf_app_require();
@@ -403,9 +447,11 @@ uint64_t hrdbf_app_seek_dyn(uint64_t tag,uint64_t pay,uint64_t soft,uint64_t las
   n=hrdbf_app_pad_ll(r,x->width,buf);
   return hrdbf_app_seek((const unsigned char*)buf,n,soft,last);
  }
- if((k==17||k==HRV_DATE)&&!pay){hrdbf_app_seek_miss_end(x);return 0;}
+ if((k==17||k==HRV_DATE)&&!pay&&!(k==HRV_DATE&&x->field<HRDBF_MAX_FIELDS&&hrdbf_app_state.area.fields[x->field].type=='D')){hrdbf_app_seek_miss_end(x);return 0;}
  /* TYPES-8: an empty date or timestamp cell never seeks, even though the
-  * blank record's key is all zeros (oracle capture types8 p5). */
+  * blank record's key is all zeros (oracle capture types8 p5). TYPES-10:
+  * on a DATE index an empty date seeks the blank key (eight spaces) and
+  * hits the blank record (oracle ds1), so the miss above skips it. */
  if(k==17){
   /* TYPES-8: a timestamp cell (static hb_DateTime or '@'/'T' field read)
    * seeks by its 17-byte ASCII index key (oracle capture t8-i2: exact hit;
@@ -429,6 +475,15 @@ uint64_t hrdbf_app_seek_dyn(uint64_t tag,uint64_t pay,uint64_t soft,uint64_t las
    * On a character index a date cell stays a guaranteed miss below. */
   unsigned char buf[8];unsigned v=(unsigned)pay,i;
   for(i=8;i>0;i--){buf[i-1]=(unsigned char)('0'+v%10);v/=10;}
+  return hrdbf_app_seek(buf,8,soft,last);
+ }
+ if(k==HRV_DATE&&x->field<HRDBF_MAX_FIELDS&&hrdbf_app_state.area.fields[x->field].type=='D'){
+  /* TYPES-10: on a date index a date cell seeks the 8-byte day key
+   * "YYYYMMDD"; an empty date seeks the blank key of eight spaces (oracle
+   * ds1: both hit the blank record, a soft miss lands past the end). */
+  unsigned char buf[8];unsigned v=(unsigned)pay,i;
+  if(!pay){for(i=0;i<8;i++)buf[i]=' ';}
+  else for(i=8;i>0;i--){buf[i-1]=(unsigned char)('0'+v%10);v/=10;}
   return hrdbf_app_seek(buf,8,soft,last);
  }
  hrdbf_app_seek_miss_end(x);return 0;

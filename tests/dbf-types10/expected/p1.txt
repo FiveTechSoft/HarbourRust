@@ -1,0 +1,8 @@
+
+tras:          5 .F. .F.
+         5 [CARLOS              ]
+         1 [MARTA               ]
+         3 [MARTA               ]
+         2 [alba                ]
+         4 [zulema              ]
+fin|rc 0

@@ -90,6 +90,58 @@ static hrdbf_error hrntx_file_rebuild(hrntx_file*f,const hrdbf_area*d){
  f->bytes=img;f->size=got;f->work=work2;f->work_size=sortbytes+np+nr+tsbytes;hrntx_index_move(&f->index,&fresh);f->dirty=1;
  return HRDBF_OK;}
 }
+
+/* TYPES-10: INDEX ON native creation; mirrors the Linux twin line for line
+ * so the next blob regeneration keeps compiling. The embedded Windows blob
+ * stays frozen until then, so this path is unmeasured on Windows (no wine
+ * here). */
+static hrdbf_error hrntx_file_create(hrntx_file*f,const char*path,const hrdbf_area*d,unsigned field,const unsigned char*expr,size_t exprlen,int desc){
+ size_t sortbytes,imgcap,np,nr,tsbytes,got,i,cap,pos=0;unsigned char*img,*work2;hrntx_index fresh;
+ uint16_t width,item,max;unsigned ty;WCHAR wide[260];HANDLE h;DWORD done;
+ if(!d->open||field>=d->nfields||!exprlen||exprlen>255)return HRDBF_FORMAT;
+ ty=d->fields[field].type;
+ if(ty!='C'&&ty!='D'&&ty!='@'&&ty!='T')return HRDBF_TYPE;
+ width=(ty=='@'||ty=='T')?17:d->fields[field].width;
+ item=(uint16_t)(width+8);
+ max=(uint16_t)(1022u/((unsigned)item+2u)-1u);max=(uint16_t)(max&~1u);
+ if(!max||(size_t)d->count>max)return HRDBF_LIMIT;
+ sortbytes=16*(size_t)d->count+16;
+ imgcap=2048;cap=(size_t)d->count*sizeof(hrntx_entry);np=(imgcap/1024+7)/8;nr=((size_t)d->count+7)/8;
+ tsbytes=(ty=='@'||ty=='T')?17*(size_t)d->count:0;
+ img=allocate(imgcap);if(!img)return HRDBF_MEMORY;
+ work2=allocate(sortbytes+np+nr+tsbytes);
+ if(!work2){hrdbfw_release(img);return HRDBF_MEMORY;}
+ for(i=0;i<imgcap;i++)img[i]=0;
+ img[0]=6;img[2]=1;
+ img[12]=(unsigned char)item;img[13]=(unsigned char)(item>>8);
+ img[14]=(unsigned char)width;
+ img[16]=d->fields[field].decimals;
+ img[18]=(unsigned char)max;img[19]=(unsigned char)(max>>8);
+ img[20]=(unsigned char)(max>>1);img[21]=(unsigned char)((max>>1)>>8);
+ for(i=0;i<exprlen;i++)img[22+i]=expr[i];
+ if(desc)img[280]=1;
+ for(i=0;i<=max;i++){size_t o=2+2*(size_t)(max+1)+(size_t)i*item;img[1024+2+2*i]=(unsigned char)o;img[1024+2+2*i+1]=(unsigned char)(o>>8);}
+ {hrntx_index shape=(hrntx_index){0};shape.width=width;shape.field=(uint16_t)field;shape.desc=desc?1:0;
+  got=hrntx_build(img,img,&shape,d,work2,sortbytes,tsbytes?work2+sortbytes+np+nr:0);}
+ if(!got){hrdbfw_release(img);hrdbfw_release(work2);return HRDBF_FORMAT;}
+ fresh=(hrntx_index){0};
+ {hrntx_error xe=hrntx_open(&fresh,img,got,d,(hrntx_entry*)work2,d->count,work2+cap,np+nr);
+  if(xe){hrdbfw_release(img);hrdbfw_release(work2);return HRDBF_FORMAT;}}
+ if(!hrdbfw_path(path,wide)){hrdbfw_release(img);hrdbfw_release(work2);return HRDBF_IO;}
+ h=CreateFileW(wide,GENERIC_WRITE,0,0,CREATE_ALWAYS,FILE_ATTRIBUTE_NORMAL,0);
+ if(h==INVALID_HANDLE_VALUE){hrdbfw_release(img);hrdbfw_release(work2);return HRDBF_IO;}
+ while(pos<got){done=0;
+  if(!WriteFile(h,img+pos,(DWORD)(got-pos),&done,0)||!done){CloseHandle(h);hrdbfw_release(img);hrdbfw_release(work2);return HRDBF_IO;}
+  pos+=done;}
+ if(!CloseHandle(h)){hrdbfw_release(img);hrdbfw_release(work2);return HRDBF_IO;}
+ if(f->handle){HANDLE r=f->handle;f->handle=0;CloseHandle(r);}
+ if(f->bytes)hrdbfw_release(f->bytes);
+ if(f->work)hrdbfw_release(f->work);
+ f->bytes=img;f->size=got;f->work=work2;f->work_size=sortbytes+np+nr+tsbytes;f->dirty=0;f->cdx=0;
+ hrntx_index_move(&f->index,&fresh);
+ return HRDBF_OK;
+}
+
 /* D7: write the live image back to the index file. The snapshot's read
  * handle (share mode 0) is closed first so the exclusive write handle can
  * open; the caller flushes at dbCloseArea, then closes. */

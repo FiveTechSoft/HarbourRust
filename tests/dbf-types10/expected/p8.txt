@@ -1,0 +1,6 @@
+
+recno-tras:          5
+top:          5
+top-natural:          1
+top-orden:          5
+fin|rc 0

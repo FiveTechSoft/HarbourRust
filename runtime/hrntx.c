@@ -101,6 +101,12 @@ hrntx_error hrntx_open(hrntx_index*x,const unsigned char*b,size_t size,const hrd
    * comparing. */
   if(width!=17)return HRNTX_SUBSET;
   w.tstype=1;
+ }else if(d->fields[field].type=='D'){
+  /* TYPES-10: a date field admits its 8 raw bytes ("YYYYMMDD", a blank
+   * field keys as eight spaces, oracle k4 dump) as the index key; the
+   * verify pass compares the record bytes like a character field. */
+  if(width!=8)return HRNTX_SUBSET;
+  w.tstype=0;
  }else{
   if(d->fields[field].type!='C'||d->fields[field].width!=width)return HRNTX_SUBSET;
   w.tstype=0;
