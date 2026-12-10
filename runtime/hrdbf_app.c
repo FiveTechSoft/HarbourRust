@@ -407,6 +407,10 @@ uint64_t hrdbf_app_seek_dyn(uint64_t tag,uint64_t pay,uint64_t soft,uint64_t las
 }
 uint64_t hrdbf_app_recno(void){hrdbf_app_require();return hrdbf_app_state.area.recno;}
 uint64_t hrdbf_app_lastrec(void){hrdbf_app_require();return hrdbf_app_state.area.count;}
+/* TYPES-5: RecCount() is the physical record count like LastRec(), but the
+ * oracle returns 0 when no workarea is open where LastRec() raises (oracle
+ * captures). */
+uint64_t hrdbf_app_reccount(void){if(!hrdbf_app_state.area.open)return 0;return hrdbf_app_state.area.count;}
 uint64_t hrdbf_app_fcount(void){hrdbf_app_require();return hrdbf_app_state.area.nfields;}
 /* x5: dbGoto(n), measured against real Harbour (native Windows, o1/o3):
  * n in 1..LastRec() -> physical record n, Eof/Bof .F., Found() reset; with

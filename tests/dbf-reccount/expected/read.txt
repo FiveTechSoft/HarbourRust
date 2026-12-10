@@ -1,0 +1,5 @@
+
+sin area:          0 |
+tres (1 borrado):          3          3 |
+tras cerrar:          0 |
+vacia:          0 |rc 0

@@ -2453,7 +2453,7 @@ fn dbf_result(id: &str) -> Option<Ty> {
     }
     match id { "dbselect" | "dbselectalias" | "dbaliasfn" | "dbcloseall" | "dbaliasexpr" | "dbsetfound" => Some(Ty::Dyn), "dbselectfn" => Some(Ty::I64), "dbusedfn" => Some(Ty::Bool),
         "fieldget" | "dbclosearea" | "dbgotop" | "dbgobottom" | "ordlistclear" | "dbskip" | "dbffieldref" | "dbappend" | "fieldput" | "dbffieldput" | "dbcommit" | "dbdelete" | "dbrecall" | "dbgoto" | "ordcreate" | "ordsetfocus" | "dbsetorder" => Some(Ty::Dyn),
-        "recno" | "lastrec" | "fcount" => Some(Ty::I64), "bof" | "eof" | "deleted" | "dbusearea" | "ordlistadd" | "dbseek" | "found" => Some(Ty::Bool), _ => None }
+        "recno" | "lastrec" | "reccount" | "fcount" => Some(Ty::I64), "bof" | "eof" | "deleted" | "dbusearea" | "ordlistadd" | "dbseek" | "found" => Some(Ty::Bool), _ => None }
 }
 
 // Generic post-order visitor over every expression of a statement list
@@ -22270,7 +22270,7 @@ fn cg_expr_inner(e: &Expr, env: &[CgLocal], sigs: &[Sig], strs: &mut Vec<String>
                     }
                 },
                 _ => {
-                    let helper=match id.as_str(){"dbclosearea"=>"close","dbgotop"=>"top","dbgobottom"=>"bottom","ordlistclear"=>"order_clear","found"=>"found","recno"=>"recno","lastrec"=>"lastrec","fcount"=>"fcount","bof"=>"bof","eof"=>"eof","deleted"=>"deleted",_=>unreachable!()};
+                    let helper=match id.as_str(){"dbclosearea"=>"close","dbgotop"=>"top","dbgobottom"=>"bottom","ordlistclear"=>"order_clear","found"=>"found","recno"=>"recno","lastrec"=>"lastrec","reccount"=>"reccount","fcount"=>"fcount","bof"=>"bof","eof"=>"eof","deleted"=>"deleted",_=>unreachable!()};
                     out.push_str(&format!("    call hrdbf_app_{}\n",helper));
                     if matches!(id.as_str(),"dbclosearea"|"dbgotop"|"dbgobottom"|"ordlistclear"){out.push_str("    mov $1, %eax\n    xor %edx, %edx\n");}
                 }
