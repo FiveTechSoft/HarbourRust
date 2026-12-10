@@ -408,10 +408,55 @@ hrdbf_error hrdbf_write_logical(unsigned char *rec, const hrdbf_field *f,
 hrdbf_error hrdbf_write_blank(unsigned char *rec, const hrdbf_field *f){
  unsigned char *dst=rec+f->offset;
  if(f->type!='C'&&f->type!='N'&&f->type!='D'&&f->type!='L'&&f->type!='F'&&f->type!='I')return HRDBF_TYPE;
- /* TYPES-2: I is a 4-byte binary integer; its blank is four zero bytes, not
-  * spaces (oracle byte dump of APPEND BLANK). */
+ /* TYPES-2: I is a binary integer; its blank is zero bytes, not spaces
+  * (oracle byte dump of APPEND BLANK). */
  fill(dst,f->width,f->type=='I'?0:' ');
  return HRDBF_OK;
+}
+
+/* TYPES-3: Y <- numeric. The field stores a little-endian int64 scaled by
+ * 10^4 (oracle byte dumps: 12.5 is 125000; decimals is always 4). Digits
+ * dropped on the way to the stored scale round half away from zero
+ * (-0.00005 -> -0.0001), digits added multiply, all oracle-measured. Out of
+ * the int64 range the oracle shows a DBFNTX/1021 box and waits for a key;
+ * hbc names it (HRDBF_LIMIT). */
+static hrdbf_error put_int64(unsigned char *rec, const hrdbf_field *f, int64_t v){
+ unsigned char *dst=rec+f->offset;uint64_t u=(uint64_t)v;unsigned i;
+ for(i=0;i<8;i++){dst[i]=(unsigned char)u;u>>=8;}
+ return HRDBF_OK;
+}
+hrdbf_error hrdbf_write_int64_scaled(unsigned char *rec, const hrdbf_field *f,
+                                     int64_t scaled, unsigned decimals){
+ uint64_t div=1;unsigned i;
+ if(f->type!='I'||f->width!=8)return HRDBF_TYPE;
+ if(decimals>17)return HRDBF_LIMIT;
+ if(decimals>f->decimals){
+  for(i=0;i<decimals-f->decimals;i++)div*=10;
+  { /* round half away from zero at the kept digits */
+   int64_t q=scaled/(int64_t)div,r=scaled%(int64_t)div;
+   if(r<0)r=-r;
+   if(2*r>=(int64_t)div)q+=scaled<0?-1:1;
+   return put_int64(rec,f,q);
+  }
+ }
+ for(i=0;i<f->decimals-decimals;i++){
+  if(scaled>INT64_MAX/10||scaled<INT64_MIN/10)return HRDBF_LIMIT;
+  scaled*=10;
+ }
+ return put_int64(rec,f,scaled);
+}
+hrdbf_error hrdbf_write_int64_double(unsigned char *rec, const hrdbf_field *f,
+                                     double v){
+ double scaled=v;unsigned i;int64_t q;
+ if(f->type!='I'||f->width!=8)return HRDBF_TYPE;
+ for(i=0;i<f->decimals;i++)scaled*=10;
+ if(scaled>9.223372036854775807e18||scaled< -9.223372036854775808e18)return HRDBF_LIMIT;
+ q=(int64_t)scaled;
+ { /* round half away from zero at the kept digits */
+  double frac=scaled-(double)q;
+  if(frac>=0.5)q++;else if(frac<=-0.5)q--;
+ }
+ return put_int64(rec,f,q);
 }
 
 /* TYPES-2: I <- numeric. The field stores a little-endian int32 scaled by
@@ -431,7 +476,7 @@ static hrdbf_error put_int32(unsigned char *rec, const hrdbf_field *f, int64_t v
 hrdbf_error hrdbf_write_int32_scaled(unsigned char *rec, const hrdbf_field *f,
                                      int64_t scaled, unsigned decimals){
  uint64_t div=1;unsigned i;
- if(f->type!='I')return HRDBF_TYPE;
+ if(f->type!='I'||f->width!=4)return HRDBF_TYPE;
  if(f->decimals>17||decimals>17)return HRDBF_LIMIT;
  if(decimals>f->decimals){
   for(i=0;i<decimals-f->decimals;i++)div*=10;
@@ -453,7 +498,7 @@ hrdbf_error hrdbf_write_int32_scaled(unsigned char *rec, const hrdbf_field *f,
 hrdbf_error hrdbf_write_int32_double(unsigned char *rec, const hrdbf_field *f,
                                      double v){
  double scaled=v;unsigned i;int64_t q;
- if(f->type!='I')return HRDBF_TYPE;
+ if(f->type!='I'||f->width!=4)return HRDBF_TYPE;
  for(i=0;i<f->decimals;i++)scaled*=10;
  if(scaled>2147483647.0||scaled< -2147483648.0)return HRDBF_LIMIT;
  q=(int64_t)scaled; /* truncation toward zero, the oracle rule above */

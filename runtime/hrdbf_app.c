@@ -574,11 +574,21 @@ void hrdbf_app_fieldput(int64_t n,uint64_t tag,uint64_t pay){
   * (hrdbf_write_int32_*). NIL or a non-numeric is a type mismatch, where the
   * oracle shows a DBFNTX/1020 box (hbc names it, declared gap). */
  case 'I':
-  if(k==HRV_FIELD_NUMERIC)e=hrdbf_write_int32_scaled(rec,fd,(int64_t)pay,hrv_decimals(c));
+  if(fd->width==8){ /* TYPES-3: int64 (the on-disk DBFNTX Currency form) */
+   if(k==HRV_FIELD_NUMERIC)e=hrdbf_write_int64_scaled(rec,fd,(int64_t)pay,hrv_decimals(c));
+   else if(k==HRV_I64||k==HRV_I64_LITERAL)e=hrdbf_write_int64_scaled(rec,fd,(int64_t)pay,0);
+   else if(k==HRV_DOUBLE){union{uint64_t u;double d;}v;v.u=(tag&HR_DYN_FLOAT_HEAP)?((const uint64_t*)pay)[0]:pay;e=hrdbf_write_int64_double(rec,fd,v.d);}
+   else e=HRDBF_TYPE;
+  }
+  else if(k==HRV_FIELD_NUMERIC)e=hrdbf_write_int32_scaled(rec,fd,(int64_t)pay,hrv_decimals(c));
   else if(k==HRV_I64||k==HRV_I64_LITERAL)e=hrdbf_write_int32_scaled(rec,fd,(int64_t)pay,0);
   else if(k==HRV_DOUBLE){union{uint64_t u;double d;}v;v.u=(tag&HR_DYN_FLOAT_HEAP)?((const uint64_t*)pay)[0]:pay;e=hrdbf_write_int32_double(rec,fd,v.d);}
   else e=HRDBF_TYPE;
   break;
+ /* TYPES-3: Y <- numeric kinds as a little-endian int64 scaled by 10^4;
+  * rounding and the range limit are oracle-measured (hrdbf_write_int64_*).
+  * NIL or a non-numeric is a type mismatch, where the oracle shows a
+  * DBFNTX/1020 box (hbc names it, declared gap). */
  case 'M':
   if(k==HRV_STR_OWN||k==HRV_STR_BORROW){
    size_t vl=((const uint64_t*)pay)[-1];

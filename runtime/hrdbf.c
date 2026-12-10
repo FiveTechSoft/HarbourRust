@@ -80,7 +80,15 @@ hrdbf_error hrdbf_get(const hrdbf_area *a,unsigned n,hrdbf_value *v){
   * dumps). It displays as a width-10 numeric (oracle: an empty I prints
   * 0 right-justified in 10, int32 min shows the xBase asterisk overflow),
   * so the field width byte (4) is overridden for the numeric item. */
- if(f->type=='I'){uint32_t u=(uint32_t)p[0]|((uint32_t)p[1]<<8)|((uint32_t)p[2]<<16)|((uint32_t)p[3]<<24);v->scaled=(int32_t)u;v->width=f->decimals?10+f->decimals+1:10;return HRDBF_OK;}
+ if(f->type=='I'&&f->width==4){uint32_t u=(uint32_t)p[0]|((uint32_t)p[1]<<8)|((uint32_t)p[2]<<16)|((uint32_t)p[3]<<24);v->scaled=(int32_t)u;v->width=f->decimals?10+f->decimals+1:10;return HRDBF_OK;}
+ /* TYPES-3: an I field of width 8 is a little-endian int64 scaled by
+  * 10^decimals (oracle byte dumps). It is also the on-disk form of a
+  * Currency field under DBFNTX: dbCreate writes type 'I', width 8, dec 4
+  * for "Y". It displays as a width-20 numeric, 20+decimals+1 with decimals
+  * (oracle captures). A true 'Y' descriptor byte (VFP currency) stays
+  * rejected: its write path needs a currency item hbc does not have, and
+  * the oracle itself fails REPLACE with a plain double there (DBFNTX/1020). */
+ if(f->type=='I'){uint64_t u=(uint64_t)p[0]|((uint64_t)p[1]<<8)|((uint64_t)p[2]<<16)|((uint64_t)p[3]<<24)|((uint64_t)p[4]<<32)|((uint64_t)p[5]<<40)|((uint64_t)p[6]<<48)|((uint64_t)p[7]<<56);v->scaled=(int64_t)u;v->width=f->decimals?20+f->decimals+1:20;return HRDBF_OK;}
  c=*p;if(c=='T'||c=='t'||c=='Y'||c=='y')v->logical=1;
  else if(c!='F'&&c!='f'&&c!='N'&&c!='n'&&c!='?'&&c!=' ')return HRDBF_DATA;
  return HRDBF_OK;
@@ -129,7 +137,7 @@ hrdbf_error hrdbf_open_memo(hrdbf_area *a,const unsigned char *b,size_t size,con
   else if(f->type=='L'){if(f->width!=1||f->decimals){dset(a,"L field '");dname(a,f->name);dcat(a,"' width must be 1 with no decimals");return HRDBF_FORMAT;}}
   else if(f->type=='D'){if(f->width!=8||f->decimals){dset(a,"D field '");dname(a,f->name);dcat(a,"' width must be 8 with no decimals");return HRDBF_FORMAT;}}
   else if(f->type=='M'&&memo){if(f->width!=10||f->decimals){dset(a,"M field '");dname(a,f->name);dcat(a,"' width must be 10 with no decimals");return HRDBF_FORMAT;}}
-  else if(f->type=='I'){if(f->width!=4||f->decimals>17){dset(a,"I field '");dname(a,f->name);dcat(a,"' width must be 4 with no more than 17 decimals (binary integer)");return HRDBF_FORMAT;}}
+  else if(f->type=='I'){if((f->width!=4&&f->width!=8)||f->decimals>17){dset(a,"I field '");dname(a,f->name);dcat(a,"' width must be 4 or 8 with no more than 17 decimals (binary integer)");return HRDBF_FORMAT;}}
   else{dset(a,"field '");dname(a,f->name);dcat(a,"' has unsupported type '");{char c[2]={(char)f->type,0};if(f->type<32||f->type>126)c[0]='?';dcat(a,c);}dcat(a,"' (only C/N/D/L/F/I, no memo)");return HRDBF_TYPE;}
   off+=f->width;if(off>65535){dset(a,"field widths exceed the 65535 record limit");return HRDBF_LIMIT;}pos+=32;
  }
