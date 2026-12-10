@@ -124,7 +124,10 @@ TARGET = '--target=macho-arm64'  # --target=macho runs the same battery on Intel
 # Full total:1374+6+4+38+9 =1431,14 named REJ on both Mac targets.
 # LABEL-AUDIT-1 adds t1711_dyn_cstr_collision_pos (Dyn hb_CStr label
 # collision fixture): +1.
-EXPECTED_MANIFEST_ROWS = 1375
+# DATE-BATTERY-FIX-1 counts the six Date battery positives (t1087-t1091,
+# t1093, added without a bump in 17063e76) and the t1096 reclassification
+# from negative to positive (date+number compiles, oracle-measured): +7.
+EXPECTED_MANIFEST_ROWS = 1382
 # Post-run m_clie.dbf SHA-256 per DBF acceptance test (generated on Linux,
 # stdout checked against the committed expectations). t4 appends records:
 # dbAppend rewrites the header last-update date (bytes 1-3, YY MM DD of the
