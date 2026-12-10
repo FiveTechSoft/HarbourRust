@@ -4,6 +4,9 @@ Short notes on changes that alter published behavior. The tests have no README. 
 
 ## Unreleased
 
+### PUBLISHED SEMANTICS CHANGE: five literal `hb_gtInfo` calls on Linux (technical decision delegated by the owner, taken by the agent)
+Ordinary Linux targets now return NIL for the measured text-driver calls: one-argument DESKTOPROWS and DESKTOPCOLS queries, and CODEPAGE with 255, FONTWIDTH with 6, and FONTSIZE with 12. The calls do not change terminal state or synthesize dimensions. Other selectors, argument shapes and targets are rejected, as are programs that need the macro or MEMVAR runtime, regardless of declaration order. The original `wcecon.prg` still does not compile; the next reported blocker is `hb_cdpSelect`.
+
 ### PUBLISHED SEMANTICS CHANGE: create the first structural DBFCDX tag on Linux (technical decision delegated by the owner, taken by the agent)
 `INDEX ON <character field> TAG <identifier>` now creates the first structural CDX on an exclusive writable DBFCDX area when the rows fit one root leaf. The current workarea supplies the sibling path; the parser does not choose an extension. An existing CDX or an already marked DBF is rejected before writing. After creating and reopening the new CDX, the writer marks byte 28 of the DBF header. Recoverable errors leave the DBF unchanged and remove the newly created CDX; a cleanup failure is reported and can leave the new CDX behind. This is not atomic across interruption or concurrent path manipulation. The Harbour reader sees the same tag and row order; the DBF bytes match, but this CDX writer uses uncompressed leaf keys. A second tag, calculated keys, non-character fields, larger indexes, and non-Linux creation are outside this change. The Windows and macro blobs are unchanged.
 

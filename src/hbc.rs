@@ -111,6 +111,7 @@ thread_local! {
     static AMP_STRINGS: std::cell::RefCell<Vec<(String, usize)>> = std::cell::RefCell::new(Vec::new());
     static AMP_MEMVARS: std::cell::RefCell<std::collections::HashSet<String>> = std::cell::RefCell::new(std::collections::HashSet::new());
     static PARSE_MEMVARS: std::cell::RefCell<std::collections::HashSet<String>> = std::cell::RefCell::new(std::collections::HashSet::new());
+    static LITERAL_GT_USE: std::cell::Cell<Option<(usize, &'static str)>> = const {std::cell::Cell::new(None)};
     static MACRO_CONTEXT: std::cell::Cell<bool> = const {std::cell::Cell::new(false)};
     // Str(Dyn) seen by the checker. Single-thread programs validate it
     // through the macro context (hrmacro_str_check); threaded programs use
@@ -1898,6 +1899,10 @@ impl P {
                 }
                 if self.peek() == Some(&Tok::LParen) {
                     self.pos += 1;
+                    // Remember the source shape before arithmetic folding erases it.
+                    let id = if id.eq_ignore_ascii_case("hb_gtinfo") && gtinfo_literal_args(&self.toks[self.pos..]) {
+                        INTERNAL_GTINFO.to_string()
+                    } else { id };
                     let mut args: Vec<Expr> = Vec::new();
                     if self.peek() != Some(&Tok::RParen) {
                         loop {
@@ -2469,7 +2474,9 @@ fn visit_expr_mut(e: &mut Expr, ln: usize, f: &mut dyn FnMut(&mut Expr, usize)) 
         Expr::Send(r, _, args) => { visit_expr_mut(r, ln, f); for x in args.iter_mut() { visit_expr_mut(x, ln, f); } }
         Expr::HashLit(kv) => for (k, v) in kv.iter_mut() { visit_expr_mut(k, ln, f); visit_expr_mut(v, ln, f); },
         Expr::BlockLit(_, _, body) => for x in body.iter_mut() { visit_expr_mut(x, ln, f); },
-        _ => {}
+        Expr::FloatV(..) | Expr::Float(..) | Expr::Int(_) | Expr::Str(_) | Expr::Var(_)
+        | Expr::Inc(..) | Expr::ByRef(_) | Expr::RefEval(_) | Expr::FuncRef(_)
+        | Expr::DArrNew | Expr::SelfObj | Expr::SelfGet(_) | Expr::Nil | Expr::Log(_) => {}
     }
     f(e, ln);
 }
@@ -2516,7 +2523,9 @@ fn visit_stmts_mut(ss: &mut [Stmt], f: &mut dyn FnMut(&mut Expr, usize)) {
             Stmt::ForEachMulti(_, _, cs, body, _) => { for c in cs { visit_expr_mut(c, ln, f); } visit_stmts_mut(body, f); }
             Stmt::Switch(_, sel, arms, other) => { visit_expr_mut(sel, ln, f); for (_, _, b) in arms.iter_mut() { visit_stmts_mut(b, f); } if let Some((_, b)) = other { visit_stmts_mut(b, f); } }
             Stmt::Try(_, b, c, fin) => { visit_stmts_mut(b, f); if let Some((_, cb)) = c { visit_stmts_mut(cb, f); } if let Some(fb) = fin { visit_stmts_mut(fb, f); } }
-            _ => {}
+            Stmt::Ret(_, None) | Stmt::MemvarDecl(..) | Stmt::MemvarUse(..)
+            | Stmt::HClear(..) | Stmt::HMerge(..) | Stmt::Exit(_) | Stmt::Loop(_)
+            | Stmt::CatchBind(..) => {}
         }
     }
 }
@@ -2700,6 +2709,25 @@ thread_local! {
 // ValType calls implement predicate semantics, not source-level RTL lookup.
 const INTERNAL_VALTYPE: &str = "\0valtype";
 const INTERNAL_STOD: &str = "\0date_literal";
+const INTERNAL_GTINFO: &str = "\0gtinfo_literal";
+
+fn gtinfo_literal_args(toks: &[Tok]) -> bool {
+    fn literal(toks: &[Tok]) -> Option<(&str, &[Tok])> {
+        let grouping = toks.iter().take_while(|tok| **tok == Tok::LParen).count();
+        let Tok::Int(value) = toks.get(grouping)? else { return None; };
+        let tail = &toks[grouping + 1..];
+        if !tail.get(..grouping)?.iter().all(|t| *t == Tok::RParen) { return None; }
+        Some((value.as_str(), &tail[grouping..]))
+    }
+    match literal(toks) {
+        Some(("20" | "21", [Tok::RParen, ..])) => true,
+        Some((selector, [Tok::Comma, tail @ ..])) => matches!((selector, literal(tail)),
+            ("25", Some(("255", [Tok::RParen, ..]))) |
+            ("5", Some(("6", [Tok::RParen, ..]))) |
+            ("4", Some(("12", [Tok::RParen, ..])))),
+        _ => false,
+    }
+}
 const INTERNAL_DECL_ARRAY: &str = "\0decl_array";
 const INTERNAL_STR_ARRAY: &str = "\0str_array";
 const INTERNAL_MEMVAR_READ: &str = "\0memvar_read";
@@ -5526,6 +5554,31 @@ struct Prog {
     // File-scope `EXTERNAL name` declarations (Extend-System C bridge,
     // docs/EXTEND-BRIDGE.md): (line, lowercase symbol).
     externs: Vec<(usize, String)>,
+}
+
+impl Prog {
+    fn resolve_gtinfo_shadowing(&mut self) {
+        let Prog { funcs, classes, methods, externs } = self;
+        if !funcs.iter().any(|f| f.name.eq_ignore_ascii_case("hb_gtinfo"))
+            && !externs.iter().any(|(_, name)| name.eq_ignore_ascii_case("hb_gtinfo")) { return; }
+
+        let mut restore = |e: &mut Expr, _: usize| {
+            if let Expr::Call(id, _) = e {
+                if id == INTERNAL_GTINFO { *id = "hb_gtinfo".to_string(); }
+            }
+        };
+        fn body(f: &mut Func, restore: &mut dyn FnMut(&mut Expr, usize)) {
+            let Func { init: _, name: _, params: _, ret: _, stmts, dyn_names: _ } = f;
+            visit_stmts_mut(stmts, restore);
+        }
+        for f in funcs { body(f, &mut restore); }
+        for MethodDef { class_name: _, f } in methods { body(f, &mut restore); }
+        for ClassDecl { name: _, parent: _, datas, methods: _, virtuals: _, inline_methods: _ } in classes {
+            for (_, init) in datas {
+                if let Some(expr) = init { visit_expr_mut(expr, 0, &mut restore); }
+            }
+        }
+    }
 }
 
 thread_local! {
@@ -10898,6 +10951,16 @@ fn type_expr(e: &Expr, env: &mut [Local], sigs: &mut Vec<Sig>, n: usize) -> Resu
                 if expr_mentions(&args[0],vn) {return Err(format!("line {}: FRead cannot alias its buffer in the handle expression",n));}
                 if !matches!(&args[2],Expr::Int(v) if v.parse::<u64>().map_or(false,|v|v<=1048576)) {return Err(format!("line {}: FRead count must be a literal in 0..1048576",n));}
                 return Ok(Ty::I64);
+            }
+            if id==INTERNAL_GTINFO || is_builtin(id,"hb_gtinfo") && !EXTERNS.with(|v|v.borrow().contains(id)) {
+                if !DYN_SEND_LINUX.with(|v|v.get()) {
+                    return Err(format!("line {}: hb_gtInfo literal GT calls require ordinary Linux",n));
+                }
+                if id!=INTERNAL_GTINFO {
+                    return Err(format!("line {}: hb_gtInfo supports only literal DESKTOPROWS/DESKTOPCOLS queries and CODEPAGE(255), FONTWIDTH(6), FONTSIZE(12) setters",n));
+                }
+                record_literal_gt_use(n, "hb_gtInfo literal GT calls require ordinary Linux");
+                return Ok(Ty::Dyn);
             }
             if is_builtin(id,"dispbox") {
                 if !CURDIR_LINUX_NATIVE.with(|v|v.get()) {return Err(format!("line {}: literal GTSTD boxes are measured only on ordinary Linux",n));}
@@ -18555,6 +18618,7 @@ fn apply_moves(e: &Expr, env: &mut [Local], sigs: &[Sig], moving: bool) {
             if id==INTERNAL_CELL_INC {apply_moves(&args[0],env,sigs,false);return;}
             if dbf_result(id).is_some(){for a in args{apply_moves(a,env,sigs,false);}return;}
 
+            if id==INTERNAL_GTINFO {return;} // checked literal operands only
             if is_builtin(id,"dispbox") {return;} // validated inert literal expressions
             if is_builtin(id, "hb_memcheck") {
                 return;
@@ -23681,6 +23745,9 @@ fn cg_expr_inner(e: &Expr, env: &[CgLocal], sigs: &[Sig], strs: &mut Vec<String>
             let v=env.iter().rev().find(|v|v.name==*vn).expect("checked");
             if let Expr::Int(n)=&args[2] {out.push_str(&format!("    mov %rax, %rdi\n    mov -{}(%rbp), %rsi\n    mov -{}(%rbp), %r8\n    mov ${}, %edx\n    call hbc_fileio_read\n",v.off,v.off-8,n));}
         }
+        Expr::Call(id,_) if id==INTERNAL_GTINFO => {
+            cg_expr_inner(&Expr::Nil,env,sigs,strs,out,target);
+        }
         Expr::Call(id,args) if is_builtin(id,"dispbox") => {
             let data=box_gtstd::render(args);let k=fresh_lbl();
             out.push_str(&format!("    .section .rodata\n.Lbox{k}:\n    .byte {}\n    .text\n    mov $1, %eax\n    mov $1, %edi\n    lea .Lbox{k}(%rip), %rsi\n    mov ${}, %edx\n    syscall\n    mov $1, %eax\n    xor %edx, %edx\n",data.iter().map(|v|v.to_string()).collect::<Vec<_>>().join(","),data.len()));
@@ -28648,7 +28715,7 @@ fn expr_ty(e: &Expr, env: &[CgLocal], sigs: &[Sig]) -> Ty {
             if is_builtin(id,"hb_fileexists")||is_builtin(id,"hb_direxists")||is_builtin(id,"hb_strisutf8") {return Ty::Bool;}
             if is_builtin(id,"file") {return Ty::Bool;}
             if id=="hrfile_setdefault"||id=="hrfile_setpath" {return Ty::Dyn;}
-            if is_builtin(id,"dispbox") {return Ty::Dyn;}
+            if id==INTERNAL_GTINFO || is_builtin(id,"dispbox") {return Ty::Dyn;}
             if is_builtin(id,"hb_memoread") {return Ty::StrOwn;}
             if is_builtin(id,"freadstr") {return Ty::StrOwn;}
             if is_builtin(id,"fclose") {return Ty::Bool;}
@@ -39978,6 +40045,19 @@ thread_local! {static ESC_ENV_USED: std::cell::Cell<bool> = std::cell::Cell::new
 // CLOSURE-1: the tagged-environment shim and the block alignment exist only
 // in programs that build a heap environment; every other program keeps its
 // previous assembly byte for byte.
+// Only calls that resolve to intrinsics register here. Name resolution and
+// argument validation precede this; the full program decides the macro ABI.
+fn record_literal_gt_use(line: usize, requirement: &'static str) {
+    LITERAL_GT_USE.with(|state| {
+        if state.get().is_none() { state.set(Some((line, requirement))); }
+    });
+}
+
+fn uses_macro_runtime() -> bool {
+    MACRO_CONTEXT.with(|current| current.get())
+        || (STR_DYN.with(|tracked| tracked.get()) && !THREADS.with(|enabled| enabled.get()))
+}
+
 fn emit_asm(funcs: &[Func], sigs: &[Sig], externs: &[String], target: Target, instrument: bool) -> String {
     let out = emit_asm_inner(funcs, sigs, externs, target, instrument);
     if ESC_ENV_USED.with(|v| v.get()) { return out; }
@@ -40003,7 +40083,7 @@ fn emit_asm_inner(funcs: &[Func], sigs: &[Sig], externs: &[String], target: Targ
         eprintln!("error: --instrument is not supported with threads in this increment (the allocation registry is process-global)");
         process::exit(1);
     }
-    if STR_DYN.with(|c|c.get())&&!THREADS.with(|c|c.get()){MACRO_CONTEXT.with(|c|c.set(true));}
+    if uses_macro_runtime() { MACRO_CONTEXT.with(|state| state.set(true)); }
     FRAME_UNWIND.with(|v|v.set(recoverable && matches!(target,Target::Linux|Target::Windows) && !MACHO_MODE.with(|v|v.get()) && !THREADS.with(|c|c.get()) && !MACRO_CONTEXT.with(|c|c.get())));
     if MACRO_CONTEXT.with(|c|c.get())&&THREADS.with(|c|c.get()){eprintln!("error: MEMVAR/macro contexts with threads are outside this stage");process::exit(1);}
     if QUIT_USED.with(|v|v.get()) {
@@ -48194,6 +48274,9 @@ fn real_main() {
             field_decls.insert(f.name.clone(), decls);
         }
     }
+    // Resolve once against the whole parsed program before class initializers
+    // are cloned or any expressions are typed.
+    prog.resolve_gtinfo_shadowing();
     // D6a: Select()/Alias()/Used() become internal DBF calls unless the program defines a function of that name.
     {
         let user_names: std::collections::HashSet<String> = prog.funcs.iter().map(|f| f.name.to_ascii_lowercase()).chain(prog.externs.iter().map(|(_, nm)| nm.to_ascii_lowercase())).collect();
@@ -49122,6 +49205,14 @@ fn real_main() {
     if DBF_USED.with(|v|v.get()) {
         if let Some(n)=SET_CONSOLE_LINE.with(|v|v.get()) {
             eprintln!("error: line {}: SET TALK/ECHO with DBF operations is not in this increment (TALK feedback is not implemented)",n);
+            process::exit(1);
+        }
+    }
+    // DATA INIT type checks above can still request MEMVAR support. Reject
+    // only after those checks and before emitting any native output.
+    if uses_macro_runtime() {
+        if let Some((line, requirement)) = LITERAL_GT_USE.with(|state| state.get()) {
+            eprintln!("error: line {}: {}; the program uses the macro or MEMVAR runtime", line, requirement);
             process::exit(1);
         }
     }
