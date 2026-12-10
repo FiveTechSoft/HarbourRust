@@ -65,7 +65,7 @@ static hrdbf_error memo_text(const hrdbf_area *a,const unsigned char *p,hrdbf_va
 }
 hrdbf_error hrdbf_get(const hrdbf_area *a,unsigned n,hrdbf_value *v){
  const hrdbf_field *f;const unsigned char *p;unsigned c;
- v->type='U';v->width=v->decimals=v->logical=0;v->text=0;v->scaled=0;v->date=0;v->len=0;v->dbl_valid=0;v->dbl=0.0;
+ v->type='U';v->width=v->decimals=v->logical=0;v->text=0;v->scaled=0;v->date=0;v->len=0;v->dbl_valid=0;v->dbl=0.0;v->ts=0;
  if(!a->open)return HRDBF_CLOSED;if(!n||n>a->nfields)return HRDBF_OK;
  f=&a->fields[n-1];v->type=f->type;v->width=f->width;v->decimals=f->decimals;
  if(a->recno>a->count)return HRDBF_OK; /* blank record at EOF; C text=NULL */
@@ -101,6 +101,14 @@ hrdbf_error hrdbf_get(const hrdbf_area *a,unsigned n,hrdbf_value *v){
   v->width=20;
   if(m>9.2e18||m< -9.2e18){v->dbl_valid=1;v->dbl=b.d;return HRDBF_OK;}
   v->scaled=m<0?(int64_t)(m-0.5):(int64_t)(m+0.5);return HRDBF_OK;}
+ /* TYPES-5: '@' (what DBFNTX dbCreate writes for "T") and an authentic
+  * 'T' descriptor both hold a timestamp: width 8, decimals ignored (the
+  * oracle opens a dec-2 one). Any other width is DBFNTX/1012 corruption
+  * on the oracle; here it is a named format rejection. */
+ if(f->type=='@'||f->type=='T'){
+  uint32_t j=(uint32_t)p[0]|((uint32_t)p[1]<<8)|((uint32_t)p[2]<<16)|((uint32_t)p[3]<<24);
+  uint32_t m=(uint32_t)p[4]|((uint32_t)p[5]<<8)|((uint32_t)p[6]<<16)|((uint32_t)p[7]<<24);
+  v->ts=((uint64_t)j<<32)|m;return HRDBF_OK;}
  c=*p;if(c=='T'||c=='t'||c=='Y'||c=='y')v->logical=1;
  else if(c!='F'&&c!='f'&&c!='N'&&c!='n'&&c!='?'&&c!=' ')return HRDBF_DATA;
  return HRDBF_OK;
@@ -151,7 +159,8 @@ hrdbf_error hrdbf_open_memo(hrdbf_area *a,const unsigned char *b,size_t size,con
   else if(f->type=='M'&&memo){if(f->width!=10||f->decimals){dset(a,"M field '");dname(a,f->name);dcat(a,"' width must be 10 with no decimals");return HRDBF_FORMAT;}}
   else if(f->type=='I'){if((f->width!=4&&f->width!=8)||f->decimals>17){dset(a,"I field '");dname(a,f->name);dcat(a,"' width must be 4 or 8 with no more than 17 decimals (binary integer)");return HRDBF_FORMAT;}}
   else if(f->type=='B'){if(f->width!=8||f->decimals>17){dset(a,"B field '");dname(a,f->name);dcat(a,"' width must be 8 with no more than 17 decimals (IEEE double)");return HRDBF_FORMAT;}}
-  else{dset(a,"field '");dname(a,f->name);dcat(a,"' has unsupported type '");{char c[2]={(char)f->type,0};if(f->type<32||f->type>126)c[0]='?';dcat(a,c);}dcat(a,"' (only C/N/D/L/F/I/B, no memo)");return HRDBF_TYPE;}
+  else if(f->type=='@'||f->type=='T'){if(f->width!=8){dset(a,"timestamp field '");dname(a,f->name);dcat(a,"' width must be 8 (Julian day plus milliseconds)");return HRDBF_FORMAT;}}
+  else{dset(a,"field '");dname(a,f->name);dcat(a,"' has unsupported type '");{char c[2]={(char)f->type,0};if(f->type<32||f->type>126)c[0]='?';dcat(a,c);}dcat(a,"' (only C/N/D/L/F/I/B/@/T, no memo)");return HRDBF_TYPE;}
   off+=f->width;if(off>65535){dset(a,"field widths exceed the 65535 record limit");return HRDBF_LIMIT;}pos+=32;
  }
  if(!terminated){dset(a,"field descriptors not terminated by 0x0D");return HRDBF_FORMAT;}

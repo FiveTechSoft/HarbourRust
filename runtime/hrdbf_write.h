@@ -41,7 +41,9 @@ hrdbf_error hrdbf_write_date(unsigned char *rec, const hrdbf_field *f,
 hrdbf_error hrdbf_write_logical(unsigned char *rec, const hrdbf_field *f,
                                 unsigned char value);
 
-/* Blank-fill one field (encode_field_null port): spaces. */
+/* Blank-fill one field (encode_field_null port): spaces; binary fields
+ * (I/B/'@'/'T') blank to zero bytes, all oracle-measured on APPEND BLANK
+ * dumps. */
 hrdbf_error hrdbf_write_blank(unsigned char *rec, const hrdbf_field *f);
 
 /* TYPES-2: I <- little-endian int32 scaled by 10^decimals (oracle byte
@@ -66,6 +68,12 @@ hrdbf_error hrdbf_write_int64_double(unsigned char *rec, const hrdbf_field *f,
  * memo). Own code from the oracle-measured bytes. */
 hrdbf_error hrdbf_write_memo_ptr(unsigned char *rec, const hrdbf_field *f,
                                  uint32_t block);
+
+/* TYPES-5: '@'/'T' <- timestamp cell payload (Julian day in the high 32
+ * bits, milliseconds since midnight in the low 32): two little-endian
+ * int32 on disk in that same order (oracle byte dumps). */
+hrdbf_error hrdbf_write_ts(unsigned char *rec, const hrdbf_field *f,
+                           uint64_t ts);
 
 /* Delete flag (set_record_deleted port): rec[0] = '*' or ' '. */
 void hrdbf_write_deleted(unsigned char *rec, unsigned char deleted);

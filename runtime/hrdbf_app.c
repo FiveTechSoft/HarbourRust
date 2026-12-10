@@ -411,6 +411,7 @@ uint64_t hrdbf_app_recno(void){hrdbf_app_require();return hrdbf_app_state.area.r
  * reads "N", the rest their own letter (oracle captures). The letter rides
  * back as (pointer, length) like the compiler's own ValType letters. */
 static const unsigned char hrdbf_app_vt_n='N';
+static const unsigned char hrdbf_app_vt_t='T';
 hrv_cell hrdbf_app_valtype_pos(int64_t n){
  /* Points at the descriptor's own type byte (immutable while the area is
   * open) or at a constant 'N' for the numeric family, so several results
@@ -418,6 +419,9 @@ hrv_cell hrdbf_app_valtype_pos(int64_t n){
  hrv_cell c;unsigned char *t;
  t=&hrdbf_app_state.area.fields[n-1].type;
  if(*t=='F'||*t=='I'||*t=='B')t=(unsigned char*)&hrdbf_app_vt_n;
+ /* 5b: the on-disk timestamp descriptor byte is '@' (TYPES-5); its declared
+  * type still reports "T" like the authentic 'T' byte (oracle capture). */
+ if(*t=='@')t=(unsigned char*)&hrdbf_app_vt_t;
  c.tag=(uint64_t)t;c.payload=1;return c;
 }
 uint64_t hrdbf_app_lastrec(void){hrdbf_app_require();return hrdbf_app_state.area.count;}
@@ -499,6 +503,10 @@ static hrv_cell hrdbf_app_get_ord(int64_t n,void *(*copy)(const void*,size_t)){
  if(v.type=='B'&&v.dbl_valid){union{double d;uint64_t u;}b;b.d=v.dbl;{hrv_cell c={HRV_DOUBLE|((uint64_t)v.decimals<<8),b.u};return c;}}
  if(v.type=='N'||v.type=='F'||v.type=='I'||v.type=='B')return hrv_number(v.scaled,v.width,v.decimals);
  if(v.type=='D')return hrv_date(v.date);
+ /* TYPES-5: a timestamp field reads as a tag-17 Dyn timestamp cell, the
+  * same packing hbc_ts_* uses, so '?', ValType and Empty behave exactly
+  * like a hb_DateTime value (fixture: identical to the oracle capture). */
+ if(v.type=='@'||v.type=='T'){hrv_cell t={17,v.ts};return t;}
  c.tag=HRV_LOGICAL;c.payload=v.logical;return c;
 }
 hrv_cell hrdbf_app_get(int64_t n,void *(*copy)(const void*,size_t)){
@@ -524,8 +532,8 @@ hrv_cell hrdbf_app_get_name(const unsigned char *p,size_t len,void *(*copy)(cons
  * Writes mutate the owned snapshot through hrdbf_write_* and commit back
  * immediately (hrdbf_file_write_record), matching Harbour exclusive-mode
  * visibility. Admitted value matrix is same-type only: C<-string,
- * N/F<-numeric kinds, D<-Date, L<-logical; anything else fails fast naming
- * the mismatch, never a silent conversion. A write with an open index is
+ * N/F<-numeric kinds, D<-Date, L<-logical, '@'/'T'<-timestamp or Date;
+ * anything else fails fast naming the mismatch, never a silent conversion. A write with an open index is
  * outside this increment (indexes stay read-only snapshots). */
 #include "hrdbf_write.h"
 static void hrdbf_app_require_writable(void){
@@ -546,6 +554,18 @@ static void hrdbf_app_rebuild_index(void){
  r=hrdbf_app_state.area.recno;hrdbf_app_pos=x->count;
  for(i=0;i<x->count;i++)if(x->entries[i].recno==r){hrdbf_app_pos=i;break;}
  hrdbf_app_order_sync();
+}
+/* TYPES-5: YYYYMMDD -> Julian day number, own civil-to-days conversion
+ * (the blob links no hbc_ts_* helper: it is generated standalone and must
+ * keep an empty undefined-symbol list). 0 stays 0 (blank). */
+static uint64_t hrdbf_app_date_julian(uint32_t ymd){
+ uint64_t y=ymd/10000,m=(ymd/100)%100,d=ymd%100,era,yoe,doy,doe;
+ if(!ymd)return 0;
+ if(m<=2)y--;
+ era=y/400;yoe=y-era*400;
+ doy=(153*(m>2?m-3:m+9)+2)/5+d-1;
+ doe=yoe*365+yoe/4-yoe/100+doy;
+ return era*146097+doe-719468+2440588;
 }
 void hrdbf_app_fieldput(int64_t n,uint64_t tag,uint64_t pay){
  hrdbf_file *f=&hrdbf_app_state;const hrdbf_field *fd;unsigned char *rec;
@@ -574,6 +594,17 @@ void hrdbf_app_fieldput(int64_t n,uint64_t tag,uint64_t pay){
  case 'D':
   if(k==HRV_DATE)e=hrdbf_write_date(rec,fd,(uint32_t)pay);
   else if(k==HRV_NIL)e=hrdbf_write_blank(rec,fd);
+  else e=HRDBF_TYPE;
+  break;
+ /* TYPES-5: '@'/'T' <- a tag-17 timestamp cell (payload as on disk, two
+  * little-endian int32: Julian day, milliseconds) or a Date cell, which
+  * the oracle stores as that day at midnight (probe t6). NIL or anything
+  * else is a type mismatch, where the oracle shows a DBFNTX/1020 box
+  * (hbc names it, declared gap). */
+ case '@':
+ case 'T':
+  if(k==17)e=hrdbf_write_ts(rec,fd,pay);
+  else if(k==HRV_DATE)e=hrdbf_write_ts(rec,fd,hrdbf_app_date_julian((uint32_t)pay)<<32);
   else e=HRDBF_TYPE;
   break;
  case 'L':
@@ -690,9 +721,22 @@ void hrdbf_app_commit(void){}
 /* D2: APPEND BLANK primitive: blank record, EOF marker, header count and
  * UTC date rewrite; the cursor moves to the new record. */
 uint64_t hrdbf_app_append(void){
- uint32_t recno;
+ uint32_t recno;unsigned i;unsigned char *rec;
  hrdbf_app_require_writable();
  if(hrdbf_file_append(&hrdbf_app_state,&recno))hrdbf_app_fail("hbc: DBF append failed\n");
+ /* TYPES-5: the file layer space-fills the new record; the oracle blanks
+  * binary fields (I, B, '@'/'T') to zero bytes instead (measured dumps),
+  * so re-blank every field through its own encoder and recommit. For the
+  * space-blank types this rewrites the same bytes. */
+ rec=hrdbf_app_state.owned+hrdbf_app_state.area.header+(size_t)(recno-1)*hrdbf_app_state.area.record;
+ for(i=0;i<hrdbf_app_state.area.nfields;i++){
+  hrdbf_error be=hrdbf_write_blank(rec,&hrdbf_app_state.area.fields[i]);
+  /* 5b: a type the blank encoder does not know (memo, ...) keeps the
+   * file-layer space fill: the oracle's appended record on a memo table is
+   * space bytes there too (byte dump), so only a real error is fatal. */
+  if(be&&be!=HRDBF_TYPE)hrdbf_app_fail("hbc: DBF append blank fill failed\n");
+ }
+ if(hrdbf_file_write_record(&hrdbf_app_state,recno))hrdbf_app_fail("hbc: DBF append blank commit failed\n");
  hrdbf_app_found_flag=0;
  hrdbf_app_rebuild_index();
  return recno;

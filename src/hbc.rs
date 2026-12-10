@@ -30523,7 +30523,10 @@ fn cg_print_items(es: &[Expr], inline: bool, raw: bool, stderr: bool, env: &[CgL
                         Ty::Dyn => {
                             let ts_done=fresh_lbl();let ts_other=fresh_lbl();
                             let ts_mode=if stderr {2} else if raw {0} else {1};
-                            if timestamp::active(){out.push_str(&format!("    cmp $17, %rax\n    jne .Lprint_not_ts{ts_other}\n    mov %rdx, %rdi\n    mov ${ts_mode}, %esi\n    call hbc_ts_print\n    jmp .Lprint_ts_done{ts_done}\n.Lprint_not_ts{ts_other}:\n"));}
+                            // TYPES-5: a DBF timestamp field read yields a tag-17 Dyn cell even when the
+                            // program never calls the timestamp family, so DBF-used programs get the
+                            // dispatch too (type checking sets DBF_USED before any emission).
+                            if timestamp::active()||DBF_USED.with(|v|v.get()){out.push_str(&format!("    cmp $17, %rax\n    jne .Lprint_not_ts{ts_other}\n    mov %rdx, %rdi\n    mov ${ts_mode}, %esi\n    call hbc_ts_print\n    jmp .Lprint_ts_done{ts_done}\n.Lprint_not_ts{ts_other}:\n"));}
                             // Inline dates use the same SET DATE/CENTURY renderer as
                             // static dates. No owned payload is created by rendering.
                             let date_done=fresh_lbl();let not_date=fresh_lbl();
@@ -30540,7 +30543,7 @@ fn cg_print_items(es: &[Expr], inline: bool, raw: bool, stderr: bool, env: &[CgL
                                 out.push_str("    call hbc_print_dyn\n");
                             }
                             out.push_str(&format!(".Lprint_date_done{date_done}:\n"));
-                            if timestamp::active(){out.push_str(&format!(".Lprint_ts_done{ts_done}:\n"));}
+                            if timestamp::active()||DBF_USED.with(|v|v.get()){out.push_str(&format!(".Lprint_ts_done{ts_done}:\n"));}
                             // An owned temporary (a call result) releases a
                             // tag-4 payload right after printing; a Var stays
                             // owned by its slot, and a DArrDyn cell read stays

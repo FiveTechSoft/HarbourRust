@@ -407,11 +407,25 @@ hrdbf_error hrdbf_write_logical(unsigned char *rec, const hrdbf_field *f,
 
 hrdbf_error hrdbf_write_blank(unsigned char *rec, const hrdbf_field *f){
  unsigned char *dst=rec+f->offset;
- if(f->type!='C'&&f->type!='N'&&f->type!='D'&&f->type!='L'&&f->type!='F'&&f->type!='I'&&f->type!='B')return HRDBF_TYPE;
+ if(f->type!='C'&&f->type!='N'&&f->type!='D'&&f->type!='L'&&f->type!='F'&&f->type!='I'&&f->type!='B'&&f->type!='@'&&f->type!='T')return HRDBF_TYPE;
  /* TYPES-2: I is a binary integer; its blank is zero bytes, not spaces
   * (oracle byte dump of APPEND BLANK). TYPES-4: B is the same with eight
-  * zero bytes (0.0, which also reads back as Empty). */
- fill(dst,f->width,(f->type=='I'||f->type=='B')?0:' ');
+  * zero bytes (0.0, which also reads back as Empty). TYPES-5: '@'/'T' is
+  * eight zero bytes too (julian 0, ms 0; oracle tt.dbf dump). */
+ fill(dst,f->width,(f->type=='I'||f->type=='B'||f->type=='@'||f->type=='T')?0:' ');
+ return HRDBF_OK;
+}
+
+/* TYPES-5: '@'/'T' <- timestamp. The payload keeps the Julian day in the
+ * high 32 bits and the milliseconds since midnight in the low 32, exactly
+ * the hbc timestamp cell packing; on disk each half is one little-endian
+ * int32 in that order (oracle byte dumps: 2026-12-10 07:30:00.000 is
+ * c9 8e 25 00 c0 fc 9b 01). */
+hrdbf_error hrdbf_write_ts(unsigned char *rec, const hrdbf_field *f, uint64_t ts){
+ unsigned char *dst=rec+f->offset;uint64_t j=ts>>32,m=ts&0xffffffffu;unsigned i;
+ if(f->type!='@'&&f->type!='T')return HRDBF_TYPE;
+ for(i=0;i<4;i++){dst[i]=(unsigned char)j;j>>=8;}
+ for(i=0;i<4;i++){dst[4+i]=(unsigned char)m;m>>=8;}
  return HRDBF_OK;
 }
 

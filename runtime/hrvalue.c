@@ -6,7 +6,7 @@ hrv_cell hrv_date(uint32_t p){hrv_cell v={HRV_DATE,p};return v;}
 hrv_cell hrv_number(int64_t p,unsigned width,unsigned decimals){hrv_cell v={HRV_FIELD_NUMERIC|((uint64_t)decimals<<8)|((uint64_t)width<<16),(uint64_t)p};return v;}
 hrv_error hrv_validate(hrv_cell v){
  unsigned k=hrv_kind(v);
- if(k>HRV_FIELD_NUMERIC)return HRV_TAG_INVALID;
+ if(k>HRV_FIELD_NUMERIC&&k!=17)return HRV_TAG_INVALID; /* 17: timestamp Dyn cell (TYPES-5) */
  if(k==HRV_FIELD_NUMERIC){if(v.tag>>32||!hrv_width(v)||hrv_width(v)>255||hrv_decimals(v)>17||hrv_decimals(v)>=hrv_width(v))return HRV_TAG_INVALID;}
  else if(k!=HRV_DOUBLE&&v.tag>>8)return HRV_TAG_INVALID;
  else if(k==HRV_DOUBLE&&(v.tag&HR_DYN_FLOAT_HEAP)&&v.tag!=(HR_DYN_FLOAT_HEAP|HRV_DOUBLE))return HRV_TAG_INVALID;
@@ -20,7 +20,7 @@ char hrv_valtype(hrv_cell v){
  case HRV_I64:case HRV_I64_LITERAL:case HRV_DOUBLE:case HRV_FIELD_NUMERIC:return 'N';
  case HRV_NIL:return 'U';case HRV_STR_BORROW:case HRV_STR_OWN:return 'C';
  case HRV_LOGICAL:return 'L';case HRV_SUBARRAY:case HRV_ARRAY:return 'A';
- case HRV_BLOCK:return 'B';case HRV_DATE:return 'D';default:return '?';}
+ case HRV_BLOCK:return 'B';case HRV_DATE:return 'D';case 17:return 'T'; /* 17: timestamp (TYPES-5) */ default:return '?';}
 }
 hrv_error hrv_i64(hrv_cell v,int64_t *out){
  unsigned k=hrv_kind(v);hrv_error e=hrv_validate(v);if(e)return e;
@@ -55,7 +55,7 @@ hrv_error hrv_empty(hrv_cell v,int *out){
  hrv_error e=hrv_validate(v);if(e)return e;
  switch(hrv_kind(v)){
  case HRV_NIL:*out=1;return HRV_OK;
- case HRV_I64:case HRV_I64_LITERAL:case HRV_FIELD_NUMERIC:case HRV_DATE:case HRV_LOGICAL:*out=v.payload==0;return HRV_OK;
+ case HRV_I64:case HRV_I64_LITERAL:case HRV_FIELD_NUMERIC:case HRV_DATE:case HRV_LOGICAL:case 17:*out=v.payload==0;return HRV_OK; /* 17: timestamp, same rule as hbc_ts_empty (TYPES-5) */
  default:return HRV_TYPE;}
 }
 hrv_error hrv_render(hrv_cell v,unsigned char *out,size_t cap,size_t *len){

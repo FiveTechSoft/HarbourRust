@@ -34,6 +34,10 @@ typedef struct {
   * displays as a plain double, not the oracle's width-20 digits/stars). */
  unsigned char dbl_valid; double dbl;
  uint32_t date; /* D: YYYYMMDD, 0 for blank */
+ /* TYPES-5: '@'/'T' timestamp, packed as the hbc timestamp cell: Julian
+  * day in the high 32 bits, milliseconds since midnight in the low 32.
+  * On disk it is two little-endian int32 in that same order. */
+ uint64_t ts;
  unsigned char logical;
  size_t len; /* M: byte length of text (the text ends at the first 0x1A or the end of the .dbt) */
 } hrdbf_value;
