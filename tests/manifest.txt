@@ -2022,3 +2022,19 @@ neg tests/gr1_neg_numeric_text.prg `PadL` expects a string
 neg tests/gr1_neg_dyn_text.prg `PadL` expects a string
 neg tests/gr1_neg_numeric_var.prg `PadL` expects a string
 pos2 tests/t313b_strparam_borrow.prg tests/expectations/qout/t313b_strparam_borrow.linux.out tests/expectations/qout/t313b_strparam_borrow.windows.out
+pos tests/t1087_ctod_parse.hb \n05/01/2026\n12/31/2025
+pos tests/t1088_ctod_empty.hb \n  \n01/01/1980
+pos tests/t1089_ctod_trim.hb \n01/15/2026\n07/04/2025
+pos tests/t1090_ctod_compare.hb \n.T.\n.T.\n.F.
+pos tests/t1091_valtype_date.hb \nD
+neg tests/t1092_date_param_neg.hb must be a dynamic value, got a date
+pos tests/t1093_date_today.hb \n.T.\nD\n.F.\n.F.\n.F.
+neg tests/t1094_date_arity_neg.hb `date` takes no arguments
+neg tests/t1095_ctod_nonstring_neg.hb `ctod` expects a string
+neg tests/t1096_date_arith_neg.hb date arithmetic
+neg tests/t1097_date_mixedcmp_neg.hb dates compare only with other dates
+neg tests/t1098_date_assign_neg.hb type mismatch in assignment
+neg tests/t1099_date_array_neg.hb array elements must be integers or logicals
+neg tests/t1100_date_hash_neg.hb hash values are tagged scalars
+neg tests/t1101_date_retmix_neg.hb return type mismatch
+neg tests/t1102_date_byref_neg.hb cannot infer the type of parameter
