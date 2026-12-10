@@ -152,12 +152,27 @@ pub(super) fn containers()->bool{CONTAINERS.with(|v|v.get())}
 // Compare only two timestamps. Mixed Date/timestamp has different Harbour
 // coercions per operator and is a named runtime limit, not payload ordering.
 pub(super) fn comparison_helpers(out:&mut String){
- for (h,ordering) in [("hbc_dyn_eq",false),("hbc_dynxeq_dd",false),("hbc_dynxcmp",true)]{
+ // TYPES-6: tag 17 (timestamp) in the Dyn comparison helpers. mode 0 (`=`)
+ // compares a 17-11 mix by DAY (oracle: TF = CToD(same day) is .T.); mode 1
+ // (`==`) is exact: a 17-11 mix is .F. (oracle c10); mode 2 (ordering) also
+ // compares the mix by day (oracle: TF < CToD(same day) is .F.). 17-17
+ // compares the full payload in every mode. NIL against 17 is .F. for the
+ // equality modes (oracle c6); a non-11/non-17 partner is hbc_type_error.
+ for (h,mode) in [("hbc_dyn_eq",0),("hbc_dynxeq_dd",1),("hbc_dynxcmp",2)]{
   let k=fresh_lbl();let mut s=format!("{h}:\n    cmp $17, %rax\n    je .Ltscmp{k}\n    cmp $17, %rcx\n    jne .Ltscmpold{k}\n.Ltscmp{k}:\n");
-  if !ordering{s.push_str(&format!("    cmp $1, %rax\n    je .Ltscmpfalse{k}\n    cmp $1, %rcx\n    je .Ltscmpfalse{k}\n"));}
-  s.push_str(&format!("    cmp $17, %rax\n    jne hbc_type_error\n    cmp $17, %rcx\n    jne hbc_type_error\n    cmp %r8, %rdx\n"));
-  if ordering{s.push_str(&format!("    je .Ltscmpzero{k}\n    jb .Ltscmpless{k}\n    mov $1, %eax\n    ret\n.Ltscmpless{k}:\n    mov $-1, %rax\n    ret\n.Ltscmpzero{k}:\n    xor %eax, %eax\n    ret\n"));}
-  else{s.push_str(&format!("    sete %al\n    movzbq %al, %rax\n    ret\n.Ltscmpfalse{k}:\n    xor %eax, %eax\n    ret\n"));}
+  if mode!=2{s.push_str(&format!("    cmp $1, %rax\n    je .Ltscmpfalse{k}\n    cmp $1, %rcx\n    je .Ltscmpfalse{k}\n"));}
+  s.push_str(&format!("    cmp $17, %rax\n    jne .Ltslhs{k}\n    cmp $17, %rcx\n    je .Ltsboth{k}\n"));
+  // lhs 17, rhs must be 11: days are rhs=date_days(r8)+2440588, lhs=rdx>>32
+  s.push_str(&format!("    cmp $11, %rcx\n    jne hbc_type_error\n    mov %rdx, %r10\n    shr $32, %r10\n    mov %r8, %rdi\n    push %r10\n    push %r11\n    call hbc_date_days\n    pop %r11\n    pop %r10\n    add $2440588, %rax\n    mov %rax, %r11\n    jmp .Ltsday{k}\n"));
+  // rhs 17, lhs must be 11: days are lhs=date_days(rdx)+2440588, rhs=r8>>32
+  s.push_str(&format!(".Ltslhs{k}:\n    cmp $11, %rax\n    jne hbc_type_error\n    mov %r8, %r11\n    shr $32, %r11\n    mov %rdx, %rdi\n    push %r10\n    push %r11\n    call hbc_date_days\n    pop %r11\n    pop %r10\n    add $2440588, %rax\n    mov %rax, %r10\n    jmp .Ltsday{k}\n"));
+  s.push_str(&format!(".Ltsboth{k}:\n    cmp %r8, %rdx\n"));
+  if mode==2{s.push_str(&format!("    je .Ltscmpzero{k}\n    jb .Ltscmpless{k}\n    mov $1, %eax\n    ret\n.Ltscmpless{k}:\n    mov $-1, %rax\n    ret\n.Ltscmpzero{k}:\n    xor %eax, %eax\n    ret\n"));}
+  else{s.push_str(&format!("    sete %al\n    movzbq %al, %rax\n    ret\n"));}
+  if mode==1{s.push_str(&format!(".Ltsday{k}:\n    jmp .Ltscmpfalse{k}\n"));}
+  else if mode==0{s.push_str(&format!(".Ltsday{k}:\n    cmp %r11, %r10\n    sete %al\n    movzbq %al, %rax\n    ret\n"));}
+  else{s.push_str(&format!(".Ltsday{k}:\n    cmp %r11, %r10\n    je .Ltscmpzero{k}\n    jb .Ltscmpless{k}\n    mov $1, %eax\n    ret\n"));}
+  if mode!=2{s.push_str(&format!(".Ltscmpfalse{k}:\n    xor %eax, %eax\n    ret\n"));}
   s.push_str(&format!(".Ltscmpold{k}:\n    cmp $11, %rax\n    jne .Ltsdateok{k}\n    cmp $11, %rcx\n    jne .Ltsdateok{k}\n    xor %eax, %eax\n    xor %ecx, %ecx\n.Ltsdateok{k}:\n"));*out=out.replace(&format!("{h}:\n"),&s);
  }
 }

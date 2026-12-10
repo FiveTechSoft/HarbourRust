@@ -10435,7 +10435,7 @@ fn type_expr(e: &Expr, env: &mut [Local], sigs: &mut Vec<Sig>, n: usize) -> Resu
         return Err(format!("line {}: timestamp arithmetic and comparison are not in phase 1",n));
     }
 
-    if let Expr::Cmp(_,a,b)=e{if timestamp::known(a)||timestamp::known(b){let ta=type_expr(a,env,sigs,n)?;let tb=type_expr(b,env,sigs,n)?;if ta!=Ty::Dyn||tb!=Ty::Dyn{return Err(format!("line {}: timestamp comparison requires two Dyn cells; mixed static kinds are outside phase4",n));}}}
+    if let Expr::Cmp(_,a,b)=e{if timestamp::known(a)||timestamp::known(b){let ta=type_expr(a,env,sigs,n)?;let tb=type_expr(b,env,sigs,n)?;if !matches!(ta,Ty::Dyn|Ty::Date)||!matches!(tb,Ty::Dyn|Ty::Date){return Err(format!("line {}: timestamp comparison requires Dyn cells or a Date mix; other mixed static kinds are outside phase4",n));}}}
 
     if shared_local::active() && (shared_local::literal(e)||shared_local::constructor(e).is_some()) {return Ok(Ty::Dyn);}
     if shared_local::optional(e).is_some() {return Ok(Ty::Dyn);}
@@ -14023,6 +14023,9 @@ fn type_expr(e: &Expr, env: &mut [Local], sigs: &mut Vec<Sig>, n: usize) -> Resu
                 let tb = type_expr(b, env, sigs, n)?;
                 if ta==Ty::Date || tb==Ty::Date {
                     if ta==tb { return Ok(Ty::Bool); }
+                    // TYPES-6: Date against a Dyn casilla dispatches at runtime (a
+                    // timestamp payload answers .F. for `==`, a date payload compares).
+                    if ta==Ty::Dyn || tb==Ty::Dyn { return Ok(Ty::Bool); }
                     return Err(format!("line {}: dates compare only with other dates in this increment",n));
                 }
                 // `==` measured so far. Between integers (hk124: 1==1
@@ -14094,6 +14097,9 @@ fn type_expr(e: &Expr, env: &mut [Local], sigs: &mut Vec<Sig>, n: usize) -> Resu
             let tb = type_expr(b, env, sigs, n)?;
             if ta==Ty::Date || tb==Ty::Date {
                 if ta==tb && *op!=CmpOp::Contains { return Ok(Ty::Bool); }
+                // TYPES-6: Date against a Dyn casilla dispatches at runtime; a
+                // timestamp payload compares by DAY (oracle c3/c4/c6).
+                if (ta==Ty::Dyn || tb==Ty::Dyn) && *op!=CmpOp::Contains { return Ok(Ty::Bool); }
                 return Err(format!("line {}: dates compare only with other dates in this increment",n));
             }
             // NIL against a string: Harbour answers .F. for `=` (probe n1:
@@ -29749,16 +29755,21 @@ fn cg_cond_jump(cond: &Expr, env: &[CgLocal], sigs: &[Sig], strs: &mut Vec<Strin
                 // and string casillas fall through the hooks to the
                 // helpers' original logic, identical to the paths below.
                 let ord_op = !matches!(op, CmpOp::Eq | CmpOp::Ne | CmpOp::EqEq);
-                if (DBF_USED.with(|v| v.get()) || ta == Ty::F64 || tb == Ty::F64 || (ord_op && (ta == Ty::Dyn) != (tb == Ty::Dyn)))
-                    && matches!(ta, Ty::I64 | Ty::F64 | Ty::Dyn)
-                    && matches!(tb, Ty::I64 | Ty::F64 | Ty::Dyn)
+                if (DBF_USED.with(|v| v.get()) || ta == Ty::F64 || tb == Ty::F64 || (ord_op && (ta == Ty::Dyn) != (tb == Ty::Dyn))
+                    || ((ta == Ty::Date) != (tb == Ty::Date) && (ta == Ty::Dyn || tb == Ty::Dyn)))
+                    && matches!(ta, Ty::I64 | Ty::F64 | Ty::Dyn | Ty::Date)
+                    && matches!(tb, Ty::I64 | Ty::F64 | Ty::Dyn | Ty::Date)
+                    && !(ta == Ty::Date && tb == Ty::Date)
                 {
                     if ta == Ty::F64 {
                         cg_f64_load(a, env, sigs, strs, out, target);
                         out.push_str("    movq %xmm0, %rdx\n    mov %rdi, %rax\n    and $65535, %eax\n    shl $8, %rax\n    or $5, %al\n");
                     } else {
                         cg_expr(a, env, sigs, strs, out, target);
-                        if ta != Ty::Dyn { out.push_str("    mov %rax, %rdx\n    xor %eax, %eax\n"); }
+                        // TYPES-6: a static Date boxes as a tag-11 cell so the
+                        // comparison helpers can mix it with a timestamp Dyn.
+                        if ta == Ty::Date { out.push_str("    mov %rax, %rdx\n    mov $11, %eax\n"); }
+                        else if ta != Ty::Dyn { out.push_str("    mov %rax, %rdx\n    xor %eax, %eax\n"); }
                     }
                     out.push_str("    sub $32, %rsp\n    mov %rax, (%rsp)\n    mov %rdx, 8(%rsp)\n");
                     if tb == Ty::F64 {
@@ -29767,6 +29778,7 @@ fn cg_cond_jump(cond: &Expr, env: &[CgLocal], sigs: &[Sig], strs: &mut Vec<Strin
                     } else {
                         cg_expr(b, env, sigs, strs, out, target);
                         if tb == Ty::Dyn { out.push_str("    mov %rax, %rcx\n    mov %rdx, %r8\n"); }
+                        else if tb == Ty::Date { out.push_str("    mov %rax, %r8\n    mov $11, %ecx\n"); }
                         else { out.push_str("    mov %rax, %r8\n    xor %ecx, %ecx\n"); }
                     }
                     out.push_str("    mov (%rsp), %rax\n    mov 8(%rsp), %rdx\n    add $32, %rsp\n");
@@ -29785,7 +29797,8 @@ fn cg_cond_jump(cond: &Expr, env: &[CgLocal], sigs: &[Sig], strs: &mut Vec<Strin
                         }
                         _ => {
                             let sel = match op { CmpOp::Lt => 1, CmpOp::Gt => 2, CmpOp::Le => 3, CmpOp::Ge => 4, _ => unreachable!("CmpOp variants") };
-                            let cmph = if DBF_USED.with(|v| v.get()) { "hbc_dynxcmp" } else { "hbc_dynxcmp_n" };
+                            // TYPES-6: timestamp-active programs get the patched ordering helper too (tag-17 mixes).
+                            let cmph = if DBF_USED.with(|v| v.get()) || timestamp::active() { "hbc_dynxcmp" } else { "hbc_dynxcmp_n" };
                             if shared_local::active(){out.push_str(&format!("    mov ${sel}, %r9d\n    cmp $16, %rax\n    je hbc_sarr_order_error\n    cmp $16, %rcx\n    je hbc_sarr_order_error\n"));}
                             out.push_str(&format!("    mov ${}, %r9d\n    call {}\n    test %rax, %rax\n", sel, cmph));
                             let j = match op { CmpOp::Lt => "js", CmpOp::Le => "jle", CmpOp::Gt => "jg", CmpOp::Ge => "jns", _ => unreachable!() };
@@ -40589,7 +40602,9 @@ hbc_obj_drop_pending:
             // numerics widen and compare BY VALUE (hrv_equal/hrv_compare).
             for (helper,wrapper) in [("hbc_dyn_eq","hbc_dbf_equal"),("hbc_dynxeq_dd","hbc_dbf_equal"),("hbc_dynxcmp","hbc_dbf_compare")] {
                 let label=format!("{}:\n",helper);
-                result=result.replace(&label,&format!("{}    cmpb $5, %al\n    je {}\n    cmpb $5, %cl\n    je {}\n    cmpb $11, %al\n    je {}\n    cmpb $12, %al\n    je {}\n    cmpb $11, %cl\n    je {}\n    cmpb $12, %cl\n    je {}\n",label,wrapper,wrapper,wrapper,wrapper,wrapper,wrapper));
+                // TYPES-6: a tag-17 side skips the DBF wrapper; the timestamp
+                // patch on the original body resolves 17-17 and 17-11 mixes.
+                result=result.replace(&label,&format!("{}    cmpb $17, %al\n    je .Ltswskip{}\n    cmpb $17, %cl\n    je .Ltswskip{}\n    cmpb $5, %al\n    je {}\n    cmpb $5, %cl\n    je {}\n    cmpb $11, %al\n    je {}\n    cmpb $12, %al\n    je {}\n    cmpb $11, %cl\n    je {}\n    cmpb $12, %cl\n    je {}\n.Ltswskip{}:\n",label,helper,helper,wrapper,wrapper,wrapper,wrapper,wrapper,wrapper,helper));
             }
             if result.contains("hbc_eprint_dyn:") {
                 for helper in ["hbc_eprint_dyn","hbc_eprint_dyncell"] {let label=format!("{}:\n",helper);result=result.replace(&label,&format!("{}    cmpb $11, %al\n    je hbc_dbf_eprint\n    cmpb $12, %al\n    je hbc_dbf_eprint\n",label));}
@@ -43415,7 +43430,9 @@ hbc_free_lists: .skip 10240
             // numerics widen and compare BY VALUE (hrv_equal/hrv_compare).
             for (helper,wrapper) in [("hbc_dyn_eq","hbc_dbf_equal"),("hbc_dynxeq_dd","hbc_dbf_equal"),("hbc_dynxcmp","hbc_dbf_compare")] {
                 let label=format!("{}:\n",helper);
-                result=result.replace(&label,&format!("{}    cmpb $5, %al\n    je {}\n    cmpb $5, %cl\n    je {}\n    cmpb $11, %al\n    je {}\n    cmpb $12, %al\n    je {}\n    cmpb $11, %cl\n    je {}\n    cmpb $12, %cl\n    je {}\n",label,wrapper,wrapper,wrapper,wrapper,wrapper,wrapper));
+                // TYPES-6: a tag-17 side skips the DBF wrapper; the timestamp
+                // patch on the original body resolves 17-17 and 17-11 mixes.
+                result=result.replace(&label,&format!("{}    cmpb $17, %al\n    je .Ltswskip{}\n    cmpb $17, %cl\n    je .Ltswskip{}\n    cmpb $5, %al\n    je {}\n    cmpb $5, %cl\n    je {}\n    cmpb $11, %al\n    je {}\n    cmpb $12, %al\n    je {}\n    cmpb $11, %cl\n    je {}\n    cmpb $12, %cl\n    je {}\n.Ltswskip{}:\n",label,helper,helper,wrapper,wrapper,wrapper,wrapper,wrapper,wrapper,helper));
             }
             if result.contains("hbc_eprint_dyn:") {
                 for helper in ["hbc_eprint_dyn","hbc_eprint_dyncell"] {let label=format!("{}:\n",helper);result=result.replace(&label,&format!("{}    cmpb $11, %al\n    je hbc_dbf_eprint\n    cmpb $12, %al\n    je hbc_dbf_eprint\n",label));}
@@ -43673,6 +43690,10 @@ fn finalize_trace(mut out: String, target: Target) -> String {
         out.push_str(timestamp::PRINT_HELPER);
         timestamp::comparison_helpers(&mut out);
 
+    } else if DBF_USED.with(|v| v.get()) {
+        // TYPES-6: a DBF program can hold tag-17 cells from field reads
+        // without any timestamp-family call; the comparison hooks still apply.
+        timestamp::comparison_helpers(&mut out);
     }
     // Generated timestamp assembly uses tabs after call; emitted helpers
     // use spaces. Dependency closure must recognize either spelling.
@@ -43736,7 +43757,7 @@ fn finalize_trace(mut out: String, target: Target) -> String {
     }
     // The clean-room date-render blob (the SET DATE / SET CENTURY state
     // and the layout core): hbc_dtoc / hbc_date_render reference it.
-    if out.contains("hbc_date_core_c")
+    if out.contains("hbc_date_core_c") || out.contains("call hbc_date_days")
         || out.contains("call hbc_date_set_fmt")
         || out.contains("call hbc_date_set_century") || out.contains("call hbc_date_get_century") || out.contains("call hbc_date_get_mask") || out.contains("call hbc_date_set_mask") || out.contains("call hbc_date_check_mask") || out.contains("call hbc_date_mask_has_year") {
         let date_rodata = if target == Target::Windows { ".section .rdata,\"r\"" } else { ".section .rodata" };
