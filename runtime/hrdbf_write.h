@@ -44,6 +44,14 @@ hrdbf_error hrdbf_write_logical(unsigned char *rec, const hrdbf_field *f,
 /* Blank-fill one field (encode_field_null port): spaces. */
 hrdbf_error hrdbf_write_blank(unsigned char *rec, const hrdbf_field *f);
 
+/* TYPES-2: I <- little-endian int32 scaled by 10^decimals (oracle byte
+ * dumps). Digits dropped on a write truncate toward zero with no decimals,
+ * round half away from zero with decimals; outside int32 -> HRDBF_LIMIT. */
+hrdbf_error hrdbf_write_int32_scaled(unsigned char *rec, const hrdbf_field *f,
+                                     int64_t scaled, unsigned decimals);
+hrdbf_error hrdbf_write_int32_double(unsigned char *rec, const hrdbf_field *f,
+                                     double v);
+
 /* MEMO-2: M <- memo block pointer: the block number right-justified with
  * leading spaces in the 10-byte field; block 0 writes all spaces (empty
  * memo). Own code from the oracle-measured bytes. */

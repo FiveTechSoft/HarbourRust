@@ -478,7 +478,7 @@ static hrv_cell hrdbf_app_get_ord(int64_t n,void *(*copy)(const void*,size_t)){
   unsigned char none[1];none[0]=0;
   c.tag=HRV_STR_OWN;c.payload=(uint64_t)copy(v.text?v.text:none,v.len);if(!c.payload)hrdbf_app_fail("hbc: DBF memo string allocation failed\n");return c;
  }
- if(v.type=='N'||v.type=='F')return hrv_number(v.scaled,v.width,v.decimals);
+ if(v.type=='N'||v.type=='F'||v.type=='I')return hrv_number(v.scaled,v.width,v.decimals);
  if(v.type=='D')return hrv_date(v.date);
  c.tag=HRV_LOGICAL;c.payload=v.logical;return c;
 }
@@ -569,6 +569,16 @@ void hrdbf_app_fieldput(int64_t n,uint64_t tag,uint64_t pay){
   * the state an untouched memo field carries (oracle w5). A 0x1A inside the
   * value is written whole; reads cut there (oracle w9), which the existing
   * memo reader already does. */
+ /* TYPES-2: I <- numeric kinds as a little-endian int32 scaled by
+  * 10^decimals; truncation/rounding and the range limit are oracle-measured
+  * (hrdbf_write_int32_*). NIL or a non-numeric is a type mismatch, where the
+  * oracle shows a DBFNTX/1020 box (hbc names it, declared gap). */
+ case 'I':
+  if(k==HRV_FIELD_NUMERIC)e=hrdbf_write_int32_scaled(rec,fd,(int64_t)pay,hrv_decimals(c));
+  else if(k==HRV_I64||k==HRV_I64_LITERAL)e=hrdbf_write_int32_scaled(rec,fd,(int64_t)pay,0);
+  else if(k==HRV_DOUBLE){union{uint64_t u;double d;}v;v.u=(tag&HR_DYN_FLOAT_HEAP)?((const uint64_t*)pay)[0]:pay;e=hrdbf_write_int32_double(rec,fd,v.d);}
+  else e=HRDBF_TYPE;
+  break;
  case 'M':
   if(k==HRV_STR_OWN||k==HRV_STR_BORROW){
    size_t vl=((const uint64_t*)pay)[-1];

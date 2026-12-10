@@ -407,9 +407,61 @@ hrdbf_error hrdbf_write_logical(unsigned char *rec, const hrdbf_field *f,
 
 hrdbf_error hrdbf_write_blank(unsigned char *rec, const hrdbf_field *f){
  unsigned char *dst=rec+f->offset;
- if(f->type!='C'&&f->type!='N'&&f->type!='D'&&f->type!='L'&&f->type!='F')return HRDBF_TYPE;
- fill(dst,f->width,' ');
+ if(f->type!='C'&&f->type!='N'&&f->type!='D'&&f->type!='L'&&f->type!='F'&&f->type!='I')return HRDBF_TYPE;
+ /* TYPES-2: I is a 4-byte binary integer; its blank is four zero bytes, not
+  * spaces (oracle byte dump of APPEND BLANK). */
+ fill(dst,f->width,f->type=='I'?0:' ');
  return HRDBF_OK;
+}
+
+/* TYPES-2: I <- numeric. The field stores a little-endian int32 scaled by
+ * 10^decimals (oracle byte dumps: 12.50 with dec 2 is 1250). Dropping digits
+ * truncates toward zero when the field has no decimals (1.9 -> 1, -1.9 -> -1)
+ * and rounds half away from zero with decimals (12.567 -> 12.57 with dec 2,
+ * -0.005 -> -0.01), all oracle-measured. Out of the int32 range the oracle
+ * shows a DBFNTX/1021 box and waits for a key; hbc names it (HRDBF_LIMIT). */
+static hrdbf_error put_int32(unsigned char *rec, const hrdbf_field *f, int64_t v){
+ unsigned char *dst=rec+f->offset;uint32_t u;
+ if(v>2147483647LL||v< -2147483647LL-1)return HRDBF_LIMIT;
+ u=(uint32_t)(int32_t)v;
+ dst[0]=(unsigned char)u;dst[1]=(unsigned char)(u>>8);
+ dst[2]=(unsigned char)(u>>16);dst[3]=(unsigned char)(u>>24);
+ return HRDBF_OK;
+}
+hrdbf_error hrdbf_write_int32_scaled(unsigned char *rec, const hrdbf_field *f,
+                                     int64_t scaled, unsigned decimals){
+ uint64_t div=1;unsigned i;
+ if(f->type!='I')return HRDBF_TYPE;
+ if(f->decimals>17||decimals>17)return HRDBF_LIMIT;
+ if(decimals>f->decimals){
+  for(i=0;i<decimals-f->decimals;i++)div*=10;
+  if(f->decimals){ /* round half away from zero at the kept digits */
+   int64_t q=scaled/(int64_t)div,r=scaled%(int64_t)div;
+   if(r<0)r=-r;
+   if(2*r>=(int64_t)div)q+=scaled<0?-1:1;
+   return put_int32(rec,f,q);
+  }
+  scaled/=(int64_t)div; /* C truncation is toward zero, as the oracle does */
+  return put_int32(rec,f,scaled);
+ }
+ for(i=0;i<f->decimals-decimals;i++){
+  if(scaled>INT64_MAX/10||scaled<INT64_MIN/10)return HRDBF_LIMIT;
+  scaled*=10;
+ }
+ return put_int32(rec,f,scaled);
+}
+hrdbf_error hrdbf_write_int32_double(unsigned char *rec, const hrdbf_field *f,
+                                     double v){
+ double scaled=v;unsigned i;int64_t q;
+ if(f->type!='I')return HRDBF_TYPE;
+ for(i=0;i<f->decimals;i++)scaled*=10;
+ if(scaled>2147483647.0||scaled< -2147483648.0)return HRDBF_LIMIT;
+ q=(int64_t)scaled; /* truncation toward zero, the oracle rule above */
+ if(f->decimals){ /* round half away from zero at the kept digits */
+  double frac=scaled-(double)q;
+  if(frac>=0.5)q++;else if(frac<=-0.5)q--;
+ }
+ return put_int32(rec,f,q);
 }
 
 /* MEMO-2: M <- memo block pointer. dBASE III format, own code from the

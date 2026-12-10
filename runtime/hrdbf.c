@@ -76,6 +76,11 @@ hrdbf_error hrdbf_get(const hrdbf_area *a,unsigned n,hrdbf_value *v){
  if(f->type=='N'||f->type=='F')return number(p,f,&v->scaled);
  if(f->type=='M')return memo_text(a,p,v);
  if(f->type=='D')return hrdbf_parse_date(p,&v->date);
+ /* TYPES-2: I is a little-endian int32 scaled by 10^decimals (oracle byte
+  * dumps). It displays as a width-10 numeric (oracle: an empty I prints
+  * 0 right-justified in 10, int32 min shows the xBase asterisk overflow),
+  * so the field width byte (4) is overridden for the numeric item. */
+ if(f->type=='I'){uint32_t u=(uint32_t)p[0]|((uint32_t)p[1]<<8)|((uint32_t)p[2]<<16)|((uint32_t)p[3]<<24);v->scaled=(int32_t)u;v->width=f->decimals?10+f->decimals+1:10;return HRDBF_OK;}
  c=*p;if(c=='T'||c=='t'||c=='Y'||c=='y')v->logical=1;
  else if(c!='F'&&c!='f'&&c!='N'&&c!='n'&&c!='?'&&c!=' ')return HRDBF_DATA;
  return HRDBF_OK;
@@ -124,7 +129,8 @@ hrdbf_error hrdbf_open_memo(hrdbf_area *a,const unsigned char *b,size_t size,con
   else if(f->type=='L'){if(f->width!=1||f->decimals){dset(a,"L field '");dname(a,f->name);dcat(a,"' width must be 1 with no decimals");return HRDBF_FORMAT;}}
   else if(f->type=='D'){if(f->width!=8||f->decimals){dset(a,"D field '");dname(a,f->name);dcat(a,"' width must be 8 with no decimals");return HRDBF_FORMAT;}}
   else if(f->type=='M'&&memo){if(f->width!=10||f->decimals){dset(a,"M field '");dname(a,f->name);dcat(a,"' width must be 10 with no decimals");return HRDBF_FORMAT;}}
-  else{dset(a,"field '");dname(a,f->name);dcat(a,"' has unsupported type '");{char c[2]={(char)f->type,0};if(f->type<32||f->type>126)c[0]='?';dcat(a,c);}dcat(a,"' (only C/N/D/L/F, no memo)");return HRDBF_TYPE;}
+  else if(f->type=='I'){if(f->width!=4||f->decimals>17){dset(a,"I field '");dname(a,f->name);dcat(a,"' width must be 4 with no more than 17 decimals (binary integer)");return HRDBF_FORMAT;}}
+  else{dset(a,"field '");dname(a,f->name);dcat(a,"' has unsupported type '");{char c[2]={(char)f->type,0};if(f->type<32||f->type>126)c[0]='?';dcat(a,c);}dcat(a,"' (only C/N/D/L/F/I, no memo)");return HRDBF_TYPE;}
   off+=f->width;if(off>65535){dset(a,"field widths exceed the 65535 record limit");return HRDBF_LIMIT;}pos+=32;
  }
  if(!terminated){dset(a,"field descriptors not terminated by 0x0D");return HRDBF_FORMAT;}
