@@ -4,6 +4,9 @@ Short notes on changes that alter published behavior. The tests have no README. 
 
 ## Unreleased
 
+### PUBLISHED SEMANTICS CHANGE: literal `hb_cdpSelect("EN")` on native Linux (technical decision delegated by the owner, taken by the agent)
+The native Linux fixed-EN profile accepts the one-argument literal EN call, returns the previous ID as the string EN, and changes no state. This is not general codepage support: the getter, other IDs, computed arguments and non-Linux targets are rejected. Programs that need the macro or MEMVAR runtime reject the intrinsic regardless of declaration order. Local functions and C extensions with the same name keep normal resolution.
+
 ### PUBLISHED SEMANTICS CHANGE: five literal `hb_gtInfo` calls on Linux (technical decision delegated by the owner, taken by the agent)
 Ordinary Linux targets now return NIL for the measured text-driver calls: one-argument DESKTOPROWS and DESKTOPCOLS queries, and CODEPAGE with 255, FONTWIDTH with 6, and FONTSIZE with 12. The calls do not change terminal state or synthesize dimensions. Other selectors, argument shapes and targets are rejected, as are programs that need the macro or MEMVAR runtime, regardless of declaration order. The original `wcecon.prg` still does not compile; the next reported blocker is `hb_cdpSelect`.
 

@@ -1902,6 +1902,9 @@ impl P {
                     // Remember the source shape before arithmetic folding erases it.
                     let id = if id.eq_ignore_ascii_case("hb_gtinfo") && gtinfo_literal_args(&self.toks[self.pos..]) {
                         INTERNAL_GTINFO.to_string()
+                    } else if id.eq_ignore_ascii_case("hb_cdpselect") &&
+                        matches!(&self.toks[self.pos..], [Tok::Str(page), Tok::RParen, ..] if page == "EN") {
+                        INTERNAL_CDPSELECT.to_string()
                     } else { id };
                     let mut args: Vec<Expr> = Vec::new();
                     if self.peek() != Some(&Tok::RParen) {
@@ -2710,6 +2713,7 @@ thread_local! {
 const INTERNAL_VALTYPE: &str = "\0valtype";
 const INTERNAL_STOD: &str = "\0date_literal";
 const INTERNAL_GTINFO: &str = "\0gtinfo_literal";
+const INTERNAL_CDPSELECT: &str = "\0cdpselect_en";
 
 fn gtinfo_literal_args(toks: &[Tok]) -> bool {
     fn literal(toks: &[Tok]) -> Option<(&str, &[Tok])> {
@@ -5557,14 +5561,20 @@ struct Prog {
 }
 
 impl Prog {
-    fn resolve_gtinfo_shadowing(&mut self) {
+    fn resolve_literal_builtin_shadowing(&mut self) {
         let Prog { funcs, classes, methods, externs } = self;
-        if !funcs.iter().any(|f| f.name.eq_ignore_ascii_case("hb_gtinfo"))
-            && !externs.iter().any(|(_, name)| name.eq_ignore_ascii_case("hb_gtinfo")) { return; }
+        let is_declared = |symbol: &str| {
+            funcs.iter().any(|f| f.name.eq_ignore_ascii_case(symbol))
+                || externs.iter().any(|(_, name)| name.eq_ignore_ascii_case(symbol))
+        };
+        let gtinfo = is_declared("hb_gtinfo");
+        let cdpselect = is_declared("hb_cdpselect");
+        if !gtinfo && !cdpselect { return; }
 
         let mut restore = |e: &mut Expr, _: usize| {
             if let Expr::Call(id, _) = e {
-                if id == INTERNAL_GTINFO { *id = "hb_gtinfo".to_string(); }
+                if id == INTERNAL_GTINFO && gtinfo { *id = "hb_gtinfo".to_string(); }
+                if id == INTERNAL_CDPSELECT && cdpselect { *id = "hb_cdpselect".to_string(); }
             }
         };
         fn body(f: &mut Func, restore: &mut dyn FnMut(&mut Expr, usize)) {
@@ -10951,6 +10961,16 @@ fn type_expr(e: &Expr, env: &mut [Local], sigs: &mut Vec<Sig>, n: usize) -> Resu
                 if expr_mentions(&args[0],vn) {return Err(format!("line {}: FRead cannot alias its buffer in the handle expression",n));}
                 if !matches!(&args[2],Expr::Int(v) if v.parse::<u64>().map_or(false,|v|v<=1048576)) {return Err(format!("line {}: FRead count must be a literal in 0..1048576",n));}
                 return Ok(Ty::I64);
+            }
+            if id==INTERNAL_CDPSELECT || is_builtin(id,"hb_cdpselect") && !EXTERNS.with(|v|v.borrow().contains(id)) {
+                if !DYN_SEND_LINUX.with(|v|v.get()) {
+                    return Err(format!("line {}: hb_cdpSelect requires the native Linux fixed-EN profile",n));
+                }
+                if id!=INTERNAL_CDPSELECT {
+                    return Err(format!("line {}: hb_cdpSelect supports only a single literal EN argument; a getter and codepage changes are not supported",n));
+                }
+                record_literal_gt_use(n, "hb_cdpSelect requires the native Linux fixed-EN profile");
+                return Ok(Ty::Str);
             }
             if id==INTERNAL_GTINFO || is_builtin(id,"hb_gtinfo") && !EXTERNS.with(|v|v.borrow().contains(id)) {
                 if !DYN_SEND_LINUX.with(|v|v.get()) {
@@ -18618,7 +18638,7 @@ fn apply_moves(e: &Expr, env: &mut [Local], sigs: &[Sig], moving: bool) {
             if id==INTERNAL_CELL_INC {apply_moves(&args[0],env,sigs,false);return;}
             if dbf_result(id).is_some(){for a in args{apply_moves(a,env,sigs,false);}return;}
 
-            if id==INTERNAL_GTINFO {return;} // checked literal operands only
+            if id==INTERNAL_GTINFO || id==INTERNAL_CDPSELECT {return;} // checked literal operands only
             if is_builtin(id,"dispbox") {return;} // validated inert literal expressions
             if is_builtin(id, "hb_memcheck") {
                 return;
@@ -23745,6 +23765,10 @@ fn cg_expr_inner(e: &Expr, env: &[CgLocal], sigs: &[Sig], strs: &mut Vec<String>
             let v=env.iter().rev().find(|v|v.name==*vn).expect("checked");
             if let Expr::Int(n)=&args[2] {out.push_str(&format!("    mov %rax, %rdi\n    mov -{}(%rbp), %rsi\n    mov -{}(%rbp), %r8\n    mov ${}, %edx\n    call hbc_fileio_read\n",v.off,v.off-8,n));}
         }
+        Expr::Call(id,args) if id==INTERNAL_CDPSELECT => {
+            // The native profile has no codepage setter. The previous ID is EN.
+            cg_value(&args[0],env,sigs,strs,out,target);
+        }
         Expr::Call(id,_) if id==INTERNAL_GTINFO => {
             cg_expr_inner(&Expr::Nil,env,sigs,strs,out,target);
         }
@@ -28715,6 +28739,7 @@ fn expr_ty(e: &Expr, env: &[CgLocal], sigs: &[Sig]) -> Ty {
             if is_builtin(id,"hb_fileexists")||is_builtin(id,"hb_direxists")||is_builtin(id,"hb_strisutf8") {return Ty::Bool;}
             if is_builtin(id,"file") {return Ty::Bool;}
             if id=="hrfile_setdefault"||id=="hrfile_setpath" {return Ty::Dyn;}
+            if id==INTERNAL_CDPSELECT {return Ty::Str;}
             if id==INTERNAL_GTINFO || is_builtin(id,"dispbox") {return Ty::Dyn;}
             if is_builtin(id,"hb_memoread") {return Ty::StrOwn;}
             if is_builtin(id,"freadstr") {return Ty::StrOwn;}
@@ -48276,7 +48301,7 @@ fn real_main() {
     }
     // Resolve once against the whole parsed program before class initializers
     // are cloned or any expressions are typed.
-    prog.resolve_gtinfo_shadowing();
+    prog.resolve_literal_builtin_shadowing();
     // D6a: Select()/Alias()/Used() become internal DBF calls unless the program defines a function of that name.
     {
         let user_names: std::collections::HashSet<String> = prog.funcs.iter().map(|f| f.name.to_ascii_lowercase()).chain(prog.externs.iter().map(|(_, nm)| nm.to_ascii_lowercase())).collect();
