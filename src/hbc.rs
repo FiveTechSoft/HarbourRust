@@ -4165,9 +4165,20 @@ fn parse_stmts(lines: &[(usize, Vec<Tok>)], i: &mut usize, out: &mut Vec<Stmt>, 
                 // bytes: version 3, date, 0 records, 32-byte field entries, 0D 00, 1A).
                 let e = parse_expr_tokens(toks.clone(), n)?;
                 let Expr::Call(_, args) = &e else { return Err(format!("line {}: dbCreate expects (cFile, aStruct)", n)) };
-                let (Some(Expr::Str(name)), Some(Expr::ArrLit(rows)), 2) = (args.first(), args.get(1), args.len()) else {
-                    return Err(format!("line {}: dbCreate takes a literal file name and a literal array of {{name, type, len, dec}} rows in this increment", n));
-                };
+                let (Some(name), Some(Expr::ArrLit(rows)), 2) = (args.first(), args.get(1), args.len()) else {
+                    return Err(format!("line {}: dbCreate takes a file name and a literal array of {{name, type, len, dec}} rows in this increment", n));
+                }; // limited to the two-argument statement
+                // Restrict computed paths to typed strings assembled from variables and literals.
+                fn path_shape(e: &Expr) -> bool {
+                    match e {
+                        Expr::Str(_) | Expr::Var(_) => true,
+                        Expr::Bin('+', l, r) => path_shape(l) && path_shape(r),
+                        _ => false, // no calls or dynamic field expressions
+                    } // end of path shape match
+                } // end of path shape check
+                if !path_shape(name) {
+                    return Err(format!("line {}: dbCreate file name requires a literal, a string variable or their concatenation in this increment", n));
+                } // reject unmeasured path forms
                 if rows.is_empty() || rows.len() > 100 { return Err(format!("line {}: dbCreate takes 1 to 100 literal field rows in this increment", n)); }
                 let mut desc: Vec<u8> = Vec::new();
                 let mut reclen: usize = 1;
@@ -4215,15 +4226,28 @@ fn parse_stmts(lines: &[(usize, Vec<Tok>)], i: &mut usize, out: &mut Vec<Stmt>, 
                 }
                 if !run.is_empty() { push_e(&mut rest_e, Expr::Str(run)); }
                 let rest_x = rest_e.unwrap();
-                let last_seg = name.rsplit(|c| c == '/' || c == '\\').next().unwrap_or("");
-                let path = if last_seg.contains('.') { name.clone() } else { format!("{}.dbf", name) };
                 let h = format!("hbc_dbc_h_{}_{}", n, out.len());
+                let path = if let Expr::Str(name) = name {
+                    // Keep the existing literal lowering, including its target coverage.
+                    let last_seg = name.rsplit(|c| c == '/' || c == '\\').next().unwrap_or("");
+                    Expr::Str(if last_seg.contains('.') { name.clone() } else { format!("{}.dbf", name) })
+                } else { // the path is determined at run time
+                    // Borrow a named path, or evaluate a concatenation once into a temporary.
+                    let leaf = if matches!(name, Expr::Var(_)) {
+                        name.clone()
+                    } else { // store the concatenation in an owned local
+                        let path_local = format!("{}_path", h);
+                        out.push(Stmt::Local(n, path_local.clone(), name.clone()));
+                        Expr::Var(path_local)
+                    }; // the file-name helper borrows this leaf
+                    Expr::Call("hb_fnameextsetdef".to_string(), vec![leaf, Expr::Str(".dbf".to_string())])
+                }; // finished the file-name lowering
                 let chr = |x: Expr| Expr::Call("chr".to_string(), vec![x]);
                 let dt = || Expr::Call("date".to_string(), vec![]);
                 let head = Expr::Bin('+', Box::new(Expr::Bin('+', Box::new(Expr::Bin('+', Box::new(Expr::Str("\u{3}".to_string())),
                     Box::new(chr(Expr::Bin('-', Box::new(Expr::Call("year".to_string(), vec![dt()])), Box::new(Expr::Int("1900".to_string()))))))),
                     Box::new(chr(Expr::Call("month".to_string(), vec![dt()]))))), Box::new(chr(Expr::Call("day".to_string(), vec![dt()]))));
-                out.push(Stmt::Local(n, h.clone(), Expr::Call("fcreate".to_string(), vec![Expr::Str(path)])));
+                out.push(Stmt::Local(n, h.clone(), Expr::Call("fcreate".to_string(), vec![path])));
                 out.push(Stmt::CallStmt(n, Expr::Call("fwrite".to_string(), vec![Expr::Var(h.clone()), head])));
                 out.push(Stmt::CallStmt(n, Expr::Call("fwrite".to_string(), vec![Expr::Var(h.clone()), rest_x])));
                 out.push(Stmt::CallStmt(n, Expr::Call("fwrite".to_string(), vec![Expr::Var(h.clone()), Expr::Str("\u{1a}".to_string())])));
