@@ -4185,7 +4185,7 @@ fn parse_stmts(lines: &[(usize, Vec<Tok>)], i: &mut usize, out: &mut Vec<Stmt>, 
                 for r in rows {
                     let Expr::ArrLit(f) = r else { return Err(format!("line {}: dbCreate field rows must be literal {{name, type, len, dec}} arrays in this increment", n)) };
                     let (Some(Expr::Str(fname)), Some(Expr::Str(fty)), Some(Expr::Int(fl)), Some(Expr::Int(fd)), 4) = (f.first(), f.get(1), f.get(2), f.get(3), f.len()) else {
-                        return Err(format!("line {}: dbCreate field rows must be {{\"NAME\", \"C|N|D|L\", len, dec}} literals in this increment", n));
+                        return Err(format!("line {}: dbCreate field rows must be {{\"NAME\", \"C|N|D|L|=\", len, dec}} literals in this increment", n));
                     };
                     let (Ok(mut fl), Ok(fd)) = (fl.parse::<usize>(), fd.parse::<usize>()) else { return Err(format!("line {}: dbCreate length and decimals must be small non-negative integers", n)) };
                     let ty = fty.to_ascii_uppercase();
@@ -4195,16 +4195,18 @@ fn parse_stmts(lines: &[(usize, Vec<Tok>)], i: &mut usize, out: &mut Vec<Stmt>, 
                     }
                     let lo: u8;
                     let mut hi = 0u8;
+                    let mut flags = 0u8;
                     match ty.as_str() {
                         "C" => { if fd != 0 || fl == 0 || fl > 65535 { return Err(format!("line {}: dbCreate C fields take length 1..65535 and decimals 0 in this increment", n)); } lo = (fl % 256) as u8; hi = (fl / 256) as u8; }
                         "N" => { if fl == 0 || fl > 20 || fd > 15 || (fd > 0 && fd + 1 >= fl) { return Err(format!("line {}: dbCreate N fields take length 1..20 and decimals below length-1 in this increment", n)); } lo = fl as u8; hi = fd as u8; }
                         "D" => { fl = 8; lo = 8; }
                         "L" => { fl = 1; lo = 1; }
-                        _ => return Err(format!("line {}: dbCreate field types C, N, D and L only in this increment (memo and others pending)", n)),
+                        "=" => { fl = 8; lo = 8; flags = 4; } // measured DBFNTX modification stamp descriptor
+                        _ => return Err(format!("line {}: dbCreate field types C, N, D, L and = only in this increment (memo and others pending)", n)),
                     }
                     let mut e32 = [0u8; 32];
                     e32[..fname.len()].copy_from_slice(fname.as_bytes());
-                    e32[11] = ty.as_bytes()[0]; e32[16] = lo; e32[17] = hi;
+                    e32[11] = ty.as_bytes()[0]; e32[16] = lo; e32[17] = hi; e32[18] = flags;
                     desc.extend_from_slice(&e32);
                     reclen += fl;
                 }

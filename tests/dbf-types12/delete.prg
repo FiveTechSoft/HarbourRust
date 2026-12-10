@@ -1,0 +1,4 @@
+USE pinned
+DELETE
+CLOSE
+RETURN NIL

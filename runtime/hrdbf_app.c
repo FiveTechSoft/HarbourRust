@@ -504,7 +504,7 @@ hrv_cell hrdbf_app_valtype_pos(int64_t n){
  if(*t=='F'||*t=='I'||*t=='B')t=(unsigned char*)&hrdbf_app_vt_n;
  /* 5b: the on-disk timestamp descriptor byte is '@' (TYPES-5); its declared
   * type still reports "T" like the authentic 'T' byte (oracle capture). */
- if(*t=='@')t=(unsigned char*)&hrdbf_app_vt_t;
+ if(*t=='@'||*t=='=')t=(unsigned char*)&hrdbf_app_vt_t;
  c.tag=(uint64_t)t;c.payload=1;return c;
 }
 uint64_t hrdbf_app_lastrec(void){hrdbf_app_require();return hrdbf_app_state.area.count;}
@@ -589,7 +589,7 @@ static hrv_cell hrdbf_app_get_ord(int64_t n,void *(*copy)(const void*,size_t)){
  /* TYPES-5: a timestamp field reads as a tag-17 Dyn timestamp cell, the
   * same packing hbc_ts_* uses, so '?', ValType and Empty behave exactly
   * like a hb_DateTime value (fixture: identical to the oracle capture). */
- if(v.type=='@'||v.type=='T'){hrv_cell t={17,v.ts};return t;}
+ if(v.type=='@'||v.type=='T'||v.type=='='){hrv_cell t={17,v.ts};return t;}
  c.tag=HRV_LOGICAL;c.payload=v.logical;return c;
 }
 hrv_cell hrdbf_app_get(int64_t n,void *(*copy)(const void*,size_t)){
@@ -619,9 +619,17 @@ hrv_cell hrdbf_app_get_name(const unsigned char *p,size_t len,void *(*copy)(cons
  * anything else fails fast naming the mismatch, never a silent conversion. A write with an open index is
  * outside this increment (indexes stay read-only snapshots). */
 #include "hrdbf_write.h"
+/* The oracle updates modification stamps at record commit. Until that
+ * lifecycle is supported, no record mutation may leave a stale stamp. */
+static void hrdbf_app_guard_modstamp(void){
+ const hrdbf_area *a=&hrdbf_app_state.area;unsigned i;
+ for(i=0;i<a->nfields;i++)if(a->fields[i].type=='=')
+  hrdbf_app_fail("hbc: DBF record mutation on a table with a modification stamp is outside this increment\n");
+} /* end of modification-stamp guard */
 static void hrdbf_app_require_writable(void){
  hrdbf_app_require();
  if(!hrdbf_app_state.writable)hrdbf_app_fail("hbc: DBF field write requires a readonly=.F. open\n");
+ hrdbf_app_guard_modstamp();
  /* D7: an open NTX or CDX index is maintained on writes (rebuild at the
   * key write, flush at close; D7b extends the rebuild to the CDX codec). */
 }
@@ -769,6 +777,7 @@ void hrdbf_app_delete(void){
  unsigned char *rec;
  hrdbf_app_require_flag_writable();
  if(hrdbf_app_state.area.recno>hrdbf_app_state.area.count)return;
+ hrdbf_app_guard_modstamp();
  rec=hrdbf_app_state.owned+hrdbf_app_state.area.header+(size_t)(hrdbf_app_state.area.recno-1)*hrdbf_app_state.area.record;
  hrdbf_write_deleted(rec,1);
  if(hrdbf_file_write_record(&hrdbf_app_state,hrdbf_app_state.area.recno))hrdbf_app_fail("hbc: DBF delete commit failed\n");
@@ -777,6 +786,7 @@ void hrdbf_app_recall(void){
  unsigned char *rec;
  hrdbf_app_require_flag_writable();
  if(hrdbf_app_state.area.recno>hrdbf_app_state.area.count)return;
+ hrdbf_app_guard_modstamp();
  rec=hrdbf_app_state.owned+hrdbf_app_state.area.header+(size_t)(hrdbf_app_state.area.recno-1)*hrdbf_app_state.area.record;
  hrdbf_write_deleted(rec,0);
  if(hrdbf_file_write_record(&hrdbf_app_state,hrdbf_app_state.area.recno))hrdbf_app_fail("hbc: DBF recall commit failed\n");

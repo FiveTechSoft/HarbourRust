@@ -105,7 +105,7 @@ hrdbf_error hrdbf_get(const hrdbf_area *a,unsigned n,hrdbf_value *v){
   * 'T' descriptor both hold a timestamp: width 8, decimals ignored (the
   * oracle opens a dec-2 one). Any other width is DBFNTX/1012 corruption
   * on the oracle; here it is a named format rejection. */
- if(f->type=='@'||f->type=='T'){
+ if(f->type=='@'||f->type=='T'||f->type=='='){
   uint32_t j=(uint32_t)p[0]|((uint32_t)p[1]<<8)|((uint32_t)p[2]<<16)|((uint32_t)p[3]<<24);
   uint32_t m=(uint32_t)p[4]|((uint32_t)p[5]<<8)|((uint32_t)p[6]<<16)|((uint32_t)p[7]<<24);
   v->ts=((uint64_t)j<<32)|m;return HRDBF_OK;}
@@ -160,7 +160,10 @@ hrdbf_error hrdbf_open_memo(hrdbf_area *a,const unsigned char *b,size_t size,con
   else if(f->type=='I'){if((f->width!=4&&f->width!=8)||f->decimals>17){dset(a,"I field '");dname(a,f->name);dcat(a,"' width must be 4 or 8 with no more than 17 decimals (binary integer)");return HRDBF_FORMAT;}}
   else if(f->type=='B'){if(f->width!=8||f->decimals>17){dset(a,"B field '");dname(a,f->name);dcat(a,"' width must be 8 with no more than 17 decimals (IEEE double)");return HRDBF_FORMAT;}}
   else if(f->type=='@'||f->type=='T'){if(f->width!=8){dset(a,"timestamp field '");dname(a,f->name);dcat(a,"' width must be 8 (Julian day plus milliseconds)");return HRDBF_FORMAT;}}
-  else{dset(a,"field '");dname(a,f->name);dcat(a,"' has unsupported type '");{char c[2]={(char)f->type,0};if(f->type<32||f->type>126)c[0]='?';dcat(a,c);}dcat(a,"' (only C/N/D/L/F/I/B/@/T, no memo)");return HRDBF_TYPE;}
+  else if(f->type=='='){
+   if(f->width!=8||f->decimals||b[pos+18]!=4){dset(a,"modification stamp must have width 8, decimals 0 and flag 4");return HRDBF_FORMAT;}
+  } /* DBFNTX modification stamp: same payload as a timestamp, different write contract. */
+  else{dset(a,"field '");dname(a,f->name);dcat(a,"' has unsupported type '");{char c[2]={(char)f->type,0};if(f->type<32||f->type>126)c[0]='?';dcat(a,c);}dcat(a,"' (only C/N/D/L/F/I/B/@/T/=, no memo)");return HRDBF_TYPE;}
   off+=f->width;if(off>65535){dset(a,"field widths exceed the 65535 record limit");return HRDBF_LIMIT;}pos+=32;
  }
  if(!terminated){dset(a,"field descriptors not terminated by 0x0D");return HRDBF_FORMAT;}
