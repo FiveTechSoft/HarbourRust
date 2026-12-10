@@ -1289,8 +1289,8 @@ fn encode_alu(e: &Enc, out: &mut Vec<u8>, ripp: &mut RipPatches, ops: &[Op], sfx
             emit_modrm(out, ripp, e, *c, rm)?;
             Ok(())
         }
-        (src @ Op::Mem { .. }, Op::Reg(c, w, _)) => {
-            if let Some(r) = rex_for(*w == 64, *c, src, false) { out.push(r); }
+        (src @ Op::Mem { .. }, dst @ Op::Reg(c, w, _)) => {
+            if let Some(r) = rex_for(*w == 64, *c, src, force8_of(dst)) { out.push(r); }
             out.push(if *w == 8 { base8 + 2 } else { base8 + 3 });
             emit_modrm(out, ripp, e, *c, src)?;
             Ok(())
