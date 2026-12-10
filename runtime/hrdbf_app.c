@@ -406,6 +406,20 @@ uint64_t hrdbf_app_seek_dyn(uint64_t tag,uint64_t pay,uint64_t soft,uint64_t las
  hrdbf_app_seek_miss_end(x);return 0;
 }
 uint64_t hrdbf_app_recno(void){hrdbf_app_require();return hrdbf_app_state.area.recno;}
+/* TYPES-6: ValType(field) by ordinal reports the DECLARED type the way the
+ * oracle does: a memo field reads "M" (not "C"), the numeric family F/I/B
+ * reads "N", the rest their own letter (oracle captures). The letter rides
+ * back as (pointer, length) like the compiler's own ValType letters. */
+static const unsigned char hrdbf_app_vt_n='N';
+hrv_cell hrdbf_app_valtype_pos(int64_t n){
+ /* Points at the descriptor's own type byte (immutable while the area is
+  * open) or at a constant 'N' for the numeric family, so several results
+  * can coexist in one print list without a shared scratch byte. */
+ hrv_cell c;unsigned char *t;
+ t=&hrdbf_app_state.area.fields[n-1].type;
+ if(*t=='F'||*t=='I'||*t=='B')t=(unsigned char*)&hrdbf_app_vt_n;
+ c.tag=(uint64_t)t;c.payload=1;return c;
+}
 uint64_t hrdbf_app_lastrec(void){hrdbf_app_require();return hrdbf_app_state.area.count;}
 /* TYPES-5: RecCount() is the physical record count like LastRec(), but the
  * oracle returns 0 when no workarea is open where LastRec() raises (oracle

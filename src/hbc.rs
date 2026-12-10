@@ -22543,6 +22543,21 @@ fn cg_expr_inner(e: &Expr, env: &[CgLocal], sigs: &[Sig], strs: &mut Vec<String>
             }
         }
         Expr::Call(id, args) if is_builtin(id, "valtype") => {
+            // TYPES-6: ValType(fieldref) reports the declared field type
+            // (oracle: a memo field reads "M", not "C"). Bare-name fields
+            // only; the alias-> form keeps the cell classification
+            // (declared gap). Same fieldpos failure as dbffieldref.
+            if let Some(Expr::Call(fid, fargs)) = args.first() {
+                if fid=="dbffieldref" && fargs.len()==1 && matches!(fargs.first(), Some(Expr::Str(_))) {
+                    let name=match &fargs[0] {Expr::Str(f)=>f.clone(),_=>unreachable!("checked")};
+                    let field_msg=format!("Error BASE/1003  Variable does not exist: {}\n",name.to_ascii_uppercase());
+                    let (ifd,iname)=(strs.len(),strs.len()+1);
+                    strs.push(field_msg.clone());strs.push(name.clone());
+                    let k=DBF_FIELD_SITE.with(|c|{let k=c.get();c.set(k+1);k});
+                    out.push_str(&format!("    lea .Lstr{}(%rip), %rdi\n    mov ${}, %esi\n    call hrdbf_app_fieldpos\n    test %rax, %rax\n    jg .Lvtfield_ok{}\n    lea .Lstr{}(%rip), %rdi\n    mov ${}, %esi\n    call hrm_fail\n.Lvtfield_ok{}:\n    mov %rax, %rdi\n    call hrdbf_app_valtype_pos\n",iname,name.len(),k,ifd,field_msg.len(),k));
+                    return; // bare-name fieldref ValType served
+                } // dbffieldref dispatch
+            }
             let _scalar_copy=ValtypeScalarCopy::enter();
             if !method_results::active() && method_valtype::active(&CUR_FN.with(|c|c.borrow().clone()),e) {method_valtype::emit(e,env,sigs,strs,out,target);return;}
             // ValType(x) (hk88-hk92): a one-character tag as a 1-byte

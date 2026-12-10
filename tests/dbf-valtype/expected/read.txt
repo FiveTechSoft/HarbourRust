@@ -1,0 +1,10 @@
+
+C
+N
+M
+         1 M .F. N C |
+         2 M .F. N C |
+         3 M .T. N C |
+         4 M .F. N C |
+         5 M .F. N C |
+         6 M .F. N C |rc 0
