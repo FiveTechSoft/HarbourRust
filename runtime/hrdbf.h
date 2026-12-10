@@ -28,6 +28,11 @@ typedef struct {
  unsigned char type,width,decimals; /* U (NIL) for invalid field ordinal */
  const unsigned char *text; /* C: exact width including trailing spaces */
  int64_t scaled; /* N: exact signed coefficient, divide by 10^decimals */
+ /* TYPES-4: B (IEEE double) reads as a scaled numeric like N. A value whose
+  * magnitude times 10^decimals does not fit int64 cannot ride in scaled;
+  * then dbl_valid is 1 and dbl carries the raw value (declared gap: it
+  * displays as a plain double, not the oracle's width-20 digits/stars). */
+ unsigned char dbl_valid; double dbl;
  uint32_t date; /* D: YYYYMMDD, 0 for blank */
  unsigned char logical;
  size_t len; /* M: byte length of text (the text ends at the first 0x1A or the end of the .dbt) */

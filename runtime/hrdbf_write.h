@@ -55,6 +55,7 @@ hrdbf_error hrdbf_write_int32_double(unsigned char *rec, const hrdbf_field *f,
 /* TYPES-3: Y <- little-endian int64 scaled by 10^4 (oracle byte dumps).
  * Digits dropped on a write round half away from zero; outside int64 ->
  * HRDBF_LIMIT. */
+hrdbf_error hrdbf_write_double_raw(unsigned char *rec, const hrdbf_field *f, double v);
 hrdbf_error hrdbf_write_int64_scaled(unsigned char *rec, const hrdbf_field *f,
                                      int64_t scaled, unsigned decimals);
 hrdbf_error hrdbf_write_int64_double(unsigned char *rec, const hrdbf_field *f,

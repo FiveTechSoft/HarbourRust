@@ -65,7 +65,7 @@ static hrdbf_error memo_text(const hrdbf_area *a,const unsigned char *p,hrdbf_va
 }
 hrdbf_error hrdbf_get(const hrdbf_area *a,unsigned n,hrdbf_value *v){
  const hrdbf_field *f;const unsigned char *p;unsigned c;
- v->type='U';v->width=v->decimals=v->logical=0;v->text=0;v->scaled=0;v->date=0;v->len=0;
+ v->type='U';v->width=v->decimals=v->logical=0;v->text=0;v->scaled=0;v->date=0;v->len=0;v->dbl_valid=0;v->dbl=0.0;
  if(!a->open)return HRDBF_CLOSED;if(!n||n>a->nfields)return HRDBF_OK;
  f=&a->fields[n-1];v->type=f->type;v->width=f->width;v->decimals=f->decimals;
  if(a->recno>a->count)return HRDBF_OK; /* blank record at EOF; C text=NULL */
@@ -89,6 +89,18 @@ hrdbf_error hrdbf_get(const hrdbf_area *a,unsigned n,hrdbf_value *v){
   * rejected: its write path needs a currency item hbc does not have, and
   * the oracle itself fails REPLACE with a plain double there (DBFNTX/1020). */
  if(f->type=='I'){uint64_t u=(uint64_t)p[0]|((uint64_t)p[1]<<8)|((uint64_t)p[2]<<16)|((uint64_t)p[3]<<24)|((uint64_t)p[4]<<32)|((uint64_t)p[5]<<40)|((uint64_t)p[6]<<48)|((uint64_t)p[7]<<56);v->scaled=(int64_t)u;v->width=f->decimals?20+f->decimals+1:20;return HRDBF_OK;}
+ /* TYPES-4: B is a raw little-endian IEEE double (oracle byte dumps). It
+  * displays in a fixed width of 20 whatever the decimals, rounding half
+  * away from zero at the field's decimals, with asterisks when the digits
+  * do not fit (oracle captures). In range it rides as a scaled numeric of
+  * width 20, which renders exactly like the oracle; out of int64 range the
+  * raw double is reported instead (declared display gap). */
+ if(f->type=='B'){union{uint64_t u;double d;}b;double m;unsigned i;
+  b.u=(uint64_t)p[0]|((uint64_t)p[1]<<8)|((uint64_t)p[2]<<16)|((uint64_t)p[3]<<24)|((uint64_t)p[4]<<32)|((uint64_t)p[5]<<40)|((uint64_t)p[6]<<48)|((uint64_t)p[7]<<56);
+  m=b.d;for(i=0;i<f->decimals;i++)m*=10.0;
+  v->width=20;
+  if(m>9.2e18||m< -9.2e18){v->dbl_valid=1;v->dbl=b.d;return HRDBF_OK;}
+  v->scaled=m<0?(int64_t)(m-0.5):(int64_t)(m+0.5);return HRDBF_OK;}
  c=*p;if(c=='T'||c=='t'||c=='Y'||c=='y')v->logical=1;
  else if(c!='F'&&c!='f'&&c!='N'&&c!='n'&&c!='?'&&c!=' ')return HRDBF_DATA;
  return HRDBF_OK;
@@ -138,7 +150,8 @@ hrdbf_error hrdbf_open_memo(hrdbf_area *a,const unsigned char *b,size_t size,con
   else if(f->type=='D'){if(f->width!=8||f->decimals){dset(a,"D field '");dname(a,f->name);dcat(a,"' width must be 8 with no decimals");return HRDBF_FORMAT;}}
   else if(f->type=='M'&&memo){if(f->width!=10||f->decimals){dset(a,"M field '");dname(a,f->name);dcat(a,"' width must be 10 with no decimals");return HRDBF_FORMAT;}}
   else if(f->type=='I'){if((f->width!=4&&f->width!=8)||f->decimals>17){dset(a,"I field '");dname(a,f->name);dcat(a,"' width must be 4 or 8 with no more than 17 decimals (binary integer)");return HRDBF_FORMAT;}}
-  else{dset(a,"field '");dname(a,f->name);dcat(a,"' has unsupported type '");{char c[2]={(char)f->type,0};if(f->type<32||f->type>126)c[0]='?';dcat(a,c);}dcat(a,"' (only C/N/D/L/F/I, no memo)");return HRDBF_TYPE;}
+  else if(f->type=='B'){if(f->width!=8||f->decimals>17){dset(a,"B field '");dname(a,f->name);dcat(a,"' width must be 8 with no more than 17 decimals (IEEE double)");return HRDBF_FORMAT;}}
+  else{dset(a,"field '");dname(a,f->name);dcat(a,"' has unsupported type '");{char c[2]={(char)f->type,0};if(f->type<32||f->type>126)c[0]='?';dcat(a,c);}dcat(a,"' (only C/N/D/L/F/I/B, no memo)");return HRDBF_TYPE;}
   off+=f->width;if(off>65535){dset(a,"field widths exceed the 65535 record limit");return HRDBF_LIMIT;}pos+=32;
  }
  if(!terminated){dset(a,"field descriptors not terminated by 0x0D");return HRDBF_FORMAT;}

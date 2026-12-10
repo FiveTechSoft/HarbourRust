@@ -1,0 +1,4 @@
+
+         1  alpha               12.567 N .F. |
+         2   beta                0.000 N .T. |
+         3   gone               -2.500 N .F. |rc 0

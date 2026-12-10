@@ -407,10 +407,11 @@ hrdbf_error hrdbf_write_logical(unsigned char *rec, const hrdbf_field *f,
 
 hrdbf_error hrdbf_write_blank(unsigned char *rec, const hrdbf_field *f){
  unsigned char *dst=rec+f->offset;
- if(f->type!='C'&&f->type!='N'&&f->type!='D'&&f->type!='L'&&f->type!='F'&&f->type!='I')return HRDBF_TYPE;
+ if(f->type!='C'&&f->type!='N'&&f->type!='D'&&f->type!='L'&&f->type!='F'&&f->type!='I'&&f->type!='B')return HRDBF_TYPE;
  /* TYPES-2: I is a binary integer; its blank is zero bytes, not spaces
-  * (oracle byte dump of APPEND BLANK). */
- fill(dst,f->width,f->type=='I'?0:' ');
+  * (oracle byte dump of APPEND BLANK). TYPES-4: B is the same with eight
+  * zero bytes (0.0, which also reads back as Empty). */
+ fill(dst,f->width,(f->type=='I'||f->type=='B')?0:' ');
  return HRDBF_OK;
 }
 
@@ -425,6 +426,16 @@ static hrdbf_error put_int64(unsigned char *rec, const hrdbf_field *f, int64_t v
  for(i=0;i<8;i++){dst[i]=(unsigned char)u;u>>=8;}
  return HRDBF_OK;
 }
+/* TYPES-4: B <- a raw IEEE little-endian double; the whole range fits by
+ * construction, so there is no range limit (oracle byte dumps). */
+hrdbf_error hrdbf_write_double_raw(unsigned char *rec, const hrdbf_field *f,
+                                   double v){
+ unsigned char *dst=rec+f->offset;unsigned i;union{double d;uint64_t u;}b;
+ if(f->type!='B'||f->width!=8)return HRDBF_TYPE;
+ b.d=v;for(i=0;i<8;i++)dst[i]=(unsigned char)(b.u>>(8*i));
+ return HRDBF_OK;
+}
+
 hrdbf_error hrdbf_write_int64_scaled(unsigned char *rec, const hrdbf_field *f,
                                      int64_t scaled, unsigned decimals){
  uint64_t div=1;unsigned i;

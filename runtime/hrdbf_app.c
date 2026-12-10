@@ -478,7 +478,8 @@ static hrv_cell hrdbf_app_get_ord(int64_t n,void *(*copy)(const void*,size_t)){
   unsigned char none[1];none[0]=0;
   c.tag=HRV_STR_OWN;c.payload=(uint64_t)copy(v.text?v.text:none,v.len);if(!c.payload)hrdbf_app_fail("hbc: DBF memo string allocation failed\n");return c;
  }
- if(v.type=='N'||v.type=='F'||v.type=='I')return hrv_number(v.scaled,v.width,v.decimals);
+ if(v.type=='B'&&v.dbl_valid){union{double d;uint64_t u;}b;b.d=v.dbl;{hrv_cell c={HRV_DOUBLE|((uint64_t)v.decimals<<8),b.u};return c;}}
+ if(v.type=='N'||v.type=='F'||v.type=='I'||v.type=='B')return hrv_number(v.scaled,v.width,v.decimals);
  if(v.type=='D')return hrv_date(v.date);
  c.tag=HRV_LOGICAL;c.payload=v.logical;return c;
 }
@@ -573,6 +574,12 @@ void hrdbf_app_fieldput(int64_t n,uint64_t tag,uint64_t pay){
   * 10^decimals; truncation/rounding and the range limit are oracle-measured
   * (hrdbf_write_int32_*). NIL or a non-numeric is a type mismatch, where the
   * oracle shows a DBFNTX/1020 box (hbc names it, declared gap). */
+ case 'B': /* TYPES-4: raw IEEE double; any double fits, no range limit */
+  if(k==HRV_FIELD_NUMERIC){double d=(double)(int64_t)pay;unsigned dd=hrv_decimals(c);while(dd--)d/=10.0;e=hrdbf_write_double_raw(rec,fd,d);}
+  else if(k==HRV_I64||k==HRV_I64_LITERAL)e=hrdbf_write_double_raw(rec,fd,(double)(int64_t)pay);
+  else if(k==HRV_DOUBLE){union{uint64_t u;double d;}v;v.u=(tag&HR_DYN_FLOAT_HEAP)?((const uint64_t*)pay)[0]:pay;e=hrdbf_write_double_raw(rec,fd,v.d);}
+  else e=HRDBF_TYPE;
+  break;
  case 'I':
   if(fd->width==8){ /* TYPES-3: int64 (the on-disk DBFNTX Currency form) */
    if(k==HRV_FIELD_NUMERIC)e=hrdbf_write_int64_scaled(rec,fd,(int64_t)pay,hrv_decimals(c));
