@@ -40,7 +40,7 @@ cases = [
     ('inexact-division', '7 / 2', '3', None, b'E0055'),
     ('exact-division', '6 / 2', '3', None, b'outside'),
     ('modulo', '7 % 3', '1', None, b'outside'),
-    ('literal-array', '{ 71, 54 }[1]', '71', None, b'outside'),
+    ('nested-literal-array', '{{ 71, 54 }}[1][1]', '71', None, b'outside'),
 ]
 
 with tempfile.TemporaryDirectory() as tmp:
@@ -83,6 +83,6 @@ RETURN
     assert (rc, len(out), err) == (0, 364, b''), (rc, out, err)
     before = run([a.text_only, source, 'text-only', '--target=linux'], work)
     after = run([a.candidate, source, 'candidate', '--target=linux'], work)
-    for result, diagnostic_line in ((before, b'59'), (after, b'60')):
+    for result, diagnostic_line in ((before, b'59'), (after, b'77')):
         assert result.returncode == 1 and b'error: line ' + diagnostic_line + b':' in result.stderr and b'E0055' in result.stderr, result.stderr
-    print('intact: Harbour rc=0, stdout 364 bytes, stderr empty; hbc first rejection advances 59 => 60')
+    print('intact: Harbour rc=0, stdout 364 bytes, stderr empty; hbc first rejection advances 59 => 77')

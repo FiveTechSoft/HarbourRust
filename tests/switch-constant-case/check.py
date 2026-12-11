@@ -66,8 +66,7 @@ with tempfile.TemporaryDirectory() as name:
     before = run([a.baseline, original, 'baseline', '--target=linux'], work)
     after = run([a.candidate, original, 'candidate', '--target=linux'], work)
     assert before.returncode == after.returncode == 1 and b'`case` takes' in before.stderr and b'`case` takes' in after.stderr
-    # The pinned original's physical line 69 is the literal-array CASE.
-    # Preprocessing removes nine lines before it. The preceding integer
-    # CASE (diagnostic 59) is now admitted; the array access still is not.
-    assert b"error: line 54:" in before.stderr and b"error: line 60:" in after.stderr, (before.stderr, after.stderr)
+    # After the integer and flat array folds, the first blocked CASE has
+    # character-function calls at physical line 86 (diagnostic line 77).
+    assert b"error: line 54:" in before.stderr and b"error: line 77:" in after.stderr, (before.stderr, after.stderr)
     print('intact: Harbour rc=0, stdout bytes=', len(actual[1]), ', stderr empty; hbc first rejection advances:', before.stderr.decode().strip(), '=>', after.stderr.decode().strip())

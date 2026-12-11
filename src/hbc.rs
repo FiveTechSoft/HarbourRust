@@ -1167,6 +1167,26 @@ fn fold_case_integer(tokens: &[Tok], line: usize) -> Option<String> {
     }
 }
 
+// Only a flat list of integer literals followed by a single integer
+// subscript. In particular, never discard unselected expressions with
+// calls, macros, or other constructs outside the measured constant form.
+fn fold_case_array(tokens: &[Tok], line: usize) -> Result<Option<String>, String> {
+    let [Tok::LBrace, cells @ .., Tok::RBrace, Tok::LBracket, Tok::Int(pos), Tok::RBracket] = tokens else {
+        return Ok(None);
+    };
+    let mut values = Vec::new();
+    for cell in cells.split(|t| matches!(t, Tok::Comma)) {
+        let [Tok::Int(text)] = cell else { return Ok(None) };
+        let Ok(value) = text.parse::<i64>() else { return Ok(None) };
+        values.push(value);
+    }
+    let Ok(pos) = pos.parse::<i64>() else { return Ok(None) };
+    let Some(value) = usize::try_from(pos).ok().and_then(|n| n.checked_sub(1)).and_then(|n| values.get(n)) else {
+        return Err(format!("line {}: literal `case` array index out of bounds (Harbour Error E0041)", line));
+    };
+    Ok(Some(value.to_string()))
+}
+
 const MAX_DEPTH: usize = 64;
 
 // Parses statements until a line starting with else / endif / return /
@@ -1466,7 +1486,7 @@ fn parse_stmts(lines: &[(usize, Vec<Tok>)], i: &mut usize, out: &mut Vec<Stmt>, 
                                             return Err(format!("line {}: folded `case` string exceeds 255 bytes (Harbour Error E0056)", cn));
                                         }
                                         CaseLit::Str(text)
-                                    } else if let Some(value) = fold_case_integer(extra, cn) {
+                                    } else if let Some(value) = fold_case_integer(extra, cn).or(fold_case_array(extra, cn)?) {
                                         CaseLit::Int(value)
                                     } else if extra.len() == 1 {
                                         return Err(format!("line {}: `case` takes an integer or string literal only (Harbour Error E0055 parity; NIL, floats, booleans and expressions are out of this increment)", cn));
