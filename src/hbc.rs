@@ -11432,6 +11432,58 @@ fn counter_prefix_pure(e:&Expr)->bool{match e{
  _=>false,
 }}
 
+fn propagate_switch_local(body: &mut Vec<Stmt>) {
+    fn scalar(e: &Expr, name: &str) -> bool {
+        match e {
+            Expr::Int(_) | Expr::Str(_) | Expr::Nil => true,
+            Expr::Var(v) => v == name,
+            Expr::Bin('+', a, b) => scalar(a, name) && scalar(b, name),
+            _ => false,
+        }
+    }
+    fn read_only(body: &[Stmt], name: &str) -> bool {
+        body.iter().all(|s| match s {
+            Stmt::Print(_, items, _) => items.iter().all(|e| scalar(e, name)),
+            Stmt::Switch(_, e, arms, other) => scalar(e, name)
+                && arms.iter().all(|(_, _, b)| read_only(b, name))
+                && other.as_ref().map_or(true, |(_, b)| read_only(b, name)),
+            Stmt::Exit(_) | Stmt::Ret(_, None) => true,
+            _ => false,
+        })
+    }
+    for i in 0..body.len() {
+        let (before, after) = body.split_at_mut(i);
+        let [Stmt::Assign(_, name, Expr::Str(text)), Stmt::Switch(_, Expr::Var(sel), ..), ..] = after else { continue };
+        let [Stmt::Local(_, first, Expr::Int(_)), prefix @ ..] = before else { continue };
+        if name != sel || name != first || text.contains('&') { continue; }
+        let (name, mut value) = (name.clone(), text.clone());
+        // The prefix is likewise restricted: no reference, mutation or
+        // call can observe the slot. Independent literal PRIVATE setup is
+        // allowed, but no macro source or binding with the local's name.
+        if !prefix.iter().all(|st| match st {
+            Stmt::MemvarUse(_, v) => v != &name,
+            Stmt::MemvarSet(_, true, v, Expr::Str(s)) => v != &name && !s.contains('&'),
+            _ => read_only(std::slice::from_ref(st), &name),
+        }) || !after.iter().all(|st| match st {
+            Stmt::Assign(_, v, Expr::Str(text)) => v == &name && !text.contains('&'),
+            _ => read_only(std::slice::from_ref(st), &name),
+        }) { continue; }
+        let mut stores = Vec::new();
+        for (offset, st) in after.iter_mut().enumerate() {
+            if let Stmt::Assign(_, _, Expr::Str(text)) = st {
+                value = text.clone();
+                stores.push(i + offset);
+            } else {
+                visit_stmts_mut(std::slice::from_mut(st), &mut |e, _| {
+                    if matches!(e, Expr::Var(v) if v == &name) { *e = Expr::Str(value.clone()); }
+                });
+            }
+        }
+        for j in stores.into_iter().rev() { body.remove(j); }
+        break;
+    }
+}
+
 fn stmts_mention(stmts: &[Stmt], name: &str) -> bool {
     stmts.iter().any(|s| stmt_mentions(s, name))
 }
@@ -26506,6 +26558,15 @@ fn real_main() {
         }
         match e {Expr::Index(_,a)=>index(a,&source_names),Expr::Index2(_,a,b)=>{index(a,&source_names);index(b,&source_names);},Expr::Index3(_,a,b,c)=>{index(a,&source_names);index(b,&source_names);index(c,&source_names);},Expr::Index4(_,a,b,c,d)=>{index(a,&source_names);index(b,&source_names);index(c,&source_names);index(d,&source_names);},_=>{}}
     });}}
+    // A top-level replacement of an unborrowed integer local by a plain
+    // string literal can be propagated through an output/SWITCH-only suffix.
+    // No slot changes type: the prefix keeps its integer local; the suffix
+    // has only by-value reads, with no calls, writes or alternate entries.
+    if DECIMAL_LOCAL_PROFILE.with(|v| v.get()) {
+        for f in &mut funcs {
+            propagate_switch_local(&mut f.stmts);
+        }
+    }
     // Dominated bare-local string copies reuse the existing owned SubStr
     // path. Only direct literal/known-string flow is proved here.
     if DECIMAL_LOCAL_PROFILE.with(|v|v.get())&&!MACRO_CONTEXT.with(|v|v.get())&&!source_names.contains("substr") {

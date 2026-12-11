@@ -78,6 +78,6 @@ with tempfile.TemporaryDirectory() as tmp:
     b = run([a.baseline, original, 'baseline', '--target=linux'], w)
     n = run([a.candidate, original, 'native', '--target=linux'], w)
     assert b.returncode == 1 and b'line 77:' in b.stderr, b.stderr
-    # The pinned original now reaches the integer local's type-changing assignment.
-    assert n.returncode == 1 and b"line 48: type mismatch in assignment to `a`" in n.stderr, n.stderr
-    print('intact: Harbour rc=0, stderr empty; hbc now reaches the assignment type check')
+    assert n.returncode == 0, n.stderr
+    assert streams(run([w / 'native'], w)) == (rc, out, err)
+    print('intact: Harbour and hbc match in rc, stdout and stderr')
