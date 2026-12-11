@@ -158,7 +158,7 @@ pub(crate) fn cg_str_hbntos_builtin(id: &str, args: &Vec<Expr>, env: &[CgLocal],
             // -999999999 <= n <= 9999999999 and 20 otherwise (oracle tests/bi1). A direct arithmetic
             // argument is emulated; a variable/call has an unknown origin: loud stop outside
             // +-999999999 (where every origin gives width 10).
-            out.push_str(&str_origin_asm(&args[0]));
+            out.push_str(&str_origin_asm::str_origin_asm(&args[0]));
         }
         out.push_str("    call hbc_str_int_field\n");
     }

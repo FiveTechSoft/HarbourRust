@@ -69,7 +69,7 @@ pub(crate) fn cg_str_dyn(args:&[Expr],env:&[CgLocal],sigs:&[Sig],strs:&mut Vec<S
     out.push_str(&format!("    mov (%rsp), %rax\n    and $255, %eax\n    cmp $5, %eax\n    je .Lsdynfloat{}\n",k));
     if args.len()!=3{
         STR_ORIGIN_USED.with(|v| v.set(true));
-        let chk = if lit_origin(&args[0]) { "" } else { "    lea 999999999(%rdi), %r9\n    cmp $1999999998, %r9\n    ja hbc_str_origin_limit\n" };
+        let chk = if lit_origin::lit_origin(&args[0]) { "" } else { "    lea 999999999(%rdi), %r9\n    cmp $1999999998, %r9\n    ja hbc_str_origin_limit\n" };
         out.push_str(&format!("    mov 8(%rsp), %rdi\n    mov 32(%rsp), %rsi\n    test %rsi, %rsi\n    jnz .Lsdyw{k}\n{chk}.Lsdyw{k}:\n    call hbc_str_int_field\n    jmp .Lsdyndone{k}\n",k=k,chk=chk));
     }else{
         out.push_str(&format!("    cvtsi2sdq 8(%rsp), %xmm0\n    mov $655360, %edi\n    jmp .Lsdynrender{}\n",k));

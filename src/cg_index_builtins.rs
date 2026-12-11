@@ -102,9 +102,9 @@ pub(crate) fn cg_idx_compound_builtin(id: &String, ie: &Box<Expr>, op: &char, re
             }
             // The cell keeps its old value when the result does not fit.
             if CHECKED_I64.with(|c| c.get()) {
-                out.push_str(&ovf_jump());
+                out.push_str(&ovf_jump::ovf_jump());
             }
-            if *op == '*' { let t = ovf_label(); out.push_str(&bigmul_guard("%rax", &["%rcx", "%r8"], &t)); }
+            if *op == '*' { let t = ovf_label::ovf_label(); out.push_str(&bigmul_guard("%rax", &["%rcx", "%r8"], &t)); }
             out.push_str("    mov %rax, -8(%r11,%r10,8)\n    jmp 82f\n81:\n    call hbc_bound_error\n82:\n");
 }
 

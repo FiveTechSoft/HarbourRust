@@ -99,7 +99,7 @@ pub(crate) fn cg_hb_cstr_builtin(args: &Vec<Expr>, env: &[CgLocal], sigs: &[Sig]
         _ => {
             cg_expr(&args[0],env,sigs,strs,out,target);
             out.push_str("    mov %rax, %rdi\n");
-            out.push_str(&str_origin_asm(&args[0]));
+            out.push_str(&str_origin_asm::str_origin_asm(&args[0]));
             out.push_str("    call hbc_str_int_field\n");
         }
     }

@@ -49,7 +49,7 @@ pub(crate) fn cg_cstr_dyn(a:&Expr,env:&[CgLocal],sigs:&[Sig],strs:&mut Vec<Strin
     if owned{cg_dyn_stack_release::cg_dyn_stack_release(out,0,false);}
     out.push_str(&format!("    add $64, %rsp\n    jmp hbc_type_error\n"));
     STR_ORIGIN_USED.with(|v| v.set(true));
-    let chk = if lit_origin(a) { "" } else { "    lea 999999999(%rdi), %r9\n    cmp $1999999998, %r9\n    ja hbc_str_origin_limit\n" };
+    let chk = if lit_origin::lit_origin(a) { "" } else { "    lea 999999999(%rdi), %r9\n    cmp $1999999998, %r9\n    ja hbc_str_origin_limit\n" };
     out.push_str(&format!(".Lcsi{k}:\n    mov 8(%rsp), %rdi\n{chk}    xor %esi, %esi\n"));
     if owned{cg_dyn_stack_release::cg_dyn_stack_release(out,0,false);}
     out.push_str(&format!("    call hbc_str_int_field\n    jmp .Lcsd{k}\n"));

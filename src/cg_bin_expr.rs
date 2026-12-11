@@ -243,9 +243,9 @@ pub(crate) fn cg_bin_expr_builtin(op: &char, a: &Box<Expr>, b: &Box<Expr>, e: &E
                     _ => unreachable!("checked"),
                 }
                 if CHECKED_I64.with(|c| c.get()) {
-                    out.push_str(&ovf_jump());
+                    out.push_str(&ovf_jump::ovf_jump());
                 }
-                if *op == '*' { let t = ovf_label(); let immf = format!("${}", imm); out.push_str(&bigmul_guard_f("%rax", &["%r8"], &["%r8", &immf], &t)); }
+                if *op == '*' { let t = ovf_label::ovf_label(); let immf = format!("${}", imm); out.push_str(&bigmul_guard_f::bigmul_guard_f("%rax", &["%r8"], &["%r8", &immf], &t)); }
                 return;
             }
             cg_expr(a, env, sigs, strs, out, target);
@@ -275,9 +275,9 @@ pub(crate) fn cg_bin_expr_builtin(op: &char, a: &Box<Expr>, b: &Box<Expr>, e: &E
                     _ => unreachable!("checked"),
                 }
                 if CHECKED_I64.with(|c| c.get()) {
-                    out.push_str(&ovf_jump());
+                    out.push_str(&ovf_jump::ovf_jump());
                 }
-                if *op == '*' { let t = ovf_label(); out.push_str(&bigmul_guard("%rax", &["%rcx", "%r8"], &t)); }
+                if *op == '*' { let t = ovf_label::ovf_label(); out.push_str(&bigmul_guard("%rax", &["%rcx", "%r8"], &t)); }
                 return;
             }
             // Keep the lhs in a full 16-byte slot on both targets so any
@@ -310,7 +310,7 @@ pub(crate) fn cg_bin_expr_builtin(op: &char, a: &Box<Expr>, b: &Box<Expr>, e: &E
                 _ => unreachable!(),
             }
             if matches!(op, '+' | '-' | '*') && CHECKED_I64.with(|c|c.get()) {
-                out.push_str(&ovf_jump());
+                out.push_str(&ovf_jump::ovf_jump());
             }
-            if *op == '*' { let t = ovf_label(); out.push_str(&bigmul_guard("%rax", &["%rcx", "%r8"], &t)); }
+            if *op == '*' { let t = ovf_label::ovf_label(); out.push_str(&bigmul_guard("%rax", &["%rcx", "%r8"], &t)); }
 }

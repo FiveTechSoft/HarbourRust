@@ -57,7 +57,7 @@ pub(crate) fn cg_cell_inc_builtin(_id: &str, args: &[Expr], env: &[CgLocal], sig
             let delta=if matches!(&args[1],Expr::Int(t)if t=="1"){1}else{-1};let pre=matches!(args[2],Expr::Log(true));let l=fresh_lbl();
             cg_expr(idx,env,sigs,strs,out,target);
             out.push_str(&format!("    cmp $1, %rax\n    jl .Lcierr{l}\n    cmp ${k}, %rax\n    jg .Lcierr{l}\n    lea -{}(%rbp), %r11\n    lea -8(%r11,%rax,8), %r11\n    mov (%r11), %rax\n    mov %rax, %rcx\n    add ${delta}, %rcx\n",v.off));
-            if CHECKED_I64.with(|v|v.get()){out.push_str(&ovf_jump());}else{out.push_str("    jo hbc_type_error\n");}
+            if CHECKED_I64.with(|v|v.get()){out.push_str(&ovf_jump::ovf_jump());}else{out.push_str("    jo hbc_type_error\n");}
             out.push_str("    mov %rcx, (%r11)\n");if pre{out.push_str("    mov %rcx, %rax\n");}
             out.push_str(&format!("    jmp .Lcidone{l}\n.Lcierr{l}:\n    call hbc_bound_error\n.Lcidone{l}:\n"));
 }
