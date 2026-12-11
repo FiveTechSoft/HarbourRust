@@ -1403,9 +1403,9 @@ fn parse_stmts(lines: &[(usize, Vec<Tok>)], i: &mut usize, out: &mut Vec<Stmt>, 
                 // SWITCH (oracle contract W1-W10): exact == comparisons,
                 // fall-through between cases AND into OTHERWISE
                 // (sw-fall / sw-str-trail-a/b), selector evaluated once.
-                // CASE takes an integer or string LITERAL only (Harbour
-                // E0055 parity: NIL/expressions rejected; signed/float/
-                // boolean literals out of this increment); duplicates are
+                // CASE accepts integer/string literals and pure joins of
+                // string literals. Other constant expressions remain out
+                // of scope; non-constant labels are E0055. Duplicates are
                 // E0070 parity; OTHERWISE is unique and last (a later
                 // CASE is a named divergence: Harbour accepts
                 // `otherwise` first, sw-oth-first).
@@ -1428,13 +1428,35 @@ fn parse_stmts(lines: &[(usize, Vec<Tok>)], i: &mut usize, out: &mut Vec<Stmt>, 
                             if otherwise.is_some() {
                                 return Err(format!("line {}: `case` after `otherwise` is a named rejection in this PoC (Harbour accepts `otherwise` first, oracle sw-oth-first; registered divergence)", cn));
                             }
-                            if ltoks.len() != 2 {
-                                return Err(format!("line {}: `case` takes exactly one literal constant (Harbour Error E0055 parity)", cn));
-                            }
-                            let lit = match &ltoks[1] {
-                                Tok::Int(v) => CaseLit::Int(v.clone()),
-                                Tok::Str(s) => CaseLit::Str(s.clone()),
-                                _ => return Err(format!("line {}: `case` takes an integer or string literal only (Harbour Error E0055 parity; NIL, floats, booleans and expressions are out of this increment)", cn)),
+                            let lit = match &ltoks[1..] {
+                                [Tok::Int(v)] => CaseLit::Int(v.clone()),
+                                [Tok::Str(s)] => CaseLit::Str(s.clone()),
+                                extra => {
+                                    // Recognize this grammar without the runtime
+                                    // expression parser. Defer all ampersand-bearing
+                                    // joins: Harbour can treat a join as macro text.
+                                    let mut parts = extra.iter();
+                                    let mut text = match parts.next() {
+                                        Some(Tok::Str(s)) if !s.contains('&') => Some(s.clone()),
+                                        _ => None,
+                                    };
+                                    while let Some(plus) = parts.next() {
+                                        match (&mut text, plus, parts.next()) {
+                                            (Some(s), Tok::Plus, Some(Tok::Str(next))) if !next.contains('&') => s.push_str(next),
+                                            _ => { text = None; break; }
+                                        }
+                                    }
+                                    if let Some(text) = text {
+                                        if text.len() > 255 {
+                                            return Err(format!("line {}: folded `case` string exceeds 255 bytes (Harbour Error E0056)", cn));
+                                        }
+                                        CaseLit::Str(text)
+                                    } else if extra.len() == 1 {
+                                        return Err(format!("line {}: `case` takes an integer or string literal only (Harbour Error E0055 parity; NIL, floats, booleans and expressions are out of this increment)", cn));
+                                    } else {
+                                        return Err(format!("line {}: `case` takes exactly one literal constant (Harbour Error E0055 parity)", cn));
+                                    }
+                                }
                             };
                             let dup = arms.iter().any(|(_, l, _)| match (l, &lit) {
                                 (CaseLit::Int(a), CaseLit::Int(b)) => a.parse::<i64>().ok() == b.parse::<i64>().ok(),
