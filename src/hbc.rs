@@ -41,6 +41,7 @@ mod class_body;
 mod file_decls;
 mod implicit_main;
 mod static_decl;
+mod static_eval;
 mod pin_params;
 mod cg_str_builtins;
 mod cg_str_builtin_helper;
@@ -4082,7 +4083,12 @@ fn bare_block_locals(funcs: &mut Vec<Func>) {
         }
     }
 }
+#[cfg(test)]
 fn parse(src: &str) -> Result<Prog, String> {
+    parse_units(src, true)
+}
+
+fn parse_units(src: &str, single_unit: bool) -> Result<Prog, String> {
     STATIC_FN_IDX.with(|v| v.borrow_mut().clear());
     FD1_FLOATY.with(|v| v.set(fd1_floaty(src)));
     FD2_FLOAT_VARS.with(|f| { let mut f = f.borrow_mut(); f.clear(); let mut acc = String::new(); for ln in src.lines() { let t = ln.to_lowercase(); let tt = t.trim_end(); if let Some(h) = tt.strip_suffix(';') { acc.push_str(h); acc.push(' '); continue; } acc.push_str(&t); fd2_scan_float_assigns(&acc, &mut f); acc.clear(); } if !acc.is_empty() { fd2_scan_float_assigns(&acc, &mut f); } });
@@ -4122,6 +4128,9 @@ fn parse(src: &str) -> Result<Prog, String> {
         if !toks.is_empty() { lines.push((n, toks)); }
     }
 
+    let has_macro = lines.iter().any(|(_, ts)| ts.contains(&Tok::Macro));
+    let mut file_memvars = Vec::new();
+    let mut complex_file_memvar = false;
     let mut module_slots: Vec<(usize, String, Expr)> = Vec::new();
     let mut funcs: Vec<Func> = Vec::new();
     let lines = atsay::desugar(lines)?;
@@ -4131,6 +4140,7 @@ fn parse(src: &str) -> Result<Prog, String> {
     let mut methods: Vec<MethodDef> = Vec::new();
     let mut requests: Vec<(usize, String)> = Vec::new();
     let mut externs: Vec<(usize, String)> = Vec::new();
+    let mut explicit_public_main = false;
     let mut i = 0usize;
     while i < lines.len() {
         let (n, toks) = &lines[i];
@@ -4144,6 +4154,12 @@ fn parse(src: &str) -> Result<Prog, String> {
         // a single-module startup route below. EXIT teardown remains rejected;
         // module STATIC uses the restricted constant-i64 route below.
         if file_decls::parse_file_decl(toks, n, &mut requests, &mut externs)? {
+            if matches!(&toks[0], Tok::Ident(id) if id == "memvar") {
+                match toks.as_slice() {
+                    [_, Tok::Ident(name)] => file_memvars.push(name.clone()),
+                    _ => complex_file_memvar = true,
+                }
+            }
             i += 1;
             continue;
         }
@@ -4198,7 +4214,13 @@ fn parse(src: &str) -> Result<Prog, String> {
             implicit_main::parse_implicit_main(&lines, &mut i, n, &mut funcs, &classes, &methods)?;
             continue;
         }
+        let function_index = funcs.len();
         function_body::parse_function_body(&lines, &mut i, toks, n, init, exit_hook, &mut funcs)?;
+        // Both implicit entry routes also create a Func named main.
+        // Only the explicit function branch can prove the source declaration.
+        if funcs[function_index].name == "main" && !STATIC_FN_IDX.with(|v| v.borrow().contains(&function_index)) {
+            explicit_public_main = true;
+        }
     }
     // A source function CHR is reserved; EXTERNAL can bind that name
     // later through the Extend bridge, so do not accept its folded call.
@@ -4266,6 +4288,14 @@ fn parse(src: &str) -> Result<Prog, String> {
         let inert = ["dbf", "dbfntx", "dbfcdx", "dbffpt", "hb_gt_std", "hb_gt_std_default"];
         if !inert.iter().any(|w| sym.eq_ignore_ascii_case(w)) && !funcs.iter().any(|f| f.name.eq_ignore_ascii_case(sym)) {
             return Err(format!("line {}: REQUEST `{}` cannot be honored: the subset has no module linking; only functions defined in this file may be requested", ln, sym));
+        }
+    }
+    if let Some(line) = module_slots.iter().find_map(|(line, _, v)| matches!(v, Expr::BlockLit(..)).then_some(*line)) {
+        let allowed_unit = single_unit && explicit_public_main && !has_macro && !complex_file_memvar
+            && CURDIR_LINUX_NATIVE.with(|v| v.get()) && classes.is_empty() && methods.is_empty()
+            && requests.is_empty() && externs.is_empty();
+        if !allowed_unit || !static_eval::lower(&mut funcs, &mut module_slots, &file_memvars) {
+            return Err(static_eval::diagnostic(line));
         }
     }
     module_static::discover_objects(&funcs,&methods,&classes,&module_slots)?;
@@ -26294,14 +26324,14 @@ fn real_main() {
         nm
     };
     AIDX_NAME.with(|c| *c.borrow_mut() = aidx_name.clone());
-    let mut prog = match parse(&src) {
+    let mut prog = match parse_units(&src, with_files.is_empty()) {
         Ok(p) => p,
         Err(msg) => { eprintln!("error: {}", msg); process::exit(1); }
     };
     if AIDX_USED.with(|c| c.get()) {
         src.push_str(&format!("\nFUNCTION {}(a, i)\nRETURN a[i]\n", aidx_name));
         AIDX_USED.with(|c| c.set(false));
-        prog = match parse(&src) {
+        prog = match parse_units(&src, with_files.is_empty()) {
             Ok(p) => p,
             Err(msg) => { eprintln!("error: {}", msg); process::exit(1); }
         };

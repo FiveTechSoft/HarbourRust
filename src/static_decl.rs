@@ -87,7 +87,12 @@ pub(crate) fn parse_module_static(toks: &[Tok], n: usize, funcs: &[Func], method
             };
             if matches!(&value,Expr::Bin('/',..)) {return Err(format!("line {}: module STATIC division initializer is not folded in this increment; use a literal float constant",line));}
             if matches!(&value,Expr::Float(..)|Expr::FloatV(..)) && (!CURDIR_LINUX_NATIVE.with(|v|v.get()) || MACRO_CONTEXT.with(|v|v.get())) {return Err(format!("line {}: module STATIC float constants require ordinary Linux without macros",line));}
-            if !matches!(&value, Expr::Nil | Expr::Log(_) | Expr::Str(_) | Expr::Float(..) | Expr::FloatV(..)) && !matches!(&value, Expr::Int(v) if v.parse::<i64>().is_ok()) && !array_init {
+            let pending_block = matches!(&value, Expr::BlockLit(_, ps, es) if ps.is_empty()
+                && matches!(es.as_slice(), [Expr::Call(_, _) | Expr::Var(_)]));
+            if pending_block && THREADSTATIC_LINES.with(|lines| lines.borrow().contains(&line)) {
+                return Err(super::static_eval::diagnostic(line));
+            }
+            if !matches!(&value, Expr::Nil | Expr::Log(_) | Expr::Str(_) | Expr::Float(..) | Expr::FloatV(..)) && !matches!(&value, Expr::Int(v) if v.parse::<i64>().is_ok()) && !array_init && !pending_block {
                 return Err(format!("line {}: module STATIC requires a folded i64, logical or string scalar or a constant array initializer (i64/logical/string/NIL cells, nested and empty arrays admitted); Date and hash initializers are not in this increment; float slots retain their scalar type", line));
             }
             if module_slots.iter().any(|(_, id, _)| id == &name) {
