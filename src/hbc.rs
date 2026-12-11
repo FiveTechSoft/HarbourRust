@@ -1152,6 +1152,21 @@ fn parse_expr_tokens(toks: Vec<Tok>, n: usize) -> Result<Expr, String> {
     Ok(e)
 }
 
+// Use the normal precedence and checked integer folding, but only on a
+// bounded token sequence that cannot invoke calls, macros or other parsing
+// side effects. An intermediate overflow folds to a float and does not
+// become an integer again in this grammar.
+fn fold_case_integer(tokens: &[Tok], line: usize) -> Option<String> {
+    if tokens.len() > 128 || !tokens.iter().all(|t| matches!(t,
+        Tok::Int(_) | Tok::Plus | Tok::Minus | Tok::Star | Tok::LParen | Tok::RParen)) {
+        return None;
+    }
+    match parse_expr_tokens(tokens.to_vec(), line).ok()? {
+        Expr::Int(value) => value.parse::<i64>().ok().map(|n| n.to_string()),
+        _ => None,
+    }
+}
+
 const MAX_DEPTH: usize = 64;
 
 // Parses statements until a line starting with else / endif / return /
@@ -1403,8 +1418,8 @@ fn parse_stmts(lines: &[(usize, Vec<Tok>)], i: &mut usize, out: &mut Vec<Stmt>, 
                 // SWITCH (oracle contract W1-W10): exact == comparisons,
                 // fall-through between cases AND into OTHERWISE
                 // (sw-fall / sw-str-trail-a/b), selector evaluated once.
-                // CASE accepts integer/string literals and pure joins of
-                // string literals. Other constant expressions remain out
+                // CASE accepts integer/string literals, checked integer
+                // arithmetic and pure joins of string literals. Other forms remain out
                 // of scope; non-constant labels are E0055. Duplicates are
                 // E0070 parity; OTHERWISE is unique and last (a later
                 // CASE is a named divergence: Harbour accepts
@@ -1451,6 +1466,8 @@ fn parse_stmts(lines: &[(usize, Vec<Tok>)], i: &mut usize, out: &mut Vec<Stmt>, 
                                             return Err(format!("line {}: folded `case` string exceeds 255 bytes (Harbour Error E0056)", cn));
                                         }
                                         CaseLit::Str(text)
+                                    } else if let Some(value) = fold_case_integer(extra, cn) {
+                                        CaseLit::Int(value)
                                     } else if extra.len() == 1 {
                                         return Err(format!("line {}: `case` takes an integer or string literal only (Harbour Error E0055 parity; NIL, floats, booleans and expressions are out of this increment)", cn));
                                     } else {
