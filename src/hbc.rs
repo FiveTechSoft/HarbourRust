@@ -3776,6 +3776,15 @@ fn fd2c_ix<N: std::fmt::Display>(t: Ty, e: &Expr, n: N) -> Result<Ty, String> {
     }
     Ok(t)
 }
+fn literal_val_index(e: &Expr, source_names: &std::collections::HashSet<String>) -> Option<Expr> {
+    let Expr::Call(id, args) = e else { return None };
+    if !is_builtin(id, "val") || source_names.contains(id) { return None; }
+    let [Expr::Str(s)] = args.as_slice() else { return None };
+    let t = s.trim_matches(' ');
+    let digits = t.strip_prefix('+').or_else(|| t.strip_prefix('-')).unwrap_or(t);
+    if digits.is_empty() || !digits.bytes().all(|b| b.is_ascii_digit()) { return None; }
+    t.parse::<i64>().ok().map(|v| Expr::Int(v.to_string()))
+}
 fn fd2_set_deps(e: &Expr, env: &[Local]) {
     let mut d = Vec::new();
     let r = matches!(e, Expr::Bin(..)) && fd2_store_deps(e, env, &mut d);
@@ -26353,11 +26362,45 @@ fn real_main() {
     // all existing SToD checker/lowering paths index its sole argument.
     let source_names:std::collections::HashSet<_>=funcs.iter().map(|f|f.name.clone()).collect();
     for f in &mut funcs {visit_stmts_mut(&mut f.stmts,&mut |e,_|{if let Expr::Call(id,args)=e{if ["stod","hb_stod"].contains(&id.as_str())&&!source_names.contains(id)&&args.is_empty(){args.push(Expr::Str(String::new()));}}});}
+    // Prove the first subscript of a two-level read from an immediately
+    // preceding, fresh local integer array. Do this only when the other
+    // subscript is already covered by the literal Val fold below. FD2c and
+    // its conservative float-source flag still apply to every unproved read.
+    if DECIMAL_LOCAL_PROFILE.with(|v| v.get()) && !MACRO_CONTEXT.with(|v| v.get())
+        && !source_names.contains("val") && FD1_FLOATY.with(|v| v.get()) {
+        for f in &mut funcs {
+            for i in 1..f.stmts.len() {
+                let (before, after) = f.stmts.split_at_mut(i);
+                let Some(Stmt::Assign(_, local, Expr::ArrLit(cells))) = before.last() else { continue };
+                if !cells.iter().all(|e| matches!(e, Expr::Int(v) if v.parse::<i32>().is_ok())) { continue; }
+                let mut bare_local = false;
+                let mut prior_use = false;
+                for st in &before[..i-1] {
+                    if matches!(st, Stmt::Local(_, name, Expr::Nil) if name == local) && !bare_local {
+                        bare_local = true;
+                    } else if stmt_mentions(st, local) {
+                        prior_use = true;
+                    }
+                }
+                if !bare_local || prior_use || f.params.contains(local) { continue; }
+                let Stmt::Assign(_, dst, Expr::Index2(root, first, second)) = &mut after[0] else { continue };
+                if dst == local || root == local { continue; }
+                let Expr::Index(base, pos) = first.as_ref() else { continue };
+                let Expr::Int(pos) = pos.as_ref() else { continue };
+                if base != local { continue; }
+                let Some(value) = pos.parse::<usize>().ok().and_then(|n| n.checked_sub(1)).and_then(|n| cells.get(n)) else { continue };
+                if let Some(index) = literal_val_index(second, &source_names) {
+                    **first = value.clone();
+                    **second = index;
+                }
+            }
+        }
+    }
     // Pure decimal literal Val indexes have an exact integer spelling.
     // Keep computed/decimal Val and source-owned Val calls on old paths.
     if DECIMAL_LOCAL_PROFILE.with(|v|v.get())&&!MACRO_CONTEXT.with(|v|v.get()) {for f in &mut funcs {visit_stmts_mut(&mut f.stmts,&mut |e,_|{
-        fn index(e:&mut Expr,source_names:&std::collections::HashSet<String>){
-            if let Expr::Call(id,args)=e{if is_builtin(id,"val")&&!source_names.contains(id){if let [Expr::Str(s)]=args.as_slice(){let t=s.trim_matches(' ');let digits=t.strip_prefix('+').or_else(||t.strip_prefix('-')).unwrap_or(t);if !digits.is_empty()&&digits.bytes().all(|b|b.is_ascii_digit()){if let Ok(v)=t.parse::<i64>(){*e=Expr::Int(v.to_string());}}}}}
+        fn index(e: &mut Expr, source_names: &std::collections::HashSet<String>) {
+            if let Some(value) = literal_val_index(e, source_names) { *e = value; }
         }
         match e {Expr::Index(_,a)=>index(a,&source_names),Expr::Index2(_,a,b)=>{index(a,&source_names);index(b,&source_names);},Expr::Index3(_,a,b,c)=>{index(a,&source_names);index(b,&source_names);index(c,&source_names);},Expr::Index4(_,a,b,c,d)=>{index(a,&source_names);index(b,&source_names);index(c,&source_names);index(d,&source_names);},_=>{}}
     });}}
