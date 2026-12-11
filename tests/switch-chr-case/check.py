@@ -77,5 +77,7 @@ with tempfile.TemporaryDirectory() as tmp:
     assert (rc, len(out), err) == (0, 364, b'')
     b = run([a.baseline, original, 'baseline', '--target=linux'], w)
     n = run([a.candidate, original, 'native', '--target=linux'], w)
-    assert b.returncode == n.returncode == 1 and b'line 77:' in b.stderr and b'line 24:' in n.stderr and b'literal family does not match' in n.stderr, (b.stderr, n.stderr)
-    print('intact: Harbour rc=0, stdout 364 bytes, stderr empty; hbc reaches the mixed-family type check')
+    assert b.returncode == 1 and b'line 77:' in b.stderr, b.stderr
+    # The pinned original now reaches the integer local's type-changing assignment.
+    assert n.returncode == 1 and b"line 48: type mismatch in assignment to `a`" in n.stderr, n.stderr
+    print('intact: Harbour rc=0, stderr empty; hbc now reaches the assignment type check')

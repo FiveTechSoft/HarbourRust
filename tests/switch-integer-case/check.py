@@ -84,5 +84,6 @@ RETURN
     before = run([a.text_only, source, 'text-only', '--target=linux'], work)
     after = run([a.candidate, source, 'candidate', '--target=linux'], work)
     assert before.returncode == 1 and b'error: line 59:' in before.stderr and b'E0055' in before.stderr, before.stderr
-    assert after.returncode == 1 and b'error: line 24:' in after.stderr and b'literal family does not match' in after.stderr, after.stderr
-    print('intact: Harbour rc=0, stderr empty; hbc now reaches the mixed-family type check')
+    # The pinned original now reaches the integer local's type-changing assignment.
+    assert after.returncode == 1 and b"line 48: type mismatch in assignment to `a`" in after.stderr, after.stderr
+    print('intact: Harbour rc=0, stderr empty; hbc now reaches the assignment type check')

@@ -856,6 +856,12 @@ enum Expr {
 #[derive(Clone, Debug, PartialEq)]
 enum CaseLit { Int(String), Str(String) }
 
+// These typed families never match against each other in Harbour SWITCH.
+// Their bodies may still run by fall-through from an earlier label.
+fn switch_cross_family(st: Ty, label: &CaseLit) -> bool {
+    matches!((st, label), (Ty::I64, CaseLit::Str(_)) | (Ty::Str | Ty::StrOwn, CaseLit::Int(_)))
+}
+
 #[derive(Debug)]
 enum Stmt {
     Local(usize, String, Expr),
@@ -12695,17 +12701,8 @@ fn check_stmts(stmts: &[Stmt], env: &mut Vec<Local>, sigs: &mut Vec<Sig>, ret: &
             Stmt::Switch(n, sel, arms, otherwise) => {
                 let st = type_expr(sel, env, sigs, *n)?;
                 apply_moves(sel, env, sigs, false);
-                let fam = match st {
-                    Ty::I64 => 0u8,
-                    Ty::Str | Ty::StrOwn => 1u8,
-                    Ty::Dyn => 2u8,
-                    _ => return Err(format!("line {}: `switch` selector must be an integer, string or dynamic value in this increment (booleans, floats, arrays, hashes and objects are a named rejection)", n)),
-                };
-                for (cn, lit, _) in arms {
-                    let lfam = match lit { CaseLit::Int(_) => 0u8, CaseLit::Str(_) => 1u8 };
-                    if fam != 2 && lfam != fam {
-                        return Err(format!("line {}: `case` literal family does not match the `switch` selector type (Harbour compares across families at runtime; this PoC rejects the mismatch as a named divergence)", cn));
-                    }
+                if !matches!(st, Ty::I64 | Ty::Str | Ty::StrOwn | Ty::Dyn) {
+                    return Err(format!("line {}: `switch` selector must be an integer, string or dynamic value in this increment (booleans, floats, arrays, hashes and objects are a named rejection)", n));
                 }
                 // Fall-through threads the body chain; OTHERWISE also runs
                 // on fall-through (oracle sw-str-trail-a/b), so it checks
@@ -18376,6 +18373,7 @@ fn cg_stmts(stmts: &[Stmt], env: &mut Vec<CgLocal>, frame: &mut usize, sigs: &[S
                     let stub = format!(".Lswd_{}_{}", id, k);
                     let skip = format!(".Lswx_{}_{}", id, k);
                     match (st, lit) {
+                        (ty, label) if switch_cross_family(ty, label) => {}
                         (Ty::Dyn, CaseLit::Int(v)) => {
                             // Number casilla x Int literal: payload
                             // equality; every other tag is a non-match
