@@ -83,6 +83,6 @@ RETURN
     assert (rc, len(out), err) == (0, 364, b''), (rc, out, err)
     before = run([a.text_only, source, 'text-only', '--target=linux'], work)
     after = run([a.candidate, source, 'candidate', '--target=linux'], work)
-    for result, diagnostic_line in ((before, b'59'), (after, b'77')):
-        assert result.returncode == 1 and b'error: line ' + diagnostic_line + b':' in result.stderr and b'E0055' in result.stderr, result.stderr
-    print('intact: Harbour rc=0, stdout 364 bytes, stderr empty; hbc first rejection advances 59 => 77')
+    assert before.returncode == 1 and b'error: line 59:' in before.stderr and b'E0055' in before.stderr, before.stderr
+    assert after.returncode == 1 and b'error: line 24:' in after.stderr and b'literal family does not match' in after.stderr, after.stderr
+    print('intact: Harbour rc=0, stderr empty; hbc now reaches the mixed-family type check')

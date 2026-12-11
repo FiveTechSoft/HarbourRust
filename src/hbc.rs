@@ -294,6 +294,7 @@ thread_local! {
     static CG_MEMVAR_NAMES: std::cell::RefCell<std::collections::HashSet<String>> = std::cell::RefCell::new(std::collections::HashSet::new());
     // names a PRIVATE/PUBLIC statement bound in the function being parsed
     // M-A: string literals with `&name` seen by the parser, and every name the program can bind as a memvar/local.
+    static CASE_CHR_SITE: std::cell::Cell<Option<usize>> = const { std::cell::Cell::new(None) };
     static AMP_STRINGS: std::cell::RefCell<Vec<(String, usize)>> = std::cell::RefCell::new(Vec::new());
     static AMP_MEMVARS: std::cell::RefCell<std::collections::HashSet<String>> = std::cell::RefCell::new(std::collections::HashSet::new());
     static PARSE_MEMVARS: std::cell::RefCell<std::collections::HashSet<String>> = std::cell::RefCell::new(std::collections::HashSet::new());
@@ -1187,6 +1188,36 @@ fn fold_case_array(tokens: &[Tok], line: usize) -> Result<Option<String>, String
     Ok(Some(value.to_string()))
 }
 
+// Use ASCII bytes only: this subset fits the existing UTF-8 string
+// label representation byte-for-byte, including embedded NUL.
+fn fold_case_chr(tokens: &[Tok]) -> Option<String> {
+    let mut text = String::new();
+    let mut saw_chr = false;
+    let mut rest = tokens;
+    loop {
+        rest = match rest {
+            [Tok::Str(s), tail @ ..] if !s.contains('&') => {
+                text.push_str(s);
+                tail
+            }
+            [Tok::Ident(id), Tok::LParen, Tok::Int(value), Tok::RParen, tail @ ..]
+                if id.eq_ignore_ascii_case("chr") => {
+                let byte = value.parse::<u8>().ok()?;
+                if !byte.is_ascii() || byte == b'&' { return None; }
+                saw_chr = true;
+                text.push(char::from(byte));
+                tail
+            }
+            _ => return None,
+        };
+        match rest {
+            [] => return saw_chr.then_some(text),
+            [Tok::Plus, tail @ ..] => rest = tail,
+            _ => return None,
+        }
+    }
+}
+
 const MAX_DEPTH: usize = 64;
 
 // Parses statements until a line starting with else / endif / return /
@@ -1485,6 +1516,12 @@ fn parse_stmts(lines: &[(usize, Vec<Tok>)], i: &mut usize, out: &mut Vec<Stmt>, 
                                         if text.len() > 255 {
                                             return Err(format!("line {}: folded `case` string exceeds 255 bytes (Harbour Error E0056)", cn));
                                         }
+                                        CaseLit::Str(text)
+                                    } else if let Some(text) = fold_case_chr(extra) {
+                                        if text.len() > 255 {
+                                            return Err(format!("line {}: folded `case` string exceeds 255 bytes (Harbour Error E0056)", cn));
+                                        }
+                                        CASE_CHR_SITE.with(|site| { if site.get().is_none() { site.set(Some(cn)); } });
                                         CaseLit::Str(text)
                                     } else if let Some(value) = fold_case_integer(extra, cn).or(fold_case_array(extra, cn)?) {
                                         CaseLit::Int(value)
@@ -4045,6 +4082,7 @@ fn parse(src: &str) -> Result<Prog, String> {
     FD2_FLOAT_VARS.with(|f| { let mut f = f.borrow_mut(); f.clear(); let mut acc = String::new(); for ln in src.lines() { let t = ln.to_lowercase(); let tt = t.trim_end(); if let Some(h) = tt.strip_suffix(';') { acc.push_str(h); acc.push(' '); continue; } acc.push_str(&t); fd2_scan_float_assigns(&acc, &mut f); acc.clear(); } if !acc.is_empty() { fd2_scan_float_assigns(&acc, &mut f); } });
     FD2_FOR_VARS.with(|f| { let mut f = f.borrow_mut(); f.clear(); for ln in src.lines() { let t = ln.trim_start().to_lowercase(); if let Some(r) = t.strip_prefix("for ") { let id: String = r.trim_start().chars().take_while(|c| c.is_ascii_alphanumeric() || *c == '_').collect(); if !id.is_empty() && id != "each" { f.insert(id); } } } });
     AMP_STRINGS.with(|v| v.borrow_mut().clear());
+    CASE_CHR_SITE.with(|v| v.set(None));
     AMP_MEMVARS.with(|v| v.borrow_mut().clear());
     VARIADIC_HEADERS.with(|v|v.borrow_mut().clear());
     module_static::reset();
@@ -4155,6 +4193,13 @@ fn parse(src: &str) -> Result<Prog, String> {
             continue;
         }
         function_body::parse_function_body(&lines, &mut i, toks, n, init, exit_hook, &mut funcs)?;
+    }
+    // A source function CHR is reserved; EXTERNAL can bind that name
+    // later through the Extend bridge, so do not accept its folded call.
+    if let Some(n) = CASE_CHR_SITE.with(|site| site.get()) {
+        if externs.iter().any(|(_, name)| name.eq_ignore_ascii_case("chr")) {
+            return Err(format!("line {}: `case` cannot fold an EXTERNAL declaration of Chr", n));
+        }
     }
     if funcs.is_empty() && (!classes.is_empty() || !methods.is_empty()) {
         // Class-only unit: the oracle compiles and runs it with rc 0 and no output
