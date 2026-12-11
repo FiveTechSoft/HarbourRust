@@ -11432,6 +11432,40 @@ fn counter_prefix_pure(e:&Expr)->bool{match e{
  _=>false,
 }}
 
+// An unused block in a straight-line scalar body never evaluates its
+// deferred expression. Keep the declaration (and its name checks), but
+// avoid emitting a capture for an arithmetic reference declared later.
+fn discard_unobserved_forward_blocks(body: &mut [Stmt]) {
+    fn arithmetic(e: &Expr) -> bool {
+        match e {
+            Expr::Var(_) => true,
+            Expr::Int(n) => n.parse::<i64>().is_ok(),
+            Expr::Bin('+' | '-' | '*', x, y) => arithmetic(x) && arithmetic(y),
+            _ => false,
+        }
+    }
+    for i in 0..body.len() {
+        let (before, rest) = body.split_at_mut(i);
+        let Some((Stmt::Local(_, name, value), after)) = rest.split_first_mut() else { continue };
+        let Expr::BlockLit(_, params, expressions) = value else { continue };
+        let [expression @ Expr::Bin(..)] = expressions.as_slice() else { continue };
+        if !arithmetic(expression) { continue; }
+        let scalar_statement = |s: &Stmt| match s {
+            Stmt::Local(_, id, Expr::Int(_) | Expr::Nil) => id != name,
+            Stmt::Print(_, items, _) => items.iter().all(|e| matches!(e, Expr::Int(_)) || matches!(e, Expr::Var(v) if v != name)),
+            Stmt::Ret(_, None) => true,
+            _ => false,
+        };
+        if !before.iter().chain(after.iter()).all(scalar_statement) { continue; }
+        let mut reads = Vec::new();
+        free_vars(expression, &mut reads);
+        reads.retain(|v| !params.contains(v));
+        if !reads.is_empty() && reads.iter().all(|v| after.iter().any(|s| matches!(s, Stmt::Local(_, id, Expr::Int(_)) if id == v))) {
+            *value = Expr::Nil;
+        }
+    }
+}
+
 fn propagate_switch_local(body: &mut Vec<Stmt>) {
     fn scalar(e: &Expr, name: &str) -> bool {
         match e {
@@ -26599,6 +26633,11 @@ fn real_main() {
                 }
             }}
         });}
+    }
+    if DECIMAL_LOCAL_PROFILE.with(|v| v.get()) && !MACRO_CONTEXT.with(|v| v.get()) {
+        for f in &mut funcs {
+            discard_unobserved_forward_blocks(&mut f.stmts);
+        }
     }
     discard_main_return_values(&mut funcs);
     {
