@@ -491,86 +491,7 @@ struct Enc<'a> {
 }
 
 impl<'a> Enc<'a> {
-    fn rexw(&self, out: &mut Vec<u8>, w: bool, r: u8, x: u8, b: u8, force: bool) {
-        let v = 0x40 | ((w as u8) << 3) | (((r >> 3) & 1) << 2) | (((x >> 3) & 1) << 1) | ((b >> 3) & 1);
-        if v != 0x40 || force { out.push(v); }
-    }
     fn eval(&self, e: &Expr) -> Result<i64, String> { (self.resolve)(e) }
-
-    // Emite modrm+sib+disp para operando reg/mem. `rm` es Reg o Mem.
-    // NO emite el REX: lo hace quien llama (necesita ir antes del opcode).
-    // Devuelve (needs_rex_force) por registros spl/bpl/sil/dil/rXb.
-    fn modrm_operand(&self, out: &mut Vec<u8>, regfield: u8, rm: &Op) -> Result<(), String> {
-        match rm {
-            Op::Reg(c, _, _) => { out.push(modrm(3, regfield, *c)); }
-            Op::Mem { disp, base, index, riplab, .. } => {
-                if riplab.is_some() {
-                    out.push(modrm(0, regfield, 5));
-                    out.extend_from_slice(&[0; 4]); // parcheado por quien llama con resolve
-                    return Ok(());
-                }
-                let dv: Option<i64> = match disp { Some(e) => Some(self.eval(e)?), None => None };
-                match (base, index) {
-                    (Some(b), idx) => {
-                        let (md, db): (u8, Vec<u8>) = match dv {
-                            None => if b & 7 == 5 { (1, vec![0]) } else { (0, vec![]) },
-                            Some(0) => if b & 7 == 5 { (1, vec![0]) } else { (0, vec![]) },
-                            Some(v) if (-128..=127).contains(&v) => (1, vec![v as u8]),
-                            Some(v) => (2, (v as i32).to_le_bytes().to_vec()),
-                        };
-                        if let Some((i, s)) = idx {
-                            out.push(modrm(md, regfield, 4));
-                            out.push((s << 6) | ((i & 7) << 3) | (b & 7));
-                        } else if b & 7 == 4 {
-                            out.push(modrm(md, regfield, 4));
-                            out.push(0x24);
-                        } else {
-                            out.push(modrm(md, regfield, b & 7));
-                        }
-                        out.extend_from_slice(&db);
-                    }
-                    (None, Some((i, s))) => {
-                        out.push(modrm(0, regfield, 4));
-                        out.push((s << 6) | ((i & 7) << 3) | 5);
-                        out.extend_from_slice(&(dv.unwrap_or(0) as i32).to_le_bytes());
-                    }
-                    (None, None) => {
-                        out.push(modrm(0, regfield, 4));
-                        out.push(0x25);
-                        out.extend_from_slice(&(dv.unwrap_or(0) as i32).to_le_bytes());
-                    }
-                }
-            }
-            _ => return Err("operando rm inválido".into()),
-        }
-        Ok(())
-    }
-
-    // Calcula REX necesario para modrm_operand (regfield, rm) con ancho w.
-    fn rex_bits(_rf: u8, rm: &Op) -> (u8, u8, bool) {
-        // (x, b, force)
-        match rm {
-            Op::Reg(c, _, h) => (0, *c, *h),
-            Op::Mem { base, index, riplab, .. } => {
-                if riplab.is_some() { return (0, 0, false); }
-                let x = index.map(|(i, _)| i).unwrap_or(0);
-                let b = base.unwrap_or(0);
-                (x, b, false)
-            }
-            _ => (0, 0, false),
-        }
-    }
-
-    fn push_rex(&self, out: &mut Vec<u8>, w: bool, regfield: u8, rm: &Op) {
-        let (x, b, hibyte) = Enc::rex_bits(regfield, rm);
-        // high-byte regs (ah..bh) prohiben REX
-        let hi = hibyte || matches!(rm, Op::Reg(_, 8, true));
-        if hi { return; }
-        // force si reg de 8 bits extendido (spl/bpl/sil/dil/r8b+) en regfield o rm
-        let rf8ext = false; // lo maneja quien llama vía force
-        let v = 0x40 | ((w as u8) << 3) | (((regfield >> 3) & 1) << 2) | (((x >> 3) & 1) << 1) | ((b >> 3) & 1);
-        if v != 0x40 || rf8ext { out.push(v); }
-    }
 }
 
 // Tabla de NOPs de GAS para .p2align en .text (greedy: bloques de 11, luego tabla)
@@ -645,7 +566,9 @@ fn rex_for(w: bool, regfield: u8, rm: &Op, force8: bool) -> Option<u8> {
     }
 }
 
-// ¿el registro del campo reg necesita REX forzado por ser r8 extendido?
+
+// Restored by the 33e1db8 rebase transplant: the remote REX work calls this
+// helper from the (Mem, Reg) arm; the local split had dropped it as dead code.
 fn force8_of(o: &Op) -> bool { matches!(o, Op::Reg(c, 8, false) if *c >= 4) }
 
 // REX para instrucción con DOS regs donde regfield va en .reg y el otro en .rm (cubierto arriba),

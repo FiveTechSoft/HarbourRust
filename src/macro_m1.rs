@@ -1,6 +1,6 @@
 // M1 admission boundary for precompiled macro literals. No runtime evaluator.
 // The producer's literal concatenation is separate from the expanded text.
-use super::{Expr, Tok, CmpOp, parse_expr_tokens, tokenize};
+use super::{Expr, Tok, CmpOp, parse_expr_tokens, tokenizer};
 
 pub(super) fn limit(n: usize, detail: &str) -> String {
     format!("line {}: macro M1 capacity limit: {}; only closed, well-typed scalar literal expressions are precompiled; dynamic evaluation and deferred Harbour errors require the later evaluator (not a Harbour error)", n, detail)
@@ -71,7 +71,7 @@ pub(super) fn precompile(text: &str, n: usize) -> Result<Expr, String> {
     if text.chars().any(|c| c == '&' || c.is_control()) || text.contains("//") || text.contains("/*") || text.contains("*/") {
         return Err(limit(n, "nested macros, macrotext, controls and comments are not admitted"));
     }
-    let toks = tokenize(text,n).map_err(|_| limit(n,"expanded text is outside the admitted literal grammar"))?;
+    let toks = tokenizer::tokenize(text,n).map_err(|_| limit(n,"expanded text is outside the admitted literal grammar"))?;
     if toks.len() > 256 { return Err(limit(n,"expanded text exceeds the M1 token budget (256)")); }
     let mut depth = 0usize;
     for t in &toks {

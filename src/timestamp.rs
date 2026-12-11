@@ -34,16 +34,16 @@ pub(super) fn emit(id:&str,args:&[Expr],env:&[CgLocal],sigs:&[Sig],strs:&mut Vec
   out.push_str("    mov %rax,%rdx\n    mov $17,%eax\n");return;
  }
  if format_builtin(id){emit_format(id,args,env,sigs,strs,out,target);return;}
- let e=&args[0];let t=expr_ty(e,env,sigs);cg_value(e,env,sigs,strs,out,target);
+ let e=&args[0];let t=expr_ty::expr_ty(e,env,sigs);cg_value::cg_value(e,env,sigs,strs,out,target);
  if is_builtin(id,"hb_isdatetime")||is_builtin(id,"hb_istimestamp"){
-  let release=t==Ty::Dyn&&dyn_expr_owned(e);
+  let release=t==Ty::Dyn&&dyn_expr_owned::dyn_expr_owned(e);
   let release_str=t==Ty::StrOwn&&!matches!(e,Expr::Var(_));
   if release_str{out.push_str("    sub $16, %rsp\n    mov %rax, (%rsp)\n");}
   if release{out.push_str("    sub $32, %rsp\n    mov %rax, (%rsp)\n    mov %rdx, 8(%rsp)\n");}
   if t==Ty::Dyn {out.push_str(if is_builtin(id,"hb_isdatetime"){"    cmp $11, %rax\n    sete %cl\n    cmp $17, %rax\n    sete %al\n    or %cl, %al\n    movzbq %al, %rax\n"}else{"    cmp $17, %rax\n    sete %al\n    movzbq %al, %rax\n"});}
   else{out.push_str(if t==Ty::Date&&is_builtin(id,"hb_isdatetime"){"    mov $1, %eax\n"}else{"    xor %eax, %eax\n"});}
   if release_str{out.push_str("    mov %rax, 8(%rsp)\n    mov (%rsp), %rdi\n    call hbc_freestr\n    mov 8(%rsp), %rax\n    add $16, %rsp\n");}
-  if release{out.push_str("    mov %rax, 16(%rsp)\n");cg_concat_drop(out,0);out.push_str("    mov 16(%rsp), %rax\n    add $32, %rsp\n");}
+  if release{out.push_str("    mov %rax, 16(%rsp)\n");cg_concat_drop::cg_concat_drop(out,0);out.push_str("    mov 16(%rsp), %rax\n    add $32, %rsp\n");}
   return;
  }
  if is_builtin(id,"hb_stot") {
@@ -54,10 +54,10 @@ pub(super) fn emit(id:&str,args:&[Expr],env:&[CgLocal],sigs:&[Sig],strs:&mut Vec
  }
  if t==Ty::Date {out.push_str("    mov %rax, %rdi\n    call hbc_ts_from_date\n");}
  else{
-  if dyn_expr_owned(e){
+  if dyn_expr_owned::dyn_expr_owned(e){
    let k=fresh_lbl();
    out.push_str(&format!("    cmp $11, %rax\n    je .Ltstype{k}\n    cmp $17, %rax\n    je .Ltstype{k}\n    sub $16, %rsp\n    mov %rax, (%rsp)\n    mov %rdx, 8(%rsp)\n"));
-   cg_concat_drop(out,0);
+   cg_concat_drop::cg_concat_drop(out,0);
    out.push_str(&format!("    add $16, %rsp\n    jmp hbc_type_error\n.Ltstype{k}:\n"));
   }
   let k=fresh_lbl();out.push_str(&format!("    cmp $11, %rax\n    jne .Ltstamp{k}\n    mov %rdx, %rdi\n    call hbc_ts_from_date\n    jmp .Ltsready{k}\n.Ltstamp{k}:\n    cmp $17, %rax\n    jne hbc_type_error\n    mov %rdx, %rax\n.Ltsready{k}:\n"));
@@ -132,15 +132,15 @@ fn check_format(id:&str,args:&[Expr],env:&mut [Local],sigs:&mut Vec<Sig>,n:usize
  Ok(Ty::StrOwn)
 }
 fn emit_format(id:&str,args:&[Expr],env:&[CgLocal],sigs:&[Sig],strs:&mut Vec<String>,out:&mut String,target:Target){
- let e=&args[0];let t=expr_ty(e,env,sigs);cg_value(e,env,sigs,strs,out,target);
+ let e=&args[0];let t=expr_ty::expr_ty(e,env,sigs);cg_value::cg_value(e,env,sigs,strs,out,target);
  if t==Ty::Date{out.push_str("    mov %rax, %rdi\n    call hbc_ts_from_date\n");}
  else{let k=fresh_lbl();out.push_str(&format!("    cmp $11, %rax\n    jne .Ltsfmtstamp{k}\n    mov %rdx, %rdi\n    call hbc_ts_from_date\n    jmp .Ltsfmtready{k}\n.Ltsfmtstamp{k}:\n    cmp $17, %rax\n    je .Ltsfmtvalid{k}\n"));
- if dyn_expr_owned(e){out.push_str("    sub $16, %rsp\n    mov %rax, (%rsp)\n    mov %rdx, 8(%rsp)\n");cg_concat_drop(out,0);out.push_str("    add $16, %rsp\n");}
+ if dyn_expr_owned::dyn_expr_owned(e){out.push_str("    sub $16, %rsp\n    mov %rax, (%rsp)\n    mov %rdx, 8(%rsp)\n");cg_concat_drop::cg_concat_drop(out,0);out.push_str("    add $16, %rsp\n");}
  out.push_str(&format!("    jmp hbc_type_error\n.Ltsfmtvalid{k}:\n    mov %rdx, %rax\n.Ltsfmtready{k}:\n"));}
  out.push_str("    sub $48, %rsp\n    mov %rax, (%rsp)\n");
  let mut flags=0;
- if let Some(df)=args.get(1){cg_value(df,env,sigs,strs,out,target);out.push_str("    mov %rax, 8(%rsp)\n    mov %rdx, 16(%rsp)\n");}else{flags|=1;out.push_str("    movq $0, 8(%rsp)\n    movq $0, 16(%rsp)\n");}
- if let Some(tf)=args.get(2){cg_value(tf,env,sigs,strs,out,target);out.push_str("    mov %rax, 24(%rsp)\n    mov %rdx, 32(%rsp)\n");}else{flags|=2;out.push_str("    movq $0, 24(%rsp)\n    movq $0, 32(%rsp)\n");}
+ if let Some(df)=args.get(1){cg_value::cg_value(df,env,sigs,strs,out,target);out.push_str("    mov %rax, 8(%rsp)\n    mov %rdx, 16(%rsp)\n");}else{flags|=1;out.push_str("    movq $0, 8(%rsp)\n    movq $0, 16(%rsp)\n");}
+ if let Some(tf)=args.get(2){cg_value::cg_value(tf,env,sigs,strs,out,target);out.push_str("    mov %rax, 24(%rsp)\n    mov %rdx, 32(%rsp)\n");}else{flags|=2;out.push_str("    movq $0, 24(%rsp)\n    movq $0, 32(%rsp)\n");}
  if is_builtin(id,"hb_dtoc"){flags|=4;}
  out.push_str(&format!("    mov (%rsp), %rdi\n    mov 8(%rsp), %rsi\n    mov 16(%rsp), %rdx\n    mov 24(%rsp), %rcx\n    mov 32(%rsp), %r8\n    mov ${flags}, %r9d\n    call hbc_ts_format\n    add $48, %rsp\n"));
 }

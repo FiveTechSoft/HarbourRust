@@ -326,7 +326,7 @@ pub fn desugar(lines: Vec<(usize, Vec<Tok>)>) -> Result<Vec<(usize, Vec<Tok>)>, 
     let mut head: Vec<(usize, Vec<Tok>)> = Vec::new();
     for (k, raw) in PRELUDE.lines().enumerate() {
         let n = 910000 + k;
-        let t = crate::tokenize(raw, n)?;
+        let t = crate::tokenizer::tokenize(raw, n)?;
         if t.is_empty() { continue; }
         if raw.starts_with("STATIC ") { head.push((n, t)); } else { out.push((n, t)); }
     }

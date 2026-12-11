@@ -108,11 +108,6 @@ pub fn note_alias(name: &str) {
 pub fn string_value(e: &Expr) -> bool {
     matches!(e, Expr::Var(v) if current(v) == Some(Ty::StrOwn))
 }
-// A dynamic shared-reference module array binds as a Dyn local carrying
-// {tag 16, object pointer}; cell reads/writes route through the object.
-pub fn is_shared_array(owner: &str, name: &str) -> bool {
-    kind(owner, name) == Some(Ty::Dyn)
-}
 // Absolute .data base label when `name` binds to the persistent module array
 // in the function under codegen; None for every other local. Cell reads and
 // writes route through this label instead of a frame slot, so every function

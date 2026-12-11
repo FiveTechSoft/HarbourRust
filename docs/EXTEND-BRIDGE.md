@@ -327,7 +327,7 @@ byte-identical with the Linux build on the whole extend/demo suite
   (tags: 0/9 integer, 1 NIL, 2/3/4 borrowed/logical/owned string;
   string payload points at bytes, length word at payload-8), pushes
   them left to right, adds an argc slot and calls a per-symbol thunk
-  `hbc_fn_<name>`, which forwards name/argc/argv to `hbc_ext_dispatch`.
+  `hbc_fn_<name>`, which calls `HBHBR_FN_<NAME>` directly (H2.0 decision).
 - `HB_FUNC(NAME)` defines the global symbol `HBHBR_FN_<NAME>` and the
   hbc thunk calls it directly (H2.0 decision): a missing C function is
   a LINK error naming the symbol, like Harbour/hbmk2. For

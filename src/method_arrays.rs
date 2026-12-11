@@ -38,8 +38,8 @@ pub fn screen_data(out:&mut String){
 }
 
 pub fn integer(e:&Expr,out:&mut String){
- if !dyn_expr_owned(e){out.push_str("    call hbc_dyn_to_i64\n");return;}
+ if !dyn_expr_owned::dyn_expr_owned(e){out.push_str("    call hbc_dyn_to_i64\n");return;}
  let k=fresh_lbl();out.push_str(&format!("    sub $32, %rsp\n    mov %rax, (%rsp)\n    mov %rdx, 8(%rsp)\n    cmp $0, %rax\n    je .Lb2intok{k}\n    cmp $9, %rax\n    je .Lb2intok{k}\n"));
- cg_dyn_stack_release(out,0,false);
+ cg_dyn_stack_release::cg_dyn_stack_release(out,0,false);
  out.push_str(&format!("    add $32, %rsp\n    jmp hbc_type_error\n.Lb2intok{k}:\n    mov %rdx, %rax\n    add $32, %rsp\n"));
 }

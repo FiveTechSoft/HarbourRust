@@ -32,7 +32,8 @@ C extensions and the hbmk2 adapter separately need their C toolchain.
 
 ## 1. Build the compiler on Linux
 
-Verified with rustc 1.99.1 (stable).
+Verified with rustc 1.100.1 (stable) — the version measured in this
+checkout, not a minimum requirement.
 
 ```
 cargo build --release        # output: target/release/hbc

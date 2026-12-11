@@ -152,7 +152,7 @@ pub fn init(ff:&[Func]) {
 // Only constant one-dimensional constructors enter shared identity here.
 pub fn constructor(e:&Expr)->Option<usize>{if let Expr::Call(id,aa)=e{if is_builtin(id,"array"){if let [Expr::Int(n)]=aa.as_slice(){return n.parse::<usize>().ok().filter(|n|*n<=10000);}}}None}
 pub fn literal(e:&Expr)->bool {
- fn leaf(e:&Expr)->bool{match e{Expr::Float(..)|Expr::FloatV(..)|Expr::DArrNew=>true,Expr::Call(id,aa) if (is_builtin(id,"stod")||is_builtin(id,"hb_stod"))&&matches!(aa.as_slice(),[Expr::Str(_)])=>true,Expr::ArrLit(es)=>es.iter().all(leaf),_=>const_array_init(e)}}
+ fn leaf(e:&Expr)->bool{match e{Expr::Float(..)|Expr::FloatV(..)|Expr::DArrNew=>true,Expr::Call(id,aa) if (is_builtin(id,"stod")||is_builtin(id,"hb_stod"))&&matches!(aa.as_slice(),[Expr::Str(_)])=>true,Expr::ArrLit(es)=>es.iter().all(leaf),_=>const_array_init::const_array_init(e)}}
  matches!(e,Expr::DArrNew)||(matches!(e,Expr::ArrLit(_))&&leaf(e))
 }
 pub fn optional(e:&Expr)->Option<&str>{let p=optional_empty::selected(e)?;if current(p){Some(p)}else{None}}

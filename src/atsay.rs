@@ -953,7 +953,7 @@ pub fn desugar(lines: Vec<(usize, Vec<Tok>)>) -> Result<Vec<(usize, Vec<Tok>)>, 
     }
     for (k, raw) in prelude.lines().enumerate() {
         let n = 900000 + k;
-        let mut t = crate::tokenize(raw, n)?;
+        let mut t = crate::tokenizer::tokenize(raw, n)?;
         if t.is_empty() { continue; }
         // The prelude's own Str( calls get the internal callee, so typing keeps their provenance.
         for i in 0..t.len().saturating_sub(1) {

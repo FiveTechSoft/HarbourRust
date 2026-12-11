@@ -27,10 +27,6 @@ pub(crate) struct Def {
     // `#define PI2() 6` expands only as `PI2()`).
     funclike: bool,
     body: String,
-    // Identical rules stack in Harbour (b37f): one #untranslate removes ONE
-    // instance, the rest stay active. Only #translate/#xtranslate call-form
-    // rules use this count; plain #define replaces, as before.
-    dup: u32,
 }
 
 pub struct Pp {
@@ -64,7 +60,7 @@ impl Pp {
         if !matches!(chars.next(),Some(b'a'..=b'z'|b'A'..=b'Z'|b'_')) || !chars.all(|b|b.is_ascii_alphanumeric()||b==b'_') || body.contains(['\n','\r','\0']) {
             return Err("-D expects an object-like ASCII identifier optionally followed by =value (one line)".into());
         }
-        self.defs.insert(name.into(),Def{params:Vec::new(),funclike:false,body:body.into(),dup:1});
+        self.defs.insert(name.into(),Def{params:Vec::new(),funclike:false,body:body.into()});
         Ok(())
     }
     pub fn new(incdirs: Vec<String>, windows: bool) -> Self {
@@ -82,10 +78,10 @@ impl Pp {
         // claim of Harbour runtime completeness.
         // Public epoch selector exposed by Harbour's implicit standard header.
         // User #define/#undef keeps ordinary macro precedence.
-        defs.insert("_SET_DATEFORMAT".to_string(), Def {params:Vec::new(),funclike:false,body:"4".to_string(),dup:1});
-        defs.insert("_SET_FIXED".to_string(), Def {params:Vec::new(),funclike:false,body:"2".to_string(),dup:1});
-        defs.insert("_SET_EPOCH".to_string(), Def {params:Vec::new(),funclike:false,body:"5".to_string(),dup:1});
-        defs.insert("__HARBOUR__".to_string(), Def { params: Vec::new(), funclike: false, body: "197121".to_string(), dup: 1 });
+        defs.insert("_SET_DATEFORMAT".to_string(), Def {params:Vec::new(),funclike:false,body:"4".to_string()});
+        defs.insert("_SET_FIXED".to_string(), Def {params:Vec::new(),funclike:false,body:"2".to_string()});
+        defs.insert("_SET_EPOCH".to_string(), Def {params:Vec::new(),funclike:false,body:"5".to_string()});
+        defs.insert("__HARBOUR__".to_string(), Def { params: Vec::new(), funclike: false, body: "197121".to_string() });
         // PP-F2: further standard-header symbols, each measured on the pinned Harbour with
         // `#ifdef` and `? <name>` probes (tests/ppf2): the Set() index constants (object-like, numeric
         // body) and the compatibility switches (defined, empty body). Platform-dependent symbols
@@ -154,27 +150,27 @@ impl Pp {
             ("_SET_TIMEFORMAT", "116"),
             ("_SET_COUNT", "47")
         ] {
-            defs.insert(name.to_string(), Def { params: Vec::new(), funclike: false, body: body.to_string(), dup: 1 });
+            defs.insert(name.to_string(), Def { params: Vec::new(), funclike: false, body: body.to_string() });
         }
         for name in ["HB_COMPAT_C53", "HB_LEGACY_LEVEL4", "HB_LEGACY_LEVEL5", "HB_CLP_UNDOC"] {
-            defs.insert(name.to_string(), Def { params: Vec::new(), funclike: false, body: String::new(), dup: 1 });
+            defs.insert(name.to_string(), Def { params: Vec::new(), funclike: false, body: String::new() });
         }
-        defs.insert("HB_VER_REVID".to_string(), Def { params: Vec::new(), funclike: false, body: "2610242111".to_string(), dup: 1 });
+        defs.insert("HB_VER_REVID".to_string(), Def { params: Vec::new(), funclike: false, body: "2610242111".to_string() });
         // The platform macro follows the COMPILE TARGET, not the host:
         // hk248 measured the Linux target (defines __PLATFORM__UNIX, not
         // __PLATFORM__WINDOWS); the Windows target mirrors it. Hardcoding
         // UNIX here would make --target=windows take Unix branches.
         if windows {
-            defs.insert("__PLATFORM__WINDOWS".to_string(), Def { params: Vec::new(), funclike: false, body: String::new(), dup: 1 });
+            defs.insert("__PLATFORM__WINDOWS".to_string(), Def { params: Vec::new(), funclike: false, body: String::new() });
         } else {
-            defs.insert("__PLATFORM__UNIX".to_string(), Def { params: Vec::new(), funclike: false, body: String::new(), dup: 1 });
+            defs.insert("__PLATFORM__UNIX".to_string(), Def { params: Vec::new(), funclike: false, body: String::new() });
         }
         // Scoped default standard macro (measured hk458):
         // only this exact function-like definition, NOT the whole standard command header
         // command set. Existing #undef/redefinition remain authoritative.
         defs.insert("HB_SYMBOL_UNUSED".to_string(), Def {
             params: vec!["symbol".to_string()], funclike: true,
-            body: "( ( symbol ) )".to_string(), dup: 1,
+            body: "( ( symbol ) )".to_string(),
         });
         Pp { has_bare_text: false, defs, cmds: Vec::new(), call_rules: Vec::new(), next_rule_id:1, incdirs, origins: Vec::new(), end_lines: Vec::new() }
     }
@@ -2071,7 +2067,7 @@ pub fn process(path: &str, pp: &mut Pp, out: &mut String, depth: usize) -> Resul
                                 let end=rest.find(char::is_whitespace).unwrap_or(rest.len());
                                 let (directive,arg)=(&rest[..end].to_ascii_uppercase(),rest[end..].trim());
                                 if directive=="UNDEF"{pp.defs.remove(arg);}
-                                else if directive=="DEFINE"{let(name,params,body,funclike)=parse_define(arg,line)?;pp.defs.insert(name,Def{params,funclike,body,dup:1});}
+                                else if directive=="DEFINE"{let(name,params,body,funclike)=parse_define(arg,line)?;pp.defs.insert(name,Def{params,funclike,body});}
                                 else{return Err(format!("line {}: generated directive outside command/xcommand scope", line));}
                             }
                             if let Some(next) = rest { pending = next; } else { break; }
@@ -2102,7 +2098,7 @@ pub fn process(path: &str, pp: &mut Pp, out: &mut String, depth: usize) -> Resul
             "DEFINE" => {
                 if emitting {
                     let (name, params, body, funclike) = parse_define(&arg, line)?;
-                    pp.defs.insert(name, Def { params, funclike, body, dup: 1 });
+                    pp.defs.insert(name, Def { params, funclike, body });
                 }
             }
             "COMMAND" | "XCOMMAND" => {

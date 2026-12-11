@@ -40,7 +40,7 @@ pub fn emit(e:&Expr,env:&[CgLocal],sigs:&[Sig],strs:&mut Vec<String>,out:&mut St
  let mut aa=vec![Expr::Var(p.clone())];aa.extend(args.iter().cloned());let call=Expr::Call(f.clone(),aa);let t=sigs.iter().find(|s|s.name==f).and_then(|s|s.ret).unwrap();
  let saved=DISPATCH_SLOT.with(|v|v.replace(-1));
  if t==Ty::F64{cg_f64_load(&call,&local,sigs,strs,out,target);out.push_str("    mov %rdi, %rsi\n    movq %xmm0, %rdi\n    call hbc_float_new\n");}
- else{cg_value(&call,&local,sigs,strs,out,target);match t{
+ else{cg_value::cg_value(&call,&local,sigs,strs,out,target);match t{
  Ty::I64=>cg_i64_tagged(out),Ty::Bool=>out.push_str("    mov %rax, %rdx\n    mov $3, %eax\n"),Ty::Date=>out.push_str("    mov %rax, %rdx\n    mov $11, %eax\n"),
  Ty::Str=>out.push_str("    mov %rax, %rdi\n    mov %rdx, %rsi\n    call hbc_strcpy\n    mov %rax, %rdx\n    mov $4, %eax\n"),Ty::StrOwn=>out.push_str("    mov %rax, %rdx\n    mov $4, %eax\n"),Ty::Obj(_)=>out.push_str("    mov %rax, %rdx\n    mov $13, %eax\n"),_=>{}}}
  DISPATCH_SLOT.with(|v|v.set(saved));out.push_str(&format!("    jmp .Lmrend{end}\n.Lmrnext{next}:\n"));}
@@ -72,7 +72,7 @@ pub fn cleanup(out:&mut String){
  if !active()&&!timestamp::scalar_empty(){return;}
  for ci in 0..CLASSES.with(|c|c.borrow().len()){
  let k=fresh_lbl();out.push_str(&format!("    lea hrobj_desc_{ci}(%rip), %rax\n    mov 48(%rax), %rdi\n    test %rdi, %rdi\n    je .Lmrtemplate{k}\n    movq $0, 48(%rax)\n    mov %rdi, -8(%rbp)\n    movl 20(%rax), %eax\n    mov %rax, -16(%rbp)\n    movq $0, -24(%rbp)\n.Lmrtemplloop{k}:\n    mov -24(%rbp), %rcx\n    cmp -16(%rbp), %rcx\n    jge .Lmrtemplfree{k}\n    shl $4, %rcx\n    add -8(%rbp), %rcx\n    mov (%rcx), %rax\n    mov 8(%rcx), %rdx\n    sub $16, %rsp\n    mov %rax, (%rsp)\n    mov %rdx, 8(%rsp)\n"));
- cg_dyn_stack_release(out,0,false);
+ cg_dyn_stack_release::cg_dyn_stack_release(out,0,false);
  out.push_str(&format!("    add $16, %rsp\n    incq -24(%rbp)\n    jmp .Lmrtemplloop{k}\n.Lmrtemplfree{k}:\n    mov -16(%rbp), %rsi\n    shl $4, %rsi\n    test %rsi, %rsi\n    jne .Lmrtemplsize{k}\n    mov $16, %esi\n.Lmrtemplsize{k}:\n    mov -8(%rbp), %rdi\n@REG_FREE_L@    incq hbc_mem_frees(%rip)\n    call hbc_release\n.Lmrtemplate{k}:\n"));
  }
 }

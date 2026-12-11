@@ -3,7 +3,7 @@
 // program calls it and does not define it, so every other program is
 // unchanged. Behavior comes from probing the oracle with own fixtures (see
 // tests/prelude1), never from Harbour or contrib source.
-use super::{tokenize, Tok};
+use super::{tokenizer, Tok};
 
 pub(super) const TABLE: &[(&str, &str)] = &[
 ("addascii", r#"
@@ -1489,7 +1489,7 @@ fn calls_undefined(src: &str, name: &str) -> bool {
         if let Some(k) = words.iter().position(|w| *w == "function" || *w == "procedure") {
             if k <= 1 && words.get(k + 1) == Some(&name) { return false; }
         }
-        let toks = match tokenize(raw, idx + 1) { Ok(t) => t, Err(_) => continue };
+        let toks = match tokenizer::tokenize(raw, idx + 1) { Ok(t) => t, Err(_) => continue };
         for (i, t) in toks.iter().enumerate() {
             if let Tok::Ident(id) = t {
                 if id.eq_ignore_ascii_case(name) && matches!(toks.get(i + 1), Some(Tok::LParen))
