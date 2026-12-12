@@ -35,6 +35,8 @@ pub(crate) const INTERNAL_CDPSELECT: &str = "\0cdpselect_en";
 pub(crate) const INTERNAL_SETTERMCP: &str = "\0settermcp_raw_en";
 pub(crate) const INTERNAL_DECL_ARRAY: &str = "\0decl_array";
 pub(crate) const INTERNAL_STR_ARRAY: &str = "\0str_array";
+// A statement marker, not a callable expression or a declaration.
+pub(crate) const INTERNAL_MEMVAR_WRITE: &str = "\0memvar_write";
 pub(crate) const INTERNAL_MEMVAR_READ: &str = "\0memvar_read";
 pub(crate) const INTERNAL_CELL_INC: &str = "\0cell_increment";
 // Parser-only FIELD declaration, removed before ordinary call resolution.

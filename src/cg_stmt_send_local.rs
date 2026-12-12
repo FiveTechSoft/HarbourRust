@@ -187,6 +187,13 @@ pub(crate) fn cg_stmt_send_local(stmts: &[Stmt], si: usize, s: &Stmt, env: &mut 
             out.push_str("    add $32, %rsp\n");
         }
         Stmt::CallStmt(_, e) => {
+            if let Expr::Call(id, args) = e {
+                if id == super::builtin_names::INTERNAL_MEMVAR_WRITE {
+                    let [Expr::Str(name), rhs] = args.as_slice() else { unreachable!("checked MEMVAR write") };
+                    super::cg_memvar_put(name, rhs, env, sigs, strs, out, target);
+                    return;
+                }
+            }
             if matches!(e, Expr::Var(_)) { return; } // no owned result
             if expr_ty::expr_ty(e, env, sigs) == Ty::F64 {
                 cg_f64_load(e, env, sigs, strs, out, target);

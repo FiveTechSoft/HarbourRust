@@ -32,3 +32,7 @@ closing RETURN supported by this parser. It does not close. No performance
 claim. Known inhprob/classch object-lifetime DELTA2 remains open.
 
     python tests/memvar-read/check.py --compiler target/release/hbc --hbmk2 /path/to/hbmk2 --spec-root /path/to/harbour --output /tmp/memvar-read-gate
+
+Later explicit-store increment: simple scalar writes now have their own
+`tests/memvar-write` differential gate. This read gate's unsupported-store
+fixture uses a compound write, which remains outside both increments.

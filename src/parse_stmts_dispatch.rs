@@ -272,6 +272,21 @@ while *i < lines.len() {
         Tok::Ident(id) if id.eq_ignore_ascii_case("replace") => {
             parse_stmt_replace_dbcreate::parse_stmt_replace_dbcreate(lines, i, out, depth, n, toks)?;
         }
+        Tok::Ident(id) if (id.eq_ignore_ascii_case("m") || id.eq_ignore_ascii_case("memvar"))
+            && toks.get(1) == Some(&Tok::Minus) && toks.get(2) == Some(&Tok::Gt)
+            && toks.iter().skip(3).any(|t| matches!(t, Tok::Assign | Tok::Eq)) => {
+            let [_, _, _, Tok::Ident(name), Tok::Assign | Tok::Eq, rhs @ ..] = toks.as_slice() else {
+                return Err(format!("line {}: explicit MEMVAR write needs a literal scalar destination", n));
+            };
+            super::check_global_ident(name, n)?;
+            if !super::CURDIR_LINUX_NATIVE.with(|v| v.get()) {
+                return Err(format!("line {}: explicit MEMVAR writes require ordinary Linux native", n));
+            }
+            let rhs = parse_expr_tokens(rhs.to_vec(), n)?;
+            super::MACRO_CONTEXT.with(|v| v.set(true));
+            out.push(Stmt::CallStmt(n, Expr::Call(super::builtin_names::INTERNAL_MEMVAR_WRITE.into(), vec![Expr::Str(name.clone()), rhs])));
+            *i += 1;
+        }
         Tok::Ident(id) if toks.len() >= 6 && toks[1] == Tok::Minus && toks[2] == Tok::Gt
             && matches!(&toks[3], Tok::Ident(_)) && matches!(toks[4], Tok::Assign | Tok::Eq)
             && !id.eq_ignore_ascii_case("m") && !id.eq_ignore_ascii_case("memvar") => {

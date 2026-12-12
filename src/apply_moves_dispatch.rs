@@ -150,6 +150,10 @@ match e {
             return;
         }
         if id==INTERNAL_MEMVAR_READ {return;}
+        if id == super::builtin_names::INTERNAL_MEMVAR_WRITE {
+            apply_moves(&args[1], env, sigs, false);
+            return;
+        }
         if id=="&" || ["padc","rat","stuff","isdigit","isalpha","isupper","islower","strzero"].iter().any(|b|is_builtin(id,b)) {
             for a in args { apply_moves(a,env,sigs,false); }
             return;

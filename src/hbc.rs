@@ -4284,6 +4284,22 @@ fn check_stmts(stmts: &[Stmt], env: &mut Vec<Local>, sigs: &mut Vec<Sig>, ret: &
                 }
             }
             Stmt::CallStmt(n, e) => {
+                if let Expr::Call(id, args) = e {
+                    if id == builtin_names::INTERNAL_MEMVAR_WRITE {
+                        let [Expr::Str(_), rhs] = args.as_slice() else { unreachable!("parser-only MEMVAR write") };
+                        let ty = type_expr(rhs, env, sigs, *n)?;
+                        // Admit only a value leaf. Even a numeric call can
+                        // strand an owned argument if a later operand Breaks.
+                        let direct_leaf = matches!(rhs, Expr::Int(_) | Expr::Float(..) | Expr::FloatV(..)
+                            | Expr::Log(_) | Expr::Str(_) | Expr::Var(_));
+                        if !(direct_leaf && matches!(ty, Ty::I64 | Ty::F64 | Ty::Bool | Ty::Str | Ty::StrOwn)
+                            || matches!(rhs, Expr::Nil) && ty == Ty::Dyn) {
+                            return Err(format!("line {}: explicit MEMVAR write needs a direct scalar RHS (literal or typed variable)", n));
+                        }
+                        apply_moves(rhs, env, sigs, false);
+                        continue;
+                    }
+                }
                 if matches!(e, Expr::Call(id, args) if (is_builtin(id,"altd")||is_builtin(id,"ctinit")||is_builtin(id,"ctexit")) && args.is_empty()) {
                     continue; // ALTD() statement: the only accepted form of the no-op builtin
                 }
