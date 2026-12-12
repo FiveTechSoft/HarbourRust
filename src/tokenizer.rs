@@ -45,6 +45,14 @@ use super::pp;
 use super::DYN_SEND_LINUX;
 
 pub(crate) fn tokenize(line: &str, n: usize) -> Result<Vec<Tok>, String> {
+    tokenize_impl(line, n, true)
+}
+
+pub(crate) fn tokenize_macro_text(line: &str, n: usize) -> Result<Vec<Tok>, String> {
+    tokenize_impl(line, n, false)
+}
+
+fn tokenize_impl(line: &str, n: usize, octal: bool) -> Result<Vec<Tok>, String> {
     // SET command <(path)> syntax keeps bare paths as text, including
     // separators that are operators in ordinary expressions.
     let text=line.trim();let mut words=text.splitn(2,char::is_whitespace);
@@ -57,7 +65,7 @@ pub(crate) fn tokenize(line: &str, n: usize) -> Result<Vec<Tok>, String> {
             let value=w.next().unwrap_or("").trim();
             let mut toks=vec![Tok::Ident("set".into()),Tok::Ident(kind.into()),Tok::KwTo];
             if value.starts_with('(')||value.starts_with('\"')||value.starts_with('\'')||value.starts_with('[')||value.starts_with("e\"")||value.starts_with("E\"") {
-                toks.extend(tokenize(value,n)?);
+                toks.extend(tokenize_impl(value,n,octal)?);
             } else if value.starts_with('&') {return Err(format!("line {}: macro SET paths are outside this increment; use a parenthesized string expression",n));}
             else if !value.is_empty(){toks.push(Tok::Str(value.into()));}
             return Ok(toks);
@@ -69,7 +77,8 @@ pub(crate) fn tokenize(line: &str, n: usize) -> Result<Vec<Tok>, String> {
     let mut it = line.char_indices().peekable();
     while let Some(&(i, c)) = it.peek() {
         if let Some(end)=pp::escape_literal_end(line,i) {
-            let value=pp::decode_escape_literal(&line[i..end]).map_err(|e|format!("line {}: {}",n,e))?;
+            let decode = if octal { pp::decode_lexed_escape_literal } else { pp::decode_escape_literal };
+            let value=decode(&line[i..end]).map_err(|e|format!("line {}: {}",n,e))?;
             while it.peek().map(|(at,_)|*at<end).unwrap_or(false){it.next();}
             toks.push(Tok::Str(value));continue;
         }

@@ -71,7 +71,7 @@ pub(super) fn precompile(text: &str, n: usize) -> Result<Expr, String> {
     if text.chars().any(|c| c == '&' || c.is_control()) || text.contains("//") || text.contains("/*") || text.contains("*/") {
         return Err(limit(n, "nested macros, macrotext, controls and comments are not admitted"));
     }
-    let toks = tokenizer::tokenize(text,n).map_err(|_| limit(n,"expanded text is outside the admitted literal grammar"))?;
+    let toks = tokenizer::tokenize_macro_text(text,n).map_err(|_| limit(n,"expanded text is outside the admitted literal grammar"))?;
     if toks.len() > 256 { return Err(limit(n,"expanded text exceeds the M1 token budget (256)")); }
     let mut depth = 0usize;
     for t in &toks {
@@ -100,6 +100,7 @@ mod tests {
     #[test] fn closed_only() {
         assert!(precompile("1+2*3",1).is_ok());
         assert!(precompile("'a'+'b'",1).is_ok());
+        assert!(precompile(r#"e"\101""#,1).unwrap_err().contains("literal grammar"));
         for s in ["hidden","F()","1$2","1/0","1+","'x'+1",".F. .AND. missing","1 // ignored","&('1')","{1}","1,2"] {
             assert!(precompile(s,1).unwrap_err().contains("macro M1 capacity limit"),"{}",s);
         }

@@ -620,10 +620,27 @@ pub fn escape_literal_end(text: &str, start: usize) -> Option<usize> {
     None
 }
 pub fn decode_escape_literal(text: &str) -> Result<String,String> {
+    decode_escaped_text(text, false)
+}
+
+pub fn decode_lexed_escape_literal(text: &str) -> Result<String,String> {
+    decode_escaped_text(text, true)
+}
+
+fn decode_escaped_text(text: &str, octal: bool) -> Result<String,String> {
     let b=text.as_bytes();let mut out=Vec::new();let mut i=2;
     while i+1<b.len() {
         if b[i]!=b'\\' {out.push(b[i]);i+=1;continue;}
         i+=1;if i+1>=b.len(){return Err("unterminated escape string".into());}
+        if octal && matches!(b[i], b'0'..=b'3') {
+            if let Some(tail) = b.get(i+1..i+3) {
+                if tail.iter().all(|digit| matches!(digit, b'0'..=b'7')) {
+                    out.push((b[i]-b'0')*64 + (tail[0]-b'0')*8 + (tail[1]-b'0'));
+                    i += 3;
+                    continue;
+                }
+            }
+        }
         let c=match b[i] {b'n'=>10,b'r'=>13,b't'=>9,b'a'=>7,b'b'=>8,b'f'=>12,b'v'=>11,
             b'0'..=b'7'|b'x'|b'X'=>return Err("numeric string escapes are outside this ASCII escape increment".into()),c=>c};
         out.push(c);i+=1;
