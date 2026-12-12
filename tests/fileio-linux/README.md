@@ -22,7 +22,9 @@ stdout/stderr/status and all data-file bytes, sizes and modes, and exercises
 internal/external assembler plus an inherited-descriptor variant. It checks
 the pinned, unchanged external tests/fileio2.prg source hash. Memory checks
 measure candidate allocation growth after warm-up, not Harbour allocation.
-Nested ownership negatives and profile/argument limits must fail closed.
+A nested array argument in FWrite is checked against Harbour: the call
+mutates the caller's array even when the write handle is invalid. The nested
+hash ownership negative and profile/argument limits must fail closed.
 
 Run:
 
