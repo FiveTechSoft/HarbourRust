@@ -376,6 +376,7 @@ thread_local! {
     // names a PRIVATE/PUBLIC statement bound in the function being parsed
     // M-A: string literals with `&name` seen by the parser, and every name the program can bind as a memvar/local.
     static CASE_CHR_SITE: std::cell::Cell<Option<usize>> = const { std::cell::Cell::new(None) };
+    static CASE_ASC_SITE: std::cell::Cell<Option<usize>> = const { std::cell::Cell::new(None) };
     static AMP_STRINGS: std::cell::RefCell<Vec<(String, usize)>> = std::cell::RefCell::new(Vec::new());
     static AMP_MEMVARS: std::cell::RefCell<std::collections::HashSet<String>> = std::cell::RefCell::new(std::collections::HashSet::new());
     static PARSE_MEMVARS: std::cell::RefCell<std::collections::HashSet<String>> = std::cell::RefCell::new(std::collections::HashSet::new());

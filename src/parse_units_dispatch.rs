@@ -125,6 +125,7 @@ FD2_FLOAT_VARS.with(|f| { let mut f = f.borrow_mut(); f.clear(); let mut acc = S
 FD2_FOR_VARS.with(|f| { let mut f = f.borrow_mut(); f.clear(); for ln in src.lines() { let t = ln.trim_start().to_lowercase(); if let Some(r) = t.strip_prefix("for ") { let id: String = r.trim_start().chars().take_while(|c| c.is_ascii_alphanumeric() || *c == '_').collect(); if !id.is_empty() && id != "each" { f.insert(id); } } } });
 AMP_STRINGS.with(|v| v.borrow_mut().clear());
 CASE_CHR_SITE.with(|v| v.set(None));
+super::CASE_ASC_SITE.with(|v| v.set(None));
 AMP_MEMVARS.with(|v| v.borrow_mut().clear());
 VARIADIC_HEADERS.with(|v|v.borrow_mut().clear());
 module_static::reset();
@@ -257,6 +258,11 @@ while i < lines.len() {
 if let Some(n) = CASE_CHR_SITE.with(|site| site.get()) {
     if externs.iter().any(|(_, name)| name.eq_ignore_ascii_case("chr")) {
         return Err(format!("line {}: `case` cannot fold an EXTERNAL declaration of Chr", n));
+    }
+}
+if let Some(n) = super::CASE_ASC_SITE.with(|site| site.get()) {
+    if externs.iter().any(|(_, name)| name.eq_ignore_ascii_case("asc")) {
+        return Err(format!("line {}: `case` cannot fold an EXTERNAL declaration of Asc", n));
     }
 }
 if funcs.is_empty() && (!classes.is_empty() || !methods.is_empty()) {

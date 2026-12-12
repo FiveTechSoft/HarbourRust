@@ -312,6 +312,13 @@ pub(crate) fn parse_stmt_for_while_switch_if(lines: &[(usize, Vec<Tok>)], i: &mu
                                     }
                                     CASE_CHR_SITE.with(|site| { if site.get().is_none() { site.set(Some(cn)); } });
                                     CaseLit::Str(text)
+                                } else if let [Tok::Ident(name), Tok::LParen, Tok::Str(arg), Tok::RParen] = extra {
+                                    if name.eq_ignore_ascii_case("asc") && !arg.contains('&') && arg.is_ascii() {
+                                        super::CASE_ASC_SITE.with(|site| { if site.get().is_none() { site.set(Some(cn)); } });
+                                        CaseLit::Int(arg.as_bytes().first().copied().unwrap_or(0).to_string())
+                                    } else {
+                                        return Err(format!("line {}: `case` takes exactly one literal constant (Harbour Error E0055 parity)", cn));
+                                    }
                                 } else if let Some(value) = fold_case_integer(extra, cn).or(fold_case_array(extra, cn)?) {
                                     CaseLit::Int(value)
                                 } else if extra.len() == 1 {
