@@ -21,11 +21,17 @@ The intact external `utf8at.prg` still does not compile.
 Run with the pinned Harbour executable from the corpus inventory:
 
 ```sh
-python3 tests/hb-rat/check.py --compiler /path/hbc --baseline /path/base-hbc \
+python3 tests/hb-rat/check.py --compiler /path/hbc --baseline /path/pre-hb-rat-hbc \
+  --reverse-baseline /path/published-hb-rat-hbc \
   --hbmk2 /path/hbmk2 --output /new/output
 ```
 
 The MIT gate checks exact execution in independent directories, negatives,
-linked dispatch and old search assembly identity. Two recoverable operand shapes
+linked dispatch and assembly identity for `At`, `RAt` and `hb_RAt`. The
+pre-`hb_RAt` baseline proves new admission and keeps `At`/`RAt` assembly
+identity; use the published `hb_RAt` build for reverse assembly identity.
+The existing mixed `At`/`RAt`/`hb_At` case compares execution in both ELF
+modes. `tests/hb-at-break` checks the `hb_At` cleanup pad and fatal boundary.
+Two recoverable operand shapes
 with known cleanup gaps are rejected; equivalent searches with prebound
 operands are measured under both sequence profiles.

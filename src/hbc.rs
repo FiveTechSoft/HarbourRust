@@ -6310,7 +6310,13 @@ fn cg_i64_tagged(out: &mut String) {
 // each scanner sees a safe clipped slice through its unchanged ABI.
 fn cg_hb_at(args:&[Expr],env:&[CgLocal],sigs:&[Sig],strs:&mut Vec<String>,out:&mut String,target:Target,reverse:bool) {
     let guard=fresh_lbl();
-    out.push_str(&format!("    sub $80, %rsp\n    movq $0, (%rsp)\n    movq $0, 16(%rsp)\n    movq $0, 56(%rsp)\n    cmpq $0, hbc_seq_edepth(%rip)\n    je .Lhbat_eval{guard}\n    lea .Lhbat_catch{guard}(%rip), %rdi\n    call hbc_seq_push\n    movq $1, 56(%rsp)\n.Lhbat_eval{guard}:\n"));
+    if reverse {
+        out.push_str(&format!("    sub $80, %rsp\n    movq $0, (%rsp)\n    movq $0, 16(%rsp)\n    movq $0, 56(%rsp)\n    cmpq $0, hbc_seq_edepth(%rip)\n    je .Lhbat_eval{guard}\n    lea .Lhbat_catch{guard}(%rip), %rdi\n    call hbc_seq_push\n    movq $1, 56(%rsp)\n.Lhbat_eval{guard}:\n"));
+    } else {
+        // A bare SEQUENCE catches explicit BREAK but must not see RTL faults.
+        // Use its existing break-only pad when no error-catching pad is active.
+        out.push_str(&format!("    sub $80, %rsp\n    movq $0, (%rsp)\n    movq $0, 16(%rsp)\n    movq $0, 56(%rsp)\n    cmpq $0, hbc_seq_edepth(%rip)\n    jne .Lhbat_errorpad{guard}\n    cmpq $0, hbc_seq_depth(%rip)\n    je .Lhbat_eval{guard}\n    lea .Lhbat_catch{guard}(%rip), %rdi\n    call hbc_seq_push_bo\n    jmp .Lhbat_padready{guard}\n.Lhbat_errorpad{guard}:\n    lea .Lhbat_catch{guard}(%rip), %rdi\n    call hbc_seq_push\n.Lhbat_padready{guard}:\n    movq $1, 56(%rsp)\n.Lhbat_eval{guard}:\n"));
+    }
     for i in 0..2 {
         cg_value::cg_value(&args[i],env,sigs,strs,out,target);
         if expr_ty::expr_ty(&args[i],env,sigs)==Ty::Dyn {

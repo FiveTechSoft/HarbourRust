@@ -9,10 +9,11 @@ from pathlib import Path
 import subprocess
 
 parser = argparse.ArgumentParser()
-for name in ('compiler', 'baseline', 'hbmk2', 'output'):
+for name in ('compiler', 'baseline', 'reverse-baseline', 'hbmk2', 'output'):
     parser.add_argument('--' + name, required=True, type=Path)
 a = parser.parse_args()
-cc, baseline, hbmk, out = map(Path.resolve, (a.compiler, a.baseline, a.hbmk2, a.output))
+cc, baseline, reverse_base, hbmk, out = map(
+    Path.resolve, (a.compiler, a.baseline, a.reverse_baseline, a.hbmk2, a.output))
 out.mkdir()
 gate = Path(__file__).resolve().parent
 repo = gate.parents[1]
@@ -106,16 +107,24 @@ for name, expr, flags, diagnostic in negative:
     r = run(w, 'build', cc, src, 'p', '--target=linux', *flags)
     assert r[0] == 1 and not r[1] and diagnostic in r[2] and not (w / 'p').exists(), (name, r)
     rows.append(dict(name=name, mode='negative', sha=sha(src)))
-# Capture assembly identity for the unchanged search paths, even when linked
-# outputs would agree despite an accidental emitter change.
-w = out / 'existing-search'
-w.mkdir()
-control = w / 'source.prg'
+# At/RAt never changed. hb_RAt needs a baseline that already admits it.
+for name, expr, reference in (
+        ('at-rat-identity', 'At("b","abc"), RAt("b","abc")', baseline),
+        ('hb-rat-identity', 'hb_RAt("b","abc",0,-1)', reverse_base)):
+    w = out / name
+    w.mkdir()
+    control = w / 'source.prg'
+    control.write_text('PROCEDURE ReverseAssemblyControl()\n   ? ' + expr + '\n   RETURN\n')
+    for label, compiler in [('baseline', reference), ('candidate', cc)]:
+        step(w, label, compiler, control, label + '.s', '--target=linux')
+    assert (w / 'baseline.s').read_bytes() == (w / 'candidate.s').read_bytes(), name
+    rows.append(dict(name=name, mode='assembly-identity', sha=sha(control)))
+
+# Preserve the original mixed-call fixture byte for byte as an execution test.
+# hb_At pad routing and recovery are measured in the hb-at-break gate.
+control = out / 'existing-search.prg'
 control.write_text('PROCEDURE Main()\n   ? At("b","abc"), RAt("b","abc"), hb_At("b","abc",0,-1)\n   RETURN\n')
-for label, compiler in [('baseline', baseline), ('candidate', cc)]:
-    step(w, label, compiler, control, label + '.s', '--target=linux')
-assert (w / 'baseline.s').read_bytes() == (w / 'candidate.s').read_bytes()
-rows.append(dict(name='existing-search', mode='assembly-identity', sha=sha(control)))
+differential('existing-search', control, new=False)
 
 for name in ('plain', 'nested'):
     src = gate / ('sequence-' + name + '.prg')
@@ -139,7 +148,7 @@ for name in ('plain', 'nested'):
         step(d, 'build', cc, admitted, 'p', '--target=linux', '--instrument', *flags)
         assert step(d, 'run', './p') == (0, b'\n      1010          0', b'')
         rows.append(dict(name='recovery-' + name, mode=mode, rejection=sha(src), admitted=sha(admitted)))
-print('existing search assembly identical; both leaky shapes rejected; prebound recovery zero', flush=True)
+print('search identities and mixed execution pass; both leaky shapes rejected; prebound recovery zero', flush=True)
 
-(out / 'results.json').write_text(json.dumps(dict(compiler=sha(cc), baseline=sha(baseline), oracle=sha(hbmk), matrix_cases=len(pairs), rows=rows), indent=2))
+(out / 'results.json').write_text(json.dumps(dict(compiler=sha(cc), baseline=sha(baseline), reverse_baseline=sha(reverse_base), oracle=sha(hbmk), matrix_cases=len(pairs), rows=rows), indent=2))
 print('PASS', len(rows), 'rows;', len(pairs), 'bound tuples per ELF')
