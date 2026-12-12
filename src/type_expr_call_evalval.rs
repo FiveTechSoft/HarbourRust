@@ -128,6 +128,7 @@ pub(crate) fn type_expr_call_evalval(e: &Expr, id: &str, args: &Vec<Expr>, env: 
         if args.len() - 1 < k {
             return Err(format!("line {}: codeblock takes {} argument(s), `eval` got {}", n, k, args.len() - 1));
         }
+        let scoped = match &args[0] { Expr::Var(v) => super::eval_call_scope::at_call(n, v), _ => None };
         let bid = match &args[0] { Expr::BlockLit(i, _, _) => Some(*i), Expr::Var(v) => EVAL_HINT.with(|m| m.borrow().1.get(v).copied()), _ => None };
         let want: Vec<Ty> = bid.and_then(|b| EVAL_HINT.with(|m| m.borrow().0.get(&b).cloned())).unwrap_or_default();
         if bk == BRet::StrOwn && (args.len() != k + 1
@@ -136,7 +137,10 @@ pub(crate) fn type_expr_call_evalval(e: &Expr, id: &str, args: &Vec<Expr>, env: 
             return Err(format!("line {}: string-valued Eval requires its original local block and literal string arguments", n));
         }
         for (i, a) in args[1..].iter().enumerate() {
-            let w = if i < k { want.get(i).copied().unwrap_or(Ty::I64) } else { Ty::I64 };
+            let w = if i < k {
+                scoped.and_then(|bid| super::eval_call_scope::param(bid, i))
+                    .or_else(|| want.get(i).copied()).unwrap_or(Ty::I64)
+            } else { Ty::I64 };
             if type_expr(a, env, sigs, n)? != w {
                 return Err(format!("line {}: codeblock arguments must be integers in this increment (a string argument needs a block literal bound to a variable whose every Eval call passes a string literal in that position)", n));
             }

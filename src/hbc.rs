@@ -26,6 +26,7 @@ mod float_lit;
 mod num_fold;
 mod block_ret;
 mod local_eval_string;
+mod eval_call_scope;
 mod visit;
 mod tok_shape;
 mod tokenizer;
@@ -6915,6 +6916,7 @@ fn eval_hints(funcs: &[Func]) {
     let mut ambiguous: std::collections::HashSet<String> = std::collections::HashSet::new();
     for f in funcs { eval_hints_fn(f, &mut ambiguous); }
     EVAL_HINT.with(|m| { let mut m = m.borrow_mut(); for v in &ambiguous { m.1.remove(v); } });
+    eval_call_scope::analyze(funcs);
 }
 fn eval_hints_fn(f: &Func, ambiguous: &mut std::collections::HashSet<String>) {
     let mut vars: std::collections::HashMap<String, usize> = std::collections::HashMap::new();

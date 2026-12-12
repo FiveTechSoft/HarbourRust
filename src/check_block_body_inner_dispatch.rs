@@ -109,7 +109,9 @@ let pty = |i: usize| match CAPTURE_MODE.get() {
     Some(2) => Ty::Dyn,
     Some(1) if i == 0 && !comparator => Ty::Str,
     Some(1) if comparator => Ty::Str,
-    None => EVAL_HINT.with(|m| m.borrow().0.get(&id).and_then(|v| v.get(i).copied())).unwrap_or(Ty::I64),
+    None => super::eval_call_scope::param(id, i)
+        .or_else(|| EVAL_HINT.with(|m| m.borrow().0.get(&id).and_then(|v| v.get(i).copied())))
+        .unwrap_or(Ty::I64),
     _ => Ty::I64,
 };
 // Captures: free names that are not parameters. Read-only, 16-byte
