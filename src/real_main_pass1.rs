@@ -126,6 +126,7 @@ method_arrays::init(&funcs);
 if let Err(e)=method_arrays::validate(&funcs){eprintln!("error: {}",e);process::exit(1);}
 ESCAPE_BLOCKS.with(|set|{let mut set=set.borrow_mut();set.clear();if !llvm{for f in funcs.iter(){if let Some((Stmt::Ret(_,Some(Expr::BlockLit(bid,_,_))),pre))=f.stmts.split_last(){if pre.iter().all(|x|matches!(x,Stmt::Static(..))){set.insert(*bid);}}}}});
 ESC_ENV_USED.with(|v| v.set(false));
+super::eval_call_scope::split_two_widths(funcs);
 eval_hints(&funcs);
 super::local_eval_string::analyze(funcs);
 shared_local::init(&funcs);
