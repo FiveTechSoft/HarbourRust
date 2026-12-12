@@ -11000,7 +11000,7 @@ fn real_main() {
             }
         }
     }
-    let (mut funcs, externs, prog_has_externs) = real_main_prepare::real_main_prepare(prog, macho, macho_arm64, llvm, target, hash_case_mode);
+    let (mut funcs, externs, prog_has_externs, generated_hex_allowed) = real_main_prepare::real_main_prepare(prog, macho, macho_arm64, llvm, target, hash_case_mode);
 
     // `@x` prescan (hk216 family), syntactic over the whole program: which
     // parameter positions each function receives by reference (call sites
@@ -11150,6 +11150,10 @@ fn real_main() {
         // (the typed Dyn-cell slot); any other use keeps the string-only limit.
         if hkeys_calls!=hkeys_stores { enumeration=true; }
         if enumeration { eprintln!("error: Limit: literal integer hash keys cannot be combined with hb_HKeys/hb_HKeyAt in this increment (their result ABI is string-only)");process::exit(1); }
+    }
+
+    if generated_hex_allowed {
+        real_main_prepare::lower_typed_hex_adapter(&mut funcs, &sigs);
     }
 
     // I1 supplies conservative proof to the I2 arena eligibility consumer.

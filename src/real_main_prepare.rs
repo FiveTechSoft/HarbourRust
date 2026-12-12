@@ -123,7 +123,7 @@ use super::{
     PCOUNT_PROFILE, RETYPED_VAL_FUNCTIONS, SYNTH_NEW,
 };
 
-pub(crate) fn real_main_prepare(mut prog: Prog, macho: bool, macho_arm64: bool, llvm: bool, target: Target, hash_case_mode: bool) -> (Vec<Func>, Vec<String>, bool) {
+pub(crate) fn real_main_prepare(mut prog: Prog, macho: bool, macho_arm64: bool, llvm: bool, target: Target, hash_case_mode: bool) -> (Vec<Func>, Vec<String>, bool, bool) {
 // FIELD declarations (D2): strip the parser's marker statements into a per-function table.
 let mut field_decls: std::collections::HashMap<String, Vec<(String, String)>> = std::collections::HashMap::new();
 for f in &mut prog.funcs {
@@ -683,5 +683,30 @@ if !field_decls.is_empty() || funcs.iter().any(|f| stmts_use_dbf(&f.stmts)) {
         rewrite_field_stmts(&mut f.stmts, &declared, &mut Vec::new());
     }
 }
-(funcs, externs, !prog.externs.is_empty())
+// Raw declarations matter: an EXTERNAL covered by a generated name can
+// have been filtered out of the bridge list, but must keep its old path.
+let generated_hex_allowed = DECIMAL_LOCAL_PROFILE.with(|v| v.get()) && !MACRO_CONTEXT.with(|v| v.get())
+    && !prog.externs.iter().any(|(_, name)| hex_adapter_dependency(name) || name == "ft_hex2dec")
+    && !funcs.iter().any(|f| hex_adapter_dependency(&f.name));
+(funcs, externs, !prog.externs.is_empty(), generated_hex_allowed)
+}
+
+fn hex_adapter_dependency(name: &str) -> bool {
+    matches!(name, "hb_hextonum" | "len" | "asc" | "substr")
+}
+
+pub(crate) fn lower_typed_hex_adapter(funcs: &mut [Func], sigs: &[super::Sig]) {
+    // Do not change the inferred signature or prior error paths. Calls
+    // with an omitted or NIL argument can select a tagged parameter ABI.
+    if !sigs.iter().any(|s| s.name == "ft_hex2dec" && matches!(s.params.as_slice(), [Ty::StrOwn])
+        && s.ret == Some(Ty::I64) && !s.nil_ret_only) {
+        return;
+    }
+    let last_source_line = super::TRACE_ORIGINS.with(|m| m.borrow().len());
+    for f in funcs.iter_mut().filter(|f| f.name == "ft_hex2dec") {
+        let (Some(first), [arg]) = (f.stmts.first(), f.params.as_slice()) else { continue; };
+        let line = super::stmt_line(first);
+        if line <= last_source_line { continue; }
+        f.stmts = vec![Stmt::Ret(line, Some(Expr::Call("hb_hextonum".into(), vec![Expr::Var(arg.clone())])))];
+    }
 }
