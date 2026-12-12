@@ -72,6 +72,10 @@ pub(crate) fn cg_date_math_builtin(id: &str, args: &[Expr], env: &[CgLocal], sig
             out.push_str(&format!("    call hbc_math_{}
 ", id.to_lowercase()));
     } else if is_builtin(id,"tone") {
+            // GTSTD ignores pitch, but a checked frequency variable is read.
+            if matches!(&args[0], Expr::Var(_)) {
+                cg_value::cg_value(&args[0], env, sigs, strs, out, target);
+            }
             cg_f64_operand(&args[1],env,sigs,strs,out,target);
             out.push_str("    call hbc_tone_linux\n    mov $1, %eax\n    xor %edx, %edx\n");
     } else if is_builtin(id,"hb_idlesleep") || super::builtin_names::is_ft_sleep(id) {

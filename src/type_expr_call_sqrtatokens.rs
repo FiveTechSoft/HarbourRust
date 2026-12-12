@@ -106,8 +106,16 @@ pub(crate) fn type_expr_call_sqrtatokens(id: &str, args: &Vec<Expr>, env: &mut [
     }
     if is_builtin(id,"tone") {
         if !DECIMAL_LOCAL_PROFILE.with(|v|v.get()) || MACRO_CONTEXT.with(|v|v.get()) {return Err(format!("line {}: Tone requires ordinary Linux GTSTD without threads/macros",n));}
-        if args.len()!=2 || args.iter().any(|e|!matches!(e,Expr::Int(_)|Expr::Float(..))) {return Err(format!("line {}: Tone requires two numeric literals in this increment",n));}
-        for a in args {let t=type_expr(a,env,sigs,n)?;if !matches!(t,Ty::I64|Ty::F64){return Err(format!("line {}: Tone requires numeric literals",n));}}
+        if args.len() != 2 || !matches!(&args[0], Expr::Int(_) | Expr::Float(..) | Expr::Var(_))
+            || !matches!(&args[1], Expr::Int(_) | Expr::Float(..)) {
+            return Err(format!("line {}: Tone requires a numeric literal or I64 frequency variable and a numeric duration literal", n));
+        }
+        let frequency = type_expr(&args[0], env, sigs, n)?;
+        let duration = type_expr(&args[1], env, sigs, n)?;
+        if !matches!(frequency, Ty::I64 | Ty::F64) || !matches!(duration, Ty::I64 | Ty::F64)
+            || matches!(&args[0], Expr::Var(_)) && frequency != Ty::I64 {
+            return Err(format!("line {}: Tone requires an I64 frequency variable or numeric literals", n));
+        }
         let ticks=match &args[1]{Expr::Int(v)=>v.parse::<f64>().unwrap_or(f64::NAN),Expr::Float(v,_)=>v.parse::<f64>().unwrap_or(f64::NAN),_=>unreachable!()};
         if !ticks.is_finite() || !(0.0..=182.0).contains(&ticks) {return Err(format!("line {}: Tone duration literal requires finite0..182ticks in this increment",n));}
         return Ok(Ty::Dyn);
