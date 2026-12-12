@@ -3682,9 +3682,20 @@ fn mark_stod_argv(prog: &mut Prog) {
             if matches!(left.as_ref(), Expr::Var(v) if v == name) && matches!(right.as_ref(), Expr::Nil)
             && else_name == name && render == "dtos"
             && matches!(dt.as_slice(), [Expr::Call(now, empty)] if now == "date" && empty.is_empty()))));
+    retain_readonly_argv(f, &mut argv, date_default);
+    visit_stmts_mut(&mut f.stmts, &mut |e, _| {
+        if let Expr::Call(id, args) = e {
+            if id == "hb_stod" && matches!(args.as_slice(), [Expr::Var(name)] if argv.contains(name)) {
+                *id = builtin_names::INTERNAL_STOD_ARGV.to_string();
+            }
+        }
+    });
+}
+
+fn retain_readonly_argv(f: &Func, argv: &mut std::collections::HashSet<String>, initial_default: Option<&Stmt>) {
     let blocked = std::cell::RefCell::new(std::collections::HashSet::<String>::new());
     visit_stmts_ref(&f.stmts, &mut |st| {
-        if !date_default.is_some_and(|first| std::ptr::eq(first, st)) {
+        if !initial_default.is_some_and(|first| std::ptr::eq(first, st)) {
             blocked.borrow_mut().extend(stmt_write_targets(st).into_iter().map(str::to_string));
         }
     }, &mut |e| match e {
@@ -3702,10 +3713,33 @@ fn mark_stod_argv(prog: &mut Prog) {
     });
     let blocked = blocked.into_inner();
     argv.retain(|name| !blocked.contains(name));
+}
+
+// Prove the entry text without granting arbitrary Dyn arguments to ft_SetTime.
+fn mark_settime_argv(prog: &mut Prog) {
+    const NAMES: &[&str] = &["ft_settime", "iif", "time"];
+    if prog.funcs.iter().any(|f| NAMES.contains(&f.name.as_str()))
+        || prog.externs.iter().any(|(_, n)| NAMES.contains(&n.as_str())) { return; }
+    let mut calls_main = false;
+    for f in prog.funcs.iter().chain(prog.methods.iter().map(|m| &m.f)) {
+        visit_stmts_ref(&f.stmts, &mut |_| {}, &mut |e| {
+            calls_main |= matches!(e, Expr::Call(id, _) | Expr::FuncRef(id) if id == "main");
+        });
+    }
+    if calls_main { return; }
+    let Some(f) = prog.funcs.iter_mut().find(|f| f.name == "main" && !f.init) else { return; };
+    let Some(default) = f.stmts.first() else { return; };
+    let Stmt::Assign(_, name, Expr::Call(id, args)) = default else { return; };
+    if id != "iif" || !f.params.contains(name) || !matches!(args.as_slice(),
+        [Expr::Cmp(CmpOp::EqEq, left, right), Expr::Call(clock, empty), Expr::Var(other)]
+            if matches!(left.as_ref(), Expr::Var(v) if v == name) && matches!(right.as_ref(), Expr::Nil)
+            && other == name && clock == "time" && empty.is_empty()) { return; }
+    let mut argv = std::collections::HashSet::from([name.clone()]);
+    retain_readonly_argv(f, &mut argv, Some(default));
     visit_stmts_mut(&mut f.stmts, &mut |e, _| {
         if let Expr::Call(id, args) = e {
-            if id == "hb_stod" && matches!(args.as_slice(), [Expr::Var(name)] if argv.contains(name)) {
-                *id = builtin_names::INTERNAL_STOD_ARGV.to_string();
+            if id == "ft_settime" && matches!(args.as_slice(), [Expr::Var(name)] if argv.contains(name)) {
+                *id = builtin_names::INTERNAL_SETTIME_ARGV.into();
             }
         }
     });

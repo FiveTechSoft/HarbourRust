@@ -176,7 +176,7 @@ match e {
             || is_builtin(id,"hb_osdriveseparator") || is_builtin(id,"hb_libname") || is_builtin(id,"hb_ps") || is_builtin(id, "os")
             || is_builtin(id, "hb_eol") || is_builtin(id, "hb_memcheck") || super::builtin_names::is_posix_getpid(id)
                 || super::builtin_names::is_nwuid_fallback(id)
-                || super::builtin_names::is_ft_setdate(id) {
+                || super::builtin_names::is_ft_setdate(id) || super::builtin_names::is_ft_settime(id) {
             return type_expr_call_strfile::type_expr_call_strfile(id, args, env, sigs, n);
         }
         if is_builtin(id, "afill") || is_builtin(id, "array") || is_builtin(id, "hb_isstring")

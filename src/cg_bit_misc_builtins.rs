@@ -50,7 +50,7 @@ pub(crate) fn handles(id: &str) -> bool {
         || is_builtin(id, "procname") || is_builtin(id, "procline")
         || is_builtin(id, "hb_eol") || is_builtin(id, "hb_memcheck") || super::builtin_names::is_posix_getpid(id)
         || super::builtin_names::is_nwuid_fallback(id)
-        || super::builtin_names::is_ft_setdate(id)
+        || super::builtin_names::is_ft_setdate(id) || super::builtin_names::is_ft_settime(id)
 }
 
 /// Codegen for the builtins in `handles`: the moved arms, verbatim.
@@ -173,6 +173,15 @@ pub(crate) fn cg_bit_misc_builtin(id: &str, args: &[Expr], env: &[CgLocal], sigs
             cg_expr(arg, env, sigs, strs, out, target);
         }
         // The native hbnf fallback does not change the clock.
+        out.push_str("    xor %eax, %eax\n");
+    } else if super::builtin_names::is_ft_settime(id) {
+        if let Some(arg) = args.first().filter(|arg| !matches!(arg, Expr::Nil)) {
+            let temp = expr_ty::expr_ty(arg, env, sigs) == Ty::StrOwn && !matches!(arg, Expr::Var(_));
+            cg_value::cg_value(arg, env, sigs, strs, out, target);
+            if temp {
+                out.push_str("    mov %rax, %rdi\n    call hbc_freestr\n");
+            }
+        }
         out.push_str("    xor %eax, %eax\n");
     } else if is_builtin(id, "hb_memcheck") {
             // alloc/free balance counters (test harness only).

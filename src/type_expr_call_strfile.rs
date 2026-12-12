@@ -437,6 +437,25 @@ pub(crate) fn type_expr_call_strfile(id: &str, args: &[Expr], env: &mut [Local],
         }
         return Ok(Ty::Bool);
     }
+    if super::builtin_names::is_ft_settime(id) {
+        if !DECIMAL_LOCAL_PROFILE.with(|v| v.get()) || MACRO_CONTEXT.with(|v| v.get()) {
+            return Err(format!("line {}: ft_SetTime requires native Linux without threads or macros", n));
+        }
+        match args {
+            [] | [Expr::Nil] => (),
+            [arg] => {
+                let ty = type_expr(arg, env, sigs, n)?;
+                let entry_text = ty == Ty::Dyn && id == super::builtin_names::INTERNAL_SETTIME_ARGV
+                    && matches!(arg, Expr::Var(_));
+                if !entry_text && !matches!(ty, Ty::Str | Ty::StrOwn) {
+                    return Err(format!("line {}: ft_SetTime expects no argument, literal NIL or one string", n));
+                }
+                apply_moves(arg, env, sigs, false);
+            }
+            _ => return Err(format!("line {}: ft_SetTime expects no argument, literal NIL or one string", n)),
+        }
+        return Ok(Ty::Bool);
+    }
     if is_builtin(id, "hb_memcheck") {
         // alloc/free balance counters (test harness only).
         if !args.is_empty() {

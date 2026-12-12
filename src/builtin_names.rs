@@ -86,6 +86,13 @@ pub(crate) fn is_nwuid_fallback(id: &str) -> bool {
         })
 }
 
+pub(crate) const INTERNAL_SETTIME_ARGV: &str = "\0ft_settime_argv";
+
+pub(crate) fn is_ft_settime(id: &str) -> bool {
+    id == INTERNAL_SETTIME_ARGV
+        || is_builtin(id, "ft_settime") && !super::EXTERNS.with(|names| names.borrow().contains(id))
+}
+
 pub(crate) fn is_ft_setdate(id: &str) -> bool {
     is_builtin(id, "ft_setdate") && !super::EXTERNS.with(|names| names.borrow().contains(id))
 }

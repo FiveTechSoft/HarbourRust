@@ -198,7 +198,7 @@ prog.resolve_literal_builtin_shadowing();
     }
 }
 if let Err(msg)=prepare_variadic_headers(&mut prog, !macho && !macho_arm64 && !llvm && matches!(target,Target::Linux) && !MACRO_CONTEXT.with(|v|v.get())) {eprintln!("error: {}",msg);process::exit(1);}
-if !macho && !macho_arm64 && !llvm && matches!(target, Target::Linux) { super::mark_stod_argv(&mut prog); }
+if !macho && !macho_arm64 && !llvm && matches!(target, Target::Linux) { super::mark_stod_argv(&mut prog); super::mark_settime_argv(&mut prog); }
 main_params_as_nil_locals(&mut prog.funcs, !macho && !macho_arm64 && !llvm);
 // Extend-System bridge (docs/EXTEND-BRIDGE.md): deduped EXTERNAL
 // symbols. A symbol also defined in this file is inert (like a
