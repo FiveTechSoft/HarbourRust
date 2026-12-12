@@ -3656,8 +3656,8 @@ fn discard_main_return_values(funcs:&mut [Func]) {
 }
 
 // Only the real entry's original argv bindings may use the Dyn date reader.
-// Mutable, borrowed and captured bindings are deliberately left on the old
-// typed hb_SToD path; this does not grant arbitrary Dyn arguments.
+// Permit one initial NIL-to-owned-date-text default. Other writes, borrows
+// and captures stay on the typed path; arbitrary Dyn is not admitted.
 fn mark_stod_argv(prog: &mut Prog) {
     if prog.funcs.iter().any(|f| f.name == "hb_stod")
         || prog.externs.iter().any(|(_, name)| name == "hb_stod") { return; }
@@ -3668,11 +3668,25 @@ fn mark_stod_argv(prog: &mut Prog) {
         });
     }
     if main_called { return; }
+    let default_builtins = !prog.funcs.iter().any(|f| matches!(f.name.as_str(), "iif" | "dtos" | "date" | "set"))
+        && !prog.externs.iter().any(|(_, name)| matches!(name.as_str(), "iif" | "dtos" | "date" | "set"));
     let Some(f) = prog.funcs.iter_mut().find(|f| f.name == "main") else { return; };
     let mut argv: std::collections::HashSet<_> = f.params.iter().cloned().collect();
+    let date_default = f.stmts.iter().find(|st| !matches!(st,
+        Stmt::CallStmt(_, Expr::Call(id, args)) if id == "set"
+        && matches!(args.as_slice(), [Expr::Int(setting), mask]
+            if setting == "4" && expr_shape::standard_date_mask(mask).is_some())))
+        .filter(|st| default_builtins && matches!(st,
+        Stmt::Assign(_, name, Expr::Call(id, args)) if id == "iif" && argv.contains(name)
+        && matches!(args.as_slice(), [Expr::Cmp(CmpOp::EqEq, left, right), Expr::Call(render, dt), Expr::Var(else_name)]
+            if matches!(left.as_ref(), Expr::Var(v) if v == name) && matches!(right.as_ref(), Expr::Nil)
+            && else_name == name && render == "dtos"
+            && matches!(dt.as_slice(), [Expr::Call(now, empty)] if now == "date" && empty.is_empty()))));
     let blocked = std::cell::RefCell::new(std::collections::HashSet::<String>::new());
     visit_stmts_ref(&f.stmts, &mut |st| {
-        blocked.borrow_mut().extend(stmt_write_targets(st).into_iter().map(str::to_string));
+        if !date_default.is_some_and(|first| std::ptr::eq(first, st)) {
+            blocked.borrow_mut().extend(stmt_write_targets(st).into_iter().map(str::to_string));
+        }
     }, &mut |e| match e {
         Expr::Set(name, _) | Expr::Inc(name, ..) | Expr::ByRef(name) => {
             blocked.borrow_mut().insert(name.clone());

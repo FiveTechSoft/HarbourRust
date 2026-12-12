@@ -426,6 +426,17 @@ pub(crate) fn type_expr_call_strfile(id: &str, args: &[Expr], env: &mut [Local],
         }
         return Ok(Ty::Str);
     }
+    if super::builtin_names::is_ft_setdate(id) {
+        if !DECIMAL_LOCAL_PROFILE.with(|v| v.get()) || MACRO_CONTEXT.with(|v| v.get()) {
+            return Err(format!("line {}: ft_SetDate requires native Linux without threads or macros", n));
+        }
+        match args {
+            [] | [Expr::Nil] => (),
+            [arg] if type_expr(arg, env, sigs, n)? == Ty::Date => apply_moves(arg, env, sigs, false),
+            _ => return Err(format!("line {}: ft_SetDate expects no argument, literal NIL or one typed Date", n)),
+        }
+        return Ok(Ty::Bool);
+    }
     if is_builtin(id, "hb_memcheck") {
         // alloc/free balance counters (test harness only).
         if !args.is_empty() {

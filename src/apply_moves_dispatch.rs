@@ -91,7 +91,7 @@ match e {
 
         if matches!(id.as_str(), INTERNAL_GTINFO | INTERNAL_CDPSELECT | INTERNAL_SETTERMCP) {return;} // checked literal operands only
         if is_builtin(id,"dispbox") {return;} // validated inert literal expressions
-        if super::builtin_names::is_nwuid_fallback(id) {
+        if super::builtin_names::is_nwuid_fallback(id) || super::builtin_names::is_ft_setdate(id) {
             for arg in args { apply_moves(arg, env, sigs, false); }
             return;
         }

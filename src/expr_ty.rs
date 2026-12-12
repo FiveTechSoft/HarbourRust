@@ -264,6 +264,7 @@ pub(crate) fn expr_ty(e: &Expr, env: &[CgLocal], sigs: &[Sig]) -> Ty {
             if is_builtin(id, "eval") { return match expr_ty(&args[0], env, sigs) { Ty::Block(_, BRet::Nil) => Ty::Dyn, Ty::Block(_, BRet::Bool) => Ty::Bool, Ty::Block(_, BRet::StrOwn) => Ty::StrOwn, _ => Ty::I64 }; }
             if super::builtin_names::is_posix_getpid(id) || is_builtin(id, "asc") || is_builtin(id, "len") || is_builtin(id, "hb_memcheck") || is_builtin(id, "procline") { return Ty::I64; }
             if is_builtin(id,"date") || is_builtin(id,"ctod") { return Ty::Date; }
+            if super::builtin_names::is_ft_setdate(id) { return Ty::Bool; }
             if is_builtin(id,"errorlevel") {return Ty::I64;}
             if is_builtin(id,"hb_milliseconds") {return Ty::I64;}
             if is_builtin(id,"hb_dirbase") {return Ty::StrOwn;}

@@ -86,6 +86,10 @@ pub(crate) fn is_nwuid_fallback(id: &str) -> bool {
         })
 }
 
+pub(crate) fn is_ft_setdate(id: &str) -> bool {
+    is_builtin(id, "ft_setdate") && !super::EXTERNS.with(|names| names.borrow().contains(id))
+}
+
 pub(crate) fn is_hb_rat(id: &str) -> bool {
     is_builtin(id, "hb_rat") && !super::EXTERNS.with(|names| names.borrow().contains(id))
 }
