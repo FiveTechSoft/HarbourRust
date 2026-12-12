@@ -25,6 +25,7 @@ mod cell_len;
 mod float_lit;
 mod num_fold;
 mod block_ret;
+mod local_eval_string;
 mod visit;
 mod tok_shape;
 mod tokenizer;
@@ -434,12 +435,13 @@ enum Ty { NumLocal, F64, I64, Str, Bool, Date, Arr(usize), Block(usize, BRet), D
 
 // What a codeblock body's LAST expression returns (original t1.prg piece):
 // Int = an i64 in %rax; Nil = a payload-free Dyn NIL pair (%rax=1, %rdx=0,
-// oracles t1a-t1h: eval returns NIL). The kind travels WITH the type so a
+// oracles t1a-t1h: eval returns NIL). StrOwn uses the ordinary native pair
+// (pointer in %rax, length in %rdx). The kind travels WITH the type so a
 // block's runtime return convention is never assumed from a variable or a
 // block id: assignment, parameter passing and function returns carry it,
 // and routes that would mix kinds are named rejections, not miscompiles.
 #[derive(Clone, Copy, PartialEq, Debug)]
-enum BRet { Int, Nil, Bool }
+enum BRet { Int, Nil, Bool, StrOwn }
 
 thread_local! {
     static FOR_INLINE_BLOCKS: std::cell::RefCell<std::collections::HashSet<usize>> = std::cell::RefCell::new(std::collections::HashSet::new());

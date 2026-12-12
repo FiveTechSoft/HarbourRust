@@ -127,6 +127,7 @@ if let Err(e)=method_arrays::validate(&funcs){eprintln!("error: {}",e);process::
 ESCAPE_BLOCKS.with(|set|{let mut set=set.borrow_mut();set.clear();if !llvm{for f in funcs.iter(){if let Some((Stmt::Ret(_,Some(Expr::BlockLit(bid,_,_))),pre))=f.stmts.split_last(){if pre.iter().all(|x|matches!(x,Stmt::Static(..))){set.insert(*bid);}}}}});
 ESC_ENV_USED.with(|v| v.set(false));
 eval_hints(&funcs);
+super::local_eval_string::analyze(funcs);
 shared_local::init(&funcs);
 if shared_local::active() && llvm {eprintln!("error: local shared arrays require the native Linux backend in A2");process::exit(1);}
 if let Err(e)=shared_local::validate(&funcs){eprintln!("error: {}",e);process::exit(1);}

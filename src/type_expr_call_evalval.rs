@@ -130,6 +130,11 @@ pub(crate) fn type_expr_call_evalval(e: &Expr, id: &str, args: &Vec<Expr>, env: 
         }
         let bid = match &args[0] { Expr::BlockLit(i, _, _) => Some(*i), Expr::Var(v) => EVAL_HINT.with(|m| m.borrow().1.get(v).copied()), _ => None };
         let want: Vec<Ty> = bid.and_then(|b| EVAL_HINT.with(|m| m.borrow().0.get(&b).cloned())).unwrap_or_default();
+        if bk == BRet::StrOwn && (args.len() != k + 1
+            || bid.map_or(true, |id| !super::local_eval_string::returns_owned_string(id))
+            || !args[1..].iter().all(|arg| matches!(arg, Expr::Str(_)))) {
+            return Err(format!("line {}: string-valued Eval requires its original local block and literal string arguments", n));
+        }
         for (i, a) in args[1..].iter().enumerate() {
             let w = if i < k { want.get(i).copied().unwrap_or(Ty::I64) } else { Ty::I64 };
             if type_expr(a, env, sigs, n)? != w {
@@ -138,7 +143,7 @@ pub(crate) fn type_expr_call_evalval(e: &Expr, id: &str, args: &Vec<Expr>, env: 
         }
         // A NIL-only block returns the payload-free Dyn pair
         // (oracle t1b: `? eval(b)` prints NIL after the body ran).
-        return Ok(match bk { BRet::Int => Ty::I64, BRet::Nil => Ty::Dyn, BRet::Bool => Ty::Bool });
+        return Ok(match bk { BRet::Int => Ty::I64, BRet::Nil => Ty::Dyn, BRet::Bool => Ty::Bool, BRet::StrOwn => Ty::StrOwn });
     }
     if is_builtin(id, "iif") {
         if let Some(p)=optional_empty::selected(e) {

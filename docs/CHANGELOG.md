@@ -4,6 +4,10 @@ Short notes on changes that alter published behavior. The tests have no README. 
 
 ## Unreleased
 
+### PUBLISHED SEMANTICS CHANGE: owned string results from local Eval on Linux
+
+The native direct and as/ld paths now accept a function-local block literal with a fresh concatenation result when its only uses are exact-arity built-in `Eval` calls on string literals. The result transfers through the existing native string pair. Blocks with captures, aliases, escaping uses or callbacks keep their prior limits. This does not make the stock `codebloc.prg` executable. See `tests/local-eval-string` for fresh Harbour comparisons and lifetime checks.
+
 ### PUBLISHED SEMANTICS CHANGE: literal `hb_gtInfo` with native Linux ATSAY (technical decision delegated by the owner, taken by the agent)
 The five existing literal `hb_gtInfo` forms no longer reject a program solely because the injected screen formatter uses `Str(Dyn)`. The formatter still uses the same numeric rendering, but its own `Str` calls no longer start the macro runtime. The five forms return NIL in the measured redirected GTSTD case. Real macro or MEMVAR use, user `Str(Dyn)`, and the existing ATSAY restrictions on `hb_cdpSelect`, `hb_setTermCP` and `ErrorLevel` are unchanged. Without macro context, trace records omit the macro fields and sequence handlers omit macro frame hooks; native callstack reporting and the existing frame unwind choice are preserved in the measured controls. `? NIL` with cursor emulation still encounters the pre-existing numeric type error. This change does not add a terminal driver or SetMode support.
 

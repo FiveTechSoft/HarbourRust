@@ -215,13 +215,16 @@ for (i, e) in body.iter().enumerate() {
     // (oracle t1f: {|| 42, QOut("test") } prints and returns NIL).
     let discarded_nil = i + 1 < body.len() && matches!(e, Expr::Call(id, _) if is_output_call(id) || sigs.iter().any(|s| s.name == *id && s.nil_ret_only));
     let final_nil = i + 1 == body.len() && t == Ty::Dyn && matches!(e, Expr::Call(id, _) if is_output_call(id) || sigs.iter().any(|s| s.name == *id && s.nil_ret_only));
+    let final_owned_string = i + 1 == body.len() && t == Ty::StrOwn
+        && CAPTURE_MODE.get().is_none() && caps.is_empty()
+        && super::local_eval_string::returns_owned_string(id);
     let final_bool = i + 1 == body.len() && t == Ty::Bool && (block_ret::block_bool_tail(e)||(CAPTURE_MODE.get()==Some(2)&&matches!(e,Expr::Call(id,_)if shared_local::trace_helper(id)||shared_local::throw_helper(id))));
     let asort_literal=CAPTURE_MODE.get()==Some(2)&&i+1==body.len()&&matches!(e,Expr::Nil|Expr::Str(_));
     let scalar_for=FOR_INLINE_BLOCKS.with(|v|v.borrow().contains(&id)) && params.is_empty()&&body.len()==1&&t==Ty::Dyn&&module_scalar_getter(e);
     if scalar_for && (!DECIMAL_LOCAL_PROFILE.with(|v|v.get())||MACRO_CONTEXT.with(|v|v.get())||shared_local::active()){return Err(format!("line {}: scalar module getter FOR blocks require ordinary Linux without threads/macros/shared captures",n));}
-    if t != Ty::I64 && !discarded_nil && !final_nil && !final_bool && !asort_literal && !scalar_for {
+    if t != Ty::I64 && !discarded_nil && !final_nil && !final_bool && !final_owned_string && !asort_literal && !scalar_for {
         return Err(format!("line {}: codeblock bodies are integer expressions, NIL-only calls or a final logical comparison in this increment", n));
     }
 }
-Ok(Ty::Block(params.len(), block_ret::block_body_kind(body, sigs, is_output_call)))
+Ok(Ty::Block(params.len(), block_ret::block_body_kind(id, body, sigs, is_output_call)))
 }
