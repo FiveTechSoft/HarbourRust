@@ -40,7 +40,7 @@ use super::{cg_dyn_int_trunc, cg_f64_operand, cg_hb_at, cg_value, expr_ty, is_bu
 /// True when `id` names one of the num/at builtins handled here.
 pub(crate) fn handles(id: &str) -> bool {
     is_builtin(id, "numtoken")
-        || is_builtin(id, "hb_at")
+        || is_builtin(id, "hb_at") || super::builtin_names::is_hb_rat(id)
         || is_builtin(id, "at")
         || is_builtin(id, "int")
         || is_builtin(id, "abs")
@@ -81,7 +81,8 @@ pub(crate) fn cg_num_at_builtin(id: &str, args: &[Expr], env: &[CgLocal], sigs: 
             out.push_str("    cmpq $0, (%rsp)\n    je 1f\n    mov (%rsp), %rdi\n    call hbc_freestr\n1:\n");
             out.push_str("    cmpq $0, 16(%rsp)\n    je 2f\n    mov 16(%rsp), %rdi\n    call hbc_freestr\n2:\n");
             out.push_str("    mov 40(%rsp), %rax\n    xor %edx, %edx\n    add $64, %rsp\n");
-    } else if is_builtin(id,"hb_at") { cg_hb_at(args,env,sigs,strs,out,target);
+    } else if super::builtin_names::is_hb_rat(id) { cg_hb_at(args,env,sigs,strs,out,target,true);
+    } else if is_builtin(id,"hb_at") { cg_hb_at(args,env,sigs,strs,out,target,false);
     } else if is_builtin(id,"at") {
             // At(search, text): Harbour evaluates the arguments left to
             // right, so the SEARCH runs first; snapshot it into an owned

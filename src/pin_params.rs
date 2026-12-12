@@ -604,7 +604,7 @@ fn walk(f: &Func, e: &Expr, sigs: &[Sig], lit: &[(String, Ty)], pin: &mut Vec<Op
                 }
                 return Ok(());
             }
-            if is_builtin(id,"hb_at") {
+            if is_builtin(id,"hb_at") || super::builtin_names::is_hb_rat(id) {
                 for (i,a) in args.iter().enumerate() {
                     if i<2 {pin_vars(f,a,Ty::Str,pin,n)?;}
                     else if !matches!(a,Expr::Nil) {pin_vars(f,a,Ty::I64,pin,n)?;}

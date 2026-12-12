@@ -141,7 +141,7 @@ match e {
         if is_builtin(id,"strdiff") {for a in args {apply_moves(a,env,sigs,false);}return;}
         if is_builtin(id,"atrepl") {for a in args {apply_moves(a,env,sigs,false);}return;}
         if is_builtin(id,"numtoken") {for a in args {apply_moves(a,env,sigs,false);}return;}
-        if is_builtin(id,"hb_at") {
+        if is_builtin(id,"hb_at") || super::builtin_names::is_hb_rat(id) {
             for a in args {apply_moves(a,env,sigs,false);}
             return;
         }

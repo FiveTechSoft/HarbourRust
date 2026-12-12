@@ -192,7 +192,7 @@ match e {
             || (["ltrim", "rtrim", "alltrim", "trim"].iter().any(|b| is_builtin(id,b))) || (["upper", "lower"].iter().any(|b| is_builtin(id,b)))
             || (["left","right"].iter().any(|b|is_builtin(id,b)) && args.len()==2 && (matches!(&args[0],Expr::Var(v) if env.iter().rev().any(|l|l.name==*v&&l.ty==Ty::Dyn)) || matches!(&args[0],Expr::Index(v,_) if env.iter().rev().any(|l|l.name==*v&&l.ty==Ty::Hash&&!l.moved)) || matches!(&args[0],Expr::Call(id,_) if is_builtin(id,"hb_defaultvalue"))))
             || (["left", "right"].iter().any(|b| is_builtin(id,b))) || (is_builtin(id,"strdiff")) || (is_builtin(id,"atrepl"))
-            || (is_builtin(id,"numtoken")) || (is_builtin(id,"hb_at")) || (is_builtin(id, "at")) || (id=="__mvput") || (id=="__mvexist")
+            || (is_builtin(id,"numtoken")) || (is_builtin(id,"hb_at")) || super::builtin_names::is_hb_rat(id) || (is_builtin(id, "at")) || (id=="__mvput") || (id=="__mvexist")
             || (id==INTERNAL_MEMVAR_READ) || (id=="&")
             || (["padc","rat","stuff","isdigit","isalpha","isupper","islower","strzero"].iter().any(|b|is_builtin(id,b)))
             || (is_builtin(id, "padl"))

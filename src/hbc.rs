@@ -6305,10 +6305,10 @@ fn cg_i64_tagged(out: &mut String) {
 }
 
 
-// Typed hb_At evaluates left to right, retaining BOTH strings before
-// bounds can call user code. Its range is an inclusive byte interval;
-// hbc_at sees only the safe clipped slice and keeps its existing ABI.
-fn cg_hb_at(args:&[Expr],env:&[CgLocal],sigs:&[Sig],strs:&mut Vec<String>,out:&mut String,target:Target) {
+// Both bounded byte searches evaluate left to right and retain both strings
+// before bounds can call user code. Only the range calculation and scan differ;
+// each scanner sees a safe clipped slice through its unchanged ABI.
+fn cg_hb_at(args:&[Expr],env:&[CgLocal],sigs:&[Sig],strs:&mut Vec<String>,out:&mut String,target:Target,reverse:bool) {
     let guard=fresh_lbl();
     out.push_str(&format!("    sub $80, %rsp\n    movq $0, (%rsp)\n    movq $0, 16(%rsp)\n    movq $0, 56(%rsp)\n    cmpq $0, hbc_seq_edepth(%rip)\n    je .Lhbat_eval{guard}\n    lea .Lhbat_catch{guard}(%rip), %rdi\n    call hbc_seq_push\n    movq $1, 56(%rsp)\n.Lhbat_eval{guard}:\n"));
     for i in 0..2 {
@@ -6328,7 +6328,14 @@ fn cg_hb_at(args:&[Expr],env:&[CgLocal],sigs:&[Sig],strs:&mut Vec<String>,out:&m
     else {out.push_str("    mov 24(%rsp), %rax\n");}
     out.push_str(&format!("    mov %rax, 40(%rsp)\n    cmpq $0, 56(%rsp)\n    je .Lhbat_invoke{guard}\n    call hbc_seq_pop\n.Lhbat_invoke{guard}:\n"));
     let k=fresh_lbl();
-    out.push_str(&format!("    mov 32(%rsp), %r8\n    test %r8, %r8\n    js .Lhbat_miss{}\n    jnz .Lhbat_start{}\n    mov $1, %r8d\n.Lhbat_start{}:\n    dec %r8\n    mov %r8, 32(%rsp)\n    cmp 24(%rsp), %r8\n    jae .Lhbat_miss{}\n    mov 40(%rsp), %rcx\n    cmp 24(%rsp), %rcx\n    jbe .Lhbat_end{}\n    mov 24(%rsp), %rcx\n.Lhbat_end{}:\n    cmp %r8, %rcx\n    jbe .Lhbat_miss{}\n    sub %r8, %rcx\n    mov 16(%rsp), %rdx\n    add %r8, %rdx\n    mov (%rsp), %rdi\n    mov 8(%rsp), %rsi\n    call hbc_at\n    test %rax, %rax\n    jz .Lhbat_done{}\n    add 32(%rsp), %rax\n    jmp .Lhbat_done{}\n.Lhbat_miss{}:\n    xor %eax, %eax\n.Lhbat_done{}:\n",k,k,k,k,k,k,k,k,k,k,k));
+    if reverse {
+        // The oracle clamps starts below 1. It subtracts needle length
+        // from end at signed 64-bit width, then caps that last start by
+        // the last physically readable byte offset before moving pointers.
+        out.push_str(&format!("    mov 32(%rsp), %r8\n    cmp $1, %r8\n    jge .Lhbrat_start{k}\n    mov $1, %r8d\n.Lhbrat_start{k}:\n    dec %r8\n    mov %r8, 32(%rsp)\n    mov 8(%rsp), %rsi\n    test %rsi, %rsi\n    jz .Lhbrat_miss{k}\n    mov 24(%rsp), %rax\n    sub %rsi, %rax\n    js .Lhbrat_miss{k}\n    mov 40(%rsp), %rcx\n    sub %rsi, %rcx\n    cmp %rax, %rcx\n    cmovg %rax, %rcx\n    cmp %r8, %rcx\n    jl .Lhbrat_miss{k}\n    sub %r8, %rcx\n    add %rsi, %rcx\n    mov 16(%rsp), %rdx\n    add %r8, %rdx\n    mov (%rsp), %rdi\n    call hbc_rat\n    test %rax, %rax\n    jz .Lhbrat_done{k}\n    add 32(%rsp), %rax\n    jmp .Lhbrat_done{k}\n.Lhbrat_miss{k}:\n    xor %eax, %eax\n.Lhbrat_done{k}:\n"));
+    } else {
+        out.push_str(&format!("    mov 32(%rsp), %r8\n    test %r8, %r8\n    js .Lhbat_miss{}\n    jnz .Lhbat_start{}\n    mov $1, %r8d\n.Lhbat_start{}:\n    dec %r8\n    mov %r8, 32(%rsp)\n    cmp 24(%rsp), %r8\n    jae .Lhbat_miss{}\n    mov 40(%rsp), %rcx\n    cmp 24(%rsp), %rcx\n    jbe .Lhbat_end{}\n    mov 24(%rsp), %rcx\n.Lhbat_end{}:\n    cmp %r8, %rcx\n    jbe .Lhbat_miss{}\n    sub %r8, %rcx\n    mov 16(%rsp), %rdx\n    add %r8, %rdx\n    mov (%rsp), %rdi\n    mov 8(%rsp), %rsi\n    call hbc_at\n    test %rax, %rax\n    jz .Lhbat_done{}\n    add 32(%rsp), %rax\n    jmp .Lhbat_done{}\n.Lhbat_miss{}:\n    xor %eax, %eax\n.Lhbat_done{}:\n",k,k,k,k,k,k,k,k,k,k,k));
+    }
     out.push_str("    mov %rax, 48(%rsp)\n    mov (%rsp), %rdi\n    call hbc_freestr\n    mov 16(%rsp), %rdi\n    call hbc_freestr\n    mov 48(%rsp), %rax\n    xor %edx, %edx\n    add $80, %rsp\n");    out.push_str(&format!("    jmp .Lhbat_exit{guard}\n.Lhbat_catch{guard}:\n"));
     for i in 0..2 {out.push_str(&format!("    mov {}(%rsp), %rdi\n    test %rdi, %rdi\n    je .Lhbat_skip{guard}_{i}\n    call hbc_freestr\n.Lhbat_skip{guard}_{i}:\n",i*16));}
     out.push_str(&format!("    add $80, %rsp\n    jmp hbc_seq_unwind\n.Lhbat_exit{guard}:\n"));

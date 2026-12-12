@@ -292,7 +292,7 @@ pub(crate) fn expr_ty(e: &Expr, env: &[CgLocal], sigs: &[Sig]) -> Ty {
             if is_builtin(id,"strdiff") { return Ty::I64; }
             if is_builtin(id,"atrepl") { return Ty::StrOwn; }
             if is_builtin(id,"numtoken") { return Ty::I64; }
-            if is_builtin(id, "at") || is_builtin(id,"hb_at") { return Ty::I64; }
+            if is_builtin(id, "at") || is_builtin(id,"hb_at") || super::builtin_names::is_hb_rat(id) { return Ty::I64; }
             if id=="&" || id==INTERNAL_MEMVAR_READ { return Ty::Dyn; }
             if id=="__mvexist" || id=="__mvput" { return Ty::Bool; }
             if ["padc","rat","stuff","isdigit","isalpha","isupper","islower","strzero"].iter().any(|b|is_builtin(id,b)) { return str_builtin_ty::str_builtin_ty(id); }

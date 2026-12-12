@@ -280,6 +280,34 @@ pub(crate) fn type_expr_call_evalval(e: &Expr, id: &str, args: &Vec<Expr>, env: 
         }
         return Ok(Ty::I64);
     }
+    if super::builtin_names::is_hb_rat(id) {
+        if !(2..=4).contains(&args.len()) {return Err(format!("line {}: hb_RAt takes two to four arguments", n));}
+        if !DECIMAL_LOCAL_PROFILE.with(|v|v.get()) || MACRO_CONTEXT.with(|v|v.get()) {return Err(format!("line {}: hb_RAt requires ordinary Linux without threads or PRIVATE/PUBLIC/macro context", n));}
+        for (i,a) in args.iter().enumerate() {
+            if i<2 {
+                if !matches!(type_expr(a,env,sigs,n)?,Ty::Str|Ty::StrOwn) {return Err(format!("line {}: hb_RAt expects typed strings", n));}
+            } else if !matches!(a,Expr::Nil) && type_expr(a,env,sigs,n)?!=Ty::I64 {return Err(format!("line {}: hb_RAt bounds require I64 or literal NIL", n));}
+        }
+        // A later operand cannot call or unwind while an earlier snapshot is live.
+        // The existing general expression cleanup is not safe for nested operands.
+        fn plain_bound(e: &Expr, env: &[Local]) -> bool {
+            match e {
+                Expr::Int(_) | Expr::Nil => true,
+                Expr::Var(name) => env.iter().any(|v| v.name == *name),
+                // Preserve spellings such as -9223372036854775807-1.
+                Expr::Bin('+' | '-' | '*', a, b) => {
+                    plain_bound(a, env) && plain_bound(b, env) && super::fold_int(e).is_some()
+                }
+                _ => false,
+            }
+        }
+        let string_leaf = |a: &Expr| matches!(a, Expr::Str(_))
+            || matches!(a, Expr::Var(name) if env.iter().any(|v| v.name == *name));
+        if !args[..2].iter().all(string_leaf) || !args[2..].iter().all(|a| plain_bound(a, env)) {
+            return Err(format!("line {}: hb_RAt requires strings and bounds stored in locals or supplied as literals; computed operands can unwind", n));
+        }
+        return Ok(Ty::I64);
+    }
     if is_builtin(id,"hb_at") {
         if !(2..=4).contains(&args.len()) {return Err(format!("line {}: hb_At takes two to four arguments",n));}
         if !DECIMAL_LOCAL_PROFILE.with(|v|v.get()) || MACRO_CONTEXT.with(|v|v.get()) {return Err(format!("line {}: hb_At requires ordinary Linux without threads or PRIVATE/PUBLIC/macro context",n));}
