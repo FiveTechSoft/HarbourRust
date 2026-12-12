@@ -11466,8 +11466,9 @@ pub(crate) const TZ_LINUX: &str = r#"
 # no readable /proc/self/environ, an environment or a zone file over 64 KiB
 # (read to EOF, never truncated), a read error, empty TZ, a POSIX TZ string
 # without a file, "..", a missing, irregular or malformed file, a TZif version
-# 1 file, an offset beyond 26 h. All buffers are on the caller's stack (no
-# shared state between threads). Preserves rbx, r12-r15.
+# 1 file, an offset beyond 26 h. With no TZDIR entry, a missing named file
+# can instead be a standard fixed-offset TZ spelling with no DST suffix.
+# All buffers are on the caller's stack. Preserves rbx, r12-r15.
 # Frame (rbp-relative): path 512 B at -131832, end pointer -131312, type count
 # -131304, stat -131288, environment -131128, zone file -65584.
 hbc_tz_off:
@@ -11479,16 +11480,17 @@ hbc_tz_off:
     push %r14
     push %r15
     sub $131792, %rsp
+    movq $0, -131320(%rbp)
     mov %rdi, %r13
     lea .Ltz_environ(%rip), %rdi
     lea -131128(%rbp), %rsi
     call .Ltz_slurp
     test %rax, %rax
     js .Ltz_utc
-    mov %rax, %r14
+    mov %rax, %r15
     je .Ltz_unset
     lea -131128(%rbp), %rsi
-    lea 0(%rsi,%r14,1), %rcx
+    lea 0(%rsi,%r15,1), %rcx
     movb $0, (%rcx)
 .Ltz_scan:
     cmp %rcx, %rsi
@@ -11515,6 +11517,7 @@ hbc_tz_off:
 .Ltz_f1:
     cmpb $0, (%r8)
     je .Ltz_utc
+    mov %r8, -131320(%rbp)
     lea -131832(%rbp), %rdi
     cmpb $47, (%r8)
     je .Ltz_copyv
@@ -11560,6 +11563,8 @@ hbc_tz_off:
     lea -65584(%rbp), %rsi
     call .Ltz_slurp
     mov %rax, %r14
+    cmp $-2, %r14
+    je .Ltz_no_zone_file
     cmp $64, %r14
     jl .Ltz_utc
     lea -65584(%rbp), %rbx
@@ -11689,7 +11694,8 @@ hbc_tz_off:
     bswap %eax
     ret
 # rdi = path, rsi = buffer (65537 bytes) -> rax = length read, or -1: open
-# failure, not a regular file, read error, or more than 65536 bytes.
+# failure other than ENOENT, not a regular file, read error, or too long.
+# Return -2 only when open reports ENOENT.
 .Ltz_slurp:
     push %rsi
     mov $0x80800, %esi
@@ -11697,6 +11703,8 @@ hbc_tz_off:
     mov $2, %eax
     syscall
     pop %rsi
+    cmp $-2, %rax
+    je .Ltz_absent
     test %rax, %rax
     js .Ltz_sfail
     mov %rax, %r12
@@ -11736,12 +11744,141 @@ hbc_tz_off:
     syscall
 .Ltz_sfail:
     mov $-1, %rax
+.Ltz_absent:
     ret
 .Ltz_sok:
     mov %r12, %rdi
     mov $3, %eax
     syscall
     mov %r14, %rax
+    ret
+.Ltz_no_zone_file:
+    movq -131320(%rbp), %rdi
+    test %rdi, %rdi
+    jz .Ltz_utc
+    # The existing file lookup does not resolve TZDIR. A configured (even
+    # empty) override therefore keeps the old fallback. Check the whole
+    # initial environment, including entries after the selected TZ.
+    lea -131128(%rbp), %rsi
+    lea (%rsi,%r15), %rcx
+.Ltz_check_dir:
+    lea 6(%rsi), %rax
+    cmp %rcx, %rax
+    ja .Ltz_no_dir
+    cmpl $0x49445a54, (%rsi) # TZDI
+    jne .Ltz_skip_dir
+    cmpw $0x3d52, 4(%rsi) # R=
+    je .Ltz_utc
+.Ltz_skip_dir:
+    cmpb $0, (%rsi)
+    lea 1(%rsi), %rsi
+    jne .Ltz_skip_dir
+    jmp .Ltz_check_dir
+.Ltz_no_dir:
+    call .Ltz_fixed
+    jmp .Ltz_ret
+# Recognize only a complete fixed-offset POSIX spec with no DST suffix.
+# A failed parse gives the preexisting UTC fallback. File-backed zones go
+# through exactly the same reader as before and take precedence.
+.Ltz_fixed:
+    xor %r8d, %r8d
+    cmpb $60, (%rdi)
+    je .Ltz_fixed_angle_start
+.Ltz_fixed_alpha:
+    movzbl (%rdi), %eax
+    or $32, %al
+    sub $97, %al
+    cmp $25, %al
+    ja .Ltz_fixed_name_done
+    inc %r8d
+    inc %rdi
+    jmp .Ltz_fixed_alpha
+.Ltz_fixed_angle_start:
+    inc %rdi
+.Ltz_fixed_angle:
+    movzbl (%rdi), %eax
+    cmp $62, %al
+    je .Ltz_fixed_angle_end
+    cmp $43, %al
+    je .Ltz_fixed_angle_char
+    cmp $45, %al
+    je .Ltz_fixed_angle_char
+    cmp $48, %al
+    jb .Ltz_fixed_invalid
+    cmp $57, %al
+    jbe .Ltz_fixed_angle_char
+    or $32, %al
+    sub $97, %al
+    cmp $25, %al
+    ja .Ltz_fixed_invalid
+.Ltz_fixed_angle_char:
+    inc %r8d
+    inc %rdi
+    jmp .Ltz_fixed_angle
+.Ltz_fixed_angle_end:
+    inc %rdi
+.Ltz_fixed_name_done:
+    cmp $3, %r8d
+    jb .Ltz_fixed_invalid
+    mov $-1, %r8d
+    cmpb $45, (%rdi)
+    jne .Ltz_fixed_plus
+    mov $1, %r8d
+    inc %rdi
+    jmp .Ltz_fixed_hour
+.Ltz_fixed_plus:
+    cmpb $43, (%rdi)
+    jne .Ltz_fixed_hour
+    inc %rdi
+.Ltz_fixed_hour:
+    call .Ltz_fixed_number
+    cmp $24, %eax
+    ja .Ltz_fixed_invalid
+    imul $3600, %eax, %r9d
+    cmpb $58, (%rdi)
+    jne .Ltz_fixed_finish
+    inc %rdi
+    call .Ltz_fixed_number
+    cmp $59, %eax
+    ja .Ltz_fixed_invalid
+    imul $60, %eax, %eax
+    add %eax, %r9d
+    cmpb $58, (%rdi)
+    jne .Ltz_fixed_finish
+    inc %rdi
+    call .Ltz_fixed_number
+    cmp $59, %eax
+    ja .Ltz_fixed_invalid
+    add %eax, %r9d
+.Ltz_fixed_finish:
+    cmpb $0, (%rdi)
+    jne .Ltz_fixed_invalid
+    imul %r8d, %r9d
+    movslq %r9d, %rax
+    ret
+.Ltz_fixed_invalid:
+    xor %eax, %eax
+    ret
+# Read one bounded unsigned decimal component and advance the cursor.
+.Ltz_fixed_number:
+    xor %eax, %eax
+    movzbl (%rdi), %edx
+    sub $48, %edx
+    cmp $9, %edx
+    ja .Ltz_fixed_bad_number
+.Ltz_fixed_digit:
+    imul $10, %eax, %eax
+    add %edx, %eax
+    cmp $59, %eax
+    ja .Ltz_fixed_bad_number
+    inc %rdi
+    movzbl (%rdi), %edx
+    sub $48, %edx
+    cmp $9, %edx
+    jbe .Ltz_fixed_digit
+    ret
+.Ltz_fixed_bad_number:
+    mov $-1, %eax
     ret
 .Ltz_utc:
     xor %eax, %eax
