@@ -11460,8 +11460,8 @@ pub(crate) const TZ_LINUX: &str = r#"
 # must be a regular file in TZif version 2 or later (opened O_NONBLOCK and
 # checked with fstat; a FIFO or device is refused); the 64-bit transition
 # block is searched for the last transition <= the instant (before the first
-# one: type 0; after the last one: the last transition's type: this reader
-# does not apply the POSIX footer rule). The transitions must be strictly
+# one: type 0; after the last one: a supported recurring footer or the
+# last transition's type). The transitions must be strictly
 # increasing and every type index must be in range. Every failure answers UTC (0):
 # no readable /proc/self/environ, an environment or a zone file over 64 KiB
 # (read to EOF, never truncated), a read error, empty TZ, a POSIX TZ string
@@ -11469,8 +11469,9 @@ pub(crate) const TZ_LINUX: &str = r#"
 # 1 file, an offset beyond 26 h. With no TZDIR entry, a missing named file
 # can instead be a standard fixed-offset TZ spelling with no DST suffix.
 # All buffers are on the caller's stack. Preserves rbx, r12-r15.
-# Frame (rbp-relative): path 512 B at -131832, end pointer -131312, type count
-# -131304, stat -131288, environment -131128, zone file -65584.
+# Frame (rbp-relative): path 500 B at -131832; environment length -131328;
+# TZ value -131320; file end -131312; type count -131304; stat -131288;
+# environment -131128; zone file -65584.
 hbc_tz_off:
     push %rbp
     mov %rsp, %rbp
@@ -11487,10 +11488,10 @@ hbc_tz_off:
     call .Ltz_slurp
     test %rax, %rax
     js .Ltz_utc
-    mov %rax, %r15
+    mov %rax, -131328(%rbp)
     je .Ltz_unset
     lea -131128(%rbp), %rsi
-    lea 0(%rsi,%r15,1), %rcx
+    lea (%rsi,%rax), %rcx
     movb $0, (%rcx)
 .Ltz_scan:
     cmp %rcx, %rsi
@@ -11687,6 +11688,48 @@ hbc_tz_off:
     neg %rcx
     cmp %rcx, %rax
     jl .Ltz_utc
+    test %r14, %r14
+    jz .Ltz_ret
+    lea 44(%r15), %rsi
+    mov -8(%rsi,%r14,8), %rcx
+    bswap %rcx
+    cmp %rcx, %r13
+    jle .Ltz_ret
+    cmpl $0, 28(%r15) # ignore footers in leap-second files
+    jne .Ltz_ret
+    cmpb $52, 4(%r15) # known versions 2 through 4 only
+    ja .Ltz_ret
+    lea 44(%r15,%r12), %rdi
+    lea 2(%rdi), %rcx
+    cmp -131312(%rbp), %rcx
+    jae .Ltz_ret # need at least two delimiters and one byte of body
+    lea 128(%rdi), %rcx
+    cmp -131312(%rbp), %rcx
+    jb .Ltz_ret
+    push %rax # last explicit offset
+    push %rdi # footer start
+    call .Ltz_has_dir
+    jc .Ltz_footer_keep
+    lea 44(%r15), %rsi
+    mov -8(%rsi,%r14,8), %rdx
+    bswap %rdx
+    mov -131312(%rbp), %rsi
+    call .Ltz_footer
+    test %edx, %edx
+    jz .Ltz_footer_keep
+    cmp 8(%rsp), %rax # do not extrapolate a contradictory footer
+    jne .Ltz_footer_keep
+    mov (%rsp), %rdi
+    mov -131312(%rbp), %rsi
+    mov %r13, %rdx
+    call .Ltz_footer
+    test %edx, %edx
+    jz .Ltz_footer_keep
+    add $16, %rsp
+    jmp .Ltz_ret
+.Ltz_footer_keep:
+    add $8, %rsp
+    pop %rax
     jmp .Ltz_ret
 # rsi -> big-endian u32 in eax
 .Ltz_be32:
@@ -11759,8 +11802,15 @@ hbc_tz_off:
     # The existing file lookup does not resolve TZDIR. A configured (even
     # empty) override therefore keeps the old fallback. Check the whole
     # initial environment, including entries after the selected TZ.
+    call .Ltz_has_dir
+    jc .Ltz_utc
+    call .Ltz_fixed
+    jmp .Ltz_ret
+# Carry if the exact key TZDIR= is found. Preserves rdi.
+.Ltz_has_dir:
     lea -131128(%rbp), %rsi
-    lea (%rsi,%r15), %rcx
+    mov -131328(%rbp), %rcx
+    add %rsi, %rcx
 .Ltz_check_dir:
     lea 6(%rsi), %rax
     cmp %rcx, %rax
@@ -11768,15 +11818,19 @@ hbc_tz_off:
     cmpl $0x49445a54, (%rsi) # TZDI
     jne .Ltz_skip_dir
     cmpw $0x3d52, 4(%rsi) # R=
-    je .Ltz_utc
+    je .Ltz_has_dir_yes
 .Ltz_skip_dir:
     cmpb $0, (%rsi)
     lea 1(%rsi), %rsi
     jne .Ltz_skip_dir
     jmp .Ltz_check_dir
 .Ltz_no_dir:
-    call .Ltz_fixed
-    jmp .Ltz_ret
+    cmp %eax, %eax # clear carry
+    ret
+.Ltz_has_dir_yes:
+    xor %eax, %eax
+    cmp $1, %eax # set carry
+    ret
 # Recognize only a complete fixed-offset POSIX spec with no DST suffix.
 # A failed parse gives the preexisting UTC fallback. File-backed zones go
 # through exactly the same reader as before and take precedence.
@@ -11880,6 +11934,296 @@ hbc_tz_off:
 .Ltz_fixed_bad_number:
     mov $-1, %eax
     ret
+# rdi..rsi = exact tail of TZif, rdx = epoch. Return offset in rax and
+# success flag in edx. Only an explicitly framed footer can get here.
+.Ltz_footer:
+    push %rbp
+    mov %rsp, %rbp
+    sub $48, %rsp
+    mov %rdx, -8(%rbp)
+    cmpb $10, (%rdi)
+    jne .Ltz_fbad
+    cmpb $10, -1(%rsi)
+    jne .Ltz_fbad
+    inc %rdi
+    dec %rsi
+    call .Ltz_fname
+    jc .Ltz_fbad
+    xor %r8d, %r8d
+    cmp %rsi, %rdi
+    jae .Ltz_fbad
+    cmpb $45, (%rdi)
+    jne .Ltz_fplus
+    mov $1, %r8d
+    inc %rdi
+    jmp .Ltz_fhour
+.Ltz_fplus:
+    cmpb $43, (%rdi)
+    jne .Ltz_fhour
+    inc %rdi
+.Ltz_fhour:
+    call .Ltz_fnumber
+    cmp $23, %eax
+    ja .Ltz_fbad
+    imul $3600, %eax, %r9d
+    cmp %rsi, %rdi
+    jae .Ltz_fbad
+    cmpb $58, (%rdi)
+    jne .Ltz_fstd
+    inc %rdi
+    mov %rdi, %r10
+    call .Ltz_fnumber
+    cmp $59, %eax
+    ja .Ltz_fbad
+    add $2, %r10
+    cmp %r10, %rdi
+    jne .Ltz_fbad
+    imul $60, %eax, %eax
+    add %eax, %r9d
+.Ltz_fstd:
+    test %r8d, %r8d
+    jnz .Ltz_fstd_ready
+    neg %r9d
+.Ltz_fstd_ready:
+    mov %r9d, -12(%rbp)
+    call .Ltz_fname
+    jc .Ltz_fbad
+    call .Ltz_frule
+    jc .Ltz_fbad
+    mov %eax, -16(%rbp)
+    call .Ltz_frule
+    jc .Ltz_fbad
+    cmp %rdi, %rsi
+    jne .Ltz_fbad
+    cmp %al, -16(%rbp)
+    je .Ltz_fbad
+    mov %eax, -20(%rbp)
+    # UTC year, 1970..9999. The supported rule months and wall times
+    # cannot move a transition to a different UTC year.
+    mov -8(%rbp), %rax
+    test %rax, %rax
+    js .Ltz_fbad
+    movabs $253402300799, %rdx
+    cmp %rdx, %rax
+    ja .Ltz_fbad
+    xor %edx, %edx
+    mov $86400, %ecx
+    div %rcx
+    mov %eax, %r10d
+    xor %edx, %edx
+    mov $146097, %ecx
+    div %ecx
+    imul $400, %eax, %r8d
+    add $1970, %r8d
+    mov %edx, %r9d
+.Ltz_fyear:
+    mov %r8d, %eax
+    call .Ltz_fleap
+    lea 365(%rax), %ecx
+    cmp %ecx, %r9d
+    jb .Ltz_fjan
+    sub %ecx, %r9d
+    inc %r8d
+    jmp .Ltz_fyear
+.Ltz_fjan:
+    mov %eax, -24(%rbp) # leap flag
+    sub %r9d, %r10d   # Unix day at January 1
+    imul $86400, %r10, %rcx
+    sub %rcx, -8(%rbp)
+    lea 4(%r10), %rax  # Unix epoch day 0 was Thursday
+    xor %edx, %edx
+    mov $7, %ecx
+    div %ecx
+    mov %edx, -28(%rbp)
+    mov -16(%rbp), %edi
+    call .Ltz_fevent
+    sub -12(%rbp), %eax # start rule is in standard wall time
+    mov %eax, -32(%rbp)
+    mov -20(%rbp), %edi
+    call .Ltz_fevent
+    sub -12(%rbp), %eax # end rule is in DST wall time
+    sub $3600, %eax
+    mov -32(%rbp), %ecx
+    mov -8(%rbp), %rdx
+    cmp %eax, %ecx
+    je .Ltz_fstd_out # coincident rules form an empty daylight interval
+    jl .Ltz_fnorth
+    cmp %rcx, %rdx
+    jge .Ltz_fduring
+    cmp %rax, %rdx
+    jl .Ltz_fduring
+    jmp .Ltz_fstd_out
+.Ltz_fnorth:
+    cmp %rcx, %rdx
+    jl .Ltz_fstd_out
+    cmp %rax, %rdx
+    jge .Ltz_fstd_out
+.Ltz_fduring:
+    mov $3600, %eax
+    add -12(%rbp), %eax
+    jmp .Ltz_fok
+.Ltz_fstd_out:
+    mov -12(%rbp), %eax
+.Ltz_fok:
+    cltq
+    mov $1, %edx
+    leave
+    ret
+.Ltz_fbad:
+    xor %edx, %edx
+    leave
+    ret
+# Read one name made of at least three ASCII letters. Carry on error.
+.Ltz_fname:
+    mov %rdi, %rcx
+.Ltz_fname_next:
+    cmp %rsi, %rdi
+    jae .Ltz_fname_stop
+    movzbl (%rdi), %eax
+    or $32, %al
+    sub $97, %al
+    cmp $25, %al
+    ja .Ltz_fname_stop
+    inc %rdi
+    jmp .Ltz_fname_next
+.Ltz_fname_stop:
+    lea 3(%rcx), %rax
+    cmp %rax, %rdi
+    ret
+# Read one or two decimal bytes without crossing the end pointer.
+.Ltz_fnumber:
+    cmp %rsi, %rdi
+    jae .Ltz_fnum_bad
+    movzbl (%rdi), %eax
+    sub $48, %eax
+    cmp $9, %eax
+    ja .Ltz_fnum_bad
+    inc %rdi
+    cmp %rsi, %rdi
+    jae .Ltz_fnum_end
+    movzbl (%rdi), %edx
+    sub $48, %edx
+    cmp $9, %edx
+    ja .Ltz_fnum_end
+    imul $10, %eax, %eax
+    add %edx, %eax
+    inc %rdi
+.Ltz_fnum_end:
+    ret
+.Ltz_fnum_bad:
+    mov $-1, %eax
+    ret
+# Read ,Mmonth.week.weekday[/hour]; pack as four bytes. Carry on error.
+.Ltz_frule:
+    lea 2(%rdi), %rax
+    cmp %rsi, %rax
+    ja .Ltz_frule_bad
+    cmpw $0x4d2c, (%rdi) # ,M
+    jne .Ltz_frule_bad
+    mov %rax, %rdi
+    call .Ltz_fnumber
+    lea -2(%rax), %edx
+    cmp $9, %edx
+    ja .Ltz_frule_bad
+    mov %eax, %r8d
+    lea 4(%rdi), %rax
+    cmp %rsi, %rax
+    ja .Ltz_frule_bad
+    cmpb $46, (%rdi)
+    jne .Ltz_frule_bad
+    movzbl 1(%rdi), %eax
+    sub $49, %eax
+    cmp $4, %eax
+    ja .Ltz_frule_bad
+    inc %eax
+    shl $8, %eax
+    or %eax, %r8d
+    cmpb $46, 2(%rdi)
+    jne .Ltz_frule_bad
+    movzbl 3(%rdi), %eax
+    sub $48, %eax
+    cmp $6, %eax
+    ja .Ltz_frule_bad
+    shl $16, %eax
+    or %eax, %r8d
+    add $4, %rdi
+    mov $2, %eax
+    cmp %rsi, %rdi
+    jae .Ltz_frule_ready
+    cmpb $47, (%rdi)
+    jne .Ltz_frule_ready
+    inc %rdi
+    call .Ltz_fnumber
+    cmp $23, %eax
+    ja .Ltz_frule_bad
+.Ltz_frule_ready:
+    shl $24, %eax
+    or %r8d, %eax
+    cmp %eax, %eax # clear carry
+    ret
+.Ltz_frule_bad:
+    xor %eax, %eax
+    cmp $1, %eax # set carry
+    ret
+# Gregorian leap year; preserve r8, r9, r10 used by the year walk.
+.Ltz_fleap:
+    test $3, %eax
+    jnz .Ltz_fcommon
+    xor %edx, %edx
+    mov $100, %ecx
+    div %ecx
+    test %edx, %edx
+    jnz .Ltz_fleap_yes
+    test $3, %eax
+    jnz .Ltz_fcommon
+.Ltz_fleap_yes:
+    mov $1, %eax
+    ret
+.Ltz_fcommon:
+    xor %eax, %eax
+    ret
+# Return wall-clock seconds since January 1 for one packed M rule.
+.Ltz_fevent:
+    movzbl %dil, %r8d
+    lea .Ltz_months(%rip), %rdx
+    mov -4(%rdx,%r8,4), %r9d
+    mov (%rdx,%r8,4), %r10d
+    sub %r9d, %r10d
+    cmp $2, %r8d
+    jb .Ltz_fmonth
+    ja .Ltz_fafter_feb
+    add -24(%rbp), %r10d
+    jmp .Ltz_fmonth
+.Ltz_fafter_feb:
+    add -24(%rbp), %r9d
+.Ltz_fmonth:
+    mov %edi, %r8d
+    shr $16, %r8d
+    and $255, %r8d
+    lea 7(%r8), %rax
+    sub -28(%rbp), %eax
+    sub %r9d, %eax
+    add $371, %eax # nonnegative, same residue modulo seven
+    xor %edx, %edx
+    mov $7, %ecx
+    div %ecx
+    mov %edi, %ecx
+    shr $8, %ecx
+    and $255, %ecx
+    imul $7, %ecx, %ecx
+    lea -7(%rdx,%rcx), %eax
+    cmp %r10d, %eax
+    jb .Ltz_fday
+    sub $7, %eax # week five is the last occurrence
+.Ltz_fday:
+    add %r9d, %eax
+    imul $86400, %eax, %eax
+    shr $24, %edi
+    imul $3600, %edi, %edi
+    add %edi, %eax
+    ret
+.Ltz_months:
+    .long 0,31,59,90,120,151,181,212,243,273,304,334,365
 .Ltz_utc:
     xor %eax, %eax
 .Ltz_ret:

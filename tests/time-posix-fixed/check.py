@@ -94,9 +94,12 @@ for i, (zone, off) in enumerate(fixed):
     rows.append((zone, 'exact offsets', len(actual)))
 for i, zone in enumerate((None, 'Europe/Madrid', 'America/New_York', 'UTC',
                           '/dev/null', '/no/such/zone', 'QXTEST5:99', 'QXTEST5QXDAY,M3.2.0/2,M11.1.0/2')):
-    before = run(f'offset-control-{i}-before', './offset-old', *instants, tz=zone)
-    after = run(f'offset-control-{i}-after', './offset-new', *instants, tz=zone)
+    # Recurring TZif after the explicit table is now tested separately
+    # against Harbour by tzif-footer-recurring/check.py.
+    controls = instants[:-1] if zone in ('Europe/Madrid', 'America/New_York') else instants
+    before = run(f'offset-control-{i}-before', './offset-old', *controls, tz=zone)
+    after = run(f'offset-control-{i}-after', './offset-new', *controls, tz=zone)
     assert before == after, zone
-    rows.append((zone, 'existing offset behavior unchanged', len(instants)))
+    rows.append((zone, 'existing offset behavior unchanged', len(controls)))
 (out / 'results.json').write_text(json.dumps(rows, indent=2) + '\n')
 print('PASS', len(rows))
