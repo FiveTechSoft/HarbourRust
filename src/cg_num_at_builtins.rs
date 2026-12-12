@@ -120,6 +120,7 @@ pub(crate) fn cg_num_at_builtin(id: &str, args: &[Expr], env: &[CgLocal], sigs: 
             match expr_ty::expr_ty(&args[0],env,sigs) {
                 Ty::F64 => {
                     cg_f64_operand(&args[0],env,sigs,strs,out,target);
+                    super::cg_abs_narrow_width(out);
                     out.push_str("    movq %xmm0, %rax\n    movabs $0x7FFFFFFFFFFFFFFF, %rcx\n    and %rcx, %rax\n    movq %rax, %xmm0\n");
                 }
                 _ => {

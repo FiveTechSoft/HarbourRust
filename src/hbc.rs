@@ -11291,13 +11291,28 @@ mod dyn_concat_boundary_tests {
  }
 }
 
+// Val and other numeric paths can carry a narrow field in an F64 pair.
+// In the measured interior, changing sign with Abs resets such a field
+// to ten columns without touching its scale. Outside this band retain
+// the old metadata: provenance and promotion differ at the boundaries.
+fn cg_abs_narrow_width(out: &mut String) {
+    if !DECIMAL_LOCAL_PROFILE.with(|v| v.get()) {
+        return;
+    }
+    let k = fresh_lbl();
+    let lo = f64_const((-999999999.0f64).to_bits());
+    out.push_str(&format!("    mov %rdi, %r10\n    shr $16, %r10\n    test %r10, %r10\n    jz .Labs_width_done{k}\n    cmp $10, %r10\n    jae .Labs_width_done{k}\n    pxor %xmm1, %xmm1\n    ucomisd %xmm1, %xmm0\n    jp .Labs_width_done{k}\n    jae .Labs_width_done{k}\n    ucomisd .Lf64c{lo}(%rip), %xmm0\n    jb .Labs_width_done{k}\n    movzwl %di, %edi\n    or $655360, %rdi\n.Labs_width_done{k}:\n"));
+}
+
 // Abs of a numeric Dyn: the result is a Dyn cell of the same kind (integer tag
 // stays an integer, a float payload becomes a fresh owned heap float with the
 // same metadata). The operand is an owned snapshot, released here.
 fn cg_dyn_abs(a:&Expr,env:&[CgLocal],sigs:&[Sig],strs:&mut Vec<String>,out:&mut String,target:Target) {
     let k=fresh_lbl();
     cg_mul_snapshot::cg_mul_snapshot(a,env,sigs,strs,out,target);
-    out.push_str(&format!("    sub $32, %rsp\n    mov %rax, (%rsp)\n    mov %rdx, 8(%rsp)\n    cmp $5, %al\n    je .Lab_f{k}\n    @HBC_TAG_KIND@cmpq $0, (%rsp)@HBC_TAG_END@\n    je .Lab_i{k}\n    @HBC_TAG_KIND@cmpq $9, (%rsp)@HBC_TAG_END@\n    jne .Lab_e{k}\n.Lab_i{k}:\n    mov 8(%rsp), %rax\n    mov %rax, %rcx\n    neg %rcx\n    test %rax, %rax\n    cmovs %rcx, %rax\n    mov %rax, 24(%rsp)\n    mov (%rsp), %rax\n    mov %rax, 16(%rsp)\n    jmp .Lab_r{k}\n.Lab_f{k}:\n    mov (%rsp), %rax\n    mov 8(%rsp), %rdx\n    call hbc_float_unpack\n    mov %rdi, %rsi\n    movq %xmm0, %rax\n    movabs $0x7FFFFFFFFFFFFFFF, %rcx\n    and %rcx, %rax\n    mov %rax, %rdi\n    call hbc_float_new\n    mov %rax, 16(%rsp)\n    mov %rdx, 24(%rsp)\n.Lab_r{k}:\n"));
+    out.push_str(&format!("    sub $32, %rsp\n    mov %rax, (%rsp)\n    mov %rdx, 8(%rsp)\n    cmp $5, %al\n    je .Lab_f{k}\n    @HBC_TAG_KIND@cmpq $0, (%rsp)@HBC_TAG_END@\n    je .Lab_i{k}\n    @HBC_TAG_KIND@cmpq $9, (%rsp)@HBC_TAG_END@\n    jne .Lab_e{k}\n.Lab_i{k}:\n    mov 8(%rsp), %rax\n    mov %rax, %rcx\n    neg %rcx\n    test %rax, %rax\n    cmovs %rcx, %rax\n    mov %rax, 24(%rsp)\n    mov (%rsp), %rax\n    mov %rax, 16(%rsp)\n    jmp .Lab_r{k}\n.Lab_f{k}:\n    mov (%rsp), %rax\n    mov 8(%rsp), %rdx\n    call hbc_float_unpack\n"));
+    cg_abs_narrow_width(out);
+    out.push_str(&format!("    mov %rdi, %rsi\n    movq %xmm0, %rax\n    movabs $0x7FFFFFFFFFFFFFFF, %rcx\n    and %rcx, %rax\n    mov %rax, %rdi\n    call hbc_float_new\n    mov %rax, 16(%rsp)\n    mov %rdx, 24(%rsp)\n.Lab_r{k}:\n"));
     cg_concat_drop::cg_concat_drop(out,0);
     out.push_str(&format!("    mov 16(%rsp), %rax\n    mov 24(%rsp), %rdx\n    add $32, %rsp\n    jmp .Lab_d{k}\n.Lab_e{k}:\n"));
     cg_concat_drop::cg_concat_drop(out,0);
