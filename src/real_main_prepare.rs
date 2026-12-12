@@ -433,6 +433,19 @@ if DECIMAL_LOCAL_PROFILE.with(|v| v.get()) && !MACRO_CONTEXT.with(|v| v.get())
         });
     }
 }
+// On native Linux the hbnf station helper returns numeric zero. A
+// source or EXTERNAL implementation still resolves like any other call.
+if DECIMAL_LOCAL_PROFILE.with(|v| v.get()) && !MACRO_CONTEXT.with(|v| v.get())
+    && !funcs.iter().any(|f| f.name == "_ft_nwkstat")
+    && !EXTERNS.with(|names| names.borrow().contains("_ft_nwkstat")) {
+    for f in &mut funcs {
+        visit_stmts_mut(&mut f.stmts, &mut |e, _| {
+            if matches!(e, Expr::Call(id, args) if id == "_ft_nwkstat" && args.is_empty()) {
+                *e = Expr::Int("0".into());
+            }
+        });
+    }
+}
 // Normalize the measured no-argument empty-date constructor before
 // all existing SToD checker/lowering paths index its sole argument.
 let source_names:std::collections::HashSet<_>=funcs.iter().map(|f|f.name.clone()).collect();
