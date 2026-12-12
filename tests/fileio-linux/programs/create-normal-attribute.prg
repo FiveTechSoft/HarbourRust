@@ -1,0 +1,15 @@
+#include "fileio.ch"
+PROCEDURE CheckNormalCreate()
+  LOCAL descriptor := FCreate( "new-path.dat", FC_NORMAL )
+  ? FWrite( descriptor, "first" ), FError()
+  ? FClose( descriptor ), FError()
+  descriptor := FCreate( Lower( "NEW-PATH.DAT" ), 3 - 3 )
+  ? FReadStr( descriptor, 3 ), FError()
+  ? FWrite( descriptor, "two" ), FError()
+  ? FClose( descriptor ), FError()
+  descriptor := FOpen( "new-path.dat" )
+  ? FReadStr( descriptor, 15 ), FError()
+  ? FClose( descriptor ), FError()
+  descriptor := FCreate( "no-parent/lost.dat", FC_NORMAL )
+  ? descriptor < 0, FError()
+  RETURN

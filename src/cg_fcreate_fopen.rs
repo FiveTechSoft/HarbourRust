@@ -149,6 +149,7 @@ pub(crate) fn handles(id: &str) -> bool {
 /// handle comes back in `%rax` with `%rdx` cleared. The checker admits a
 /// two-argument FOpen only when its second operand folds to mode 2,
 /// which maps to Linux O_RDWR without create, truncate or sharing flags.
+/// FCreate with an explicit zero attribute uses the same flags as before.
 pub(crate) fn cg_fcreate_fopen_builtin(id: &str, args: &Vec<Expr>, env: &[CgLocal], sigs: &[Sig], strs: &mut Vec<String>, out: &mut String, target: Target) {
     let a=&args[0]; let temp=expr_ty::expr_ty(a,env,sigs)==Ty::StrOwn&&!matches!(a,Expr::Var(_));
     cg_value::cg_value(a,env,sigs,strs,out,target);

@@ -2,7 +2,7 @@
 
 Original MIT probes. Harbour is an external oracle, never linked or copied.
 
-Implemented signatures: FCreate(path), FOpen(path) and FOpen(path, 2), FWrite(fd,string),
+Implemented signatures: FCreate(path) or FCreate(path, 0), FOpen(path) and FOpen(path, 2), FWrite(fd,string),
 FClose(fd), FReadStr(fd,literal_count). Paths and write payloads are typed
 strings. Handles are integers or integer-valued Dyn variables, checked at
 runtime by the existing integer guard. Other Dyn values/conversions, byref
@@ -37,3 +37,6 @@ python3 tests/fileio-linux/check.py --compiler /absolute/hbc \
 neither creates nor truncates a file; reads and writes share one position.
 The gate checks close/reopen, final bytes, and missing-path errors. Other
 explicit modes and sharing/locking are still outside this increment.
+
+An explicit zero `FCreate` attribute (`FC_NORMAL`) is the default.
+It changes neither open flags nor permissions; other attributes are not admitted.
