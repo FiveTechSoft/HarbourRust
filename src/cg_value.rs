@@ -66,6 +66,9 @@ pub(crate) fn cg_value(e: &Expr, env: &[CgLocal], sigs: &[Sig], strs: &mut Vec<S
         if !es.is_empty() && es.iter().all(|x| matches!(x, Expr::Str(_))) {
             return cg_value_all_strings::cg_value_all_strings_literal(es, strs, out);
         }
+        if cg_value_all_strings::measured_repetitions(es) {
+            return cg_value_all_strings::emit_computed(es, env, sigs, strs, out, target);
+        }
         if es.iter().all(|x| matches!(x, Expr::Int(_) | Expr::Log(_))) && es.iter().any(|x| matches!(x, Expr::Log(_))) {
             return cg_darr1_literal::cg_darr1_literal(es, out);
         }

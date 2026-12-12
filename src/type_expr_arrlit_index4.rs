@@ -116,7 +116,15 @@ pub(crate) fn type_expr_arrlit_index4(e: &Expr, env: &mut [Local], sigs: &mut Ve
         if !es.is_empty() && es.iter().all(|e| matches!(e, Expr::Str(_))) {                 return Ok(Ty::DArrS);
             }
 
-        let mut has_log = false;
+        if super::cg_value_all_strings::measured_repetitions(es) {
+                for e in es {
+                    if !matches!(type_expr(e, env, sigs, n)?, Ty::Str | Ty::StrOwn) {
+                        return Err(format!("line {}: a repeated string cell must produce a typed string", n));
+                    }
+                }
+                return Ok(Ty::DArrS);
+            }
+            let mut has_log = false;
             for e in es {
                 let t = type_expr(e, env, sigs, n)?;
                 if !matches!(t, Ty::I64 | Ty::Bool) {

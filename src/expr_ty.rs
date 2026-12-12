@@ -387,7 +387,7 @@ pub(crate) fn expr_ty(e: &Expr, env: &[CgLocal], sigs: &[Sig]) -> Ty {
             if es.iter().any(|e| matches!(e, Expr::ArrLit(inner) if inner.iter().any(|x| matches!(x, Expr::ArrLit(_) | Expr::DArrNew)))) { Ty::DArr3 }
             else if es.iter().any(|e| matches!(e, Expr::ArrLit(_) | Expr::DArrNew)) { Ty::DArr2 }
             else if es.iter().all(|e| matches!(e, Expr::Int(_) | Expr::Log(_))) && es.iter().any(|e| matches!(e, Expr::Log(_))) { Ty::DArr }
-            else if !es.is_empty() && es.iter().all(|e| matches!(e, Expr::Str(_))) { Ty::DArrS }
+            else if !es.is_empty() && (es.iter().all(|e| matches!(e, Expr::Str(_))) || super::cg_value_all_strings::measured_repetitions(es)) { Ty::DArrS }
             else if !es.is_empty() && es.iter().all(|e| matches!(e, Expr::Int(_) | Expr::Str(_) | Expr::Nil | Expr::Log(_))) && es.iter().any(|e| matches!(e, Expr::Str(_) | Expr::Nil)) { Ty::DArrDyn }
             else { Ty::Arr(es.len()) }
         }

@@ -66,3 +66,52 @@ pub(crate) fn cg_value_all_strings_literal(es: &[Expr], strs: &mut Vec<String>, 
     }
     out.push_str(&format!("    mov (%rsp), %rax\n    add $16, %rsp\n    mov ${}, %edx\n", m));
 }
+
+use super::{cg_value, expr_ty, is_builtin, CgLocal, Sig, Target, Ty, CG_ARENA_ROOT};
+
+// An owned argument survives Replicate's count evaluation in its emitter.
+// Allow only fixed, non-throwing inputs, so no user recovery can strand it.
+// This includes the actual computed cells in the SHA-2 test vectors.
+pub(crate) fn measured_repetitions(items: &[Expr]) -> bool {
+    if !super::DECIMAL_LOCAL_PROFILE.with(|v| v.get()) || super::MACRO_CONTEXT.with(|v| v.get())
+        || !super::EXTERNS.with(|v| v.borrow().is_empty()) || super::shared_local::active() {
+        return false;
+    }
+    let natural = |e: &Expr| match e { Expr::Int(n) => n.parse::<u64>().ok(), _ => None };
+    let mut repeated = false;
+    let valid = items.iter().all(|item| match item {
+        Expr::Str(_) => true,
+        Expr::Call(name, args) if is_builtin(name, "replicate") => {
+            repeated = true;
+            match args.as_slice() {
+                [source, count] if natural(count).is_some_and(|count| count <= 1_000_000) => match source {
+                    Expr::Str(text) => text.len().checked_mul(natural(count).unwrap() as usize)
+                        .is_some_and(|size| size <= 1_000_000),
+                    Expr::Call(byte, arg) if is_builtin(byte, "chr") =>
+                        matches!(arg.as_slice(), [n] if natural(n).is_some_and(|n| n <= 255)),
+                    _ => false,
+                },
+                _ => false,
+            }
+        }
+        _ => false,
+    });
+    valid && repeated
+}
+
+pub(crate) fn emit_computed(items: &[Expr], env: &[CgLocal], sigs: &[Sig], strs: &mut Vec<String>, out: &mut String, target: Target) {
+    let count = items.len();
+    // Use the same allocation and cell representation as the literal
+    // constructor. Repetition outputs transfer; literal bytes are copied.
+    out.push_str(&format!("    mov ${}, %rdi\n    call hbc_alloc\n    movq ${count}, (%rax)\n    add $8, %rax\n    sub $16, %rsp\n    mov %rax, (%rsp)\n", 8 + 16 * count));
+    let previous = CG_ARENA_ROOT.with(|v| v.replace(false));
+    for (i, item) in items.iter().enumerate() {
+        cg_value::cg_value(item, env, sigs, strs, out, target);
+        if expr_ty::expr_ty(item, env, sigs) == Ty::Str {
+            out.push_str("    mov %rax, %rdi\n    mov %rdx, %rsi\n    call hbc_strcpy\n");
+        }
+        out.push_str(&format!("    mov (%rsp), %r11\n    movq $2, {}(%r11)\n    mov %rax, {}(%r11)\n", i * 16, i * 16 + 8));
+    }
+    CG_ARENA_ROOT.with(|v| v.set(previous));
+    out.push_str(&format!("    mov (%rsp), %rax\n    mov ${count}, %edx\n    add $16, %rsp\n"));
+}
