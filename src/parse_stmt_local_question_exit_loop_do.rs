@@ -44,7 +44,7 @@
 // the round-239 dispatcher signature; lines and toks
 // are shared borrows, i and out mutable). KwLocal
 // parses the comma-separated declaration list (NIL
-// slots, one-dimension-group array declarations via
+// slots, bracket-group array declarations via
 // INTERNAL_DECL_ARRAY, initializers; it shadows depth
 // with its own nesting counter, verbatim, and records
 // each name in SCAN_ST). Question and QuestionQ parse
@@ -110,17 +110,38 @@ pub(crate) fn parse_stmt_local_question_exit_loop_do(lines: &[(usize, Vec<Tok>)]
                 if it.len() == 1 {
                     out.push(Stmt::Local(n, id, Expr::Nil));
                 } else if it.get(1)==Some(&Tok::LBracket) {
-                    if it.last()!=Some(&Tok::RBracket) || it[2..it.len()-1].iter().any(|t|matches!(t,Tok::LBracket|Tok::RBracket|Tok::Assign)) {
-                        return Err(format!("line {}: LOCAL array declaration supports one dimension group without initializer in this increment",n));
-                    }
-                    let mut dims=Vec::new();let mut start=2;let mut depth=0i32;
-                    for k in 2..it.len()-1 {
-                        match it[k] {
-                            Tok::LParen|Tok::LBrace=>depth+=1,Tok::RParen|Tok::RBrace=>depth-=1,
-                            Tok::Comma if depth==0=>{dims.push(parse_expr_tokens(it[start..k].to_vec(),n)?);start=k+1;},_=>{}
+                    let mut dims = Vec::new();
+                    let mut group = 1;
+                    // Keep the existing dimension-expression grammar. A
+                    // closing bracket may now start another dimension group.
+                    while group < it.len() {
+                        if it[group] != Tok::LBracket {
+                            return Err(format!("line {}: LOCAL array dimensions must use bracket groups without an initializer", n));
+                        }
+                        let mut start = group + 1;
+                        let mut k = start;
+                        let mut depth = 0i32;
+                        loop {
+                            match it.get(k) {
+                                Some(Tok::RBracket) if depth == 0 => {
+                                    dims.push(parse_expr_tokens(it[start..k].to_vec(), n)?);
+                                    group = k + 1;
+                                    break;
+                                }
+                                Some(Tok::LBracket | Tok::RBracket | Tok::Assign) | None => {
+                                    return Err(format!("line {}: invalid LOCAL array dimension group or initializer", n));
+                                }
+                                Some(Tok::LParen | Tok::LBrace) => depth += 1,
+                                Some(Tok::RParen | Tok::RBrace) => depth -= 1,
+                                Some(Tok::Comma) if depth == 0 => {
+                                    dims.push(parse_expr_tokens(it[start..k].to_vec(), n)?);
+                                    start = k + 1;
+                                }
+                                _ => {}
+                            }
+                            k += 1;
                         }
                     }
-                    dims.push(parse_expr_tokens(it[start..it.len()-1].to_vec(),n)?);
                     out.push(Stmt::Local(n,id,Expr::Call(INTERNAL_DECL_ARRAY.into(),dims)));
                 } else if it.len() >= 3 && it[1] == Tok::Assign {
                     let e = parse_expr_tokens(it[2..].to_vec(), n)?;
