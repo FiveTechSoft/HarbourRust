@@ -3,8 +3,8 @@
 Ordinary numeric FOR now accepts `NEXT` followed by one identifier. The
 name is ignored: it can be unknown, name an outer counter, or look like a
 keyword. The innermost FOR closes exactly as it does with bare `NEXT`.
-No expression is compiled or evaluated and FOR EACH and bare END are
-unchanged. Harbour accepts some extra expression forms and ignores their
+No expression is compiled or evaluated and bare END is unchanged. The
+same name rule now applies to FOR EACH; see `tests/foreach-next-name`. Harbour accepts some extra expression forms and ignores their
 effects; this patch does not admit them. A comma-separated list is rejected
 by both compilers.
 

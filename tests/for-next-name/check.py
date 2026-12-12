@@ -69,7 +69,8 @@ def suite(name, source, oracle_ok, candidate_ok, original_bare=False):
             assert old_build[0] == 1 and b'`next` takes no expression' in old_build[2]
         if candidate_ok:
             assert actual[0] == 0 and run(w, mode + '-run', './' + mode) == ref, (name, mode, actual)
-            neutral = run(w, mode + '-bare-build', old, bare, mode + '-bare', '--target=linux', *flags)
+            neutral_source = bare if name != 'each-named' else out / 'each-bare.prg'
+            neutral = run(w, mode + '-bare-build', old, neutral_source, mode + '-bare', '--target=linux', *flags)
             assert neutral[0] == 0 and run(w, mode + '-bare-run', './' + mode + '-bare') == ref
         else:
             assert actual[0] == 1 and b'`next` takes no expression' in actual[2] and not (w / mode).exists()
@@ -91,7 +92,8 @@ for name, inner, outer, ok, accepted in [
     if name == 'expressions':
         source += 'FUNCTION SideEffect()\n ? "BAD ignored suffix ran"\n RETURN 9\n'
     suite(name, source, ok, accepted, original_bare=name == 'bare')
-suite('each-scope-limit', each, True, False)
+(out / 'each-bare.prg').write_text(each.replace('NEXT elm', 'NEXT'))
+suite('each-named', each, True, True)
 
 # No execution or new admission claim for the broad original.
 w = out / 'keywords-compile-only'
