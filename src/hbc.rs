@@ -944,6 +944,16 @@ fn switch_cross_family(st: Ty, label: &CaseLit) -> bool {
     matches!((st, label), (Ty::I64, CaseLit::Str(_)) | (Ty::Str | Ty::StrOwn, CaseLit::Int(_)))
 }
 
+fn switch_early_default_limit(case: usize) -> String {
+    format!("line {}: `case` after `otherwise` is a named rejection in this PoC (Harbour accepts `otherwise` first, oracle sw-oth-first; registered divergence)", case)
+}
+
+// Labels carry internal source lines, in order even for statements separated
+// by semicolons. The default is not a compare; this is its body position.
+fn switch_default_index(arms: &[(usize, CaseLit, Vec<Stmt>)], default_line: usize) -> usize {
+    arms.partition_point(|(line, _, _)| *line < default_line)
+}
+
 #[derive(Debug)]
 enum Stmt {
     Local(usize, String, Expr),

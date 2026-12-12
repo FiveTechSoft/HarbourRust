@@ -321,14 +321,16 @@ pub(crate) fn cg_stmt_print_ret_switch(s: &Stmt, env: &mut Vec<CgLocal>, frame: 
             env.truncate(mark);
             let mut inner = flow.to_vec();
             inner.push(CgFrame::Switch(end.clone()));
-            for (k, (_, _, body)) in arms.iter().enumerate() {
-                out.push_str(&format!(".Lcase_{}_{}:\n", id, k));
+            let default_at = otherwise.as_ref().map(|(line, _)| super::switch_default_index(arms, *line));
+            let mut emit = |name: &str, body: &[Stmt]| {
+                out.push_str(&format!("{}:\n", name));
                 cg_stmts(body, env, frame, sigs, strs, out, target, fname, label, &inner, slots, dyn_names, byref_names);
+            };
+            for (k, (_, _, body)) in arms.iter().enumerate() {
+                if default_at == Some(k) { emit(&onolab, &otherwise.as_ref().unwrap().1); }
+                emit(&format!(".Lcase_{}_{}", id, k), body);
             }
-            if let Some((_, obody)) = otherwise {
-                out.push_str(&format!("{}:\n", onolab));
-                cg_stmts(obody, env, frame, sigs, strs, out, target, fname, label, &inner, slots, dyn_names, byref_names);
-            }
+            if default_at == Some(arms.len()) { emit(&onolab, &otherwise.as_ref().unwrap().1); }
             out.push_str(&format!("{}:\n", end));
             env.truncate(mark);
         }

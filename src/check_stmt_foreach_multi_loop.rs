@@ -193,7 +193,28 @@ pub(crate) fn check_stmt_foreach_multi_loop(s: &Stmt, env: &mut Vec<Local>, sigs
             }
         }
         Stmt::Switch(n, sel, arms, otherwise) => {
+            let early = otherwise.as_ref().and_then(|(line, body)| {
+                arms.get(super::switch_default_index(arms, *line)).map(|(case, _, _)| (*case, body))
+            });
+            // Every dispatch target is a possible fresh entry. The existing
+            // environment chain is safe for this new order only when arms
+            // cannot change facts, bind locals, call out, or leave by RETURN.
+            if let Some((case, body)) = early {
+                let neutral = |body: &[Stmt]| body.iter().all(|s| match s {
+                    Stmt::Exit(_) => true,
+                    Stmt::Print(_, values, false) => matches!(values.as_slice(), [Expr::Str(text)]
+                        if !text.is_empty() && text.len() <= 40 && text.bytes().all(|b| (32..=126).contains(&b))),
+                    _ => false,
+                });
+                if !super::DECIMAL_LOCAL_PROFILE.with(|v| v.get()) || super::MACRO_CONTEXT.with(|v| v.get())
+                    || !matches!(sel, Expr::Int(_) | Expr::Var(_))
+                    || !neutral(body) || !arms.iter().all(|(_, label, b)| matches!(label, super::CaseLit::Int(text) if text.parse::<i32>().is_ok()) && neutral(b))
+                { return Err(super::switch_early_default_limit(case)); }
+            }
             let st = type_expr(sel, env, sigs, *n)?;
+            if let Some((case, _)) = early {
+                if st != Ty::I64 { return Err(super::switch_early_default_limit(case)); }
+            }
             apply_moves(sel, env, sigs, false);
             if !matches!(st, Ty::I64 | Ty::Str | Ty::StrOwn | Ty::Dyn) {
                 return Err(format!("line {}: `switch` selector must be an integer, string or dynamic value in this increment (booleans, floats, arrays, hashes and objects are a named rejection)", n));
@@ -207,14 +228,16 @@ pub(crate) fn check_stmt_foreach_multi_loop(s: &Stmt, env: &mut Vec<Local>, sigs
             let mut env_chain = env.clone();
             ctxs.push(ChkCtx { is_loop: false, is_try: false, is_fin: false, pre, exits: Vec::new() });
             let mut any_fall = otherwise.is_none();
-            for (_, _, body) in arms {
-                let fb = check_stmts(body, &mut env_chain, sigs, ret, ctxs, dyn_names, byref_names, mixed_finally_line)?;
-                any_fall = any_fall || fb;
+            let default_at = otherwise.as_ref().map(|(line, _)| super::switch_default_index(arms, *line));
+            let mut check = |body: &[Stmt]| -> Result<(), String> {
+                any_fall |= check_stmts(body, &mut env_chain, sigs, ret, ctxs, dyn_names, byref_names, mixed_finally_line)?;
+                Ok(())
+            };
+            for (index, (_, _, body)) in arms.iter().enumerate() {
+                if default_at == Some(index) { check(&otherwise.as_ref().unwrap().1)?; }
+                check(body)?;
             }
-            if let Some((_, obody)) = otherwise {
-                let fo = check_stmts(obody, &mut env_chain, sigs, ret, ctxs, dyn_names, byref_names, mixed_finally_line)?;
-                any_fall = any_fall || fo;
-            }
+            if default_at == Some(arms.len()) { check(&otherwise.as_ref().unwrap().1)?; }
             let sctx = ctxs.pop().expect("frame pushed above");
             any_fall = any_fall || !sctx.exits.is_empty();
             for k in 0..outer {

@@ -262,9 +262,8 @@ pub(crate) fn parse_stmt_for_while_switch_if(lines: &[(usize, Vec<Tok>)], i: &mu
             // CASE accepts integer/string literals, checked integer
             // arithmetic and pure joins of string literals. Other forms remain out
             // of scope; non-constant labels are E0055. Duplicates are
-            // E0070 parity; OTHERWISE is unique and last (a later
-            // CASE is a named divergence: Harbour accepts
-            // `otherwise` first, sw-oth-first).
+            // E0070 parity; OTHERWISE is unique. The checker restricts
+            // a non-final OTHERWISE to a state-neutral native slice.
             if toks.len() < 2 {
                 return Err(format!("line {}: expected `switch <expr>`", n));
             }
@@ -281,8 +280,8 @@ pub(crate) fn parse_stmt_for_while_switch_if(lines: &[(usize, Vec<Tok>)], i: &mu
                     Tok::Ident(id) if id.eq_ignore_ascii_case("case")
                         && !matches!(ltoks.get(1), Some(Tok::Assign) | Some(Tok::Eq)) => {
                         let cn = ln;
-                        if otherwise.is_some() {
-                            return Err(format!("line {}: `case` after `otherwise` is a named rejection in this PoC (Harbour accepts `otherwise` first, oracle sw-oth-first; registered divergence)", cn));
+                        if otherwise.is_some() && !super::CURDIR_LINUX_NATIVE.with(|v| v.get()) {
+                            return Err(super::switch_early_default_limit(cn));
                         }
                         let lit = match &ltoks[1..] {
                             [Tok::Int(v)] => CaseLit::Int(v.clone()),
