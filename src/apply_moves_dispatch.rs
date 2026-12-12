@@ -91,7 +91,7 @@ match e {
 
         if matches!(id.as_str(), INTERNAL_GTINFO | INTERNAL_CDPSELECT | INTERNAL_SETTERMCP) {return;} // checked literal operands only
         if is_builtin(id,"dispbox") {return;} // validated inert literal expressions
-        if is_builtin(id, "hb_memcheck") {
+        if super::builtin_names::is_posix_getpid(id) || is_builtin(id, "hb_memcheck") {
             return;
         }
         if is_builtin(id, "procline") || is_builtin(id, "hb_eol") || is_builtin(id, "procname") { for a in args { apply_moves(a,env,sigs,false); } return; }

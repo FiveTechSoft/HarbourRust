@@ -408,6 +408,12 @@ pub(crate) fn type_expr_call_strfile(id: &str, args: &[Expr], env: &mut [Local],
         if !args.is_empty() { return Err(format!("line {}: `hb_eol` takes no arguments in this increment", n)); }
         return Ok(Ty::Str);
     }
+    if super::builtin_names::is_posix_getpid(id) {
+        if !DECIMAL_LOCAL_PROFILE.with(|v| v.get()) || MACRO_CONTEXT.with(|v| v.get()) || !args.is_empty() {
+            return Err(format!("line {}: posix_getpid requires a direct zero-argument call on native Linux without threads or macros", n));
+        }
+        return Ok(Ty::I64);
+    }
     if is_builtin(id, "hb_memcheck") {
         // alloc/free balance counters (test harness only).
         if !args.is_empty() {

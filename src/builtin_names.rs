@@ -66,6 +66,10 @@ pub(crate) fn is_workdays(id: &str) -> bool {
 }
 
 // Preserve source and C extension dispatch for the same public name.
+pub(crate) fn is_posix_getpid(id: &str) -> bool {
+    is_builtin(id, "posix_getpid") && !super::EXTERNS.with(|names| names.borrow().contains(id))
+}
+
 pub(crate) fn is_hb_rat(id: &str) -> bool {
     is_builtin(id, "hb_rat") && !super::EXTERNS.with(|names| names.borrow().contains(id))
 }
