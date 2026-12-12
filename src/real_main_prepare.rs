@@ -562,6 +562,42 @@ discard_main_return_values(&mut funcs);
             }
         }
     }
+    // Copy literal-initialized local strings before the generated
+    // AddAscii consumes a by-value argument. References stay unchanged.
+    if DECIMAL_LOCAL_PROFILE.with(|v| v.get()) && !MACRO_CONTEXT.with(|v| v.get()) {
+        let last = super::TRACE_ORIGINS.with(|m| m.borrow().len());
+        let generated = funcs.iter().any(|f| f.name == "addascii"
+            && f.stmts.first().is_some_and(|st| super::stmt_line(st) > last));
+        let local_copy = funcs.iter().any(|f| f.name == "substr")
+            || EXTERNS.with(|ext| ext.borrow().contains("substr"));
+        let mut reference_call = false;
+        if generated && !local_copy {
+            for f in &funcs {
+                visit_stmts_ref(&f.stmts, &mut |_| {}, &mut |e| match e {
+                    Expr::Call(id, args) if id == "addascii" && args.iter().any(|a| matches!(a, Expr::ByRef(_))) => reference_call = true,
+                    Expr::FuncRef(id) if id == "addascii" => reference_call = true,
+                    _ => {},
+                });
+            }
+        }
+        if generated && !local_copy && !reference_call {
+            let exact_integer = |e: &Expr| matches!(e, Expr::Int(n) if n.parse::<i32>().is_ok());
+            for f in &mut funcs {
+                let local_strings: std::collections::HashSet<_> = f.stmts.iter().filter_map(|st| match st {
+                    Stmt::Local(_, id, Expr::Str(_)) => Some(id.clone()),
+                    _ => None,
+                }).collect();
+                visit_stmts_mut(&mut f.stmts, &mut |e, _| {
+                    if let Expr::Call(id, args) = e {
+                        if id == "addascii" && matches!(args.as_slice(), [Expr::Var(v), delta, place]
+                            if local_strings.contains(v) && exact_integer(delta) && exact_integer(place)) {
+                            args[0] = Expr::Call("substr".into(), vec![args[0].clone(), Expr::Int("1".into())]);
+                        }
+                    }
+                });
+            }
+        }
+    }
     let pre: std::collections::HashSet<String> = funcs.iter().filter(|f| ["token","attoken","tokenlower","tokenupper"].contains(&f.name.to_ascii_lowercase().as_str()) && f.params.first().map_or(false, |p| p.eq_ignore_ascii_case("cString"))).map(|f| f.name.to_ascii_lowercase()).collect();
     let mut tk_ref = false;
     let mut tk_arity = false;
