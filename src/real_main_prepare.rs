@@ -501,6 +501,67 @@ if DECIMAL_LOCAL_PROFILE.with(|v| v.get()) && !MACRO_CONTEXT.with(|v| v.get()) {
 }
 discard_main_return_values(&mut funcs);
 {
+    // Keep reference calls away from the mixed by-value signature of
+    // the generated casing routines. The wrapper copies the input before
+    // writing through the existing exclusive string reference.
+    if DECIMAL_LOCAL_PROFILE.with(|v| v.get()) && !MACRO_CONTEXT.with(|v| v.get()) {
+        let last = super::TRACE_ORIGINS.with(|m| m.borrow().len());
+        let generated = |name: &str| funcs.iter().any(|f| f.name == name
+            && f.stmts.first().is_some_and(|st| super::stmt_line(st) > last));
+        let has_copy = !funcs.iter().any(|f| f.name == "substr")
+            && !EXTERNS.with(|names| names.borrow().contains("substr"));
+        let names: Vec<_> = ["tokenlower", "tokenupper"].into_iter()
+            .filter(|name| has_copy && generated(name) && generated("csetref")).collect();
+        let string_locals = |f: &Func| -> std::collections::HashSet<String> {
+            f.stmts.iter().filter_map(|st| match st {
+                Stmt::Local(_, v, Expr::Str(_)) => Some(v.clone()),
+                _ => None,
+            }).collect()
+        };
+        for name in names {
+            let mut supported = true;
+            for f in &funcs {
+                let locals = string_locals(f);
+                visit_stmts_ref(&f.stmts, &mut |_| {}, &mut |e| {
+                    if let Expr::Call(id, args) = e {
+                        if id == name && args.iter().any(|a| matches!(a, Expr::ByRef(_)))
+                            && !matches!(args.as_slice(), [Expr::ByRef(v)] if locals.contains(v)) {
+                            supported = false;
+                        }
+                    }
+                });
+            }
+            if !supported { continue; }
+            let wrapper = format!("{}$cellcase", name);
+            let mut used = false;
+            for f in &mut funcs {
+                let locals = string_locals(f);
+                visit_stmts_mut(&mut f.stmts, &mut |e, _| {
+                    if let Expr::Call(id, args) = e {
+                        if id == name && matches!(args.as_slice(), [Expr::ByRef(v)] if locals.contains(v)) {
+                            *id = wrapper.clone();
+                            used = true;
+                        }
+                    }
+                });
+            }
+            if used {
+                let copy = || Expr::Call("substr".into(), vec![Expr::Var("slot".into()), Expr::Int("1".into())]);
+                funcs.push(Func {
+                    init: false, name: wrapper, params: vec!["slot".into()], ret: None,
+                    stmts: vec![
+                        Stmt::Local(0, "result".into(), Expr::Nil),
+                        Stmt::Assign(0, "slot".into(), Expr::Call(name.into(), vec![copy()])),
+                        Stmt::If(0, Expr::Call("csetref".into(), vec![]),
+                            vec![Stmt::Assign(0, "result".into(), Expr::Log(false))],
+                            vec![Stmt::Assign(0, "result".into(), copy())]),
+                        Stmt::Ret(0, Some(Expr::Var("result".into()))),
+                    ],
+                    dyn_names: std::collections::HashSet::new(),
+                });
+            }
+        }
+    }
     let pre: std::collections::HashSet<String> = funcs.iter().filter(|f| ["token","attoken","tokenlower","tokenupper"].contains(&f.name.to_ascii_lowercase().as_str()) && f.params.first().map_or(false, |p| p.eq_ignore_ascii_case("cString"))).map(|f| f.name.to_ascii_lowercase()).collect();
     let mut tk_ref = false;
     let mut tk_arity = false;
