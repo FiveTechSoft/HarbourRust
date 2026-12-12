@@ -112,6 +112,21 @@ pub(crate) fn type_expr_call_sqrtatokens(id: &str, args: &Vec<Expr>, env: &mut [
         if !ticks.is_finite() || !(0.0..=182.0).contains(&ticks) {return Err(format!("line {}: Tone duration literal requires finite0..182ticks in this increment",n));}
         return Ok(Ty::Dyn);
     }
+    if super::builtin_names::is_ft_sleep(id) {
+        if !DECIMAL_LOCAL_PROFILE.with(|v| v.get()) || MACRO_CONTEXT.with(|v| v.get()) {
+            return Err(format!("line {}: ft_Sleep requires native Linux without threads or macros", n));
+        }
+        let [seconds] = args.as_slice() else {
+            return Err(format!("line {}: ft_Sleep expects one duration and no initial clock argument", n));
+        };
+        let ty = type_expr(seconds, env, sigs, n)?;
+        let parsed_text = ty == Ty::Dyn && matches!(seconds, Expr::Call(id, args)
+            if is_builtin(id, "val") && args.len() == 1 && !super::EXTERNS.with(|names| names.borrow().contains(id)));
+        if !parsed_text && !matches!(ty, Ty::I64 | Ty::F64 | Ty::NumLocal) {
+            return Err(format!("line {}: ft_Sleep expects a checked number or Val duration", n));
+        }
+        return Ok(Ty::Dyn);
+    }
     if is_builtin(id, "hb_idlesleep") {
         // hb_idleSleep([nSeconds]) (oracle-measured): negative is a
         // no-op, zero serves the idle queue once (no idle tasks in

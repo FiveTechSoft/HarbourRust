@@ -36,7 +36,7 @@ pub(crate) fn handles(id: &str) -> bool {
         || is_builtin(id, "dtoc")
         || ["sqrt", "exp", "log"].iter().any(|b| is_builtin(id, b))
         || is_builtin(id, "tone")
-        || is_builtin(id, "hb_idlesleep")
+        || is_builtin(id, "hb_idlesleep") || super::builtin_names::is_ft_sleep(id)
 }
 
 /// Codegen for the date/math builtins in `handles`: the moved arms, verbatim.
@@ -74,7 +74,7 @@ pub(crate) fn cg_date_math_builtin(id: &str, args: &[Expr], env: &[CgLocal], sig
     } else if is_builtin(id,"tone") {
             cg_f64_operand(&args[1],env,sigs,strs,out,target);
             out.push_str("    call hbc_tone_linux\n    mov $1, %eax\n    xor %edx, %edx\n");
-    } else if is_builtin(id,"hb_idlesleep") {
+    } else if is_builtin(id,"hb_idlesleep") || super::builtin_names::is_ft_sleep(id) {
             // Both dispatch sides: a typed numeric feeds xmm0 directly; a
             // Dyn unpacks by kind (float pair through hbc_float_unpack,
             // int tags convert, NIL/other tags default to 0 like hb_parnd).

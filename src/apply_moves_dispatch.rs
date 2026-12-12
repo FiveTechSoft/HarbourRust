@@ -413,7 +413,7 @@ match e {
             return;
         }
         if is_builtin(id,"tone") {return;}
-        if is_builtin(id, "hb_idlesleep") {
+        if is_builtin(id, "hb_idlesleep") || super::builtin_names::is_ft_sleep(id) {
             // The numeric seconds argument is READ only; nothing moves.
             for a in args { apply_moves(a, env, sigs, false); }
             return;

@@ -93,6 +93,15 @@ pub(crate) fn is_ft_settime(id: &str) -> bool {
         || is_builtin(id, "ft_settime") && !super::EXTERNS.with(|names| names.borrow().contains(id))
 }
 
+pub(crate) fn is_ft_sleep(id: &str) -> bool {
+    is_builtin(id, "ft_sleep")
+        && !super::EXTERNS.with(|names| {
+            let names = names.borrow();
+            names.contains(id) || names.contains("hb_idlesleep")
+        })
+        && !USER_FUNC_NAMES.with(|names| names.borrow().contains("hb_idlesleep"))
+}
+
 pub(crate) fn is_ft_setdate(id: &str) -> bool {
     is_builtin(id, "ft_setdate") && !super::EXTERNS.with(|names| names.borrow().contains(id))
 }

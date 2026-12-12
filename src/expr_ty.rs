@@ -374,7 +374,7 @@ pub(crate) fn expr_ty(e: &Expr, env: &[CgLocal], sigs: &[Sig]) -> Ty {
             if is_builtin(id, "hb_mutexlock") || is_builtin(id, "hb_mutexunlock") || is_builtin(id, "hb_mutexsubscribe") || is_builtin(id, "hb_mutexsubscribenow") || is_builtin(id, "hb_mutexqueueinfo") || is_builtin(id, "hb_threadonce") { return Ty::Bool; }
             if is_builtin(id, "hb_mutexeval") { return Ty::I64; }
             if is_builtin(id,"tone") {return Ty::Dyn;}
-                        if is_builtin(id, "hb_idlesleep") { return Ty::Dyn; }
+                        if is_builtin(id, "hb_idlesleep") || super::builtin_names::is_ft_sleep(id) { return Ty::Dyn; }
             match sigs.iter().find(|v| v.name == *id) {
                 Some(s) => s.ret.expect("checked"),
                 // Extend-System C boundary: every EXTERNAL returns a Dyn

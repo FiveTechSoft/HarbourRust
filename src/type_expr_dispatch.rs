@@ -208,7 +208,7 @@ match e {
             || is_builtin(id, "aclone") || is_builtin(id, "atail") || is_builtin(id, "asort") || is_builtin(id, "ascan") {
             return type_expr_call_datearr::type_expr_call_datearr(id, args, env, sigs, n);
         }
-        if (["sqrt","exp","log"].iter().any(|b|is_builtin(id,b))) || (is_builtin(id,"tone")) || (is_builtin(id, "hb_idlesleep"))
+        if (["sqrt","exp","log"].iter().any(|b|is_builtin(id,b))) || (is_builtin(id,"tone")) || is_builtin(id, "hb_idlesleep") || super::builtin_names::is_ft_sleep(id)
             || (is_builtin(id, "mod")) || (is_builtin(id, "int")) || (is_builtin(id, "abs")) || (is_builtin(id,"str"))
             || (is_builtin(id,"hb_ntos")) || (is_builtin(id,"hb_cstr"))
             || (is_builtin(id,"substr") && (2..=3).contains(&args.len()) && (matches!(&args[0],Expr::Var(v) if env.iter().rev().any(|l|l.name==*v&&l.ty==Ty::Dyn)) || matches!(&args[0],Expr::Call(id,_) if is_builtin(id,"hb_defaultvalue"))))
