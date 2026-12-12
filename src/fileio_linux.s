@@ -52,7 +52,21 @@ hbc_fileio_write:
     xor %edx, %edx
     ret
  .Lfileio_write_empty:
-    movq $13, hbc_ferror_value(%rip)
+    # A zero-length write sets the file size to the current offset.
+    # Convert a failed seek to the conventional -1 length, then report
+    # the truncate result rather than translating the seek's errno.
+    mov $8, %eax
+    xor %esi, %esi
+    mov $1, %edx
+    syscall
+    mov $-1, %rsi
+    test %rax, %rax
+    cmovns %rax, %rsi
+    mov $77, %eax
+    syscall
+    cmp $-4, %rax
+    je .Lfileio_write_empty
+    call hbc_ferror_set_result
     xor %eax, %eax
     xor %edx, %edx
     ret
