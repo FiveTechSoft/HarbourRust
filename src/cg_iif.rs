@@ -138,7 +138,7 @@ pub(crate) fn cg_iif_builtin(e: &Expr, args: &Vec<Expr>, env: &[CgLocal], sigs: 
         cg_expr(&args[0], env, sigs, strs, out, target);
         out.push_str(&format!("    cmp $3, %al\n    jne hbc_type_error\n    test %rdx, %rdx\n    jnz .Liift{}\n", k));
     } else {
-        cg_cond_jump(&args[0], env, sigs, strs, out, target, &format!(".Liift{}", k));
+        cg_cond_jump::cg_cond_jump(&args[0], env, sigs, strs, out, target, &format!(".Liift{}", k));
     }
     if iif_mixed::iif_mixed(&args[1], &args[2], ta, tb) {
         cg_iif_tagged::cg_iif_tagged(&args[2], env, sigs, strs, out, target);

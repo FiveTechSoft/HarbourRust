@@ -123,7 +123,7 @@ pub(crate) fn cg_dynchain_builtin(id: &str, a: &Vec<Expr>, env: &[CgLocal], sigs
     for (i, c) in a[1..].chunks(2).enumerate() {
         let Expr::Str(l) = &c[0] else { unreachable!("dynamic send candidate name") };
         let cond = Expr::Cmp(CmpOp::EqEq, Box::new(Expr::Call("lower".to_string(), vec![a[0].clone()])), Box::new(Expr::Str(l.clone())));
-        cg_cond_jump(&cond, env, sigs, strs, out, target, &format!(".Ldyny{k}_{i}"));
+        cg_cond_jump::cg_cond_jump(&cond, env, sigs, strs, out, target, &format!(".Ldyny{k}_{i}"));
     }
     // no candidate method matched the name: inside BEGIN SEQUENCE a catchable "Message not found" (Harbour error 1004); outside a sequence a loud stop
     let msg = "Limit: dynamic message not resolved (no method of that name and arity)\n";
