@@ -147,6 +147,13 @@ pub(crate) fn cg_pad_val_builtin(id: &str, args: &[Expr], env: &[CgLocal], sigs:
             if expr_ty::expr_ty(&args[0],env,sigs)==Ty::Dyn{out.push_str("    cmp $11, %rax\n    jne hbc_type_error\n    mov %rdx, %rax\n");}
             out.push_str("    mov %rax, %rdi\n    call hbc_dtos\n");
     } else if is_builtin(id,"stod") || is_builtin(id,"hb_stod") {
+            if id == super::builtin_names::INTERNAL_STOD_ARGV && expr_ty::expr_ty(&args[0],env,sigs)==Ty::Dyn {
+                let k = fresh_lbl();
+                // Read the argv-owned slot without cloning or freeing it.
+                cg_expr(&args[0],env,sigs,strs,out,target);
+                out.push_str(&format!("    cmp $4, %rax\n    jne .Largv_stod_empty{k}\n    mov %rdx, %rdi\n    mov -8(%rdx), %rsi\n    call hbc_stod\n    jmp .Largv_stod_end{k}\n.Largv_stod_empty{k}:\n    xor %eax, %eax\n.Largv_stod_end{k}:\n"));
+                return;
+            }
             let temp=expr_ty::expr_ty(&args[0],env,sigs)==Ty::StrOwn && !matches!(&args[0],Expr::Var(_));
             cg_value::cg_value(&args[0],env,sigs,strs,out,target);
             out.push_str("    sub $16, %rsp\n    mov %rax, (%rsp)\n    mov %rax, %rdi\n    mov %rdx, %rsi\n    call hbc_stod\n");

@@ -3651,6 +3651,48 @@ fn discard_main_return_values(funcs:&mut [Func]) {
     for f in funcs.iter_mut().filter(|f|f.name=="main") { walk(&mut f.stmts); }
 }
 
+// Only the real entry's original argv bindings may use the Dyn date reader.
+// Mutable, borrowed and captured bindings are deliberately left on the old
+// typed hb_SToD path; this does not grant arbitrary Dyn arguments.
+fn mark_stod_argv(prog: &mut Prog) {
+    if prog.funcs.iter().any(|f| f.name == "hb_stod")
+        || prog.externs.iter().any(|(_, name)| name == "hb_stod") { return; }
+    let mut main_called = false;
+    for f in prog.funcs.iter().chain(prog.methods.iter().map(|m| &m.f)) {
+        visit_stmts_ref(&f.stmts, &mut |_| {}, &mut |e| {
+            if matches!(e, Expr::Call(id, _) | Expr::FuncRef(id) if id == "main") { main_called = true; }
+        });
+    }
+    if main_called { return; }
+    let Some(f) = prog.funcs.iter_mut().find(|f| f.name == "main") else { return; };
+    let mut argv: std::collections::HashSet<_> = f.params.iter().cloned().collect();
+    let blocked = std::cell::RefCell::new(std::collections::HashSet::<String>::new());
+    visit_stmts_ref(&f.stmts, &mut |st| {
+        blocked.borrow_mut().extend(stmt_write_targets(st).into_iter().map(str::to_string));
+    }, &mut |e| match e {
+        Expr::Set(name, _) | Expr::Inc(name, ..) | Expr::ByRef(name) => {
+            blocked.borrow_mut().insert(name.clone());
+        }
+        Expr::BlockLit(..) | Expr::Send(..) | Expr::Call(..) => {
+            let dynamic_address = matches!(e, Expr::BlockLit(..) | Expr::Send(..))
+                || matches!(e, Expr::Call(id, _) if id.starts_with("@byref"));
+            if dynamic_address {
+                blocked.borrow_mut().extend(argv.iter().filter(|name| expr_mentions(e, name)).cloned());
+            }
+        }
+        _ => {}
+    });
+    let blocked = blocked.into_inner();
+    argv.retain(|name| !blocked.contains(name));
+    visit_stmts_mut(&mut f.stmts, &mut |e, _| {
+        if let Expr::Call(id, args) = e {
+            if id == "hb_stod" && matches!(args.as_slice(), [Expr::Var(name)] if argv.contains(name)) {
+                *id = builtin_names::INTERNAL_STOD_ARGV.to_string();
+            }
+        }
+    });
+}
+
 // main's parameters receive the command-line arguments in Harbour 3.2
 // (measured: strings, NIL when not supplied; tests/main-params and
 // tests/main-args). Each parameter becomes a local initialized by

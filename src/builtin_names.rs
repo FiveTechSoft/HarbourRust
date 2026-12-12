@@ -28,6 +28,7 @@ thread_local! {
 pub(crate) const INTERNAL_VALTYPE: &str = "\0valtype";
 // Str() calls of the generated ATSAY prelude (unspellable in source, like the other internal ids): they sit behind ValType(v) == "N", so the macro-context error path of Str(Dyn) is unreachable there.
 pub(crate) const INTERNAL_STR_PRELUDE: &str = "\0str_prelude";
+pub(crate) const INTERNAL_STOD_ARGV: &str = "\0hb_stod_argv";
 pub(crate) const INTERNAL_STOD: &str = "\0date_literal";
 pub(crate) const INTERNAL_GTINFO: &str = "\0gtinfo_literal";
 pub(crate) const INTERNAL_CDPSELECT: &str = "\0cdpselect_en";
@@ -41,6 +42,7 @@ pub(crate) fn is_builtin(id: &str, name: &str) -> bool {
     if id==INTERNAL_DECL_ARRAY || id==INTERNAL_STR_ARRAY {return name.eq_ignore_ascii_case("array");}
     if id == INTERNAL_VALTYPE { return name.eq_ignore_ascii_case("valtype"); }
     if id == INTERNAL_STR_PRELUDE { return name.eq_ignore_ascii_case("str"); }
+    if id == INTERNAL_STOD_ARGV {return name.eq_ignore_ascii_case("hb_stod");}
     if id == INTERNAL_STOD {return name.eq_ignore_ascii_case("stod");}
     if USER_FUNC_NAMES.with(|u| { let u = u.borrow(); !u.is_empty() && u.contains(&id.to_ascii_lowercase()) }) { return false; }
     id.eq_ignore_ascii_case(name)

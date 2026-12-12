@@ -96,7 +96,9 @@ pub(crate) fn type_expr_call_datearr(id: &str, args: &Vec<Expr>, env: &mut [Loca
         // (empty date) for anything invalid, the same empty-date
         // condition as CToD.
         if args.len()!=1 { return Err(format!("line {}: `SToD` takes exactly one argument in this increment",n)); }
-        if !matches!(type_expr(&args[0],env,sigs,n)?,Ty::Str|Ty::StrOwn) {
+        let source_ty = type_expr(&args[0],env,sigs,n)?;
+        if !matches!(source_ty,Ty::Str|Ty::StrOwn)
+            && !(id == super::builtin_names::INTERNAL_STOD_ARGV && source_ty == Ty::Dyn) {
             return Err(format!("line {}: `SToD` expects a string",n));
         }
         return Ok(Ty::Date);
