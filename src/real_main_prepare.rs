@@ -433,6 +433,24 @@ if DECIMAL_LOCAL_PROFILE.with(|v| v.get()) && !MACRO_CONTEXT.with(|v| v.get())
         });
     }
 }
+// The pinned Linux Memory fixed-heap query reports the legacy sentinel,
+// not the amount of RAM on the machine. Admit only the direct hbnf call.
+if DECIMAL_LOCAL_PROFILE.with(|p| p.get()) && !MACRO_CONTEXT.with(|p| p.get())
+    && !funcs.iter().any(|f| f.name == "ft_sysmem")
+    && !EXTERNS.with(|names| names.borrow().contains("ft_sysmem") || names.borrow().contains("memory"))
+    && !funcs.iter().any(|f| f.name == "memory" && f.stmts.first().is_none_or(|st| {
+        super::stmt_line(st) <= super::TRACE_ORIGINS.with(|origins| origins.borrow().len())
+    })) {
+    for func in &mut funcs {
+        visit_stmts_mut(&mut func.stmts, &mut |expr, _| {
+            if let Expr::Call(name, args) = expr {
+                if name == "ft_sysmem" && args.is_empty() {
+                    *expr = Expr::Int(9999.to_string());
+                }
+            }
+        });
+    }
+}
 // On native Linux the hbnf station helper returns numeric zero. A
 // source or EXTERNAL implementation still resolves like any other call.
 if DECIMAL_LOCAL_PROFILE.with(|v| v.get()) && !MACRO_CONTEXT.with(|v| v.get())
