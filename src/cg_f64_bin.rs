@@ -74,7 +74,7 @@
 // the else chain, result-decimal match arms, and the width
 // tail (bin_big pins the 20-wide branch: 23 bytes after the
 // newline vs 12-13 for small values, +10 exactly).
-use super::{cg_div_operand, cg_f64_operand, expr_ty, f64_const, f64_intmul_guard, fresh_lbl, CgLocal, Expr, Sig, Target, Ty};
+use super::{cg_expr, cg_div_operand, cg_f64_operand, expr_ty, f64_const, f64_intmul_guard, fresh_lbl, CgLocal, Expr, Sig, Target, Ty};
 
 /// True always -- the original Bin pattern is unguarded.
 /// Positional: this dispatcher must stay exactly where the Bin
@@ -97,6 +97,23 @@ pub(crate) fn cg_f64_bin_builtin(op: &char, a: &Box<Expr>, b: &Box<Expr>, env: &
     // zero (ucomisd sets PF on unordered) and divides through to
     // NaN. The packed metadata carries the asymmetric
     // width rule of the RESULT (oracle 63zb).
+    let narrow_integer_rem = *op == '%' && expr_ty::expr_ty(a, env, sigs) == Ty::I64
+        && expr_ty::expr_ty(b, env, sigs) == Ty::I64;
+    let narrow_done = if narrow_integer_rem {
+        // Preserve the evaluated inputs for the existing floating fallback.
+        cg_expr(a, env, sigs, strs, out, target);
+        out.push_str("    sub $32, %rsp\n    mov %rax, 16(%rsp)\n");
+        cg_expr(b, env, sigs, strs, out, target);
+        let fallback = fresh_lbl();
+        let end = fresh_lbl();
+        // Use only the shared narrow display band, where the signed
+        // remainder is exact and stays within either width threshold.
+        // Keep zero and -1 on the previous safe path, including MIN/-1.
+        out.push_str(&format!("    mov %rax, %r10\n    test %r10, %r10\n    je .Li64rem_fallback{fallback}\n    cmp $-1, %r10\n    je .Li64rem_fallback{fallback}\n    mov 16(%rsp), %rax\n    cqo\n    idiv %r10\n    cmp $-999999999, %rdx\n    jl .Li64rem_fallback{fallback}\n    cmp $999999999, %rdx\n    jg .Li64rem_fallback{fallback}\n    cvtsi2sd %rdx, %xmm1\n    test %rdx, %rdx\n    jne .Li64rem_nonzero{end}\n    cmpq $0, 16(%rsp)\n    jge .Li64rem_nonzero{end}\n    movabs $-9223372036854775808, %rax\n    movq %rax, %xmm1\n.Li64rem_nonzero{end}:\n    mov $2, %edi\n    jmp .Li64rem_end{end}\n.Li64rem_fallback{fallback}:\n    cvtsi2sdq 16(%rsp), %xmm1\n    movsd %xmm1, (%rsp)\n    cvtsi2sd %r10, %xmm0\n"));
+        Some(end)
+    } else {
+        None
+    };
     let dyn_div = (*op=='/'||*op=='%') && (expr_ty::expr_ty(a, env, sigs)==Ty::Dyn || expr_ty::expr_ty(b, env, sigs)==Ty::Dyn);
     // Literal-nonzero rhs of `/`: the divisor is a compile-time
     // double constant ((f64)v, round-to-nearest-even like
@@ -114,7 +131,9 @@ pub(crate) fn cg_f64_bin_builtin(op: &char, a: &Box<Expr>, b: &Box<Expr>, env: &
     } else {
         None
     };
-    if dyn_div { cg_div_operand(a, env, sigs, strs, out, target); } else { cg_f64_operand(a, env, sigs, strs, out, target); }
+    if !narrow_integer_rem {
+        if dyn_div { cg_div_operand(a, env, sigs, strs, out, target); } else { cg_f64_operand(a, env, sigs, strs, out, target); }
+    }
     // Scalar-slot rhs register shuffle (+,-,*): an F64, I64 or
     // NumLocal local rhs loads with slot moves and cvtsi2sd only - no
     // call, no %xmm1/%r8 clobber - so the lhs value stays in
@@ -143,12 +162,14 @@ pub(crate) fn cg_f64_bin_builtin(op: &char, a: &Box<Expr>, b: &Box<Expr>, env: &
         }
         out.push_str(&format!("    jmp .Lf64nt{}\n", nt));
     }
-    out.push_str("    sub $32, %rsp\n    movsd %xmm0, (%rsp)\n    mov %rcx, 8(%rsp)\n");
-    if dyn_div { out.push_str("    mov %rax, 16(%rsp)\n"); }
-    if let Some(dv) = imm_rhs_f64 {
-        let k = f64_const(dv.to_bits());
-        out.push_str(&format!("    movsd .Lf64c{}(%rip), %xmm0\n    xor %ecx, %ecx\n", k));
-    } else if dyn_div { cg_div_operand(b, env, sigs, strs, out, target); } else { cg_f64_operand(b, env, sigs, strs, out, target); }
+    if !narrow_integer_rem {
+        out.push_str("    sub $32, %rsp\n    movsd %xmm0, (%rsp)\n    mov %rcx, 8(%rsp)\n");
+        if dyn_div { out.push_str("    mov %rax, 16(%rsp)\n"); }
+        if let Some(dv) = imm_rhs_f64 {
+            let k = f64_const(dv.to_bits());
+            out.push_str(&format!("    movsd .Lf64c{}(%rip), %xmm0\n    xor %ecx, %ecx\n", k));
+        } else if dyn_div { cg_div_operand(b, env, sigs, strs, out, target); } else { cg_f64_operand(b, env, sigs, strs, out, target); }
+    }
     if dyn_div {
         let argok = fresh_lbl();
         let argerr = if *op=='/' { "    call hbc_divarg_error\n" } else { "    jmp hbc_type_error\n" };
@@ -222,6 +243,7 @@ pub(crate) fn cg_f64_bin_builtin(op: &char, a: &Box<Expr>, b: &Box<Expr>, env: &
         '^' => {} // dec emitted with the pow sequence above
         _ => unreachable!("checked"),
     }
+    if let Some(end) = narrow_done { out.push_str(&format!(".Li64rem_end{end}:\n")); }
     out.push_str("    add $32, %rsp\n");
     out.push_str(&format!(".Lf64nt{}:\n", nt));
     // Length: asymmetric width rule - 20 when x > 9999999999.0
