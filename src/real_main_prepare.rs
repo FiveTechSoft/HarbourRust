@@ -348,6 +348,64 @@ if (!DECIMAL_LOCAL_PROFILE.with(|v|v.get())||MACRO_CONTEXT.with(|v|v.get())) && 
 // --hash-logical-case is obsolete: the logical contract is the default now.
 if hash_case_mode { eprintln!("warning: --hash-logical-case is obsolete and has no effect: the logical hb_HCaseMatch contract is the default (HCASE1)"); }
 if optional_block::lower(&mut funcs) && (!DECIMAL_LOCAL_PROFILE.with(|v|v.get()) || MACRO_CONTEXT.with(|v|v.get())) {eprintln!("error: static optional-block wrappers require ordinary Linux without threads or macros");process::exit(1);}
+// Only the generated CT prelude participates. A source function has an
+// original line; the appended prelude has none. Keep this ahead of
+// parameter discovery so the query does not pin the setter's signature.
+if DECIMAL_LOCAL_PROFILE.with(|v| v.get()) && !MACRO_CONTEXT.with(|v| v.get()) {
+    let last_source_line = super::TRACE_ORIGINS.with(|m| m.borrow().len());
+    let is_ct_prelude = funcs.iter().any(|f| f.name == "setatlike"
+        && f.stmts.first().is_some_and(|s| super::stmt_line(s) > last_source_line));
+    let byte_override = funcs.iter().any(|f| f.name == "hb_bchar") || EXTERNS.with(|s| s.borrow().contains("hb_bchar"));
+    let literal_locals = |f: &Func| -> std::collections::HashSet<String> {
+        f.stmts.iter().filter_map(|s| match s {
+            Stmt::Local(_, name, Expr::Str(_)) => Some(name.clone()),
+            _ => None,
+        }).collect()
+    };
+    let mut unsupported = false;
+    if is_ct_prelude && !byte_override {
+        for f in &funcs {
+            let locals = literal_locals(f);
+            visit_stmts_ref(&f.stmts, &mut |_| {}, &mut |e| {
+                if let Expr::Call(id, args) = e {
+                    if id == "setatlike" && args.iter().any(|a| matches!(a, Expr::ByRef(_)))
+                        && !matches!(args.as_slice(), [Expr::Nil, Expr::ByRef(name)] if locals.contains(name)) {
+                        unsupported = true;
+                    }
+                }
+            });
+        }
+    }
+    if is_ct_prelude && !byte_override && !unsupported {
+        // '$' is not part of a source identifier. The helper uses the
+        // existing string-reference ABI, separately from the value setter.
+        let helper = "setatlike$query";
+        let mut used = false;
+        for f in &mut funcs {
+            let locals = literal_locals(f);
+            visit_stmts_mut(&mut f.stmts, &mut |e, _| {
+                if let Expr::Call(id, args) = e {
+                    if id == "setatlike" && matches!(args.as_slice(), [Expr::Nil, Expr::ByRef(name)] if locals.contains(name)) {
+                        *id = helper.into();
+                        args.remove(0);
+                        used = true;
+                    }
+                }
+            });
+        }
+        if used {
+            let current_byte = Expr::Call("setatlike".into(), vec![Expr::Int("-7777".into())]);
+            funcs.push(Func {
+                init: false, name: helper.into(), params: vec!["output".into()], ret: None,
+                stmts: vec![
+                    Stmt::Assign(0, "output".into(), Expr::Call("hb_bchar".into(), vec![current_byte])),
+                    Stmt::Ret(0, Some(Expr::Call("setatlike".into(), vec![]))),
+                ],
+                dyn_names: std::collections::HashSet::new(),
+            });
+        }
+    }
+}
 // Normalize the measured no-argument empty-date constructor before
 // all existing SToD checker/lowering paths index its sole argument.
 let source_names:std::collections::HashSet<_>=funcs.iter().map(|f|f.name.clone()).collect();
