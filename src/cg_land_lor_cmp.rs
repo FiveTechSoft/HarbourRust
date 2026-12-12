@@ -81,6 +81,6 @@ pub(crate) fn cg_land_lor_cmp_builtin(e: &Expr, env: &[CgLocal], sigs: &[Sig], s
     // the same conditional-jump machinery as conditions,
     // materialized to 0/1. Short-circuit preserved (hk203).
     let k = fresh_lbl();
-    cg_cond_jump(e, env, sigs, strs, out, target, &format!(".Lbt{}", k));
+    cg_cond_jump::cg_cond_jump(e, env, sigs, strs, out, target, &format!(".Lbt{}", k));
     out.push_str(&format!("    xor %eax, %eax\n    jmp .Lbe{}\n.Lbt{}:\n    mov $1, %rax\n.Lbe{}:\n", k, k, k));
 }

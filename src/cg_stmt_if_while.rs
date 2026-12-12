@@ -42,7 +42,7 @@ pub(crate) fn cg_stmt_if_while(s: &Stmt, env: &mut Vec<CgLocal>, frame: &mut usi
         Stmt::If(_, cond, then_s, else_s) => {
             let id = *label;
             *label += 1;
-            cg_cond_jump(cond, env, sigs, strs, out, target, &format!(".Lthen_{}_{}", fname, id));
+            cg_cond_jump::cg_cond_jump(cond, env, sigs, strs, out, target, &format!(".Lthen_{}_{}", fname, id));
             out.push_str(&format!("    jmp .Lelse_{}_{}\n", fname, id));
             out.push_str(&format!(".Lthen_{}_{}:\n", fname, id));
             let mark = env.len();
@@ -65,7 +65,7 @@ pub(crate) fn cg_stmt_if_while(s: &Stmt, env: &mut Vec<CgLocal>, frame: &mut usi
             if expr_may_raise_or_call::expr_may_raise_or_call(cond, env, sigs) || expr_ty::expr_ty(cond, env, sigs) != Ty::Bool {
                 trace_location(fname.split("__br").next().unwrap_or(fname), stmt_line(s), strs, out);
             }
-            cg_cond_jump(cond, env, sigs, strs, out, target, &format!(".Lbody_{}_{}", fname, id));
+            cg_cond_jump::cg_cond_jump(cond, env, sigs, strs, out, target, &format!(".Lbody_{}_{}", fname, id));
             out.push_str(&format!("    jmp .Lendw_{}_{}\n", fname, id));
             out.push_str(&format!(".Lbody_{}_{}:\n", fname, id));
             if amem.is_some() { out.push_str("    call hbc_arena_mark\n"); }

@@ -80,6 +80,6 @@ pub(crate) fn cg_lnot_dyn_builtin(a: &Box<Expr>, env: &[CgLocal], sigs: &[Sig], 
     // A Dyn operand of a logical NOT VALUE: a non-logical cell ends with the oracle's .NOT. error.
     let k = fresh_lbl();
     out.push_str("    movq $1077, hbc_err_op(%rip)\n");
-    cg_cond_jump(a, env, sigs, strs, out, target, &format!(".Lnv{}", k));
+    cg_cond_jump::cg_cond_jump(a, env, sigs, strs, out, target, &format!(".Lnv{}", k));
     out.push_str(&format!("    movq $0, hbc_err_op(%rip)\n    mov $1, %rax\n    jmp .Lnve{k}\n.Lnv{k}:\n    movq $0, hbc_err_op(%rip)\n    xor %eax, %eax\n.Lnve{k}:\n"));
 }

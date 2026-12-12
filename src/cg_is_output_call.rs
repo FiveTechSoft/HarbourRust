@@ -137,6 +137,6 @@ pub(crate) fn handles(id: &str) -> bool {
 /// write raw, and `outerr` goes to stderr. The call itself evaluates
 /// to NIL (`mov $1, %eax; xor %edx, %edx`).
 pub(crate) fn cg_is_output_call_builtin(id: &str, args: &Vec<Expr>, env: &[CgLocal], sigs: &[Sig], strs: &mut Vec<String>, out: &mut String, target: Target) {
-    cg_print_items(args, !is_builtin(id, "qout"), !is_builtin(id, "qout") && !is_builtin(id, "qqout"), is_builtin(id, "outerr"), env, sigs, strs, out, target);
+    cg_print_items::cg_print_items(args, !is_builtin(id, "qout"), !is_builtin(id, "qout") && !is_builtin(id, "qqout"), is_builtin(id, "outerr"), env, sigs, strs, out, target);
     out.push_str("    mov $1, %eax\n    xor %edx, %edx\n"); // NIL tag/payload.
 }
