@@ -2,7 +2,7 @@
 
 Original MIT probes. Harbour is an external oracle, never linked or copied.
 
-Implemented signatures: FCreate(path), FOpen(path), FWrite(fd,string),
+Implemented signatures: FCreate(path), FOpen(path) and FOpen(path, 2), FWrite(fd,string),
 FClose(fd), FReadStr(fd,literal_count). Paths and write payloads are typed
 strings. Handles are integers or integer-valued Dyn variables, checked at
 runtime by the existing integer guard. Other Dyn values/conversions, byref
@@ -32,3 +32,8 @@ Run:
 python3 tests/fileio-linux/check.py --compiler /absolute/hbc \
   --hbmk2 /absolute/hbmk2 --harbour-core /absolute/core --output /new/output
 ```
+
+`FOpen(path, 2)` is the literal read/write mode without sharing flags. It
+neither creates nor truncates a file; reads and writes share one position.
+The gate checks close/reopen, final bytes, and missing-path errors. Other
+explicit modes and sharing/locking are still outside this increment.

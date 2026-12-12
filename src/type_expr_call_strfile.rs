@@ -92,7 +92,8 @@ pub(crate) fn type_expr_call_strfile(id: &str, args: &[Expr], env: &mut [Local],
     if ["fcreate","fopen","fwrite","fclose","freadstr"].iter().any(|b|is_builtin(id,b)) {
         if !CURDIR_LINUX_NATIVE.with(|v|v.get()) { return Err(format!("line {}: typed file I/O is measured only on ordinary Linux",n)); }
         let two=is_builtin(id,"fwrite")||is_builtin(id,"freadstr");
-        if args.len()!=if two {2} else {1} { return Err(format!("line {}: `{}` supports {} argument(s) in typed file I/O",n,id,if two {2} else {1})); }
+        let readwrite = is_builtin(id,"fopen") && matches!(args, [_, Expr::Int(text)] if text.parse::<i64>() == Ok(2));
+        if !readwrite && args.len()!=if two {2} else {1} { return Err(format!("line {}: `{}` supports {} argument(s) in typed file I/O",n,id,if two {2} else {1})); }
         for (i,a) in args.iter().enumerate() {
             let t=type_expr(a,env,sigs,n)?;
             let string=(i==0&&(is_builtin(id,"fcreate")||is_builtin(id,"fopen"))) || (i==1&&is_builtin(id,"fwrite"));

@@ -68,7 +68,7 @@
 // re-confirms 0 collisions after the move.
 // Forced deviations from the usual dispatcher shape:
 // (a) the body uses `id` EXACTLY ONCE (L15944:
-// `if is_builtin(id,"fcreate"){578}else{0}`), so -- like rounds 90,
+// `if is_builtin(id,"fcreate"){578}else if args.len() == 2 {2}else{0}`), so -- like rounds 90,
 // 92, 100 and 105 -- the dispatcher DOES take `id: &str` (it is not
 // cloned, so `&str`, not `&String` -- round-75 lesson). `handles` is a
 // ONE-parameter `handles(id: &str) -> bool` preserving the COMPOUND
@@ -146,12 +146,14 @@ pub(crate) fn handles(id: &str) -> bool {
 /// The path is evaluated with `cg_value`; a temporary `StrOwn` result
 /// (non-`Var`) is freed with `hbc_freestr` after the open. The open-mode
 /// flag passed in `%edx` is 578 for `fcreate`, 0 for `fopen`; the
-/// handle comes back in `%rax` with `%rdx` cleared.
+/// handle comes back in `%rax` with `%rdx` cleared. The checker admits a
+/// two-argument FOpen only when its second operand folds to mode 2,
+/// which maps to Linux O_RDWR without create, truncate or sharing flags.
 pub(crate) fn cg_fcreate_fopen_builtin(id: &str, args: &Vec<Expr>, env: &[CgLocal], sigs: &[Sig], strs: &mut Vec<String>, out: &mut String, target: Target) {
     let a=&args[0]; let temp=expr_ty::expr_ty(a,env,sigs)==Ty::StrOwn&&!matches!(a,Expr::Var(_));
     cg_value::cg_value(a,env,sigs,strs,out,target);
     out.push_str("    sub $32, %rsp\n    mov %rax, (%rsp)\n    mov %rax, %rdi\n    mov %rdx, %rsi\n");
-    out.push_str(&format!("    mov ${}, %edx\n    call hbc_fileio_open\n    mov %rax, 8(%rsp)\n",if is_builtin(id,"fcreate"){578}else{0}));
+    out.push_str(&format!("    mov ${}, %edx\n    call hbc_fileio_open\n    mov %rax, 8(%rsp)\n",if is_builtin(id,"fcreate"){578}else if args.len() == 2 {2}else{0}));
     if temp {out.push_str("    mov (%rsp), %rdi\n    call hbc_freestr\n");}
     out.push_str("    mov 8(%rsp), %rax\n    xor %edx, %edx\n    add $32, %rsp\n");
 }
