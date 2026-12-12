@@ -213,8 +213,20 @@ pub(crate) fn parse_stmt_for_while_switch_if(lines: &[(usize, Vec<Tok>)], i: &mu
             if *i >= lines.len() || !tok_shape::closes_block(&lines[*i].1[0], &Tok::KwNext) {
                 return Err(format!("line {}: `for` without `next`", n));
             }
-            if lines[*i].1.len() != 1 {
-                return Err(format!("line {}: `next` takes no expression", n));
+            let close = &lines[*i].1;
+            // NEXT's optional name is parsed but never evaluated by Harbour.
+            // It need not name a declared local or the FOR that is closing.
+            let named_next = matches!(&close[..], [Tok::KwNext,
+                Tok::Ident(_) | Tok::KwFunction | Tok::KwLocal | Tok::KwReturn
+                | Tok::KwIf | Tok::KwElseif | Tok::KwElse | Tok::KwEndif
+                | Tok::KwWhile | Tok::KwEnddo | Tok::KwExit | Tok::KwLoop
+                | Tok::KwPrivate | Tok::KwPublic | Tok::KwFor | Tok::KwTo
+                | Tok::KwStep | Tok::KwNext | Tok::KwEach | Tok::KwIn
+                | Tok::KwSwitch | Tok::KwEndswitch | Tok::KwCreate | Tok::KwClass
+                | Tok::KwEndclass | Tok::KwMethod | Tok::KwData | Tok::KwInherit
+                | Tok::KwConstructor | Tok::KwInit | Tok::KwSelfTok]);
+            if close.len() != 1 && !named_next {
+                return Err(format!("line {}: `next` takes no expression (only one optional name)", n));
             }
             *i += 1;
             for e in [&start,&end,&step] {
