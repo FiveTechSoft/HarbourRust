@@ -53,7 +53,7 @@
 // with PLAIN_SEQ. The try arm parses TRY / CATCH
 // [var] / FINALLY / END, recursing likewise. The
 // field arm parses FIELD name list [IN alias] into
-// dbffielddecl marker statements. The use arm parses
+// internal FIELD marker statements. The use arm parses
 // bare USE (dbclosearea) and USE file [ALIAS/NEW/
 // SHARED/EXCLUSIVE/READONLY/INDEX clauses] into the
 // dbusearea/ordlistadd desugaring.
@@ -246,7 +246,7 @@ pub(crate) fn parse_stmt_break_begin_try_field_use(lines: &[(usize, Vec<Tok>)], 
                 return Err(format!("line {}: FIELD: unexpected token after the name list", n));
             }
             for f in names {
-                out.push(Stmt::CallStmt(n, Expr::Call("dbffielddecl".to_string(), vec![Expr::Str(f), Expr::Str(alias.clone())])));
+                out.push(Stmt::CallStmt(n, Expr::Call(super::builtin_names::INTERNAL_FIELD_DECL.into(), vec![Expr::Str(f), Expr::Str(alias.clone())])));
             }
             *i += 1;
             return Ok(());

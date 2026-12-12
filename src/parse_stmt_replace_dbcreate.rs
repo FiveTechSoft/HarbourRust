@@ -87,7 +87,7 @@ use super::{
     Stmt, Tok, AMP_MEMVARS, MACRO_CONTEXT, PARSE_MEMVARS,
 };
 
-pub(crate) fn parse_stmt_replace_dbcreate(_lines: &[(usize, Vec<Tok>)], i: &mut usize, out: &mut Vec<Stmt>, _depth: usize, n: usize, toks: &Vec<Tok>) -> Result<(), String> {
+pub(crate) fn parse_stmt_replace_dbcreate(_lines: &[(usize, Vec<Tok>)], i: &mut usize, out: &mut Vec<Stmt>, depth: usize, n: usize, toks: &Vec<Tok>) -> Result<(), String> {
     match toks[0].clone() {
         Tok::Ident(id) if id.eq_ignore_ascii_case("replace") => {
             // REPLACE field WITH expr (D2 write increment): the unscoped
@@ -162,14 +162,13 @@ pub(crate) fn parse_stmt_replace_dbcreate(_lines: &[(usize, Vec<Tok>)], i: &mut 
             // MACRO_CONTEXT matches the PRIVATE arm: it pulls the
             // memvar runtime support (hrmacro_declare et al.) into
             // the emitted binary.
-            // Harbour rejects a MEMVAR declaration after an executable
-            // statement (E0004; oracle mm8). Declarations are LOCAL,
-            // STATIC and the memvar statements.
-            // Only LOCAL and STATIC (compile-time declarations) and
-            // earlier bare MEMVAR statements may precede it: PRIVATE
-            // and PUBLIC are executable in Harbour (oracle mb1-mb3:
-            // E0004 even for a bare `PRIVATE x`).
-            if out.iter().any(|s| !matches!(s, Stmt::Local(..) | Stmt::Static(..) | Stmt::MemvarUse(..))) {
+            // FIELD is a declaration, even while carried as a parser-only call.
+            // A source call, PRIVATE, or PUBLIC still ends this prefix.
+            if out.iter().any(|s| match s {
+                Stmt::Local(..) | Stmt::Static(..) | Stmt::MemvarUse(..) => false,
+                Stmt::CallStmt(_, Expr::Call(id, _)) if depth == 0 && id == super::builtin_names::INTERNAL_FIELD_DECL => false,
+                _ => true,
+            }) {
                 return Err(format!("line {}: MEMVAR declaration follows executable statement (Harbour E0004; oracle mm8/mb1-mb3)", n));
             }
             MACRO_CONTEXT.with(|c|c.set(true));

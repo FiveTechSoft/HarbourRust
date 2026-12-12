@@ -132,7 +132,7 @@ for f in &mut prog.funcs {
     let mut keep: Vec<Stmt> = Vec::new();
     for st in std::mem::take(&mut f.stmts) {
         if let Stmt::CallStmt(ln, Expr::Call(id, a)) = &st {
-            if id == "dbffielddecl" {
+            if id == super::builtin_names::INTERNAL_FIELD_DECL {
                 if seen_exec { eprintln!("error: line {}: FIELD declaration follows executable statement (Harbour E0004; oracle probes field_after_exec, field_nested)", ln); process::exit(1); }
                 if let (Some(Expr::Str(nm)), Some(Expr::Str(al))) = (a.first(), a.get(1)) {
                     if decls.iter().any(|(d, _)| d.eq_ignore_ascii_case(nm)) {
@@ -150,7 +150,7 @@ for f in &mut prog.funcs {
     // A marker left in a nested statement list (IF/FOR/WHILE/...) is a FIELD inside a block:
     // Harbour E0004 (oracle probe field_nested).
     let mut nested: Option<usize> = None;
-    visit_stmts_ref(&f.stmts, &mut |st| { if let Stmt::CallStmt(ln, Expr::Call(id, _)) = st { if id == "dbffielddecl" && nested.is_none() { nested = Some(*ln); } } }, &mut |_| {});
+    visit_stmts_ref(&f.stmts, &mut |st| { if let Stmt::CallStmt(ln, Expr::Call(id, _)) = st { if id == super::builtin_names::INTERNAL_FIELD_DECL && nested.is_none() { nested = Some(*ln); } } }, &mut |_| {});
     if let Some(ln) = nested { eprintln!("error: line {}: FIELD declaration follows executable statement (Harbour E0004; oracle probes field_after_exec, field_nested)", ln); process::exit(1); }
     if !decls.is_empty() {
         let mut declared: std::collections::HashSet<String> = f.params.iter().cloned().collect();
@@ -161,6 +161,22 @@ for f in &mut prog.funcs {
             }
         }
         field_decls.insert(f.name.clone(), decls);
+    }
+}
+// Methods do not use the function FIELD-resolution table. Keep the marker
+// out of the call checker and retain the rejection without displaying its ID.
+for m in &prog.methods {
+    let mut declaration = None;
+    visit_stmts_ref(&m.f.stmts, &mut |st| {
+        if let Stmt::CallStmt(line, Expr::Call(id, _)) = st {
+            if id == super::builtin_names::INTERNAL_FIELD_DECL && declaration.is_none() {
+                declaration = Some(*line);
+            }
+        }
+    }, &mut |_| {});
+    if let Some(line) = declaration {
+        eprintln!("error: line {}: FIELD declarations in methods are outside this increment", line);
+        process::exit(1);
     }
 }
 // Resolve once against the whole parsed program before class initializers

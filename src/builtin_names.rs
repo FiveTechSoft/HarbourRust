@@ -37,6 +37,8 @@ pub(crate) const INTERNAL_DECL_ARRAY: &str = "\0decl_array";
 pub(crate) const INTERNAL_STR_ARRAY: &str = "\0str_array";
 pub(crate) const INTERNAL_MEMVAR_READ: &str = "\0memvar_read";
 pub(crate) const INTERNAL_CELL_INC: &str = "\0cell_increment";
+// Parser-only FIELD declaration, removed before ordinary call resolution.
+pub(crate) const INTERNAL_FIELD_DECL: &str = "\0field_declaration";
 
 pub(crate) fn is_builtin(id: &str, name: &str) -> bool {
     if id==INTERNAL_DECL_ARRAY || id==INTERNAL_STR_ARRAY {return name.eq_ignore_ascii_case("array");}
