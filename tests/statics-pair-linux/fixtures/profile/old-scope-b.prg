@@ -1,0 +1,3 @@
+PROCEDURE PrintRemote()
+   ? counter
+   RETURN

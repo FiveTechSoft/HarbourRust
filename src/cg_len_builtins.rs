@@ -103,6 +103,15 @@ pub(crate) fn cg_len_builtin(id: &str, args: &[Expr], env: &[CgLocal], sigs: &[S
                             if optional_empty::mutable_current(){let k=fresh_lbl();out.push_str(&format!("    cmpq $8, (%rax)\n    jne .Lmutlen{k}\n    mov 8(%rax), %rax\n    mov 8(%rax), %rax\n    jmp .Lmutlendone{k}\n.Lmutlen{k}:\n    mov 16(%rax), %rax\n.Lmutlendone{k}:\n"));}else{out.push_str("    mov 16(%rax), %rax\n");}
                         },
                         Ty::DArrRef | Ty::DArrRef2 => out.push_str(&format!("    mov -{}(%rbp), %rax\n    mov 8(%rax), %rax\n", var.off)),
+                        Ty::RefDyn if module_static::current_string_slot(v) => {
+                            // Persistent scalar slot: tag 8 is an owned
+                            // scalar array (count at payload-8); tags 2/4
+                            // are strings (length at payload-8), reachable
+                            // since the statics pair increment admitted
+                            // string stores. Anything else is a LEN error.
+                            let kl = fresh_lbl();
+                            out.push_str(&format!("    mov -{}(%rbp), %r11\n    @HBC_TAG_KIND@cmpq $8, (%r11)@HBC_TAG_END@\n    je .Llena{}\n    @HBC_TAG_KIND@cmpq $2, (%r11)@HBC_TAG_END@\n    je .Llens{}\n    @HBC_TAG_KIND@cmpq $4, (%r11)@HBC_TAG_END@\n    jne hbc_len_error\n.Llens{}:\n    mov 8(%r11), %rax\n    test %rax, %rax\n    jz hbc_len_error\n    mov -8(%rax), %rax\n    jmp .Llendn{}\n.Llena{}:\n    mov 8(%r11), %rax\n    mov -8(%rax), %rax\n.Llendn{}:\n", var.off, kl, kl, kl, kl, kl, kl));
+        },
                         Ty::RefDyn => out.push_str(&format!("    mov -{}(%rbp), %r11\n    @HBC_TAG_KIND@cmpq $8, (%r11)@HBC_TAG_END@\n    jne hbc_len_error\n    mov 8(%r11), %rax\n    mov -8(%rax), %rax\n",var.off)),
                         Ty::Arr(k) => out.push_str(&format!("    mov ${}, %rax\n", k)),
                         Ty::Dyn => {

@@ -129,6 +129,7 @@ super::CASE_ASC_SITE.with(|v| v.set(None));
 AMP_MEMVARS.with(|v| v.borrow_mut().clear());
 VARIADIC_HEADERS.with(|v|v.borrow_mut().clear());
 module_static::reset();
+super::reset_func_units();
 SCOPES.with(|m| m.borrow_mut().clear());
 FOR_INLINE_BLOCKS.with(|v|v.borrow_mut().clear());
 MODULE_SCALAR_GETTERS.with(|v|v.borrow_mut().clear());
@@ -162,7 +163,9 @@ for (idx, raw) in src.lines().enumerate() {
 let has_macro = lines.iter().any(|(_, ts)| ts.contains(&Tok::Macro));
 let mut file_memvars = Vec::new();
 let mut complex_file_memvar = false;
-let mut module_slots: Vec<(usize, String, Expr)> = Vec::new();
+// (line, name, initializer, unit): the unit scopes the slot (Harbour
+// compiles every --with file as its own module, oracle probe scope1).
+let mut module_slots: Vec<(usize, String, Expr, usize)> = Vec::new();
 let mut funcs: Vec<Func> = Vec::new();
 let lines = atsay::desugar(lines)?;
 let lines = setcolor::desugar(lines)?;
@@ -172,6 +175,11 @@ let mut methods: Vec<MethodDef> = Vec::new();
 let mut requests: Vec<(usize, String)> = Vec::new();
 let mut externs: Vec<(usize, String)> = Vec::new();
 let mut explicit_public_main = false;
+// Per-unit E0004 (oracle probe s3: "STATIC declaration follows
+// executable statement" is a per-FILE rule in Harbour): a unit owns code
+// once a function, method or implicit Main is parsed from its lines.
+let mut unit_static_mode = false;
+let mut units_with_code: std::collections::HashSet<usize> = std::collections::HashSet::new();
 let mut i = 0usize;
 while i < lines.len() {
     let (n, toks) = &lines[i];
@@ -212,7 +220,12 @@ while i < lines.len() {
             STATIC_FN_IDX.with(|v| v.borrow_mut().push(funcs.len()));
             &toks[1..]
         } else {
-            static_decl::parse_module_static(toks, n, &funcs, &methods, &mut module_slots)?;
+            // Only a historical position rejection can enable scoped binding.
+            // If the owning unit is unknown, keep that rejection as well.
+            let prior_code = !funcs.is_empty() || !methods.is_empty();
+            let before = module_slots.len();
+            static_decl::parse_module_static(toks, n, prior_code, &units_with_code, &mut module_slots)?;
+            unit_static_mode |= prior_code && module_slots.len() > before;
             i += 1;
             continue;
         }
@@ -227,7 +240,14 @@ while i < lines.len() {
         }
         i += 1;
         let decl = ClassDecl { name: cname, parent, datas: Vec::new(), methods: Vec::new(), virtuals: Vec::new(), inline_methods: Vec::new() };
+        let methods_before = methods.len();
         let decl = class_body::parse_class_body(&lines, &mut i, decl, &classes, &mut methods)?;
+        // Inline methods of the class belong to the class's own unit.
+        if methods.len() != methods_before {
+            let u = super::unit_of_line(n).unwrap_or(usize::MAX);
+            units_with_code.insert(u);
+            for m in &methods[methods_before..] { super::note_func_unit(&m.f.name, u); }
+        }
         classes.push(decl);
         continue;
     }
@@ -239,14 +259,26 @@ while i < lines.len() {
         }
         i += 1;
         method_body::parse_method_body(&lines, &mut i, &mname, params, cname, &mut methods)?;
+        let u = super::unit_of_line(n).unwrap_or(usize::MAX);
+        units_with_code.insert(u);
+        if let Some(m) = methods.last() { super::note_func_unit(&m.f.name, u); }
         continue;
     }
     if toks[0] != Tok::KwFunction {
+        let funcs_before = funcs.len();
         implicit_main::parse_implicit_main(&lines, &mut i, n, &mut funcs, &classes, &methods)?;
+        if funcs.len() != funcs_before {
+            let u = super::unit_of_line(n).unwrap_or(usize::MAX);
+            units_with_code.insert(u);
+            for f in &funcs[funcs_before..] { super::note_func_unit(&f.name, u); }
+        }
         continue;
     }
     let function_index = funcs.len();
     function_body::parse_function_body(&lines, &mut i, toks, n, init, exit_hook, &mut funcs)?;
+    let fn_unit = super::unit_of_line(n).unwrap_or(usize::MAX);
+    units_with_code.insert(fn_unit);
+    super::note_func_unit(&funcs[function_index].name, fn_unit);
     // Both implicit entry routes also create a Func named main.
     // Only the explicit function branch can prove the source declaration.
     if funcs[function_index].name == "main" && !STATIC_FN_IDX.with(|v| v.borrow().contains(&function_index)) {
@@ -326,7 +358,7 @@ for (ln, sym) in &requests {
         return Err(format!("line {}: REQUEST `{}` cannot be honored: the subset has no module linking; only functions defined in this file may be requested", ln, sym));
     }
 }
-if let Some(line) = module_slots.iter().find_map(|(line, _, v)| matches!(v, Expr::BlockLit(..)).then_some(*line)) {
+if let Some(line) = module_slots.iter().find_map(|(line, _, v, _)| matches!(v, Expr::BlockLit(..)).then_some(*line)) {
     let allowed_unit = single_unit && explicit_public_main && !has_macro && !complex_file_memvar
         && CURDIR_LINUX_NATIVE.with(|v| v.get()) && classes.is_empty() && methods.is_empty()
         && requests.is_empty() && externs.is_empty();
@@ -334,9 +366,15 @@ if let Some(line) = module_slots.iter().find_map(|(line, _, v)| matches!(v, Expr
         return Err(static_eval::diagnostic(line));
     }
 }
-module_static::discover_objects(&funcs,&methods,&classes,&module_slots)?;
-for f in &mut funcs { module_static::bind(f, &module_slots)?; }
-for m in &mut methods { module_static::bind(&mut m.f, &module_slots)?; }
+if unit_static_mode && super::func_unit_ambiguous() && !module_slots.is_empty() {
+    // Two units define the same function or method name and a module
+    // STATIC exists: the name->unit table cannot place every slot.
+    return Err("module STATIC scoping with the same function or method name in more than one unit is not in this increment".to_string());
+}
+module_static::discover_objects(&funcs,&methods,&classes,&module_slots,unit_static_mode)?;
+for f in &mut funcs { module_static::bind(f, &module_slots, unit_static_mode)?; }
+for m in &mut methods { module_static::bind(&mut m.f, &module_slots, unit_static_mode)?; }
+module_static::check_closed_string_profile(&funcs, &methods)?;
 // Closed scalar-accessor shape: one module NIL scalar return, optional
 // literal-only output, and the synthetic STATIC binding. No owned Dyn.
 for f in &funcs {
@@ -345,7 +383,7 @@ for f in &funcs {
     let safe=f.stmts.iter().all(|st|match st {
         Stmt::Static(_,id,Expr::Nil)=>module_static::kind(&f.name,id)==Some(Ty::RefDyn),
         Stmt::Print(_,es,_)=>es.iter().all(|e|matches!(e,Expr::Int(_)|Expr::Str(_)|Expr::Log(_))),
-        Stmt::Ret(_,Some(Expr::Var(v)))=>{returns+=1;module_static::kind(&f.name,v)==Some(Ty::RefDyn)},
+        Stmt::Ret(_,Some(Expr::Var(v)))=>{returns+=1;module_static::kind(&f.name,v)==Some(Ty::RefDyn)&&!module_static::string_slot(&f.name,v)},
         _=>false,
     });
     if safe&&returns==1{MODULE_SCALAR_GETTERS.with(|v|v.borrow_mut().insert(f.name.clone()));}

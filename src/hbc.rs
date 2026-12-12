@@ -325,6 +325,53 @@ use std::process;
 
 thread_local! {
     static STATIC_FN_IDX: std::cell::RefCell<Vec<usize>> = std::cell::RefCell::new(Vec::new());
+    // Per-unit module STATIC scoping (the statics1/statics2 pair
+    // increment). Harbour compiles every --with file as its own module:
+    // E0004 fires when a STATIC follows code in the SAME file (oracle
+    // probe s3), and same-named statics in different units are distinct
+    // slots (oracle probe scope1). Boundaries are 1-based inclusive
+    // emitted-line ranges, one per unit, recorded at the preprocessing
+    // stage from source line counts - never from origin paths, so
+    // #include and macro-expanded lines belong to the including unit.
+    // A line outside every range is synthetic (prelude/builtins) and
+    // owns no module statics.
+    static UNIT_BOUNDARIES: std::cell::RefCell<Vec<(usize, usize)>> = std::cell::RefCell::new(Vec::new());
+    // Function/method name -> unit index, recorded during parse. A
+    // cross-unit name collision with any module STATIC present makes the
+    // slot lookup ambiguous and is a named rejection at bind time.
+    static FUNC_UNITS: std::cell::RefCell<std::collections::HashMap<String, usize>> = std::cell::RefCell::new(std::collections::HashMap::new());
+    static FUNC_UNIT_AMBIGUOUS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+// Unit of a 1-based emitted source line; synthetic lines (prelude and
+// appended builtins, past every recorded range) map to None.
+pub(crate) fn unit_of_line(n: usize) -> Option<usize> {
+    UNIT_BOUNDARIES.with(|v| v.borrow().iter().position(|(s, e)| n >= *s && n <= *e))
+}
+pub(crate) fn set_unit_boundaries(b: Vec<(usize, usize)>) {
+    UNIT_BOUNDARIES.with(|v| *v.borrow_mut() = b);
+}
+// Record the unit that owns a freshly parsed function or method. A name
+// already recorded for a DIFFERENT unit flags ambiguity; the parse-end
+// check rejects only when module statics exist, so single-unit programs
+// and static-free multi-unit programs are unaffected.
+pub(crate) fn note_func_unit(name: &str, unit: usize) {
+    FUNC_UNITS.with(|v| {
+        let mut v = v.borrow_mut();
+        match v.insert(name.to_string(), unit) {
+            Some(old) if old != unit => FUNC_UNIT_AMBIGUOUS.with(|c| c.set(true)),
+            _ => {}
+        }
+    });
+}
+pub(crate) fn func_unit(name: &str) -> Option<usize> {
+    FUNC_UNITS.with(|v| v.borrow().get(name).copied())
+}
+pub(crate) fn func_unit_ambiguous() -> bool {
+    FUNC_UNIT_AMBIGUOUS.with(|c| c.get())
+}
+pub(crate) fn reset_func_units() {
+    FUNC_UNITS.with(|v| v.borrow_mut().clear());
+    FUNC_UNIT_AMBIGUOUS.with(|c| c.set(false));
 }
 thread_local! {
     // Frame owners use a separate linked stack, never a language TRY slot.
@@ -5016,11 +5063,17 @@ fn check_stmts(stmts: &[Stmt], env: &mut Vec<Local>, sigs: &mut Vec<Sig>, ret: &
                     }
                 }
                 if static_dyn(id) {
+                    if module_static::has_string_slots()
+                        && !module_static::closed_store(module_static::current(id) == Some(Ty::RefDyn), e) {
+                        return Err(format!("line {}: {}", n, module_static::CLOSED_STORE));
+                    }
                     if module_static::current(id)==Some(Ty::RefDyn) && matches!(e,Expr::ArrLit(_)|Expr::DArrNew){return Err(format!("line {}: module STATIC NIL scalar cannot store an array in this increment",n));}
                     let vals:Vec<&Expr>=if let Expr::ArrLit(es)=e {es.iter().collect()}else{vec![e]};
                     for v in vals {
                         let t=type_expr(v,env,sigs,*n)?;
-                        if !matches!(t,Ty::I64|Ty::Bool|Ty::Dyn) {
+                        let string_literal = module_static::current(id) == Some(Ty::RefDyn)
+                            && matches!(v, Expr::Str(_)) && t == Ty::Str;
+                        if !string_literal && !matches!(t,Ty::I64|Ty::Bool|Ty::Dyn) {
                             return Err(format!("line {}: persistent tagged STATIC currently stores integer/logical/NIL scalar values or arrays of these expressions only",n));
                         }
                         apply_moves(v,env,sigs,false);
@@ -7338,11 +7391,12 @@ fn funcs_have_shared_arrays(funcs: &[Func]) -> bool {
 
 
 
-    out.push_str(r"
+    let persistent_release = r"
 hbc_persistent_release:
     push %rbp
     mov %rsp, %rbp
     sub $32, %rsp
+@PERSISTENT_STRING_RELEASE@
     @HBC_TAG_KIND@cmpq $8, (%rdi)@HBC_TAG_END@
     jne 81f
     mov 8(%rdi), %r10
@@ -7369,7 +7423,25 @@ hbc_persistent_payload_release:
     call hbc_free
 81: leave
     ret
-");
+";
+    if module_static::has_string_slots() {
+        out.push_str(&persistent_release.replace("@PERSISTENT_STRING_RELEASE@\n", r"    @HBC_TAG_KIND@cmpq $4, (%rdi)@HBC_TAG_END@
+    jne 82f
+    # Owned string payload (statics pair increment): the slot owns the
+    # hbc_strcpy copy; reset the cell to NIL before freeing, as below.
+    mov 8(%rdi), %r10
+    movq $1, (%rdi)
+    movq $0, 8(%rdi)
+    mov %r10, %rdi
+    test %rdi, %rdi
+    jz 81f
+    call hbc_freestr
+    jmp 81f
+82:
+"));
+    } else {
+        out.push_str(&persistent_release.replace("@PERSISTENT_STRING_RELEASE@\n", ""));
+    }
     out.push_str("hbc_persistent_cleanup:\n    push %rbp\n    mov %rsp, %rbp\n    sub $32, %rsp\n");
     if funcs_have_shared_arrays(funcs) { out.push_str("    call hbc_sarr_sweep\n"); }
     let mut object_cleaned=std::collections::HashSet::new();
@@ -10923,6 +10995,11 @@ fn real_main() {
         eprintln!("error: {}", m);
         process::exit(1);
     }
+    // Unit 0 is the main input. Boundaries are emitted-line ranges (the
+    // lexer numbers lines 1-based over this same text), so every line a
+    // unit's own preprocessing emitted - included or macro-expanded
+    // lines included - lands in that unit's range.
+    let mut unit_boundaries: Vec<(usize, usize)> = vec![(1, src.lines().count())];
     // --with=FILE units (hbmk2 several .prg inputs, one binary): each unit
     // is preprocessed on its OWN preprocessor - Harbour compiles each file
     // separately, so a #define never leaks across units; only the CLI -D
@@ -10935,10 +11012,12 @@ fn real_main() {
         for definition in &cli_defines {
             if let Err(m) = wpre.define_cli(definition) { eprintln!("error: {}", m); process::exit(2); }
         }
+        let unit_start = src.lines().count() + 1;
         if let Err(m) = pp::process(wf, &mut wpre, &mut src, 0) {
             eprintln!("error: {}", m);
             process::exit(1);
         }
+        unit_boundaries.push((unit_start, src.lines().count()));
         if wpre.has_bare_text { pre.has_bare_text = true; }
         pre.origins.extend(wpre.origins);
         pre.end_lines.extend(wpre.end_lines);
@@ -10954,6 +11033,7 @@ fn real_main() {
     // Memory( and does not define its own, so every other program is unchanged.
     if let Some(extra) = memory_builtin_source(&src) { src.push_str(&extra); }
     { let extra = prelude::source(&src); if !extra.is_empty() { src.push_str(&extra); } }
+    set_unit_boundaries(unit_boundaries);
     TRACE_ORIGINS.with(|m| *m.borrow_mut() = pre.origins.clone());
     PROC_LINES.with(|m| *m.borrow_mut() = pre.end_lines.clone());
     AIDX_USED.with(|c| c.set(false));

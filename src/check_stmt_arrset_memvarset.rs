@@ -211,6 +211,10 @@ pub(crate) fn check_stmt_arrset_memvarset(s: &Stmt, env: &mut Vec<Local>, sigs: 
                     // tag-8 guard in codegen; RHS before the free of
                     // the old cell payload (parent rule).
                     let vt = type_expr(e, env, sigs, *n)?;
+                    if static_dyn(id) && super::module_static::has_string_slots()
+                        && !super::module_static::closed_scalar(e) {
+                        return Err(format!("line {}: {}", n, super::module_static::CLOSED_STORE));
+                    }
                     let persistent_cell = static_dyn(id) && vt == Ty::Dyn;
                     if static_dyn(id) && !matches!(vt,Ty::I64|Ty::Bool) && !matches!(e,Expr::Nil) && !persistent_cell {
                         return Err(format!("line {}: persistent tagged STATIC array cell stores currently take integer/logical/NIL only",n));

@@ -24,15 +24,15 @@ fn eval_arg(e: &Expr) -> Option<&str> {
 // the source has no call. Leave such units to the normal STATIC guard.
 const VM_HOOKS: &[&str] = &["_appmain", "__dbgentry", "__hbvminit", "__sethelpk", "errorsys"];
 
-pub(crate) fn lower(funcs: &mut [Func], slots: &mut Vec<(usize, String, Expr)>, memvars: &[String]) -> bool {
+pub(crate) fn lower(funcs: &mut [Func], slots: &mut Vec<(usize, String, Expr, usize)>, memvars: &[String]) -> bool {
     // The whole unit is closed: no other consumer can see block identity,
     // install an error callback, or inspect a frame while a block executes.
     let mut names = HashSet::new();
     if !funcs.iter().all(|f| !f.init && !f.name.ends_with("$exit") && f.name != "eval" && !VM_HOOKS.contains(&f.name.as_str())
         && f.params.is_empty() && names.insert(f.name.clone()))
         || VARIADIC_HEADERS.with(|v| !v.borrow().is_empty())
-        || slots.iter().any(|(_, _, e)| !matches!(e, Expr::BlockLit(..)))
-        || memvars.len() > 1 || memvars.iter().any(|n| slots.iter().any(|(_, k, _)| n == k))
+        || slots.iter().any(|(_, _, e, _)| !matches!(e, Expr::BlockLit(..)))
+        || memvars.len() > 1 || memvars.iter().any(|n| slots.iter().any(|(_, k, _, _)| n == k))
     {
         return false;
     }
@@ -45,7 +45,7 @@ pub(crate) fn lower(funcs: &mut [Func], slots: &mut Vec<(usize, String, Expr)>, 
         Stmt::Ret(_, None | Some(Expr::Nil)) => true,
         _ => false,
     })) { return false; }
-    let blocks: HashMap<_, _> = slots.iter().map(|(_, n, e)| (n.as_str(), e)).collect();
+    let blocks: HashMap<_, _> = slots.iter().map(|(_, n, e, _)| (n.as_str(), e)).collect();
     let leaf_names: HashSet<_> = leaves.map(|f| f.name.as_str()).collect();
     let mut public_ready = false;
     let mut used = HashSet::new();

@@ -9,6 +9,7 @@ thread_local! {
     static KINDS: RefCell<HashMap<(String, String), Ty>> = RefCell::new(HashMap::new());
     static OBJECTS: RefCell<HashMap<usize, u32>> = RefCell::new(HashMap::new());
     static INTEGER_SLOTS: RefCell<HashSet<(String,String)>> = RefCell::new(HashSet::new());
+    static STRING_SLOTS: RefCell<HashSet<usize>> = RefCell::new(HashSet::new());
     static EMITTED: RefCell<HashSet<String>> = RefCell::new(HashSet::new());
 }
 
@@ -20,12 +21,13 @@ pub fn reset() {
     ALIASES.with(|v| v.borrow_mut().clear());
     KINDS.with(|v| v.borrow_mut().clear());
     EMITTED.with(|v| v.borrow_mut().clear());
+    STRING_SLOTS.with(|v| v.borrow_mut().clear());
 }
 
 // Object slots are explicitly NIL-initialized. Infer one fixed class from
 // direct constructor assignments, never from a member-name guess. Scalar
 // initializers keep their prior type and named retag rejection.
-pub fn discover_objects(funcs: &[Func], methods: &[crate::MethodDef], classes: &[crate::ClassDecl], slots: &[(usize,String,Expr)]) -> Result<(),String> {
+pub fn discover_objects(funcs: &[Func], methods: &[crate::MethodDef], classes: &[crate::ClassDecl], slots: &[(usize,String,Expr,usize)], separate_units: bool) -> Result<(),String> {
     fn ctor(e:&Expr, classes:&[crate::ClassDecl])->Option<u32> {
         match e {
             Expr::Call(n,_)=>classes.iter().position(|c|c.name.eq_ignore_ascii_case(n)).map(|i|i as u32),
@@ -46,10 +48,13 @@ pub fn discover_objects(funcs: &[Func], methods: &[crate::MethodDef], classes: &
             _=>{}
         }}Ok(())
     }
-    for (index,(_,name,init)) in slots.iter().enumerate() {
+    for (index,(_,name,init,unit)) in slots.iter().enumerate() {
         if !matches!(init,Expr::Nil){continue;}
         let mut found=None;
         for f in funcs.iter().chain(methods.iter().map(|m|&m.f)) {
+            // A constructor assignment only binds the slot when it sits
+            // in the slot's own unit: other units cannot see this name.
+            if separate_units && crate::func_unit(&f.name) != Some(*unit) { continue; }
             if f.params.contains(name)||declaration(&f.stmts,name,false)?{continue;}
             scan(&f.stmts,name,classes,&mut found)?;
         }
@@ -93,6 +98,66 @@ pub fn is_module_binding(name: &str) -> bool {
         let owner = f.borrow().clone();
         ALIASES.with(|v| v.borrow().contains_key(&(owner, name.to_owned())))
     })
+}
+
+pub fn has_string_slots() -> bool {
+    STRING_SLOTS.with(|v| !v.borrow().is_empty())
+}
+
+pub fn string_slot(owner: &str, name: &str) -> bool {
+    let index = ALIASES.with(|v| v.borrow().get(&(owner.to_owned(), name.to_owned())).copied());
+    index.is_some_and(|index| STRING_SLOTS.with(|v| v.borrow().contains(&index)))
+}
+
+// The opt-in is structural: bind records a string literal write only
+// after resolving the module slot, including local/parameter shadows.
+// A mixed program with that write must prove the payload at every
+// persistent write. A call, variable or alias is never such proof.
+pub(crate) const CLOSED_STORE: &str = "closed module STATIC string profile requires a scalar literal at persistent writes";
+
+pub(crate) fn closed_scalar(e: &Expr) -> bool {
+    matches!(e, Expr::Int(_) | Expr::Log(_) | Expr::Nil)
+}
+
+pub(crate) fn closed_store(module_slot: bool, rhs: &Expr) -> bool {
+    closed_scalar(rhs) || if module_slot { matches!(rhs, Expr::Str(_)) }
+    else { matches!(rhs, Expr::ArrLit(items) if items.iter().all(closed_scalar)) }
+}
+
+// Fence aliases before discovery of persistent by-reference parameters.
+// The regular checker also fences the whole-slot and element emitters.
+pub fn check_closed_string_profile(funcs: &[Func], methods: &[crate::MethodDef]) -> Result<(), String> {
+    if !has_string_slots() { return Ok(()); }
+    for f in funcs.iter().chain(methods.iter().map(|m| &m.f)) {
+        let roots: HashSet<&str> = f.stmts.iter().filter_map(|st| match st {
+            Stmt::Static(_, id, Expr::Nil) if !matches!(kind(&f.name, id), Some(Ty::Obj(_))) => Some(id.as_str()),
+            _ => None,
+        }).collect();
+        let mut bad = None;
+        let mut borrow = false;
+        crate::visit_stmts_ref(&f.stmts, &mut |st| {
+            let denied = match st {
+                Stmt::Assign(_, id, rhs) if roots.contains(id.as_str()) => {
+                    let module = kind(&f.name, id) == Some(Ty::RefDyn);
+                    !closed_store(module, rhs)
+                }
+                Stmt::ArrSet(_, id, _, rhs) if roots.contains(id.as_str()) => !closed_scalar(rhs),
+                _ => false,
+            };
+            if denied && bad.is_none() { bad = Some(crate::stmt_line(st)); }
+        }, &mut |e| {
+            if matches!(e, Expr::ByRef(id) | Expr::RefEval(id) | Expr::Set(id, _) | Expr::IdxCompound(id, ..) | Expr::Inc(id, ..) if roots.contains(id.as_str())) { borrow = true; }
+        });
+        if let Some(line) = bad {
+            return Err(format!("line {line}: {CLOSED_STORE}"));
+        }
+        if borrow { return Err("closed module STATIC string profile excludes persistent aliases and inline mutation".into()); }
+    }
+    Ok(())
+}
+
+pub fn current_string_slot(name: &str) -> bool {
+    crate::CUR_FN.with(|f| string_slot(&f.borrow(), name))
 }
 
 // A local Dyn copy of a shared module array aliases the same object.
@@ -427,7 +492,7 @@ fn check_shared_array_uses(f: &Func, name: &str) -> Result<(), String> {
     Ok(())
 }
 
-pub fn bind(f: &mut Func, slots: &[(usize, String, Expr)]) -> Result<(), String> {
+pub fn bind(f: &mut Func, slots: &[(usize, String, Expr, usize)], separate_units: bool) -> Result<(), String> {
     for st in &f.stmts {if let Stmt::Static(_,name,Expr::Int(_))=st {INTEGER_SLOTS.with(|v|v.borrow_mut().insert((f.name.clone(),name.clone())));}}
     // Local string/array slots retain function-qualified process storage.
     for st in &f.stmts {if let Stmt::Static(line,name,init)=st {
@@ -447,7 +512,12 @@ pub fn bind(f: &mut Func, slots: &[(usize, String, Expr)]) -> Result<(), String>
         }
     }}
     let mut prefix = Vec::new();
-    for (index, (line, name, init)) in slots.iter().enumerate() {
+    let fn_unit = crate::func_unit(&f.name);
+    for (index, (line, name, init, slot_unit)) in slots.iter().enumerate() {
+        // Module scope is per unit (oracle probe scope1): a function
+        // only binds the statics its own unit declares; a mention of
+        // another unit's static keeps the undeclared-name path.
+        if separate_units && fn_unit != Some(*slot_unit) { continue; }
         if f.params.contains(name) || declaration(&f.stmts, name, false)? { continue; }
         if !crate::stmts_mention(&f.stmts, name) { continue; }
         check_counters(&f.stmts, name)?;
@@ -468,6 +538,13 @@ pub fn bind(f: &mut Func, slots: &[(usize, String, Expr)]) -> Result<(), String>
             let mutated=std::cell::Cell::new(false);
             crate::visit_stmts_ref(&f.stmts,&mut |_| {},&mut |e|{if matches!(e,Expr::ByRef(id)|Expr::Inc(id,..)|Expr::Set(id,_)if id==name){mutated.set(true);}});
             if mutated.get() {return Err(format!("line {}: module STATIC float `{}` supports float statement assignment only (inline assignment, increments and @ borrows deferred)",line,name));}
+        }
+        if ty == Ty::RefDyn {
+            crate::visit_stmts_ref(&f.stmts, &mut |st| {
+                if matches!(st, Stmt::Assign(_, id, Expr::Str(_)) if id == name) {
+                    STRING_SLOTS.with(|v| v.borrow_mut().insert(index));
+                }
+            }, &mut |_| {});
         }
         if ty==Ty::RefDyn && !crate::CURDIR_LINUX_NATIVE.with(|v|v.get()){return Err(format!("line {}: module STATIC NIL scalars require ordinary Linux in this increment",line));}
         if matches!(ty,Ty::Bool|Ty::StrOwn|Ty::Obj(_)|Ty::RefDyn) {check_payload_uses(f,name,ty)?;}

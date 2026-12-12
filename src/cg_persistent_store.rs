@@ -75,7 +75,10 @@
 
 use super::{cg_persistent_scalar, cg_value, fresh_lbl, module_static, static_dyn, AVIEW_FRAME_END, CgLocal, Expr, Sig, Target, Ty};
 pub(crate) fn cg_persistent_store(v:&CgLocal,e:&Expr,env:&[CgLocal],sigs:&[Sig],strs:&mut Vec<String>,out:&mut String,target:Target) {
-    if let Expr::ArrLit(es)=e {
+    if module_static::current_string_slot(&v.name) && matches!(e, Expr::Str(_)) {
+        cg_value::cg_value(e,env,sigs,strs,out,target);
+        out.push_str("    mov %rax, %rdi\n    mov %rdx, %rsi\n    call hbc_strcpy\n    mov %rax, %rdx\n    mov $4, %eax\n");
+    } else if let Expr::ArrLit(es)=e {
         // Keep each element's evaluated pair in a distinct frame scratch
         // before allocation. Recursive calls can replace the root, never
         // the not-yet-installed new buffer. No partial buffer is exposed.
