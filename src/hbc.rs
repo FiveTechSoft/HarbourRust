@@ -2009,6 +2009,7 @@ fn set_numeric(f: &Func) {
         Expr::Str(_)=>true,
         Expr::Bin('+',a,b)=>scalar_string(a)&&scalar_string(b),
         Expr::Call(id,args) if ["hb_ps","hb_dirbase"].iter().any(|n|is_builtin(id,n))=>args.is_empty(),
+        Expr::Call(id,args) if builtin_names::is_nwuid_fallback(id) => matches!(args.as_slice(), [] | [Expr::Nil | Expr::Int(_) | Expr::Var(_)]),
         Expr::Call(id,args) if ["upper","lower"].iter().any(|n|is_builtin(id,n))=>args.len()==1&&scalar_string(&args[0]),
         Expr::Call(id,args) if ["chr","space"].iter().any(|n|is_builtin(id,n))=>matches!(args.as_slice(),[Expr::Int(_)]),
         _=>false

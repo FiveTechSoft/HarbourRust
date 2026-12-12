@@ -49,6 +49,7 @@ pub(crate) fn handles(id: &str) -> bool {
         || is_builtin(id, "empty")
         || is_builtin(id, "procname") || is_builtin(id, "procline")
         || is_builtin(id, "hb_eol") || is_builtin(id, "hb_memcheck") || super::builtin_names::is_posix_getpid(id)
+        || super::builtin_names::is_nwuid_fallback(id)
 }
 
 /// Codegen for the builtins in `handles`: the moved arms, verbatim.
@@ -159,6 +160,13 @@ pub(crate) fn cg_bit_misc_builtin(id: &str, args: &[Expr], env: &[CgLocal], sigs
     } else if super::builtin_names::is_posix_getpid(id) {
         // Native Linux x86-64 __NR_getpid. The syscall clobbers rcx/r11.
         out.push_str("    push %rcx\n    push %r11\n    mov $39, %eax\n    syscall\n    pop %r11\n    pop %rcx\n");
+    } else if super::builtin_names::is_nwuid_fallback(id) {
+        if let Some(arg) = args.first().filter(|arg| !matches!(arg, Expr::Nil)) {
+            cg_expr(arg, env, sigs, strs, out, target);
+        }
+        let ix = strs.len();
+        strs.push(String::new());
+        out.push_str(&format!("    lea .Lstr{}(%rip), %rax\n    xor %edx, %edx\n", ix));
     } else if is_builtin(id, "hb_memcheck") {
             // alloc/free balance counters (test harness only).
             out.push_str("    mov hbc_mem_allocs(%rip), %rax\n    sub hbc_mem_frees(%rip), %rax\n");

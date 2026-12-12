@@ -281,7 +281,7 @@ pub(crate) fn expr_ty(e: &Expr, env: &[CgLocal], sigs: &[Sig]) -> Ty {
             if is_builtin(id, "hb_atokens") { return Ty::DArrS; }
             if is_builtin(id, "hb_jsonencode") { return Ty::StrOwn; }
             if is_builtin(id, "hb_jsondecode") { return Ty::Dyn; }
-            if is_builtin(id, "valtype") || is_builtin(id, "hb_eol") || is_builtin(id, "procname") { return Ty::Str; } // hk88-hk92
+            if super::builtin_names::is_nwuid_fallback(id) || is_builtin(id, "valtype") || is_builtin(id, "hb_eol") || is_builtin(id, "procname") { return Ty::Str; } // hk88-hk92
             if ["ltrim", "rtrim", "alltrim", "trim"].iter().any(|b| is_builtin(id,b)) { return Ty::StrOwn; }
             if is_builtin(id,"substr") { return Ty::StrOwn; }
             if is_builtin(id,"space") { return Ty::StrOwn; }

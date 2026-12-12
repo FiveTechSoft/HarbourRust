@@ -414,6 +414,18 @@ pub(crate) fn type_expr_call_strfile(id: &str, args: &[Expr], env: &mut [Local],
         }
         return Ok(Ty::I64);
     }
+    if super::builtin_names::is_nwuid_fallback(id) {
+        if !DECIMAL_LOCAL_PROFILE.with(|v| v.get()) || MACRO_CONTEXT.with(|v| v.get()) {
+            return Err(format!("line {}: ft_NWUID requires native Linux without threads or macros", n));
+        }
+        match args {
+            [] | [Expr::Nil] => (),
+            [arg @ (Expr::Int(_) | Expr::Var(_))]
+                if type_expr(arg, env, sigs, n)? == Ty::I64 => apply_moves(arg, env, sigs, false),
+            _ => return Err(format!("line {}: ft_NWUID expects no arguments, literal NIL or one I64 literal or variable", n)),
+        }
+        return Ok(Ty::Str);
+    }
     if is_builtin(id, "hb_memcheck") {
         // alloc/free balance counters (test harness only).
         if !args.is_empty() {

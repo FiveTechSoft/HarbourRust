@@ -174,7 +174,8 @@ match e {
             || is_builtin(id,"hb_bsubstr") || is_builtin(id,"hb_bleft")||is_builtin(id,"hb_bright") || is_builtin(id,"hb_blen")
             || is_builtin(id,"hb_dirbase") || is_builtin(id,"hb_diskspace") || is_builtin(id,"hb_osfilemask")
             || is_builtin(id,"hb_osdriveseparator") || is_builtin(id,"hb_libname") || is_builtin(id,"hb_ps") || is_builtin(id, "os")
-            || is_builtin(id, "hb_eol") || is_builtin(id, "hb_memcheck") || super::builtin_names::is_posix_getpid(id) {
+            || is_builtin(id, "hb_eol") || is_builtin(id, "hb_memcheck") || super::builtin_names::is_posix_getpid(id)
+                || super::builtin_names::is_nwuid_fallback(id) {
             return type_expr_call_strfile::type_expr_call_strfile(id, args, env, sigs, n);
         }
         if is_builtin(id, "afill") || is_builtin(id, "array") || is_builtin(id, "hb_isstring")

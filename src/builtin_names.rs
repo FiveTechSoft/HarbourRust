@@ -70,6 +70,22 @@ pub(crate) fn is_posix_getpid(id: &str) -> bool {
     is_builtin(id, "posix_getpid") && !super::EXTERNS.with(|names| names.borrow().contains(id))
 }
 
+// The fallback assumes that the original hbnf transport and station
+// lookup are not replaced by another source unit or C extension.
+pub(crate) fn is_nwuid_fallback(id: &str) -> bool {
+    const DEPS: &[&str] = &["ft_nwuid", "ft_int86", "ft_nwlstat", "_ft_nwkstat",
+        "hb_bchar", "i2bin", "hb_blen", "space", "alltrim", "strtran", "hb_bsubstr"];
+    is_builtin(id, "ft_nwuid")
+        && !super::EXTERNS.with(|names| {
+            let names = names.borrow();
+            DEPS.iter().any(|name| names.contains(*name))
+        })
+        && !USER_FUNC_NAMES.with(|names| {
+            let names = names.borrow();
+            DEPS.iter().any(|name| names.contains(*name))
+        })
+}
+
 pub(crate) fn is_hb_rat(id: &str) -> bool {
     is_builtin(id, "hb_rat") && !super::EXTERNS.with(|names| names.borrow().contains(id))
 }
