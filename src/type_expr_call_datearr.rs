@@ -78,6 +78,20 @@ use super::{
 };
 
 pub(crate) fn type_expr_call_datearr(id: &str, args: &Vec<Expr>, env: &mut [Local], sigs: &mut Vec<Sig>, n: usize) -> Result<Ty, String> {
+    if super::builtin_names::is_workdays(id) {
+        if !DECIMAL_LOCAL_PROFILE.with(|v|v.get()) || MACRO_CONTEXT.with(|v|v.get()) {
+            return Err(format!("line {}: ft_Workdays requires ordinary Linux without threads or macros", n));
+        }
+        if args.len() != 2 {
+            return Err(format!("line {}: ft_Workdays expects exactly two typed Date arguments", n));
+        }
+        for arg in args {
+            if type_expr(arg, env, sigs, n)? != Ty::Date {
+                return Err(format!("line {}: ft_Workdays expects exactly two typed Date arguments", n));
+            }
+        }
+        return Ok(Ty::Dyn);
+    }
     if is_builtin(id, "dtos") {
         // DToS(d) (issue #1): the packed date as yyyymmdd text; an
         // empty date renders 8 spaces (Harbour DToS(CToD(""))).

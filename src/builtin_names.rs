@@ -55,3 +55,8 @@ pub(crate) fn is_output_call(id: &str) -> bool { ["qout", "qqout", "outstd", "ou
 pub(crate) fn is_bitop(id: &str) -> bool { ["hb_bitand", "hb_bitor", "hb_bitxor", "hb_bitnot"].iter().any(|v| is_builtin(id,v)) }
 
 pub(crate) fn is_bitindex(id: &str) -> bool { ["hb_bittest", "hb_bitset", "hb_bitreset"].iter().any(|v| is_builtin(id,v)) }
+
+// `EXTERNAL` is a user linkage decision, not an alias of this builtin.
+pub(crate) fn is_workdays(id: &str) -> bool {
+    is_builtin(id, "ft_workdays") && !super::EXTERNS.with(|names| names.borrow().contains(id))
+}

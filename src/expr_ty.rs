@@ -301,6 +301,7 @@ pub(crate) fn expr_ty(e: &Expr, env: &[CgLocal], sigs: &[Sig]) -> Ty {
             if let Some(t)=timestamp::result(id){return t;}
             if is_builtin(id, "dtos") { return Ty::StrOwn; }
             if is_builtin(id, "stod") || is_builtin(id,"hb_stod") { return Ty::Date; }
+            if super::builtin_names::is_workdays(id) { return Ty::Dyn; }
             if is_builtin(id, "year") { return Ty::I64; }
             if ["day","month","dow"].iter().any(|b|is_builtin(id,b)) { return Ty::I64; }
             if ["cdow","cmonth","dtoc"].iter().any(|b|is_builtin(id,b)) { return Ty::StrOwn; }

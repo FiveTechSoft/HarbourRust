@@ -12757,3 +12757,75 @@ hbc_milliseconds:
     add $24, %rsp
     ret
 "#;
+
+// Own weekday prefix arithmetic; ordinals are nonnegative Julian day numbers.
+// Day zero has the same weekday residue as Monday. Its use for an empty date
+// is local to ft_Workdays and does not change subtraction of dates.
+pub(crate) const WORKDAYS_HELPER: &str = r#"
+.text
+hbc_ft_workdays:
+    push %rbp
+    mov %rsp, %rbp
+    sub $32, %rsp
+    mov %rsi, 8(%rsp)
+    xor %eax, %eax
+    test %rdi, %rdi
+    je .Lwork_a_ord
+    call hbc_date_days
+    add $2440588, %rax
+.Lwork_a_ord:
+    mov %rax, (%rsp)
+    mov 8(%rsp), %rdi
+    xor %eax, %eax
+    test %rdi, %rdi
+    je .Lwork_b_ord
+    call hbc_date_days
+    add $2440588, %rax
+.Lwork_b_ord:
+    mov (%rsp), %rdi
+    cmp %rax, %rdi
+    jle .Lwork_sorted
+    xchg %rax, %rdi
+.Lwork_sorted:
+    mov %rax, 8(%rsp)
+    mov %rdi, (%rsp)
+    mov %rax, %rdi
+    call .Lwork_prefix
+    mov %rax, 16(%rsp)
+    mov (%rsp), %rdi
+    dec %rdi
+    call .Lwork_prefix
+    mov 16(%rsp), %rdx
+    sub %rax, %rdx
+    xor %eax, %eax
+    test %rdx, %rdx
+    je .Lwork_done
+    mov 8(%rsp), %rdi
+    cmp (%rsp), %rdi
+    je .Lwork_done
+    cvtsi2sd %rdx, %xmm0
+    movq %xmm0, %rdi
+    mov $655362, %esi
+    call hbc_float_new
+.Lwork_done:
+    leave
+    ret
+
+# Inclusive Mon-Fri prefix [0, rdi], or zero if rdi < 0.
+.Lwork_prefix:
+    xor %eax, %eax
+    test %rdi, %rdi
+    js .Lwork_prefix_done
+    mov %rdi, %rax
+    xor %edx, %edx
+    mov $7, %ecx
+    div %rcx
+    inc %rdx
+    mov $5, %ecx
+    cmp %rcx, %rdx
+    cmova %rcx, %rdx
+    lea (%rax,%rax,4), %rax
+    add %rdx, %rax
+.Lwork_prefix_done:
+    ret
+"#;

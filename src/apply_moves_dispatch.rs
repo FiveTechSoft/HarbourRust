@@ -159,7 +159,7 @@ match e {
             return;
         }
         if timestamp::family(id){for a in args {apply_moves(a,env,sigs,false);}return;}
-        if is_builtin(id,"dtos") || is_builtin(id,"stod") || is_builtin(id,"hb_stod") || is_builtin(id,"year") || ["day","month","dow","cdow","cmonth","dtoc"].iter().any(|b|is_builtin(id,b)) {
+        if super::builtin_names::is_workdays(id) || is_builtin(id,"dtos") || is_builtin(id,"stod") || is_builtin(id,"hb_stod") || is_builtin(id,"year") || ["day","month","dow","cdow","cmonth","dtoc"].iter().any(|b|is_builtin(id,b)) {
             for a in args { apply_moves(a,env,sigs,false); }
             return;
         }

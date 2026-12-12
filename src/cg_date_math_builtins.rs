@@ -31,7 +31,7 @@ use super::{cg_f64_operand, cg_value, dyn_expr_owned, expr_ty, fresh_lbl, is_bui
 
 /// True when `id` names one of the date/math builtins handled here.
 pub(crate) fn handles(id: &str) -> bool {
-    ["day", "month", "dow"].iter().any(|b| is_builtin(id, b))
+    super::builtin_names::is_workdays(id) || ["day", "month", "dow"].iter().any(|b| is_builtin(id, b))
         || ["cdow", "cmonth"].iter().any(|b| is_builtin(id, b))
         || is_builtin(id, "dtoc")
         || ["sqrt", "exp", "log"].iter().any(|b| is_builtin(id, b))
@@ -41,7 +41,14 @@ pub(crate) fn handles(id: &str) -> bool {
 
 /// Codegen for the date/math builtins in `handles`: the moved arms, verbatim.
 pub(crate) fn cg_date_math_builtin(id: &str, args: &[Expr], env: &[CgLocal], sigs: &[Sig], strs: &mut Vec<String>, out: &mut String, target: Target) {
-    if ["day","month","dow"].iter().any(|b|is_builtin(id,b)) {
+    if super::builtin_names::is_workdays(id) {
+        // Packed dates are scalar snapshots. Save the left value before
+        // emitting the right expression, which can call user code.
+        cg_value::cg_value(&args[0], env, sigs, strs, out, target);
+        out.push_str("    sub $16, %rsp\n    mov %rax, (%rsp)\n");
+        cg_value::cg_value(&args[1], env, sigs, strs, out, target);
+        out.push_str("    mov %rax, %rsi\n    mov (%rsp), %rdi\n    add $16, %rsp\n    call hbc_ft_workdays\n");
+    } else if ["day","month","dow"].iter().any(|b|is_builtin(id,b)) {
             cg_value::cg_value(&args[0],env,sigs,strs,out,target);
             out.push_str(&format!("    mov %rax, %rdi
     call hbc_{}

@@ -201,7 +201,7 @@ match e {
             return type_expr_call_evalval::type_expr_call_evalval(e, id, args, env, sigs, n);
         }
         if timestamp::family(id){return timestamp::check(id,args,env,sigs,n);}
-        if is_builtin(id, "dtos") || is_builtin(id, "stod") || is_builtin(id,"hb_stod") || is_builtin(id, "year")
+        if super::builtin_names::is_workdays(id) || is_builtin(id, "dtos") || is_builtin(id, "stod") || is_builtin(id,"hb_stod") || is_builtin(id, "year")
             || ["day","month","dow"].iter().any(|b|is_builtin(id,b)) || ["cdow","cmonth","dtoc"].iter().any(|b|is_builtin(id,b))
             || is_builtin(id, "aclone") || is_builtin(id, "atail") || is_builtin(id, "asort") || is_builtin(id, "ascan") {
             return type_expr_call_datearr::type_expr_call_datearr(id, args, env, sigs, n);

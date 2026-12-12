@@ -187,9 +187,10 @@ if out.contains("call hbc_ts_") {
 }
 // Generated timestamp assembly uses tabs after call; emitted helpers
 // use spaces. Dependency closure must recognize either spelling.
-if ["ts_parse", "ts_to_date", "date_core_c", "ctod", "date_today", "date_render", "stod", "dtos", "year", "day", "month", "dow", "cdow", "cmonth", "dtoc", "date_add", "date_diff", "date_days", "date_from_days", "descend_date"].iter().any(|name| out.contains(&format!("call hbc_{}",name)) || out.contains(&format!("call\thbc_{}",name))) {
+if ["ts_parse", "ts_to_date", "date_core_c", "ctod", "date_today", "date_render", "stod", "dtos", "year", "day", "month", "dow", "cdow", "cmonth", "dtoc", "date_add", "date_diff", "date_days", "date_from_days", "descend_date", "ft_workdays"].iter().any(|name| out.contains(&format!("call hbc_{}",name)) || out.contains(&format!("call\thbc_{}",name))) {
     out.push_str(DATE_PORT_HELPERS);
 }
+if out.contains("call hbc_ft_workdays") { out.push_str(super::asm_helpers::WORKDAYS_HELPER); }
 if matches!(target, Target::Linux) && !MACHO_MODE.with(|v| v.get()) && (out.contains("call hbc_date_today") || out.contains("call hbc_seconds") || out.contains("call hbc_time_str") || out.contains("call hbc_ts_now")) {
     out.push_str(TZ_LINUX);
 }
