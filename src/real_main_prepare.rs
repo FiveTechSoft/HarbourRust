@@ -406,6 +406,20 @@ if DECIMAL_LOCAL_PROFILE.with(|v| v.get()) && !MACRO_CONTEXT.with(|v| v.get()) {
         }
     }
 }
+// The native Linux compatibility result of ft_IsShare() is numeric 0.
+// Leave arguments (including their effects), indirect targets and custom
+// implementations outside this zero-argument lowering.
+if DECIMAL_LOCAL_PROFILE.with(|v| v.get()) && !MACRO_CONTEXT.with(|v| v.get())
+    && !funcs.iter().any(|f| f.name == "ft_isshare")
+    && !EXTERNS.with(|names| names.borrow().contains("ft_isshare")) {
+    for f in &mut funcs {
+        visit_stmts_mut(&mut f.stmts, &mut |e, _| {
+            if matches!(e, Expr::Call(name, args) if name == "ft_isshare" && args.is_empty()) {
+                *e = Expr::Int("0".into());
+            }
+        });
+    }
+}
 // Normalize the measured no-argument empty-date constructor before
 // all existing SToD checker/lowering paths index its sole argument.
 let source_names:std::collections::HashSet<_>=funcs.iter().map(|f|f.name.clone()).collect();
