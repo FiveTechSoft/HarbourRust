@@ -420,6 +420,19 @@ if DECIMAL_LOCAL_PROFILE.with(|v| v.get()) && !MACRO_CONTEXT.with(|v| v.get())
         });
     }
 }
+// A native Linux ft_DosVer() has no DOS version string to report.
+// Keep this direct call separate from external and indirect lookups.
+if DECIMAL_LOCAL_PROFILE.with(|v| v.get()) && !MACRO_CONTEXT.with(|v| v.get())
+    && !funcs.iter().any(|f| f.name == "ft_dosver")
+    && !EXTERNS.with(|names| names.borrow().contains("ft_dosver")) {
+    for f in &mut funcs {
+        visit_stmts_mut(&mut f.stmts, &mut |e, _| {
+            if matches!(e, Expr::Call(name, args) if name == "ft_dosver" && args.is_empty()) {
+                *e = Expr::Str(String::new());
+            }
+        });
+    }
+}
 // Normalize the measured no-argument empty-date constructor before
 // all existing SToD checker/lowering paths index its sole argument.
 let source_names:std::collections::HashSet<_>=funcs.iter().map(|f|f.name.clone()).collect();
