@@ -243,6 +243,7 @@ mod cg_stmt_send_local;
 mod cg_stmt_assign;
 mod real_main_emit;
 mod real_main_pass1;
+mod foreach_local_epochs;
 mod real_main_prepare;
 mod parse_stmt_for_while_switch_if;
 mod parse_stmt_local_question_exit_loop_do;

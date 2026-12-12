@@ -344,6 +344,9 @@ for f in &funcs {
 LLVM_DYNAMIC_STEP_PROFILE.with(|v|v.set(llvm && !macho && matches!(target,Target::Linux) && !decimal_thread_profile));
 DECIMAL_LOCAL_PROFILE.with(|v|v.set(CURDIR_LINUX_NATIVE.with(|v|v.get()) && !decimal_thread_profile));
 PCOUNT_PROFILE.with(|v|v.set((CURDIR_LINUX_NATIVE.with(|v|v.get()) || DIRMAKE_WIN.with(|v|v.get())) && !decimal_thread_profile));
+if DECIMAL_LOCAL_PROFILE.with(|v| v.get()) && !MACRO_CONTEXT.with(|v| v.get()) {
+    for f in &mut funcs { super::foreach_local_epochs::lower(f); }
+}
 if (!DECIMAL_LOCAL_PROFILE.with(|v|v.get())||MACRO_CONTEXT.with(|v|v.get())) && funcs.iter().any(|f|f.stmts.iter().any(|s|matches!(s,Stmt::Static(_,id,_)if module_static::kind(&f.name,id)==Some(Ty::RefDyn)))){eprintln!("error: module STATIC NIL scalars require ordinary Linux without threads/macros");process::exit(1);}
 // --hash-logical-case is obsolete: the logical contract is the default now.
 if hash_case_mode { eprintln!("warning: --hash-logical-case is obsolete and has no effect: the logical hb_HCaseMatch contract is the default (HCASE1)"); }
