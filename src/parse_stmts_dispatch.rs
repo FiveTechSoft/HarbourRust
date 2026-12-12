@@ -299,6 +299,11 @@ while *i < lines.len() {
         Tok::Ident(id) if id.eq_ignore_ascii_case("dbcreate") && toks.get(1) == Some(&Tok::LParen) && toks.last() == Some(&Tok::RParen) => {
             parse_stmt_replace_dbcreate::parse_stmt_replace_dbcreate(lines, i, out, depth, n, toks)?;
         }
+        Tok::Ident(id) if matches!(id.as_str(), "publ" | "publi" | "priv" | "priva" | "privat")
+            && matches!(toks.get(1), Some(Tok::Ident(_))) => {
+            parse_stmt_private_to_self::parse_memvar_declaration(&toks[1..], n, out, id.starts_with("priv"), true)?;
+            *i += 1;
+        }
         Tok::Ident(id) => {
             // DO CASE body terminators (oracles hk374-hk376): inside a
             // nested body these hand control back to the enclosing

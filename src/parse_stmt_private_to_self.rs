@@ -103,20 +103,35 @@ use super::{
     INCDEC_LINES, MACRO_CONTEXT, PARSE_MEMVARS,
 };
 
+pub(crate) fn parse_memvar_declaration(rest: &[Tok], n: usize, out: &mut Vec<Stmt>, private: bool, abbreviated: bool) -> Result<(), String> {
+    MACRO_CONTEXT.with(|c|c.set(true));
+    let mut depth=0i32;let mut start=0;let mut spans=Vec::new();
+    for(k,t)in rest.iter().enumerate(){match t {Tok::LParen|Tok::LBracket|Tok::LBrace=>depth+=1,Tok::RParen|Tok::RBracket|Tok::RBrace=>depth-=1,Tok::Comma if depth==0=>{spans.push(&rest[start..k]);start=k+1;},_=>{}}}spans.push(&rest[start..]);
+    for it in spans {
+        if abbreviated && it.get(1) == Some(&Tok::Eq) {
+            return Err(format!("line {}: abbreviated PUBLIC/PRIVATE requires := for an initializer", n));
+        }
+        let id=match it.first(){Some(Tok::Ident(id))=>{check_global_ident(id,n)?;id.clone()},_=>return Err(format!("line {}: MEMVAR declaration expects an identifier",n))};
+        { PARSE_MEMVARS.with(|c| c.borrow_mut().insert(id.to_ascii_uppercase())); AMP_MEMVARS.with(|c| c.borrow_mut().insert(id.to_ascii_uppercase())); }
+        if it.len()==1 {out.push(Stmt::MemvarDecl(n,private,id));}
+        else if it.len()>=3&&matches!(it[1],Tok::Assign|Tok::Eq){
+            let rhs = parse_expr_tokens(it[2..].to_vec(),n)?;
+            // A new spelling must not admit temporaries with no unwind path.
+            if abbreviated && !matches!(rhs, Expr::Int(_) | Expr::Float(..) | Expr::FloatV(..)
+                | Expr::Log(_) | Expr::Str(_) | Expr::Nil) {
+                return Err(format!("line {}: abbreviated PUBLIC/PRIVATE initializers require scalar literals in this increment", n));
+            }
+            out.push(Stmt::MemvarSet(n,private,id,rhs));
+        }
+        else{return Err(format!("line {}: MEMVAR declaration expects name [:= expression]",n));}
+    }
+    Ok(())
+}
+
 pub(crate) fn parse_stmt_private_to_self(_lines: &[(usize, Vec<Tok>)], i: &mut usize, out: &mut Vec<Stmt>, _depth: usize, n: usize, toks: &Vec<Tok>) -> Result<(), String> {
     match toks[0].clone() {
         Tok::KwPrivate | Tok::KwPublic => {
-            MACRO_CONTEXT.with(|c|c.set(true));
-            let private=matches!(&toks[0],Tok::KwPrivate);
-            let rest=&toks[1..];let mut depth=0i32;let mut start=0;let mut spans=Vec::new();
-            for(k,t)in rest.iter().enumerate(){match t {Tok::LParen|Tok::LBracket|Tok::LBrace=>depth+=1,Tok::RParen|Tok::RBracket|Tok::RBrace=>depth-=1,Tok::Comma if depth==0=>{spans.push(&rest[start..k]);start=k+1;},_=>{}}}spans.push(&rest[start..]);
-            for it in spans {
-                let id=match it.first(){Some(Tok::Ident(id))=>{check_global_ident(id,n)?;id.clone()},_=>return Err(format!("line {}: MEMVAR declaration expects an identifier",n))};
-                { PARSE_MEMVARS.with(|c| c.borrow_mut().insert(id.to_ascii_uppercase())); AMP_MEMVARS.with(|c| c.borrow_mut().insert(id.to_ascii_uppercase())); }
-                if it.len()==1 {out.push(Stmt::MemvarDecl(n,private,id));}
-                else if it.len()>=3&&matches!(it[1],Tok::Assign|Tok::Eq){out.push(Stmt::MemvarSet(n,private,id,parse_expr_tokens(it[2..].to_vec(),n)?));}
-                else{return Err(format!("line {}: MEMVAR declaration expects name [:= expression]",n));}
-            }
+            parse_memvar_declaration(&toks[1..], n, out, toks[0] == Tok::KwPrivate, false)?;
             *i+=1;
         }
         Tok::LParen
