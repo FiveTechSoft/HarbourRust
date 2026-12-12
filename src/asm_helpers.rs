@@ -12489,7 +12489,8 @@ pub(crate) const TIME_LINUX: &str = r#"
 # hbc_time_str: rax/rdx = owned "HH:MM:SS" (8 bytes), local 24-hour time
 # of day. Same local-wall-clock base as hbc_seconds (UTC epoch plus
 # hbc_tz_off, wrapped into 0..86399), formatted with two digits per
-# field and ':' separators. A failed clock read formats 00:00:00.hbc_time_str:
+# field and ':' separators.
+hbc_time_str:
     push %rbp
     mov %rsp, %rbp
     sub $32, %rsp
