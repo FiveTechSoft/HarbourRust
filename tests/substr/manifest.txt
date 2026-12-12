@@ -19,8 +19,6 @@ streams tests/substr/loop-memory.prg tests/substr/loop-memory.stdout tests/subst
 neg tests/substr/arity0-neg.prg takes 2 or 3 arguments
 neg tests/substr/arity1-neg.prg takes 2 or 3 arguments
 neg tests/substr/arity4-neg.prg takes 2 or 3 arguments
-neg tests/substr/length-float-neg.prg expects integer position/length
-neg tests/substr/position-float-neg.prg expects integer position/length
 neg tests/substr/position-logical-neg.prg expects integer position/length
 neg tests/substr/source-array-neg.prg expects a string
 neg tests/substr/source-int-neg.prg expects a string

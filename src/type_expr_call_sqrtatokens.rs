@@ -230,10 +230,22 @@ pub(crate) fn type_expr_call_sqrtatokens(id: &str, args: &Vec<Expr>, env: &mut [
         if !matches!(type_expr(&args[0],env,sigs,n)?,Ty::Str|Ty::StrOwn) {
             return Err(format!("line {}: `substr` expects a string as its first argument",n));
         }
+        let mut float_bound = false;
+        let mut dyn_bound = false;
         for a in &args[1..] {
-            if !matches!(type_expr(a,env,sigs,n)?,Ty::I64|Ty::Dyn) {
-                return Err(format!("line {}: `substr` expects integer position/length in this increment",n));
+            match type_expr(a,env,sigs,n)? {
+                Ty::I64 => {},
+                Ty::F64 => float_bound = true,
+                Ty::Dyn => dyn_bound = true,
+                _ => return Err(format!("line {}: `substr` expects integer position/length in this increment",n)),
             }
+        }
+        if float_bound && (dyn_bound || !DECIMAL_LOCAL_PROFILE.with(|v|v.get()) || MACRO_CONTEXT.with(|v|v.get())) {
+            return Err(format!("line {}: F64 SubStr position/length requires typed bounds on ordinary Linux without threads or macros",n));
+        }
+        if float_bound && !matches!(&args[0], Expr::Str(_))
+            && args[1..].iter().any(|a| !matches!(a, Expr::Int(_) | Expr::Float(..) | Expr::FloatV(..) | Expr::Var(_))) {
+            return Err(format!("line {}: F64 SubStr with a nonliteral source requires literal or variable bounds",n));
         }
         return Ok(Ty::StrOwn);
     }

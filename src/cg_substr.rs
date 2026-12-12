@@ -68,13 +68,24 @@
 // balance of this module is verified ignoring braces inside comments
 // and string literals (round-68 lesson, stateful scanner).
 //
-use super::{cg_dyn_count_or_zero, cg_dyn_substr, cg_expr, cg_value, expr_has_call, expr_ty, fresh_lbl, is_builtin, visit_expr_ref, CgLocal, Expr, Sig, Target, Ty};
+use super::{cg_dyn_count_or_zero, cg_dyn_substr, cg_expr, cg_f64_load, cg_value, expr_has_call, expr_ty, fresh_lbl, is_builtin, visit_expr_ref, CgLocal, Expr, Sig, Target, Ty};
 
 /// True when `id` names `substr`. Positional: the dispatcher must
 /// stay exactly where the Dyn one-liner stood (after the `str`/`hb_ntos`
 /// arm, before `padr`).
 pub(crate) fn handles(id: &str) -> bool {
     is_builtin(id, "substr")
+}
+
+fn emit_typed_bound(e: &Expr, env: &[CgLocal], sigs: &[Sig], strs: &mut Vec<String>, out: &mut String, target: Target) {
+    if expr_ty::expr_ty(e, env, sigs) == Ty::F64 {
+        cg_f64_load(e, env, sigs, strs, out, target);
+        // Match the measured Linux x86-64 conversion: truncate towards
+        // zero, with the signed minimum for unordered or out-of-range.
+        out.push_str("    cvttsd2si %xmm0, %rax\n");
+    } else {
+        cg_expr(e, env, sigs, strs, out, target);
+    }
 }
 
 /// Codegen for `SubStr`: the moved cluster, verbatim.
@@ -90,6 +101,12 @@ pub(crate) fn cg_substr_builtin(args: &Vec<Expr>, env: &[CgLocal], sigs: &[Sig],
     // piece is copied (a 200 KB source was copied per call before).
     let mut no_snap = !temp;
     for x in &args[1..] { if expr_has_call(x) { no_snap = false; } visit_expr_ref(x, &mut |y| if matches!(y, Expr::Set(..) | Expr::Inc(..)) { no_snap = false; }); }
+    let float_bound = args[1..].iter().any(|a| expr_ty::expr_ty(a, env, sigs) == Ty::F64);
+    let unowned_float_source = float_bound && !temp;
+    // A literal has static lifetime even when a bound calls user code.
+    // For other typed float calls the checker admits only numeric leaves,
+    // so a borrowed local cannot be changed by evaluating those bounds.
+    if unowned_float_source { no_snap = true; }
     if args[1..].iter().any(|a|expr_ty::expr_ty(a,env,sigs)==Ty::Dyn) {
         // Dyn position/length: integers exact, floats truncate toward
         // zero (Harbour parity), a non-numeric is Harbour's catchable
@@ -142,9 +159,9 @@ pub(crate) fn cg_substr_builtin(args: &Vec<Expr>, env: &[CgLocal], sigs: &[Sig],
         cg_value::cg_value(&args[0],env,sigs,strs,out,target);
         if no_snap { out.push_str("    sub $48, %rsp\n    mov %rax, 8(%rsp)\n    mov %rdx, 16(%rsp)\n"); } else { out.push_str("    sub $48, %rsp\n    mov %rax, (%rsp)\n    mov %rax, %rdi\n    mov %rdx, %rsi\n    call hbc_strcpy\n    mov %rax, 8(%rsp)\n    mov %rdx, 16(%rsp)\n"); }
         if temp { out.push_str("    mov (%rsp), %rdi\n    call hbc_freestr\n"); }
-        cg_expr(&args[1],env,sigs,strs,out,target);
+        emit_typed_bound(&args[1],env,sigs,strs,out,target);
         out.push_str("    mov %rax, 24(%rsp)\n");
-        if args.len()==3 { cg_expr(&args[2],env,sigs,strs,out,target); out.push_str("    mov %rax, %rcx\n"); }
+        if args.len()==3 { emit_typed_bound(&args[2],env,sigs,strs,out,target); out.push_str("    mov %rax, %rcx\n"); }
         else { out.push_str("    movabs $9223372036854775807, %rcx\n"); }
         out.push_str(if no_snap {"    mov 8(%rsp), %rdi\n    mov 16(%rsp), %rsi\n    mov 24(%rsp), %rdx\n    call hbc_substr\n    add $48, %rsp\n"} else {"    mov 8(%rsp), %rdi\n    mov 16(%rsp), %rsi\n    mov 24(%rsp), %rdx\n    call hbc_substr\n    mov %rax, 32(%rsp)\n    mov %rdx, 40(%rsp)\n    mov 8(%rsp), %rdi\n    call hbc_freestr\n    mov 32(%rsp), %rax\n    mov 40(%rsp), %rdx\n    add $48, %rsp\n"});
     }

@@ -101,7 +101,7 @@ grid.write_text('\n'.join(lines) + '\n', encoding='utf-8')
 paired(grid, oracle(grid, 'grid'), 'grid-312-cases')
 
 # Named conservative limits, no panic or output artifact. These include
-# values Harbour accepts (float/Dyn indices), rather than calling every
+# values Harbour accepts (unsupported index shapes), rather than calling every
 # rejection a Harbour error.
 for src in sorted(root.glob('*-neg.prg')):
     exe = a.output / (src.stem + '.program')
@@ -112,7 +112,7 @@ for src in sorted(root.glob('*-neg.prg')):
     (a.output / (src.stem + '.stderr')).write_bytes(result.stderr)
     rows.append({'name': src.stem, 'named_rejection': True, 'exit': 1})
 
-assert len(list(root.glob('*-neg.prg'))) == 9
+assert len(list(root.glob('*-neg.prg'))) == 7
 # Known error-path limitation, not counted as a successful compatibility
 # case and deliberately not pinned to a nonzero leak as a desired outcome.
 known_limits = []
@@ -132,8 +132,8 @@ for target in ['linux'] + (['windows'] if a.wine else []):
     print(label, 'KNOWN LIMIT final hb_memcheck=' + str(balance), flush=True)
 summary = {'known_limits': known_limits, 'compiler_sha256': hashlib.sha256(a.compiler.read_bytes()).hexdigest(),
            'same_source_programs': 11, 'diagnostic_wrappers': 7,
-           'grid_programs': 1, 'grid_cases': 312, 'named_rejections': 9,
+           'grid_programs': 1, 'grid_cases': 312, 'named_rejections': 7,
            'rows': rows,
-           'limits': 'integer position/count, typed byte strings; Wine is not native Windows; no native Mac run'}
+           'limits': 'legacy integer and Dyn cases; typed F64 uses the separate gate; Wine is not native Windows; no native Mac run'}
 (a.output / 'summary.json').write_text(json.dumps(summary, indent=2) + '\n')
 print('PASS', len(rows), 'recorded executions/rejections')
