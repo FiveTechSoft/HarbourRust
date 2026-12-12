@@ -264,6 +264,9 @@ pub(crate) fn type_expr_call_strfile(id: &str, args: &[Expr], env: &mut [Local],
                     if seen.contains(&vn.as_str()) {return Err(format!("line {}: hb_fnamesplit's `@` outputs must be distinct variables in this increment",n));}
                     seen.push(vn.as_str());
                 }
+                // The parser also represents an omitted argument as NIL.
+                // Neither form names a destination; codegen passes zero.
+                Expr::Nil => {},
                 _ => return Err(format!("line {}: hb_fnamesplit's outputs must be `@` variables in this increment",n)),
             }
         }
