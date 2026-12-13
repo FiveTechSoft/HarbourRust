@@ -151,6 +151,11 @@ pub(crate) fn handles(id: &str) -> bool {
 /// which maps to Linux O_RDWR without create, truncate or sharing flags.
 /// FCreate with an explicit zero attribute uses the same flags as before.
 pub(crate) fn cg_fcreate_fopen_builtin(id: &str, args: &Vec<Expr>, env: &[CgLocal], sigs: &[Sig], strs: &mut Vec<String>, out: &mut String, target: Target) {
+    if is_builtin(id,"fcreate") && expr_ty::expr_ty(&args[0],env,sigs)==Ty::Dyn {
+        cg_value::cg_value(&args[0],env,sigs,strs,out,target);
+        out.push_str("    call hbc_fileio_create_dyn_path\n");
+        return;
+    }
     let a=&args[0]; let temp=expr_ty::expr_ty(a,env,sigs)==Ty::StrOwn&&!matches!(a,Expr::Var(_));
     cg_value::cg_value(a,env,sigs,strs,out,target);
     out.push_str("    sub $32, %rsp\n    mov %rax, (%rsp)\n    mov %rax, %rdi\n    mov %rdx, %rsi\n");

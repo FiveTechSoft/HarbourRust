@@ -145,6 +145,13 @@ pub(crate) fn cg_fwrite_builtin(args: &Vec<Expr>, env: &[CgLocal], sigs: &[Sig],
     cg_expr(&args[0],env,sigs,strs,out,target);
     if expr_ty::expr_ty(&args[0],env,sigs)==Ty::Dyn {out.push_str("    call hbc_dyn_to_i64\n");}
     out.push_str("    sub $32, %rsp\n    mov %rax, (%rsp)\n");
+    if expr_ty::expr_ty(&args[1],env,sigs)==Ty::Dyn {
+        cg_value::cg_value(&args[1],env,sigs,strs,out,target);
+        out.push_str("    mov %rax, 8(%rsp)\n    mov %rdx, 16(%rsp)\n    mov (%rsp), %rdi\n    call hbc_fileio_write_dyn_data\n    mov %rax, 24(%rsp)\n");
+        super::cg_dyn_stack_release::cg_dyn_stack_release(out,8,false);
+        out.push_str("    mov 24(%rsp), %rax\n    xor %edx, %edx\n    add $32, %rsp\n");
+        return;
+    }
     let a=&args[1];let temp=expr_ty::expr_ty(a,env,sigs)==Ty::StrOwn&&!matches!(a,Expr::Var(_));
     cg_value::cg_value(a,env,sigs,strs,out,target);
     out.push_str("    mov %rax, 8(%rsp)\n    mov %rax, %rsi\n    mov (%rsp), %rdi\n    call hbc_fileio_write\n    mov %rax, 16(%rsp)\n");

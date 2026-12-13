@@ -98,7 +98,17 @@ pub(crate) fn type_expr_call_strfile(id: &str, args: &[Expr], env: &mut [Local],
         for (i,a) in args.iter().enumerate() {
             let t=type_expr(a,env,sigs,n)?;
             let string=(i==0&&(is_builtin(id,"fcreate")||is_builtin(id,"fopen"))) || (i==1&&is_builtin(id,"fwrite"));
-            if if string {!matches!(t,Ty::Str|Ty::StrOwn)} else {t!=Ty::I64 && !(i==0 && t==Ty::Dyn && matches!(a,Expr::Var(_)))} { return Err(format!("line {}: `{}` requires typed strings and integer handles (Dyn variables checked at runtime)",n,id)); }
+            let profile = DECIMAL_LOCAL_PROFILE.with(|v| v.get()) && !MACRO_CONTEXT.with(|v| v.get())
+                && !super::method_results::active() && !shared_local::active() && !IN_BLOCK.with(|v| v.get());
+            let method = super::CUR_METHOD_CLASS.with(|v| v.get());
+            let dyn_text = string && t == Ty::Dyn && profile && method >= 0 &&
+                ((is_builtin(id,"fcreate") && args.len() == 1 && matches!(a, Expr::Var(v)
+                    if super::CUR_PARAMS.with(|p| p.borrow().contains(v)) && !static_dyn(v)
+                    && env.iter().rev().find(|l| l.name == *v).is_some_and(|l| !l.byref)))
+                || (is_builtin(id,"fwrite") && i == 1 && type_expr(&args[0],env,sigs,n)? == Ty::I64
+                    && matches!(a, Expr::SelfGet(v) if super::virtual_lookup(method as u32, v).is_none()
+                        && super::data_lookup(method as u32, v).is_some())));
+            if if string {!dyn_text && !matches!(t,Ty::Str|Ty::StrOwn)} else {t!=Ty::I64 && !(i==0 && t==Ty::Dyn && matches!(a,Expr::Var(_)))} { return Err(format!("line {}: `{}` requires typed strings and integer handles (Dyn variables checked at runtime)",n,id)); }
             apply_moves(a,env,sigs,false);
         }
         // Zero may abort the external runtime; dynamic counts and

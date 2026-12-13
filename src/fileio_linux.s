@@ -70,6 +70,43 @@ hbc_fileio_write:
     xor %eax, %eax
     xor %edx, %edx
     ret
+# Borrow the existing tagged path; neither branch takes ownership.
+hbc_fileio_create_dyn_path:
+    cmp $2, %al
+    je .Lfileio_dyn_path_string
+    cmp $4, %al
+    jne .Lfileio_dyn_path_invalid
+.Lfileio_dyn_path_string:
+    test %rdx, %rdx
+    je .Lfileio_dyn_path_invalid
+    mov %rdx, %rdi
+    mov -8(%rdx), %rsi
+    mov $578, %edx
+    jmp hbc_fileio_open
+.Lfileio_dyn_path_invalid:
+    movq $0, hbc_ferror_value(%rip)
+    mov $-1, %rax
+    xor %edx, %edx
+    ret
+
+# Current DATA snapshot stays alive in the caller until the write returns.
+hbc_fileio_write_dyn_data:
+    cmp $2, %al
+    je .Lfileio_dyn_data_string
+    cmp $4, %al
+    jne .Lfileio_dyn_data_invalid
+.Lfileio_dyn_data_string:
+    test %rdx, %rdx
+    je .Lfileio_dyn_data_invalid
+    mov %rdx, %rsi
+    mov -8(%rdx), %rdx
+    jmp hbc_fileio_write
+.Lfileio_dyn_data_invalid:
+    movq $0, hbc_ferror_value(%rip)
+    xor %eax, %eax
+    xor %edx, %edx
+    ret
+
 # rdi=fd. Return logical.
 hbc_fileio_close:
     mov $3, %eax
