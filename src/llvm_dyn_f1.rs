@@ -20,6 +20,7 @@ pub(super) fn compile(
     branches: bool,
     calls: bool,
     leaf_flow: bool,
+    for_driver: bool,
 ) -> Result<(), String> {
     // The full parser rewrites some constructs and folds constant subtrees.
     // Check the source token surface first so a rewrite cannot admit them.
@@ -53,6 +54,39 @@ pub(super) fn compile(
             return Err(reject(line, "statements after RETURN are outside F1"));
         }
         let (rest, condition) = match &tokens[..] {
+            [Tok::KwFor, Tok::Ident(_), Tok::Assign, bounds @ ..] if for_driver && !leaf => {
+                fn signed_literal(ts: &[Tok]) -> bool {
+                    matches!(ts, [Tok::Int(_)] | [Tok::Minus, Tok::Int(_)])
+                }
+                let split = bounds.iter().position(|t| *t == Tok::KwTo).ok_or_else(|| {
+                    reject(
+                        line,
+                        "F6 requires literal integer FOR bounds and implicit STEP",
+                    )
+                })?;
+                if !signed_literal(&bounds[..split]) || !signed_literal(&bounds[split + 1..]) {
+                    return Err(reject(
+                        line,
+                        "F6 requires literal integer FOR bounds and implicit STEP",
+                    ));
+                }
+                for (side, tokens) in [("lower", &bounds[..split]), ("upper", &bounds[split + 1..])]
+                {
+                    let signed_min = match tokens {
+                        [Tok::Minus, Tok::Int(n)] => n.parse::<u64>() == Ok(1u64 << 63),
+                        [Tok::Int(n)] => n.parse::<i64>() == Ok(i64::MIN),
+                        _ => false,
+                    };
+                    if signed_min {
+                        return Err(reject(
+                            line,
+                            &format!("F6 excludes i64::MIN as the {side} FOR bound"),
+                        ));
+                    }
+                }
+                continue;
+            }
+            [Tok::KwNext] if for_driver && !leaf => continue,
             [Tok::KwIf, rest @ ..] if branches => (rest, true),
             [Tok::KwElse | Tok::KwEndif] if branches => continue,
             [Tok::KwWhile, rest @ ..] if loops => (rest, true),
@@ -140,6 +174,7 @@ pub(super) fn compile(
         branches,
         helper,
         leaf_flow,
+        for_driver,
     )?;
     let mut runtime = real_main_emit::llvm_runtime(Target::Linux);
     runtime.push_str("\n.globl hbc_trace_top\n.text\nhbc_aclone_alloc:\n    jmp hbc_alloc\n");
@@ -155,6 +190,8 @@ struct Emitter {
     slots: BTreeMap<String, String>,
     callee: Option<String>,
     leaf_name: Option<String>,
+    for_driver: bool,
+    in_for: bool,
 }
 
 impl Emitter {
@@ -244,9 +281,11 @@ fn emit(
     branches: bool,
     helper: Option<&Func>,
     leaf_flow: bool,
+    for_driver: bool,
 ) -> Result<String, String> {
     let mut g = Emitter {
         callee: helper.map(|f| f.name.clone()),
+        for_driver,
         ..Emitter::default()
     };
     g.ir.push_str("define i64 @ll_main() {\nentry:\n");
@@ -307,7 +346,10 @@ fn emit_stmts(
                 return Err(reject(line, "declare numeric locals before the loop"))
             }
             Stmt::Assign(_, n, Expr::Call(f, args))
-                if !in_loop && !in_arm && g.leaf_name.is_none() && g.callee.as_ref() == Some(f) =>
+                if (!in_loop || g.in_for)
+                    && !in_arm
+                    && g.leaf_name.is_none()
+                    && g.callee.as_ref() == Some(f) =>
             {
                 let [arg @ Expr::Var(_)] = &args[..] else {
                     return Err(reject(line, "F4 requires one numeric local argument"));
@@ -364,6 +406,75 @@ fn emit_stmts(
             }
             Stmt::If(..) if branches => {
                 return Err(reject(line, "F3 requires top-level IF with numeric <"))
+            }
+            Stmt::For(_, counter, start, end, step, body)
+                if g.for_driver && !in_loop && !in_arm && g.leaf_name.is_none() =>
+            {
+                let (Expr::Int(first), Expr::Int(last), Expr::Int(one)) = (start, end, step) else {
+                    return Err(reject(line, "F6 FOR bounds must be signed integers"));
+                };
+                let first = first
+                    .parse::<i64>()
+                    .map_err(|_| reject(line, "F6 FOR bounds must be signed integers"))?;
+                let last = last
+                    .parse::<i64>()
+                    .map_err(|_| reject(line, "F6 FOR bounds must be signed integers"))?;
+                if first == i64::MIN || last == i64::MIN {
+                    let side = if first == i64::MIN { "lower" } else { "upper" };
+                    return Err(reject(
+                        line,
+                        &format!("F6 excludes i64::MIN as the {side} FOR bound"),
+                    ));
+                }
+                if last == i64::MAX {
+                    return Err(reject(line, "F6 excludes i64::MAX as the upper FOR bound: final increment would overflow"));
+                }
+                if one != "1" {
+                    return Err(reject(line, "F6 requires implicit STEP"));
+                }
+                if !body.iter().all(|st| match st {
+                    Stmt::Assign(_, n, _) => n != counter,
+                    Stmt::Print(..) => true,
+                    _ => false,
+                }) {
+                    return Err(reject(
+                        line,
+                        "F6 FOR body allows only assignments to other locals and output",
+                    ));
+                }
+                let slot = g
+                    .slots
+                    .get(counter)
+                    .ok_or_else(|| reject(line, "declare the FOR counter first"))?
+                    .clone();
+                let init = g.value(start, line)?;
+                let tag = g.next;
+                g.next += 1;
+                writeln!(
+                    g.ir,
+                    "  store %f1_cell {init}, ptr {slot}\n  br label %f6_test{tag}\nf6_test{tag}:"
+                )
+                .unwrap();
+                if traced {
+                    g.trace(line, origins);
+                }
+                let cell = g.temp(format_args!("load %f1_cell, ptr {slot}"));
+                let value = g.temp(format_args!("extractvalue %f1_cell {cell}, 0"));
+                let within = g.temp(format_args!("icmp sle i64 {value}, {last}"));
+                writeln!(
+                    g.ir,
+                    "  br i1 {within}, label %f6_body{tag}, label %f6_done{tag}\nf6_body{tag}:"
+                )
+                .unwrap();
+                g.in_for = true;
+                emit_stmts(g, body, origins, traced, loops, branches, true, false)?;
+                g.in_for = false;
+                let next = g.temp(format_args!("call %f1_cell @f1_addsub(%f1_cell {cell}, %f1_cell {{i64 1, i8 10, i1 false}}, i1 false)"));
+                writeln!(
+                    g.ir,
+                    "  store %f1_cell {next}, ptr {slot}\n  br label %f6_test{tag}\nf6_done{tag}:"
+                )
+                .unwrap();
             }
             Stmt::While(_, Expr::Cmp(CmpOp::Lt, lhs, rhs), body) if loops && !in_loop => {
                 let tag = g.next;
