@@ -55,15 +55,10 @@
 // argument -- in BOTH gate modes, with no target gate on this path.
 // A Dyn argument never reaches the arm (compile error, not a
 // runtime branch).
-// Semantics (tests/descend-func/README.md, oracle Harbour 3.2
-// rtl/descend.c): a string maps every byte b to 256-b into an owned
-// copy (length preserved; a single NUL byte maps to NUL through the
-// formula); a date returns the integer 5231808 - julian day (the
-// packed civil date goes through hbc_date_days plus the 1970-01-01
-// anchor JDN 2440588); a number returns -value as a double (default
-// 10.2 metadata); a logical flips. The Str/StrOwn branch frees a
-// temporary owned argument with hbc_freestr after the call (the
-// `temp` spill); a Var argument is not freed.
+// Observable cases and known limits: tests/descend-func/README.md
+// and tests/descend1/README.md. Here the Str/StrOwn branch releases
+// a temporary owned argument after the helper call (the `temp` spill);
+// a Var argument is not freed.
 // Coverage on the before binary BEFORE the move
 // (~/workspace/hr-gate130/cov-before/, covcheck130.py, both modes):
 // 12 probes -- str literal (`Asc(Descend("A"))` -> 191, 1
