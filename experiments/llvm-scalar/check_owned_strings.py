@@ -27,6 +27,17 @@ CASES = ['strconcat', 'strrepeat', 'strempty', 'strnul', 'strbalance',
 # rejected exactly like the base compiler (depth-0 declarations only).
 DELTA_CASES = ['strnested', 'strprintconcat', 'strprintorder', 'strprintnested',
              'strprintoutmulti', 'strprinteffect']
+# Captured from pinned Harbour 694428e1 with hbmk2 -q0 -gtstd.
+# The default backend does not admit every string copy yet, so do not use
+# its diagnostics or stdout as the reference for these LLVM-only cases.
+COPY_CASES = {
+    'strcopyborrowed': (b'\nabc\nabc', 0),
+    'strcopyowned': (b'\nabcd\nabcd', 1),
+    'strcopyreplace': (b'\nabc\nabcX', 1),
+    'strcopyself': (b'\nabc', 0),
+    'strcopybinary': (b'a\x00bc |  |', 2),
+}
+DELTA_CASES.extend(COPY_CASES)
 BLOCK_REJECT = 'strblocklocal'
 BLOCK_REJECT_SOURCE = 'procedure main()\nlocal i\nfor i := 1 to 4\nif .t.\nlocal s := "x"\ns := s + "a"\n? s\nendif\nnext\nreturn\n'
 rows = 0
@@ -62,6 +73,8 @@ for case in DELTA_CASES:
     text = text.replace('define i64 @ll_main()', '@hbc_mem_allocs = external dso_local global i64\n@hbc_mem_frees = external dso_local global i64\ndefine i64 @ll_main()', 1)
     assert text.count('ret i64 0') == 1
     text = text.replace('ret i64 0', '%d_a = load i64, ptr @hbc_mem_allocs\n  %d_f = load i64, ptr @hbc_mem_frees\n  %d_d = sub i64 %d_a, %d_f\n  call void @rt_int(i64 %d_d)\n  ret i64 0', 1)
+    if case in COPY_CASES:
+        assert text.count('call ptr @rt_strcpy(') == COPY_CASES[case][1], case
     ir.write_text(text)
     subprocess.run(['python3', 'llvm_aot.py', f'run/{case}-d.ll', f'run/{case}-d.o'], check=True, env=dict(os.environ))
     subprocess.run(['python3', 'link_runtime.py', f'run/{case}-d.ll.runtime.s'], check=True)
@@ -69,11 +82,29 @@ for case in DELTA_CASES:
     subprocess.run(['objcopy', '--globalize-symbol', 'hbc_mem_allocs', '--globalize-symbol', 'hbc_mem_frees', f'run/{case}-d-rt.o'], check=True)
     subprocess.run(['ld', '-o', f'run/{case}-d-llvm', f'run/{case}-d.o', f'run/{case}-d-rt.o'], check=True)
     r = subprocess.run([f'run/{case}-d-llvm'], capture_output=True, timeout=60)
-    delta = r.stdout.split()[-1]
-    assert r.returncode == 0 and delta == b'0', (case, r.stdout)
+    assert r.returncode == 0 and not r.stderr, (case, r.returncode, r.stderr)
+    if case in COPY_CASES:
+        assert r.stdout == COPY_CASES[case][0] + b'         0', (case, r.stdout)
+    else:
+        assert r.stdout.split()[-1] == b'0', (case, r.stdout)
     print(f'PASS {case} exact output and delta=0 (direct counters)')
 
 pathlib.Path(f'run/{BLOCK_REJECT}.prg').write_text(BLOCK_REJECT_SOURCE)
 r = subprocess.run([hbc, f'run/{BLOCK_REJECT}.prg', f'run/{BLOCK_REJECT}.ll', '--experimental-llvm'], capture_output=True)
 assert r.returncode == 1 and b'borrowed constant string reassignment unsupported' in r.stderr, (BLOCK_REJECT, r.returncode, r.stderr)
 print(f'PASS {BLOCK_REJECT} rejects like base (block-local declaration)')
+
+# NIL is still observable and is not silently reinterpreted as a string.
+# A local list desugars to the same sequence of NIL declarations.
+for decl in ('LOCAL dst', 'LOCAL i, dst, other'):
+    for rhs in ('"value"', 'src'):
+        src = pathlib.Path('run/strcopyreject.prg')
+        src.write_text(f'PROCEDURE Main()\nLOCAL src := "s"\n{decl}\ndst := {rhs}\n? dst\nRETURN\n')
+        r = subprocess.run([hbc, str(src), 'run/strcopyreject.ll', '--experimental-llvm'], capture_output=True)
+        assert r.returncode == 1 and b'expression unsupported: Nil' in r.stderr, (decl, rhs, r.stderr)
+print('PASS NIL destinations stay outside the string-copy route (four forms)')
+
+src.write_text('PROCEDURE Main()\nLOCAL src := "s", dst := "d"\nsrc := src + "1"\ndst := dst + src\n? dst\nRETURN\n')
+r = subprocess.run([hbc, str(src), 'run/strcopyreject.ll', '--experimental-llvm'], capture_output=True)
+assert r.returncode == 1 and b'string alias `src` outside this increment' in r.stderr, r.stderr
+print('PASS no new cross-local operands in assignment concat')

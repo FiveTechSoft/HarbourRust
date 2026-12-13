@@ -457,6 +457,8 @@ thread_local! {
     static DYN_SEND_LINUX: std::cell::Cell<bool> = const { std::cell::Cell::new(true) };
     static INKEY_WIN: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     static LLVM_CONSOLE_SIDECAR: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    // Direct string-local copies currently have a Linux x86-64 AOT helper.
+    static LLVM_STRING_COPY: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     static CURDIR_LINUX_NATIVE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 // Ordinary native backend (Linux or Windows, not Mach-O, not LLVM).
 static ORDINARY_NATIVE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
@@ -5091,8 +5093,14 @@ fn check_stmts(stmts: &[Stmt], env: &mut Vec<Local>, sigs: &mut Vec<Sig>, ret: &
                         return Err(format!("line {}: storing a cell of the mixed array `{}` into a variable is not in this increment (the cell owns its payload; use it in place: printing, ValType, HB_ISNUMERIC/HB_ISARRAY)", n, v));
                     }
                 }
-                // RHS is evaluated first; a Str source variable moves.
+                // RHS is evaluated first. Only the AOT copy route below
+                // borrows a source local in a direct string assignment.
                 let t = type_expr(e, env, sigs, *n)?;
+                let llvm_str_copy = LLVM_STRING_COPY.with(|v| v.get())
+                    && matches!(e, Expr::Var(src) if src != id
+                        && env.iter().any(|x| x.name == *src && matches!(x.ty, Ty::Str | Ty::StrOwn) && !x.byref)
+                        && !CUR_PARAMS.with(|p| p.borrow().iter().any(|x| x == src || x == id)))
+                    && env.iter().any(|x| x.name == *id && matches!(x.ty, Ty::Str | Ty::StrOwn) && !x.byref);
                 if let Expr::Var(v) = e {
                     if *v != *id {
                         if let Some(_) = env.iter().find(|x| x.name == *v && x.byref && matches!(x.ty, Ty::Str | Ty::StrOwn) && module_static::current(&x.name) != Some(Ty::StrOwn)) {
@@ -5100,7 +5108,7 @@ fn check_stmts(stmts: &[Stmt], env: &mut Vec<Local>, sigs: &mut Vec<Sig>, ret: &
                         }
                     }
                 }
-                apply_moves(e, env, sigs, true);
+                apply_moves(e, env, sigs, !llvm_str_copy);
                 let idx = match env.iter().position(|v| v.name == *id) {
                     Some(k) => k,
                     None => return Err(format!("line {}: assignment to undeclared variable `{}` (declare it with `local` first)", n, id)),
@@ -5210,6 +5218,10 @@ fn check_stmts(stmts: &[Stmt], env: &mut Vec<Local>, sigs: &mut Vec<Sig>, ret: &
                     }
                     env[idx].ty = t;
                     env[idx].moved = false;
+                } else if llvm_str_copy && env[idx].ty == Ty::Str && t == Ty::StrOwn {
+                    // LLVM route only: a constant-born string slot receives
+                    // an owned string local as a deep copy (rt_strcpy); the
+                    // source keeps its value. Other routes keep the mismatch.
                 } else if env[idx].ty != t {
                     if module_static::is_module_binding(id) {
                         // Probe pA6b: Harbour re-tags STATIC cells
@@ -10974,6 +10986,8 @@ fn real_main() {
     MACHO_ARM64.with(|v| v.set(macho_arm64));
     CURDIR_LINUX_NATIVE.with(|v| v.set(!macho && !llvm && matches!(target, Target::Linux)));
     EXIT_LLVM_MODE.with(|v|v.set(llvm));
+    LLVM_STRING_COPY.with(|v| v.set(llvm && matches!(target, Target::Linux)
+        && cfg!(all(target_os="linux", target_arch="x86_64"))));
     ORDINARY_NATIVE.with(|v| v.set(!macho && !llvm));
     DYN_SEND_LINUX.with(|v| v.set(!macho && !macho_arm64 && !llvm && matches!(target, Target::Linux)));
     DIRMAKE_WIN.with(|v| v.set(!macho && !llvm && matches!(target, Target::Windows)));

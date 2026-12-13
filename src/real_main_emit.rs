@@ -86,7 +86,7 @@ pub(crate) fn real_main_emit(pos: &Vec<&String>, target: Target, macho: bool, ma
 if llvm {
     if FILE_USED.with(|v|v.get()) {eprintln!("error: FILE/SET DEFAULT/PATH are not implemented by the experimental LLVM backend");process::exit(1);}
     match llvm_scalar::emit(&funcs, &sigs, target, llvm_trace) {
-        Ok(ir) => { fs::write(pos[1], ir).unwrap();
+        Ok(ir) => { fs::write(pos[1], &ir).unwrap();
             // The unchanged feasibility workflow builds this compiler on Darwin
             // ARM64, while keeping --target=linux for the portable LLVM AST.
             // Choose only the sidecar ABI by host; native emitters are untouched.
@@ -107,6 +107,11 @@ if llvm {
                 rt.push_str("\n.text\n.globl rt_console_begin\nrt_console_begin:\n    movq $1, hbc_console_mode(%rip)\n    ret\n.globl rt_console_end\nrt_console_end:\n    sub $8, %rsp\n    call hbc_gtstd_finish\n    add $8, %rsp\n    movq $0, hbc_console_mode(%rip)\n    ret\n");
             }
             rt = rt.replace("call hbc_fn_main", "call ll_main");
+            // Linux x86-64 hbc_strcpy already takes ptr/len in rdi/rsi and
+            // returns the independent allocation in rax.
+            if ir.contains("declare ptr @rt_strcpy(") {
+                rt.push_str("\n.text\n.globl rt_strcpy\nrt_strcpy:\n    jmp hbc_strcpy\n");
+            }
             rt.push_str("\n.globl hbc_trace_top\n");
             // Same hbc_aclone_alloc stub the main path appends (VAS never
             // active on the LLVM path): the unpruned sidecar references it

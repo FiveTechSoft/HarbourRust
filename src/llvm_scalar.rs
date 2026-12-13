@@ -413,11 +413,6 @@ impl Ir {
   match e {
    Expr::Var(n) if self.owned.contains_key(n) || self.strings.contains_key(n) => {
     if n!=target {return Err(format!("LLVM scalar: string alias `{}` outside this increment",n));}
-    if let Some(t)=self.strings.get(n).cloned() {
-     let k=self.globals.len();let bytes=t.as_bytes();
-     self.globals.push(format!("@str{} = private constant [{} x i8] c\"{}\"",k,bytes.len(),bytes.iter().map(|b|format!("\\{:02X}",b)).collect::<String>()));
-     return Ok((format!("@str{}",k),bytes.len().to_string(),false));
-    }
     let (ps,ls,_)=self.owned[n].clone();
     let p=self.tmp();self.line(format!("{} = load ptr, ptr {}",p,ps));
     let l=self.tmp();self.line(format!("{} = load i64, ptr {}",l,ls));
@@ -660,7 +655,19 @@ impl Ir {
   Stmt::Assign(_,n,e) if self.owned.contains_key(n)=>{
    // s := s is the identity: no load, no free, no store.
    if !matches!(e,Expr::Var(v) if v==n) {
-    let (vp,vl,own)=self.strval(n,e)?;
+    let (vp,vl,own)=match e {
+     // A runtime slot can hold either borrowed bytes or a heap allocation.
+     // Copy its bytes before clearing the target; never borrow its buffer.
+     Expr::Var(src) if LLVM_STRING_COPY.with(|v| v.get()) && self.owned.contains_key(src) => {
+      let (sp,sl,_)=self.owned[src].clone();
+      let p=self.tmp();self.line(format!("{} = load ptr, ptr {}",p,sp));
+      let len=self.tmp();self.line(format!("{} = load i64, ptr {}",len,sl));
+      let copy=self.tmp();self.line(format!("{} = call ptr @rt_strcpy(ptr {}, i64 {})",copy,p,len));
+      (copy,len,true)
+     },
+     // Read-only literals and immutable bindings can keep borrowed bytes.
+     _=>self.strval(n,e)?,
+    };
     let (ps,ls,fs)=self.owned[n].clone();
     // Compute before freeing: a self-concat reads the previous value first.
     let of=self.tmp();self.line(format!("{} = load i64, ptr {}",of,fs));
@@ -770,5 +777,6 @@ pub fn emit(funcs:&[Func],sigs:&[Sig],target:Target,traced:bool)->Result<String,
  }
 ir.fname=f.name.clone();ir.void_return=ir.voids.contains(&f.name);let begin=ir.out.len();ir.out.push_str(&format!("define {} @ll_{}({}) {{\nentry:\n",if ir.void_return{"void"}else{"i64"},f.name,f.params.iter().enumerate().map(|(i,_)|format!("i64 %arg{}",i)).collect::<Vec<_>>().join(", ")));if traced {ir.frame=ir.tmp();ir.line(format!("{} = alloca [3 x i64]",ir.frame));let old=ir.tmp();ir.line(format!("{} = load ptr, ptr @hbc_trace_top",old));ir.line(format!("store ptr {}, ptr {}",old,ir.frame));let text=ir.tmp();let len=ir.tmp();ir.line(format!("{} = getelementptr [3 x i64], ptr {}, i64 0, i64 1",text,ir.frame));ir.line(format!("{} = getelementptr [3 x i64], ptr {}, i64 0, i64 2",len,ir.frame));ir.line(format!("store ptr null, ptr {}",text));ir.line(format!("store i64 0, ptr {}",len));ir.line(format!("store volatile ptr {}, ptr @hbc_trace_top",ir.frame));}ir.trace_at(f.stmts.first().map(stmt_line).unwrap_or(0));for n in &f.params{let p=ir.tmp();ir.line(format!("{} = alloca i64",p));ir.vars.insert(n.clone(),p);}for(i,p)in f.params.iter().enumerate(){if matches!(sigs.iter().find(|s|s.name==f.name).unwrap().params[i],Ty::Bool){ir.bools.insert(p.clone());}let ptr=ir.ptr(p)?;ir.line(format!("store i64 %arg{}, ptr {}",i,ptr));}if !ir.stmts(&f.stmts)?{ir.free_owned();ir.unlink();ir.line(if ir.void_return{"ret void".into()}else{"ret i64 0".into()});}let idx=begin+ir.out[begin..].find("entry:\n").unwrap()+7;ir.out.insert_str(idx,&ir.allocas.concat());ir.out.push_str("}\n");}
  // The experimental AOT linker includes the trace global in this executable; no DSO runtime.
- Ok(format!("{}\n{}\n@hbc_trace_top = external dso_local global ptr\ndeclare void @rt_inc_error() noreturn\ndeclare void @rt_bound_error() noreturn\ndeclare void @rt_console_begin()\ndeclare void @rt_console_end()\ndeclare void @rt_nl()\ndeclare void @rt_sep()\ndeclare void @rt_str(ptr, i64)\ndeclare void @rt_pstrt(ptr, i64)\ndeclare void @rt_pflush()\ndeclare void @rt_pdrop()\ndeclare void @rt_psep()\ndeclare void @rt_int(i64)\ndeclare void @rt_computed(i64)\ndeclare ptr @rt_strcat(ptr, i64, ptr, i64)\ndeclare void @rt_freestr(ptr)\ndeclare {{i64,i1}} @llvm.sadd.with.overflow.i64(i64,i64)\n",ir.globals.join("\n"),ir.out))
+ let copy_decl=if ir.out.contains("call ptr @rt_strcpy(") {"declare ptr @rt_strcpy(ptr, i64)\n"} else {""};
+ Ok(format!("{}\n{}\n{copy_decl}@hbc_trace_top = external dso_local global ptr\ndeclare void @rt_inc_error() noreturn\ndeclare void @rt_bound_error() noreturn\ndeclare void @rt_console_begin()\ndeclare void @rt_console_end()\ndeclare void @rt_nl()\ndeclare void @rt_sep()\ndeclare void @rt_str(ptr, i64)\ndeclare void @rt_pstrt(ptr, i64)\ndeclare void @rt_pflush()\ndeclare void @rt_pdrop()\ndeclare void @rt_psep()\ndeclare void @rt_int(i64)\ndeclare void @rt_computed(i64)\ndeclare ptr @rt_strcat(ptr, i64, ptr, i64)\ndeclare void @rt_freestr(ptr)\ndeclare {{i64,i1}} @llvm.sadd.with.overflow.i64(i64,i64)\n",ir.globals.join("\n"),ir.out))
 }

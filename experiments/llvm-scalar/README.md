@@ -24,7 +24,12 @@ old value, function exit frees the remainder). Explicit binary length, so
 embedded NUL and the empty string are ordinary content. Concatenation also
 prints directly as a ?/OutStd item: leaves (constants, string locals) are
 read-only, intermediate concats are freed as they are consumed, and the
-resulting temporary is freed right after its own item prints.
+resulting temporary is freed right after its own item prints. On x86-64
+Linux AOT, a direct assignment can also copy an existing string local into
+another already initialized function-body string local. Immutable constant
+bytes may stay borrowed; values read from runtime slots get a private byte
+copy before the old target is released. The source stays usable. This does
+not add NIL stores, aliases, string arguments, or string returns.
 Arithmetic uses wrapping LLVM operations, without invented nsw/nuw promises.
 Native three-word trace frames preserve the tested diagnostic paths. See the
 dated follow-ups below for the evidence and historical configurations.
