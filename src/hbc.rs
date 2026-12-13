@@ -230,6 +230,19 @@ mod emit_strings_dispatch;
 mod foreach_lv_readonly_dispatch;
 mod prescan_dyn_dispatch;
 mod borrow_stmts_ok_dispatch;
+mod aview_expr_safe_dispatch;
+mod arena_eligibility_dispatch;
+mod round_lowering_gap_dispatch;
+mod foreach_coll_untouched_dispatch;
+mod foreach_barr_lv_ok_dispatch;
+mod object_dyn_slots_dispatch;
+mod discover_root_params_dispatch;
+mod borrow_readonly_args_dispatch;
+mod narrow_bare_date_locals_dispatch;
+mod propagate_switch_local_dispatch;
+mod rewrite_field_stmts_dispatch;
+mod prepare_variadic_headers_dispatch;
+mod mark_dynplus_rec_dispatch;
 mod check_stmt_ret_for;
 mod check_stmt_foreach_multi_loop;
 mod check_stmt_aaddsub_asizesub3;
@@ -579,54 +592,7 @@ fn dyn_num_arg_ty(e: &Expr, env: &mut [Local], sigs: &mut Vec<Sig>, n: usize) ->
 // A parent on the numeric route (e.g. `a+b+1`) un-marks its children so no
 // owned Dyn string temporary reaches an integer conversion.
 fn mark_dynplus_rec(e: &Expr, env: &mut [Local], sigs: &mut Vec<Sig>, n: usize) -> Vec<usize> {
-    let mut ins: Vec<usize> = Vec::new();
-    // A comparison accepts Dyn cells on either side (its helpers dispatch on the tags), so arithmetic operands keep their marks.
-    if let Expr::Cmp(_, a, b) = e {
-        ins.extend(mark_dynplus_rec(a, env, sigs, n));
-        ins.extend(mark_dynplus_rec(b, env, sigs, n));
-        return ins;
-    }
-    if let Expr::LAnd(a, b) | Expr::LOr(a, b) = e {
-        ins.extend(mark_dynplus_rec(a, env, sigs, n));
-        ins.extend(mark_dynplus_rec(b, env, sigs, n));
-        return ins;
-    }
-    if let Expr::LNot(a) = e {
-        ins.extend(mark_dynplus_rec(a, env, sigs, n));
-        return ins;
-    }
-    if let Expr::Bin(mop @ ('+' | '-' | '*'), a, b) = e {
-        let mut kids = mark_dynplus_rec(a, env, sigs, n);
-        kids.extend(mark_dynplus_rec(b, env, sigs, n));
-        // The two type_expr calls below are SPECULATIVE: they only feed the
-        // route decision. type_expr is not pure - typing a call marks its heap
-        // arguments moved, and the real typing pass visits these nodes again
-        // and would see a use-after-move (oracle regression: F( G( s ) + "y", 1 )
-        // with a Dyn parameter). Snapshot and restore the moved flags so the
-        // speculation leaves no trace; the marks in DYNPLUS_NODES stay (they
-        // are the point of the walk). Evidence collection into sigs is
-        // monotone and idempotent, so it needs no restore.
-        let saved_moved: Vec<bool> = env.iter().map(|v| v.moved).collect();
-        let ta = type_expr(a, env, sigs, n);
-        let tb = type_expr(b, env, sigs, n);
-        for (v, s) in env.iter_mut().zip(saved_moved.iter()) { v.moved = *s; }
-        let strish = |t: &Result<Ty, String>| matches!(t, Ok(Ty::Str | Ty::StrOwn));
-        let dynt = |t: &Result<Ty, String>| matches!(t, Ok(Ty::Dyn));
-        let mixed = matches!((&ta, &tb), (Ok(x), Ok(y)) if mul_mixed_tys(*mop, *x, *y));
-        let dd = !DBF_USED.with(|v| v.get()) && ((dynt(&ta) && dynt(&tb)) || mixed);
-        let sd = *mop == '+' && ((strish(&ta) && dynt(&tb)) || (dynt(&ta) && strish(&tb)));
-        if dd {
-            ins.extend(kids);
-            let id = e as *const Expr as usize;
-            DYNPLUS_NODES.with(|v| v.borrow_mut().insert(id));
-            ins.push(id);
-        } else if sd {
-            ins.extend(kids);
-        } else {
-            DYNPLUS_NODES.with(|v| { let mut m = v.borrow_mut(); for k in kids { m.remove(&k); } });
-        }
-    }
-    ins
+    mark_dynplus_rec_dispatch::mark_dynplus_rec_dispatch(e, env, sigs, n)
 }
 
 // Load a float value into %xmm0 (value) and %rdi (packed metadata:
@@ -1748,54 +1714,7 @@ fn parse_units(src: &str, single_unit: bool) -> Result<Prog, String> {
 // arity as inaccessible frame slots. Calls still pass their original count
 // through the existing PCount ABI; omitted slots keep the ordinary NIL pad.
 fn prepare_variadic_headers(prog:&mut Prog, ordinary_linux:bool)->Result<(),String> {
-    let mut arities=VARIADIC_HEADERS.with(|v|v.borrow().clone());
-    if arities.is_empty(){return Ok(());}
-    if !ordinary_linux || !prog.classes.is_empty() || !prog.methods.is_empty() || !prog.externs.is_empty() {
-        return Err("variadic headers require ordinary Linux without macros, classes or external functions in this increment".into());
-    }
-    let mut bad=false;
-    for f in &prog.funcs {visit_stmts_ref(&f.stmts,&mut |_|{},&mut |e| {
-        match e {
-            Expr::FuncRef(_) | Expr::BlockLit(..)=>bad=true,
-            Expr::Call(id,args)=>{
-                if id.starts_with("hb_thread") || id=="eval" {bad=true;}
-                if let Some(n)=arities.get_mut(id){*n=(*n).max(args.len());}
-            }, _=>{}
-        }
-    });}
-    if bad {return Err("variadic headers require direct calls without threads, function references or codeblocks in this increment".into());}
-    let user_aparams=prog.funcs.iter().any(|f|f.name=="hb_aparams");
-    if !user_aparams && prog.funcs.iter().any(|f|matches!(f.name.as_str(),"pcount"|"hb_pvalue")) {
-        let mut snapshot=false;
-        for f in &prog.funcs {if arities.contains_key(&f.name) {visit_stmts_ref(&f.stmts,&mut |st| {if matches!(st,Stmt::Local(_,_,Expr::Call(id,args))if id=="hb_aparams"&&args.is_empty()){snapshot=true;}},&mut |_|{});}}
-        if snapshot {return Err("hb_AParams snapshot lowering cannot use overridden PCount or hb_PValue in this increment".into());}
-    }
-    fn snapshots(ss:&mut Vec<Stmt>,next:&mut usize) {
-        let mut out=Vec::new();
-        let mut declarations=true;
-        for st in std::mem::take(ss) {
-            if !matches!(st,Stmt::Local(..)|Stmt::Static(..)) {declarations=false;}
-            if let Stmt::Local(n,id,Expr::Call(name,args))=&st {
-                if declarations && name=="hb_aparams" && args.is_empty() {
-                    let(n,id)=(*n,id.clone());let counter=format!("$aparams{}",next);*next+=1;
-                    out.push(Stmt::Local(n,id.clone(),Expr::DArrNew));
-                    out.push(Stmt::Local(n,counter.clone(),Expr::Int("0".into())));
-                    out.push(Stmt::For(n,counter.clone(),Expr::Int("1".into()),Expr::Call("pcount".into(),vec![]),Expr::Int("1".into()),vec![Stmt::AAdd(n,id,Expr::Call("hb_pvalue".into(),vec![Expr::Var(counter)]))]));
-                    continue;
-                }
-            }
-            out.push(st);
-        }
-        *ss=out;
-    }
-    for f in &mut prog.funcs {
-        if !user_aparams && arities.contains_key(&f.name) {snapshots(&mut f.stmts,&mut 0);}
-        if let Some(max)=arities.get(&f.name) {
-            if *max>64 {return Err("variadic direct-call limit is 64 scalar arguments in this increment".into());}
-            for i in f.params.len()..*max {f.params.push(format!("$ellipsis{}",i));}
-        }
-    }
-    Ok(())
+    prepare_variadic_headers_dispatch::prepare_variadic_headers_dispatch(prog, ordinary_linux)
 }
 
 // ---------------------------------------------------------------------------
@@ -2744,55 +2663,7 @@ fn rewrite_field_expr(e: &mut Expr, declared: &std::collections::HashSet<String>
     }
 }
 fn rewrite_field_stmts(stmts: &mut [Stmt], declared: &std::collections::HashSet<String>, shadows: &mut Vec<String>) {
-    for s in stmts {
-        // --harbour-rdd: an assignment to a name the function never declares
-        // is NOT a field store in Harbour 3.2 (it assigns a memvar; measured
-        // by tests/dbf/harbour-rdd). Mark it so the checker can say so
-        // instead of the generic undefined-variable error.
-        if let Stmt::Assign(n, id, e) = s {
-            let fm = FIELD_MAP.with(|m| m.borrow().get(&id.to_ascii_lowercase()).cloned());
-            if let Some(al) = fm {
-                if !declared.contains(id.as_str()) && !shadows.iter().any(|x| x == id) {
-                    let mut e = std::mem::replace(e, Expr::Nil);
-                    rewrite_field_expr(&mut e, declared, shadows);
-                    *s = Stmt::CallStmt(*n, Expr::Call("dbffieldput".to_string(), vec![Expr::Str(id.clone()), Expr::Str(al), e]));
-                    continue;
-                }
-            }
-        }
-        if hb_rdd() {
-            if let Stmt::Assign(n, id, e) = s {
-                if !declared.contains(id.as_str()) && !shadows.iter().any(|x| x == id) {
-                    let mut e = std::mem::replace(e, Expr::Nil);
-                    rewrite_field_expr(&mut e, declared, shadows);
-                    *s = Stmt::CallStmt(*n, Expr::Call("dbffieldput".to_string(), vec![Expr::Str(id.clone()), Expr::Str("\u{1}bare".to_string()), e]));
-                    continue;
-                }
-            }
-        }
-        match s {
-            Stmt::Local(_, _, e) | Stmt::Static(_, _, e) | Stmt::Assign(_, _, e) | Stmt::MemvarSet(_, _, _, e)
-            | Stmt::CallStmt(_, e) | Stmt::SendStmt(_, e) | Stmt::Break(_, e) | Stmt::HDel(_, _, e) | Stmt::HDelAt(_, _, e)
-            | Stmt::HFill(_, _, e) | Stmt::HSetCaseMatch(_, _, e) | Stmt::SelfSet(_, _, e) | Stmt::AIns(_, _, e)
-            | Stmt::ADel(_, _, e) | Stmt::AAdd(_, _, e) | Stmt::ASize(_, _, e) => rewrite_field_expr(e, declared, shadows),
-            Stmt::Ret(_, e) => { if let Some(e) = e { rewrite_field_expr(e, declared, shadows); } }
-            Stmt::Print(_, es, _) => { for e in es { rewrite_field_expr(e, declared, shadows); } }
-            Stmt::HCopy(_, _, _, a, b) | Stmt::AFill(_, _, _, a, b) => { for e in [a, b].into_iter().flatten() { rewrite_field_expr(e, declared, shadows); } }
-            Stmt::HSet(_, _, a, b) | Stmt::ArrSet(_, _, a, b) | Stmt::AAddSub(_, _, a, b) | Stmt::ASizeSub(_, _, a, b)
-            | Stmt::SendSet(_, a, _, b) => { rewrite_field_expr(a, declared, shadows); rewrite_field_expr(b, declared, shadows); }
-            Stmt::ArrSet2(_, _, a, b, e) | Stmt::AAddSub2(_, _, a, b, e) | Stmt::ASizeSub2(_, _, a, b, e) => { rewrite_field_expr(a, declared, shadows); rewrite_field_expr(b, declared, shadows); rewrite_field_expr(e, declared, shadows); }
-            Stmt::ArrSet3(_, _, a, b, c, e) | Stmt::AAddSub3(_, _, a, b, c, e) | Stmt::ASizeSub3(_, _, a, b, c, e) => { rewrite_field_expr(a, declared, shadows); rewrite_field_expr(b, declared, shadows); rewrite_field_expr(c, declared, shadows); rewrite_field_expr(e, declared, shadows); }
-            Stmt::ArrSet4(_, _, a, b, c, d, e) => { rewrite_field_expr(a, declared, shadows); rewrite_field_expr(b, declared, shadows); rewrite_field_expr(c, declared, shadows); rewrite_field_expr(d, declared, shadows); rewrite_field_expr(e, declared, shadows); }
-            Stmt::If(_, c, t, el) => { rewrite_field_expr(c, declared, shadows); rewrite_field_stmts(t, declared, shadows); rewrite_field_stmts(el, declared, shadows); }
-            Stmt::While(_, c, b) => { rewrite_field_expr(c, declared, shadows); rewrite_field_stmts(b, declared, shadows); }
-            Stmt::For(_, _, a, b, c, body) => { rewrite_field_expr(a, declared, shadows); rewrite_field_expr(b, declared, shadows); rewrite_field_expr(c, declared, shadows); rewrite_field_stmts(body, declared, shadows); }
-            Stmt::ForEach(_, _, c, body, _) => { rewrite_field_expr(c, declared, shadows); rewrite_field_stmts(body, declared, shadows); }
-            Stmt::ForEachMulti(_, _, cs, body, _) => { for c in cs { rewrite_field_expr(c, declared, shadows); } rewrite_field_stmts(body, declared, shadows); }
-            Stmt::Switch(_, sel, arms, otherwise) => { rewrite_field_expr(sel, declared, shadows); for (_, _, b) in arms { rewrite_field_stmts(b, declared, shadows); } if let Some((_, b)) = otherwise { rewrite_field_stmts(b, declared, shadows); } }
-            Stmt::Try(_, body, catch, finally) => { rewrite_field_stmts(body, declared, shadows); if let Some((_, b)) = catch { rewrite_field_stmts(b, declared, shadows); } if let Some(b) = finally { rewrite_field_stmts(b, declared, shadows); } }
-            Stmt::HMerge(..) | Stmt::HClear(..) | Stmt::MemvarDecl(..) | Stmt::MemvarUse(..) | Stmt::Exit(_) | Stmt::Loop(_) | Stmt::CatchBind(..) => {}
-        }
-    }
+    rewrite_field_stmts_dispatch::rewrite_field_stmts_dispatch(stmts, declared, shadows)
 }
 
 // Borrowed-parameter escape post-pass (iteration 33i). A parameter that
@@ -2843,69 +2714,7 @@ fn borrow_stmts_ok(stmts: &[Stmt], pname: &str) -> Option<usize> {
 // is complete and dependency elimination is iterated to a fixed point, so
 // forward calls and recursive SCCs never depend on definition order.
 fn aview_expr_safe(e: &Expr, p: &str, sigs: &[Sig], strict: bool, whole: bool, cell: bool) -> bool {
-    match e {
-        Expr::Var(v) if v == p => whole,
-        Expr::ByRef(v) | Expr::Inc(v, ..) if v == p => false,
-        Expr::Index(v, i) if v == p => cell && !expr_mentions(i, p),
-        Expr::Index2(v, ..) | Expr::Index3(v, ..) | Expr::Index4(v, ..) | Expr::IdxCompound(v, ..) if v == p => false,
-        Expr::Set(v, r) => v != p && aview_expr_safe(r, p, sigs, strict, false, false),
-        Expr::Call(id, args) => {
-            if !args.iter().any(|a| aview_mentions(a, p)) { return true; }
-            if is_builtin(id, "len") {
-                // Len(view) is implemented in this increment.
-                return args.len() == 1 && aview_expr_safe(&args[0], p, sigs, strict, true, false);
-            }
-            if ["valtype", "hb_isarray", "hb_isnumeric"].iter().any(|b| is_builtin(id, b)) {
-                // Cell classification ONLY in strict mode: whole-view
-                // ValType/HB_IS* is not implemented, so a body that reads
-                // the whole param keeps its old measured contract
-                // (borrow/owned) instead of pinning a view (t412
-                // regression; t271/t273 rule: positive measured contracts
-                // take precedence - the old path's own checks then guard
-                // escape/mutation, this never becomes an unsafe fallback).
-                // Intent mode (strict=false) still admits the whole read
-                // so it is not confused with an escape/mutation intent.
-                return args.len() == 1 && aview_expr_safe(&args[0], p, sigs, strict, !strict, true);
-            }
-            if is_builtin(id, "hb_ntos") {
-                return args.len() == 1 && aview_expr_safe(&args[0], p, sigs, strict, false, true);
-            }
-            if is_builtin(id, "iif") {
-                return cell && args.len() == 3 && args.iter().all(|a| aview_expr_safe(a, p, sigs, strict, false, true));
-            }
-            if is_output_call(id) {
-                // The immediate-output union consumer now HAS its own
-                // cleanup rule (ains 1b step (c)-next: owned arm freed
-                // after print, raw borrowed cell never freed, tag 6 the
-                // registered error - see check_iif_out_rawdyn), so the
-                // bounded iif shape is admitted in cell context. Any
-                // other arg keeps the old cell=false rule.
-                return args.iter().all(|a| {
-                    let bounded_iif = matches!(a, Expr::Call(iid, ia) if is_builtin(iid, "iif") && ia.len() == 3
-                        && ia.iter().any(|x| matches!(x, Expr::Index(v, _) if v == p)));
-                    aview_expr_safe(a, p, sigs, strict, false, bounded_iif)
-                });
-            }
-            match sigs.iter().find(|s| s.name == *id) {
-                Some(s) => args.iter().enumerate().all(|(i,a)| {
-                    if !aview_mentions(a,p) { return true; }
-                    let value_is_view=matches!(a,Expr::Var(v)|Expr::Index(v,_) if v==p);
-                    if value_is_view { s.aview.get(i).copied().unwrap_or(false) && aview_expr_safe(a,p,sigs,strict,true,true) }
-                    else { aview_expr_safe(a,p,sigs,strict,false,false) }
-                }),
-                None => false, // unknown routes cannot consume a view
-            }
-        }
-        Expr::Bin(_, a,b) | Expr::Cmp(_,a,b) | Expr::LAnd(a,b) | Expr::LOr(a,b) =>
-            aview_expr_safe(a,p,sigs,strict,false,false) && aview_expr_safe(b,p,sigs,strict,false,false),
-        Expr::LNot(a) => aview_expr_safe(a,p,sigs,strict,false,false),
-        Expr::Seq(es) => es.iter().all(|a| aview_expr_safe(a,p,sigs,strict,false,false)),
-        Expr::ArrLit(es) => !es.iter().any(|a| aview_mentions(a,p)),
-        Expr::HashLit(es) => !es.iter().any(|(a,b)| aview_mentions(a,p) || aview_mentions(b,p)),
-        Expr::BlockLit(_,_,es) => !es.iter().any(|a| aview_mentions(a,p)),
-        Expr::Send(a,_,es) => !aview_mentions(a,p) && !es.iter().any(|a| aview_mentions(a,p)),
-        _ => !aview_mentions(e,p),
-    }
+    aview_expr_safe_dispatch::aview_expr_safe_dispatch(e, p, sigs, strict, whole, cell)
 }
 fn aview_mentions(e: &Expr, p: &str) -> bool {
     match e {
@@ -2995,62 +2804,7 @@ fn dbf_windows_literal_path(s: &str) -> bool {
 // `call_arg` marks a position inside another call's argument list, where
 // the by-reference forms @x / @f() DO have lowering (the call emits them).
 fn round_lowering_gap(e: &Expr, is_static_arr: &dyn Fn(&str) -> bool, call_arg: bool) -> Option<&'static str> {
-    if call_arg {
-        match e {
-            Expr::ByRef(_) | Expr::FuncRef(_) => return None,
-            _ => {}
-        }
-    }
-    match e {
-        Expr::FloatV(..) | Expr::Float(..) | Expr::Int(_) | Expr::Str(_)
-        | Expr::Nil | Expr::Log(_) | Expr::DArrNew | Expr::SelfObj => None,
-        Expr::Var(name) => {
-            if is_static_arr(name) { Some("a whole static-array argument") } else { None }
-        }
-        Expr::RefEval(name) => {
-            if is_static_arr(name) { Some("a whole static-array argument") } else { None }
-        }
-        Expr::Inc(name, ..) => {
-            if is_static_arr(name) { Some("a ++/-- step over a whole static array") } else { None }
-        }
-        Expr::Seq(es) => es.iter().find_map(|x| round_lowering_gap(x, is_static_arr, false)),
-        Expr::Bin(_, l, r) | Expr::Cmp(_, l, r) | Expr::LAnd(l, r) | Expr::LOr(l, r) => {
-            round_lowering_gap(l, is_static_arr, false).or_else(|| round_lowering_gap(r, is_static_arr, false))
-        }
-        Expr::LNot(x) => round_lowering_gap(x, is_static_arr, false),
-        Expr::Set(name, x) => {
-            if is_static_arr(name) { Some("an inline assign to a whole static array") }
-            else { round_lowering_gap(x, is_static_arr, false) }
-        }
-        Expr::Index(_, i) => round_lowering_gap(i, is_static_arr, false),
-        Expr::Index2(_, a, b) => {
-            round_lowering_gap(a, is_static_arr, false).or_else(|| round_lowering_gap(b, is_static_arr, false))
-        }
-        Expr::Index3(_, a, b, c) => {
-            round_lowering_gap(a, is_static_arr, false)
-                .or_else(|| round_lowering_gap(b, is_static_arr, false))
-                .or_else(|| round_lowering_gap(c, is_static_arr, false))
-        }
-        Expr::Index4(_, a, b, c, d) => {
-            round_lowering_gap(a, is_static_arr, false)
-                .or_else(|| round_lowering_gap(b, is_static_arr, false))
-                .or_else(|| round_lowering_gap(c, is_static_arr, false))
-                .or_else(|| round_lowering_gap(d, is_static_arr, false))
-        }
-        Expr::IdxCompound(_, i, _, x) => {
-            round_lowering_gap(i, is_static_arr, false).or_else(|| round_lowering_gap(x, is_static_arr, false))
-        }
-        Expr::Call(_, cargs) => cargs.iter().find_map(|a| round_lowering_gap(a, is_static_arr, true)),
-        Expr::Send(obj, _, margs) => {
-            round_lowering_gap(obj, is_static_arr, false)
-                .or_else(|| margs.iter().find_map(|a| round_lowering_gap(a, is_static_arr, true)))
-        }
-        Expr::BlockLit(_, _, body) => body.iter().find_map(|x| round_lowering_gap(x, is_static_arr, false)),
-        Expr::ArrLit(_) => Some("a non-empty array literal argument"),
-        Expr::HashLit(_) => Some("a hash literal argument"),
-        Expr::SelfGet(_) => Some("a `::name` field read argument"),
-        Expr::ByRef(_) | Expr::FuncRef(_) => Some("a by-reference argument form"),
-    }
+    round_lowering_gap_dispatch::round_lowering_gap_dispatch(e, is_static_arr, call_arg)
 }
 
 // val_quiet_arg: an argument form that can neither raise nor free
@@ -3374,59 +3128,7 @@ fn unify_ret(ret: Option<Ty>, t: Ty, n: usize, mixed_finally_line: Option<usize>
 // limitation; Harbour's own docs advise against mutating while
 // iterating).
 fn foreach_coll_untouched(stmts: &[Stmt], name: &str) -> bool {
-    fn expr_ok(e: &Expr, name: &str) -> bool {
-        match e {
-            Expr::Seq(es) => es.iter().all(|e| expr_ok(e, name)),
-            Expr::Set(v, r) => *v != name && expr_ok(r, name),
-            Expr::Call(id, args) => {
-                if (["aadd","asize","hb_hsetdef","hb_hset","hb_hdel","hb_hclear","hb_hfill","hb_hmerge","hb_hcopy","hb_hsetcasematch","hb_hdelat"].iter().any(|b|is_builtin(id,b)))
-                    && matches!(args.first(), Some(Expr::Var(v)) if v == name)
-                {
-                    return false;
-                }
-                // Passing a[i] of the loop's root to a user function hands
-                // the callee a borrow it may grow through: the current
-                // element's Dyn view could dangle. Rejected like the
-                // direct mutations above (safe named rejection).
-                if !is_builtin(id, "len") && !is_builtin(id, "valtype")
-                    && args.iter().any(|a| matches!(a, Expr::Index(r, _) | Expr::Index2(r, _, _) | Expr::Index3(r, _, _, _) | Expr::Index4(r, ..) if r == name))
-                {
-                    return false;
-                }
-                args.iter().all(|a| expr_ok(a, name))
-            }
-            Expr::Bin(_, a, b) | Expr::Cmp(_, a, b) | Expr::LAnd(a,b) | Expr::LOr(a,b) => expr_ok(a, name) && expr_ok(b, name),
-            Expr::LNot(e)=>expr_ok(e,name),
-            Expr::ByRef(v)=>v!=name,
-            Expr::BlockLit(..) if expr_mentions(e,name)=>false,
-            Expr::Send(r,_,args)=>expr_ok(r,name)&&args.iter().all(|a|expr_ok(a,name)),
-            Expr::IdxCompound(id, ie, _, re) => id != name && expr_ok(ie, name) && expr_ok(re, name),
-            _ => true,
-        }
-    }
-    stmts.iter().all(|s| match s {
-        Stmt::Assign(_, id, e) => id != name && expr_ok(e, name),
-        Stmt::ArrSet(_, id, ie, e) | Stmt::ArrSet2(_, id, ie, e, _) | Stmt::ArrSet3(_, id, ie, e, _, _) | Stmt::ArrSet4(_, id, ie, e, ..) => id != name && expr_ok(ie, name) && expr_ok(e, name),
-        Stmt::AAdd(_, id, _) | Stmt::ASize(_, id, _) | Stmt::AAddSub(_, id, _, _) | Stmt::ASizeSub(_, id, _, _) | Stmt::AAddSub2(_, id, _, _, _) | Stmt::ASizeSub2(_, id, _, _, _) | Stmt::AAddSub3(_, id, ..) | Stmt::ASizeSub3(_, id, ..) => id != name,
-        Stmt::AIns(_, id, _) | Stmt::ADel(_, id, _) | Stmt::AFill(_, id, ..) => id != name,
-        Stmt::HClear(_,id)|Stmt::HDel(_,id,_)|Stmt::HDelAt(_,id,_)|Stmt::HFill(_,id,_)|Stmt::HSet(_,id,_,_)|Stmt::HSetCaseMatch(_,id,_)=>id!=name,
-        Stmt::HMerge(_,a,b)|Stmt::HCopy(_,a,b,_,_)=>a!=name&&b!=name,
-        Stmt::SendStmt(_, e) => expr_ok(e, name),
-        Stmt::If(_, c, a, b) => expr_ok(c, name) && foreach_coll_untouched(a, name) && foreach_coll_untouched(b, name),
-        Stmt::While(_, c, b) => expr_ok(c, name) && foreach_coll_untouched(b, name),
-        Stmt::For(_, _, a, b, c, body) => expr_ok(a, name) && expr_ok(b, name) && expr_ok(c,name) && foreach_coll_untouched(body, name),
-        Stmt::ForEach(_, _, c, body, _) => expr_ok(c, name) && foreach_coll_untouched(body, name),
-        Stmt::ForEachMulti(_, _, cs, body, _) => cs.iter().all(|c| expr_ok(c, name)) && foreach_coll_untouched(body, name),
-        Stmt::Print(_, items, _) => items.iter().all(|i| expr_ok(i, name)),
-        Stmt::Ret(_, Some(e)) => expr_ok(e, name),
-        Stmt::CallStmt(_, e) => expr_ok(e, name),
-        Stmt::Switch(_, sel, arms, otherwise) => {
-            expr_ok(sel, name)
-                && arms.iter().all(|(_, _, b)| foreach_coll_untouched(b, name))
-                && otherwise.as_ref().map_or(true, |(_, b)| foreach_coll_untouched(b, name))
-        }
-        _ => true,
-    })
+    foreach_coll_untouched_dispatch::foreach_coll_untouched_dispatch(stmts, name)
 }
 
 // The FOR EACH loop variable is a Dyn view of the CURRENT ELEMENT: a
@@ -3444,53 +3146,7 @@ fn foreach_coll_untouched(stmts: &[Stmt], name: &str) -> bool {
 // (x[j] := v), and measured (len(x), ValType(x)); it may not be
 // assigned, returned, passed to a function, grown or shrunk.
 fn foreach_barr_lv_ok(stmts: &[Stmt], name: &str) -> bool {
-    fn mentions(e: &Expr, name: &str) -> bool {
-        match e {
-            Expr::Seq(es) => es.iter().any(|e| mentions(e, name)),
-            Expr::Set(v, r) => *v == name || mentions(r, name),
-            Expr::Var(v) => v == name,
-            Expr::Bin(_, a, b) | Expr::Cmp(_, a, b) => mentions(a, name) || mentions(b, name),
-            Expr::Call(_, args) => args.iter().any(|a| mentions(a, name)),
-            Expr::Index(id, i) | Expr::Index2(id, i, _) | Expr::Index3(id, i, _, _) | Expr::Index4(id, i, ..) => id == name || mentions(i, name),
-            Expr::IdxCompound(id, i, _, r) => id == name || mentions(i, name) || mentions(r, name),
-            _ => false,
-        }
-    }
-    // A print item may READ the borrowed array: an element read x[j],
-    // len(x) or ValType(x) - never the whole array and never x as a
-    // call argument.
-    fn print_ok(e: &Expr, name: &str) -> bool {
-        match e {
-            Expr::Index(id, ie) if id == name => !mentions(ie, name),
-            Expr::Call(f, args)
-                if (is_builtin(f, "valtype") || is_builtin(f, "len"))
-                    && args.len() == 1
-                    && matches!(&args[0], Expr::Var(v) if v == name) =>
-            {
-                true
-            }
-            _ => !mentions(e, name),
-        }
-    }
-    stmts.iter().all(|s| match s {
-        Stmt::Print(_, items, _) => items.iter().all(|i| print_ok(i, name)),
-        Stmt::Assign(_, _, e) | Stmt::Ret(_, Some(e)) => !mentions(e, name),
-        Stmt::CallStmt(_, e) => !mentions(e, name),
-        Stmt::ArrSet(_, _, ie, e) => !mentions(ie, name) && !mentions(e, name),
-        Stmt::ArrSet2(_, _, i1, i2, e) => !mentions(i1, name) && !mentions(i2, name) && !mentions(e, name),
-        Stmt::ArrSet3(_, _, i1, i2, i3, e) => !mentions(i1, name) && !mentions(i2, name) && !mentions(i3, name) && !mentions(e, name),
-        Stmt::ArrSet4(_, _, i1, i2, i3, i4, e) => !mentions(i1, name) && !mentions(i2, name) && !mentions(i3, name) && !mentions(i4, name) && !mentions(e, name),
-        Stmt::AAdd(_, id, e) | Stmt::ASize(_, id, e) | Stmt::AIns(_, id, e) | Stmt::ADel(_, id, e) => id != name && !mentions(e, name),
-        Stmt::AFill(_, id, e, se, ce) => id != name && !mentions(e, name) && se.as_ref().map_or(true, |x| !mentions(x, name)) && ce.as_ref().map_or(true, |x| !mentions(x, name)),
-        Stmt::AAddSub(_, id, i, e) | Stmt::ASizeSub(_, id, i, e) => id != name && !mentions(i, name) && !mentions(e, name),
-        Stmt::AAddSub2(_, id, i, j, e) | Stmt::ASizeSub2(_, id, i, j, e) => id != name && !mentions(i, name) && !mentions(j, name) && !mentions(e, name),
-        Stmt::AAddSub3(_, id, i, j, k, e) | Stmt::ASizeSub3(_, id, i, j, k, e) => id != name && !mentions(i, name) && !mentions(j, name) && !mentions(k, name) && !mentions(e, name),
-        Stmt::Local(_, _, e) | Stmt::Static(_, _, e) => !mentions(e, name),
-        Stmt::If(_, _, a, b) => foreach_barr_lv_ok(a, name) && foreach_barr_lv_ok(b, name),
-        Stmt::While(_, _, b) => foreach_barr_lv_ok(b, name),
-        Stmt::For(_, _, _, _, _, b) | Stmt::ForEach(_, _, _, b, _) | Stmt::ForEachMulti(_, _, _, b, _) => foreach_barr_lv_ok(b, name),
-        _ => true,
-    })
+    foreach_barr_lv_ok_dispatch::foreach_barr_lv_ok_dispatch(stmts, name)
 }
 
 // A string iterator borrows one BYTE at a time. This first route accepts
@@ -3839,58 +3495,7 @@ fn main_params_as_nil_locals(funcs:&mut [Func], deliver:bool) {
 // Unknown/control-flow forms fail closed; the existing Date checker still
 // rejects all later non-Date stores. No inference invokes type_expr here.
 fn narrow_bare_date_locals(funcs:&mut [Func]) {
-    if !DECIMAL_LOCAL_PROFILE.with(|v|v.get()) || MACRO_CONTEXT.with(|v|v.get()) { return; }
-    fn date_producer(e:&Expr,name:&str,known:&std::collections::HashSet<String>)->bool {
-        if expr_mentions(e,name){return false;}
-        match e {
-            Expr::Call(id,_) => ["date","stod","hb_stod","ctod"].iter().any(|b|is_builtin(id,b)),
-            Expr::Var(v) => known.contains(v),
-            Expr::Bin('+'|'-',a,b) => date_producer(a,name,known) && matches!(b.as_ref(),Expr::Int(v) if v.parse::<i64>().is_ok()),
-            _=>false,
-        }
-    }
-    fn first_store(s:&Stmt,name:&str,known:&std::collections::HashSet<String>)->bool {
-        match s {
-            Stmt::Assign(_,id,e) if id==name => date_producer(e,name,known),
-            Stmt::Print(_,es,_) => {
-                for e in es {
-                    if !expr_mentions(e,name) { continue; }
-                    return matches!(e,Expr::Set(id,r) if id==name && date_producer(r,name,known));
-                }
-                false
-            }
-            _ => false,
-        }
-    }
-    for f in funcs {
-        let mut known=std::collections::HashSet::new();
-        let mut byrefs=std::collections::HashSet::new();
-        visit_stmts_ref(&f.stmts,&mut |_|{},&mut |e| {if let Expr::ByRef(id)=e {byrefs.insert(id.clone());}});
-        for i in 0..f.stmts.len() {
-            let name=match &f.stmts[i] {Stmt::Local(_,id,Expr::Nil) if !byrefs.contains(id)=>id.clone(),_=>continue};
-            let first=f.stmts[i+1..].iter().find(|s|stmt_mentions(s,&name));
-            // Date-input strings: only a dominated literal first store and
-            // a direct date consumer justify replacing the invisible NIL.
-            // Subsequent non-string assignments remain a checker error.
-            let mut date_input=false;
-            visit_stmts_ref(&f.stmts,&mut |_|{},&mut |e|{
-                if let Expr::Call(id,args)=e {
-                    let value=if is_builtin(id,"set")&&expr_shape::set_date_mask_call(args){args.get(1)}else if is_builtin(id,"ctod"){args.first()}else{None};
-                    if matches!(value,Some(Expr::Var(v))if v==&name){date_input=true;}
-                }
-            });
-            if date_input&&matches!(first,Some(Stmt::Assign(_,id,Expr::Str(_)))if id==&name) {
-                if let Stmt::Local(_,_,e)=&mut f.stmts[i]{*e=Expr::Str(String::new());}
-                continue;
-            }
-            if first.map_or(false,|s|first_store(s,&name,&known)) {
-                if let Stmt::Local(_,_,e)=&mut f.stmts[i] {
-                    *e=Expr::Call("stod".to_string(),vec![Expr::Str(String::new())]);
-                    known.insert(name.clone());
-                }
-            }
-        }
-    }
+    narrow_bare_date_locals_dispatch::narrow_bare_date_locals_dispatch(funcs)
 }
 
 // Bare `local i` (or `local i := NIL`) whose FIRST mention in the same
@@ -4091,55 +3696,7 @@ fn discard_unobserved_forward_blocks(body: &mut [Stmt]) {
 }
 
 fn propagate_switch_local(body: &mut Vec<Stmt>) {
-    fn scalar(e: &Expr, name: &str) -> bool {
-        match e {
-            Expr::Int(_) | Expr::Str(_) | Expr::Nil => true,
-            Expr::Var(v) => v == name,
-            Expr::Bin('+', a, b) => scalar(a, name) && scalar(b, name),
-            _ => false,
-        }
-    }
-    fn read_only(body: &[Stmt], name: &str) -> bool {
-        body.iter().all(|s| match s {
-            Stmt::Print(_, items, _) => items.iter().all(|e| scalar(e, name)),
-            Stmt::Switch(_, e, arms, other) => scalar(e, name)
-                && arms.iter().all(|(_, _, b)| read_only(b, name))
-                && other.as_ref().map_or(true, |(_, b)| read_only(b, name)),
-            Stmt::Exit(_) | Stmt::Ret(_, None) => true,
-            _ => false,
-        })
-    }
-    for i in 0..body.len() {
-        let (before, after) = body.split_at_mut(i);
-        let [Stmt::Assign(_, name, Expr::Str(text)), Stmt::Switch(_, Expr::Var(sel), ..), ..] = after else { continue };
-        let [Stmt::Local(_, first, Expr::Int(_)), prefix @ ..] = before else { continue };
-        if name != sel || name != first || text.contains('&') { continue; }
-        let (name, mut value) = (name.clone(), text.clone());
-        // The prefix is likewise restricted: no reference, mutation or
-        // call can observe the slot. Independent literal PRIVATE setup is
-        // allowed, but no macro source or binding with the local's name.
-        if !prefix.iter().all(|st| match st {
-            Stmt::MemvarUse(_, v) => v != &name,
-            Stmt::MemvarSet(_, true, v, Expr::Str(s)) => v != &name && !s.contains('&'),
-            _ => read_only(std::slice::from_ref(st), &name),
-        }) || !after.iter().all(|st| match st {
-            Stmt::Assign(_, v, Expr::Str(text)) => v == &name && !text.contains('&'),
-            _ => read_only(std::slice::from_ref(st), &name),
-        }) { continue; }
-        let mut stores = Vec::new();
-        for (offset, st) in after.iter_mut().enumerate() {
-            if let Stmt::Assign(_, _, Expr::Str(text)) = st {
-                value = text.clone();
-                stores.push(i + offset);
-            } else {
-                visit_stmts_mut(std::slice::from_mut(st), &mut |e, _| {
-                    if matches!(e, Expr::Var(v) if v == &name) { *e = Expr::Str(value.clone()); }
-                });
-            }
-        }
-        for j in stores.into_iter().rev() { body.remove(j); }
-        break;
-    }
+    propagate_switch_local_dispatch::propagate_switch_local_dispatch(body)
 }
 
 fn stmts_mention(stmts: &[Stmt], name: &str) -> bool {
@@ -6038,62 +5595,7 @@ fn arena_eligibility(
     reports: &[EscReport],
     dump: bool,
 ) -> std::collections::HashMap<String, ArenaFn> {
-    let mut out = std::collections::HashMap::new();
-    for (f, rep) in funcs.iter().zip(reports.iter()) {
-        let tymap: std::collections::HashMap<String, Option<Ty>> =
-            rep.entries.iter().map(|e| (e.name.clone(), e.ty)).collect();
-        // Group members per union class; the class is eligible only when
-        // EVERY member qualifies (the payload moves freely among them).
-        let mut classes: std::collections::HashMap<String, Vec<&EscEntry>> = std::collections::HashMap::new();
-        for e in &rep.entries { classes.entry(e.root.clone()).or_default().push(e); }
-        let env: Vec<CgLocal> = rep.entries.iter()
-            .map(|e| CgLocal { name: e.name.clone(), ty: e.ty.unwrap_or(Ty::Dyn), off: 0 }).collect();
-        let mut w = EligW {
-            tymap: &tymap, env, sigs,
-            bad_producer: std::collections::HashSet::new(),
-            concat_ops: std::collections::HashSet::new(),
-            mentions: Vec::new(),
-            loop_decls: std::collections::HashMap::new(),
-            loop_vars: std::collections::HashSet::new(),
-            declared: f.params.iter().cloned().collect(),
-        };
-        w.walk(&f.stmts, &mut Vec::new());
-        let mut arena = ArenaFn::default();
-        for (_root, members) in classes {
-            if !members.iter().all(|m| m.class == EscClass::NoEsc && !m.is_param
-                && m.ty == Some(Ty::StrOwn) && !m.crosses_scope) { continue; }
-            if members.iter().any(|m| w.bad_producer.contains(&m.name)) { continue; }
-            if members.iter().any(|m| w.concat_ops.contains(&m.name)) { continue; }
-            if members.iter().any(|m| w.loop_vars.contains(&m.name)) { continue; }
-            let loop_members: Vec<&&EscEntry> = members.iter().filter(|m| w.loop_decls.contains_key(&m.name)).collect();
-            // Per-iteration routing is exact only when EVERY member is
-            // declared inside the SAME single loop: Harbour re-initializes
-            // a body-local on each iteration, which the rewind's NIL-clear
-            // reproduces. A member declared outside the loop would keep
-            // its Harbour value across iterations, so a mixed class takes
-            // the function zone instead.
-            let same_loop = !loop_members.is_empty() && loop_members.len() == members.len()
-                && loop_members.iter().map(|m| w.loop_decls[&m.name])
-                    .collect::<std::collections::HashSet<_>>().len() == 1;
-            if same_loop {
-                let (head, end) = w.loop_decls[&loop_members[0].name];
-                let used_after = members.iter().any(|m|
-                    w.mentions.iter().any(|(n, l)| *n == m.name && *l > end));
-                if !used_after {
-                    for m in &members { arena.loop_zone.insert(m.name.clone()); }
-                    arena.loops.insert(head);
-                    arena.loop_members.insert(head, members.iter().map(|m| m.name.clone()).collect());
-                    continue;
-                }
-            }
-            for m in members { arena.fn_zone.insert(m.name.clone()); }
-        }
-        if dump && arena.any() {
-            eprintln!("arena {}: fn-zone {:?} loop-zone {:?} loops {:?}", f.name, arena.fn_zone, arena.loop_zone, arena.loops);
-        }
-        out.insert(f.name.clone(), arena);
-    }
-    out
+    arena_eligibility_dispatch::arena_eligibility_dispatch(funcs, sigs, reports, dump)
 }
 
 // ---------------------------------------------------------------------------
@@ -6766,61 +6268,7 @@ fn f64_fmt_helper() -> String {
 // are keyed by (name, declaration line): two declarations never share a
 // source line.
 fn object_dyn_slots(stmts: &[Stmt]) -> std::collections::HashSet<(String, usize)> {
-    fn fresh_obj_class(e: &Expr) -> Option<u32> {
-        match e {
-            Expr::Seq(es) => es.last().and_then(fresh_obj_class),
-            Expr::Send(recv, name, _) if name.eq_ignore_ascii_case("new") => match &**recv {
-                Expr::Call(cls, _) | Expr::Var(cls) => class_find(cls),
-                _ => None,
-            },
-            _ => None,
-        }
-    }
-    fn block(stmts: &[Stmt], scopes: &mut Vec<Vec<(String, usize)>>, seen: &mut std::collections::HashMap<(String, usize), Vec<u32>>, body: &[Stmt]) {
-        let _ = stmts; scopes.push(Vec::new()); walk(body, scopes, seen); scopes.pop();
-    }
-    // DYNSEND2c: bindings are keyed by (name, declaration line). If two
-    // declarations of one name ever carry the same line (no known producer:
-    // the preprocessor gives each expanded statement its own line; not
-    // proven impossible), the key is ambiguous, so both fall back to the
-    // published static behaviour (never widened) instead of being merged.
-    fn walk(stmts: &[Stmt], scopes: &mut Vec<Vec<(String, usize)>>, seen: &mut std::collections::HashMap<(String, usize), Vec<u32>>) {
-        for s in stmts {
-            match s {
-                Stmt::Local(n, id, e) => {
-                    if let Some(ci) = fresh_obj_class(e) { seen.entry((id.clone(), *n)).or_default().push(ci); }
-                    scopes.last_mut().expect("function scope").push((id.clone(), *n));
-                }
-                Stmt::Assign(_, id, e) => {
-                    if let Some(ci) = fresh_obj_class(e) {
-                        for sc in scopes.iter().rev() {
-                            if let Some((_, dl)) = sc.iter().rev().find(|(nm, _)| nm == id) {
-                                seen.entry((id.clone(), *dl)).or_default().push(ci);
-                                break;
-                            }
-                        }
-                    }
-                }
-                Stmt::If(_, _, t, el) => { block(stmts, scopes, seen, t); block(stmts, scopes, seen, el); }
-                Stmt::While(_, _, b) | Stmt::For(_, _, _, _, _, b) | Stmt::ForEach(_, _, _, b, _) | Stmt::ForEachMulti(_, _, _, b, _) => block(stmts, scopes, seen, b),
-                Stmt::Switch(_, _, arms, otherwise) => {
-                    for (_, _, b) in arms { block(stmts, scopes, seen, b); }
-                    if let Some((_, ob)) = otherwise { block(stmts, scopes, seen, ob); }
-                }
-                Stmt::Try(_, b, c, f) => {
-                    block(stmts, scopes, seen, b);
-                    if let Some((_, cb)) = c { block(stmts, scopes, seen, cb); }
-                    if let Some(fb) = f { block(stmts, scopes, seen, fb); }
-                }
-                _ => {}
-            }
-        }
-    }
-    let mut seen = std::collections::HashMap::new();
-    walk(stmts, &mut vec![Vec::new()], &mut seen);
-    let mut decls: std::collections::HashMap<(String, usize), usize> = std::collections::HashMap::new();
-    visit_stmts_ref(stmts, &mut |st| if let Stmt::Local(n, id, _) = st { *decls.entry((id.clone(), *n)).or_default() += 1; }, &mut |_| {});
-    seen.into_iter().filter(|(k, _)| decls.get(k).copied().unwrap_or(0) <= 1).filter(|(_, v)| v.iter().any(|&a| v.iter().any(|&b| a != b && !class_is_a(a, b) && !class_is_a(b, a)))).map(|(k, _)| k).collect()
+    object_dyn_slots_dispatch::object_dyn_slots_dispatch(stmts)
 }
 
 // Layout pass: assigns stack slots in declaration order and computes the
@@ -10658,61 +10106,7 @@ mod llvm_scalar;
 // Only NIL-initialized STATIC storage starts this category; ordinary Dyn slots
 // never acquire the shared-payload layout through type inference.
 fn discover_root_params(fs:&[Func]) {
-    use std::collections::{HashMap,HashSet};
-    fn ex(e:&Expr,out:&mut Vec<(String,usize,String,Vec<bool>)>) {match e {
-        Expr::Call(id,args)=>{for(i,a)in args.iter().enumerate(){if let Expr::ByRef(v)=a {out.push((id.clone(),i,v.clone(),args.iter().map(|a|matches!(a,Expr::ByRef(_))).collect()));}ex(a,out);}},
-        Expr::Seq(es)|Expr::ArrLit(es)|Expr::BlockLit(_,_,es)=>for e in es{ex(e,out);},
-        Expr::Bin(_,a,b)|Expr::Cmp(_,a,b)|Expr::LAnd(a,b)|Expr::LOr(a,b)|Expr::IdxCompound(_,a,_,b)=>{ex(a,out);ex(b,out);},
-        Expr::Set(_,a)|Expr::LNot(a)|Expr::Index(_,a)=>ex(a,out),
-        Expr::Index2(_,a,b)=>{ex(a,out);ex(b,out);},
-        Expr::Index3(_,a,b,c)=>for e in [a,b,c]{ex(e,out);},
-        Expr::Index4(_,a,b,c,d)=>for e in [a,b,c,d]{ex(e,out);},
-        Expr::HashLit(es)=>for(a,b)in es{ex(a,out);ex(b,out);},
-        Expr::Send(o,_,es)=>{ex(o,out);for e in es{ex(e,out);}},
-        _=>{},
-    }}
-    fn st(ss:&[Stmt],out:&mut Vec<(String,usize,String,Vec<bool>)>) {for s in ss {match s {
-        Stmt::Local(_,_,e)|Stmt::Static(_,_,e)|Stmt::Assign(_,_,e)|Stmt::Ret(_,Some(e))|Stmt::CallStmt(_,e)|Stmt::SendStmt(_,e)|Stmt::SelfSet(_,_,e)|Stmt::HDel(_,_,e)|Stmt::HDelAt(_,_,e)|Stmt::HFill(_,_,e)|Stmt::HSetCaseMatch(_,_,e)|Stmt::AIns(_,_,e)|Stmt::ADel(_,_,e)|Stmt::AAdd(_,_,e)|Stmt::ASize(_,_,e)=>ex(e,out),
-        Stmt::Print(_,es,_)=>for e in es{ex(e,out);},
-        Stmt::ArrSet(_,_,a,b)|Stmt::HSet(_,_,a,b)|Stmt::AAddSub(_,_,a,b)|Stmt::ASizeSub(_,_,a,b)|Stmt::SendSet(_,a,_,b)=>{ex(a,out);ex(b,out);},
-        Stmt::ArrSet2(_,_,a,b,c)|Stmt::AAddSub2(_,_,a,b,c)|Stmt::ASizeSub2(_,_,a,b,c)=>for e in [a,b,c]{ex(e,out);},
-        Stmt::ArrSet3(_,_,a,b,c,d)|Stmt::AAddSub3(_,_,a,b,c,d)|Stmt::ASizeSub3(_,_,a,b,c,d)=>for e in [a,b,c,d]{ex(e,out);},
-        Stmt::ArrSet4(_,_,a,b,c,d,e)=>for e in [a,b,c,d,e]{ex(e,out);},
-        Stmt::HCopy(_,_,_,a,b)=>for e in [a,b].into_iter().flatten(){ex(e,out);},
-        Stmt::AFill(_,_,a,b,c)=>{ex(a,out);for e in [b,c].into_iter().flatten(){ex(e,out);}},
-        Stmt::If(_,c,a,b)=>{ex(c,out);st(a,out);st(b,out);},
-        Stmt::While(_,c,b)|Stmt::ForEach(_,_,c,b, _)=>{ex(c,out);st(b,out);},
-        Stmt::ForEachMulti(_,_,cs,b, _)=>{for c in cs {ex(c,out);}st(b,out);},
-        Stmt::For(_,_,a,b,c,ss)=>{ex(a,out);ex(b,out);ex(c,out);st(ss,out);},
-        Stmt::Switch(_,c,arms,other)=>{ex(c,out);for(_,_,b)in arms{st(b,out);}if let Some((_,b))=other{st(b,out);}},
-        _=>{},
-    }}}
-    let mut roots:HashMap<String,HashSet<String>>=HashMap::new();
-    let mut edges=HashMap::new();
-    for f in fs {
-        roots.insert(f.name.clone(),f.stmts.iter().filter_map(|s|if let Stmt::Static(_,id,Expr::Nil)=s{Some(id.clone())}else{None}).collect());
-        let mut es=Vec::new();st(&f.stmts,&mut es);edges.insert(f.name.clone(),es);
-    }
-    let mut positions:HashMap<String,HashSet<usize>>=HashMap::new();
-    let mut variants=std::collections::BTreeSet::new();
-    loop {
-        let mut changed=false;
-        for f in fs {for(id,i,src,mask)in &edges[&f.name] {
-            if roots[&f.name].contains(src) {if let Some(dst)=fs.iter().find(|v|v.name==*id) {if let Some(p)=dst.params.get(*i) {
-                changed|=roots.get_mut(id).unwrap().insert(p.clone());
-                positions.entry(id.clone()).or_default().insert(*i);
-                variants.insert((id.clone(),mask.clone()));
-            }}}
-        }}
-        if !changed{break;}
-    }
-    let mut params=HashMap::new();
-    for f in fs {
-        params.insert(f.name.clone(),f.params.iter().enumerate().filter(|(i,_)|positions.get(&f.name).map_or(false,|is|is.contains(i))).map(|(_,p)|p.clone()).collect());
-    }
-    ROOT_PARAMS.with(|m|*m.borrow_mut()=params);
-    ROOT_POSITION.with(|m|*m.borrow_mut()=positions);
-    ROOT_VARIANTS.with(|m|*m.borrow_mut()=variants);
+    discover_root_params_dispatch::discover_root_params_dispatch(fs)
 }
 
 fn validate_persistent(f:&Func)->Result<(),String> {
@@ -10805,58 +10199,7 @@ fn stmt_write_targets(s: &Stmt) -> Vec<&str> {
 // only reads, by-value (Harbour) and borrow cannot be told apart. Arguments
 // of a call whose other arguments mention the same variable stay as they are.
 fn borrow_readonly_args(funcs: &mut Vec<Func>) {
-    let mut ro: std::collections::HashMap<String, Vec<bool>> = std::collections::HashMap::new();
-    let mut dup: std::collections::HashSet<String> = std::collections::HashSet::new();
-    for f in funcs.iter() {
-        let key = f.name.to_ascii_lowercase();
-        if f.init || ro.contains_key(&key) { dup.insert(key.clone()); }
-        let mut flags = Vec::new();
-        for p in &f.params {
-            let bad = std::cell::Cell::new(false);
-            visit_stmts_ref(&f.stmts, &mut |st| { if stmt_write_targets(st).iter().any(|n| n.eq_ignore_ascii_case(p)) { bad.set(true); } }, &mut |e| {
-                match e {
-                    Expr::ByRef(n) | Expr::RefEval(n) | Expr::Inc(n, _, _) if n.eq_ignore_ascii_case(p) => bad.set(true),
-                    Expr::BlockLit(..) | Expr::Send(..) | Expr::FuncRef(_) => { if expr_mentions(e, p) { bad.set(true); } }
-                    _ => {}
-                }
-            });
-            flags.push(!bad.get());
-        }
-        ro.insert(key, flags);
-    }
-    for d in &dup { ro.remove(d); }
-    for f in funcs.iter_mut() {
-        if f.init { continue; }
-        let mut decl: std::collections::HashSet<String> = f.params.iter().map(|p| p.to_ascii_lowercase()).collect();
-        let mut stat: std::collections::HashSet<String> = std::collections::HashSet::new();
-        let mut blocks: Vec<Expr> = Vec::new();
-        let mut forv: std::collections::HashSet<String> = std::collections::HashSet::new();
-        visit_stmts_ref(&f.stmts, &mut |st| {
-            match st {
-                Stmt::For(_, n, ..) => { forv.insert(n.to_ascii_lowercase()); }
-                Stmt::Local(_, n, _) => { decl.insert(n.to_ascii_lowercase()); }
-                Stmt::Static(_, n, _) | Stmt::MemvarSet(_, _, n, _) | Stmt::MemvarDecl(_, _, n) | Stmt::MemvarUse(_, n) => { stat.insert(n.to_ascii_lowercase()); }
-                _ => {}
-            }
-        }, &mut |e| { if let Expr::BlockLit(..) = e { blocks.push(e.clone()); } });
-        visit_stmts_mut(&mut f.stmts, &mut |e, _| {
-            if let Expr::Call(id, args) = e {
-                if let Some(flags) = ro.get(&id.to_ascii_lowercase()) {
-                    let snapshot = args.clone();
-                    for (i, a) in args.iter_mut().enumerate() {
-                        if let Expr::Var(v) = a {
-                            let lv = v.to_ascii_lowercase();
-                            if i < flags.len() && flags[i] && decl.contains(&lv) && !stat.contains(&lv) && !forv.contains(&lv)
-                                && !blocks.iter().any(|b| expr_mentions(b, v))
-                                && snapshot.iter().enumerate().all(|(j, o)| j == i || matches!(o, Expr::Str(_) | Expr::Int(_)) || !expr_mentions(o, v)) {
-                                *a = Expr::ByRef(v.clone());
-                            }
-                        }
-                    }
-                }
-            }
-        });
-    }
+    borrow_readonly_args_dispatch::borrow_readonly_args_dispatch(funcs)
 }
 
 fn main() {
