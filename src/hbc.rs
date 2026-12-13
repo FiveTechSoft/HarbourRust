@@ -459,6 +459,7 @@ thread_local! {
     static LLVM_CONSOLE_SIDECAR: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     // Direct string-local copies currently have a Linux x86-64 AOT helper.
     static LLVM_STRING_COPY: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    static LLVM_NIL_STRING_LOCALS: std::cell::RefCell<std::collections::BTreeMap<String,std::collections::BTreeSet<String>>> = const { std::cell::RefCell::new(std::collections::BTreeMap::new()) };
     static CURDIR_LINUX_NATIVE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 // Ordinary native backend (Linux or Windows, not Mach-O, not LLVM).
 static ORDINARY_NATIVE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
@@ -4510,6 +4511,9 @@ fn check_stmts(stmts: &[Stmt], env: &mut Vec<Local>, sigs: &mut Vec<Sig>, ret: &
                 // initializers keep the borrowed slot and its
                 // byte-identical assembly.
                 let t = if t == Ty::Str && matches!(e, Expr::Str(s) if s.is_empty() || concat_assigned_in::concat_assigned_in(stmts).contains(id)) { Ty::StrOwn } else { t };
+                let t = if t==Ty::Dyn && matches!(s, Stmt::Local(_,_,Expr::Nil)) && !byref_names.contains(id)
+                    && LLVM_STRING_COPY.with(|v|v.get()) && CUR_FN.with(|f|LLVM_NIL_STRING_LOCALS.with(|m|
+                        m.borrow().get(&*f.borrow()).is_some_and(|names|names.contains(id)))) { Ty::StrOwn } else { t };
                 // Bare-local FOR counter (oracle hk336): the slot types
                 // i64 from declaration via the one shared predicate;
                 // every other shape keeps Dyn and the named `for`

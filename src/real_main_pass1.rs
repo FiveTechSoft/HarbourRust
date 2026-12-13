@@ -129,6 +129,16 @@ ESC_ENV_USED.with(|v| v.set(false));
 super::eval_call_scope::split_two_widths(funcs);
 eval_hints(&funcs);
 super::local_eval_string::analyze(funcs);
+super::LLVM_NIL_STRING_LOCALS.with(|m| {
+    let mut m=m.borrow_mut();
+    m.clear();
+    if super::LLVM_STRING_COPY.with(|v|v.get()) {
+        for f in funcs.iter() {
+            let names=super::llvm_scalar::dominated_nil_strings(f);
+            if !names.is_empty() {m.insert(f.name.clone(),names);}
+        }
+    }
+});
 shared_local::init(&funcs);
 if shared_local::active() && llvm {eprintln!("error: local shared arrays require the native Linux backend in A2");process::exit(1);}
 if let Err(e)=shared_local::validate(&funcs){eprintln!("error: {}",e);process::exit(1);}

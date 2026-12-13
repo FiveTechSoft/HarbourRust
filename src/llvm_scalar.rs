@@ -11,6 +11,39 @@ fn borrowed_constant(e:&Expr)->Option<String>{match e {
  },
  _=>None
 }}
+// Narrow only an unobserved NIL prefix: the first mention after the sole
+// function-body declaration must be a direct store from an earlier string
+// local. No branch or loop establishes this fact, and no use in a condition,
+// initializer, address, capture or return can be skipped. Later statements
+// still pass through the normal typed string-local checker and emitter.
+pub(crate) fn dominated_nil_strings(f:&Func)->std::collections::BTreeSet<String>{
+ let mut proved=std::collections::BTreeSet::new();
+ if !LLVM_STRING_COPY.with(|v|v.get()) || MACRO_CONTEXT.with(|v|v.get()) {return proved;}
+ let mut declarations=std::collections::BTreeMap::new();
+ visit_stmts_ref(&f.stmts,&mut |s|if let Stmt::Local(_,n,_)|Stmt::Static(_,n,_)=s {
+  *declarations.entry(n.clone()).or_insert(0usize)+=1;
+ },&mut |_|{});
+ let mut strings=std::collections::BTreeSet::new();
+ let mut pending=std::collections::BTreeSet::<String>::new();
+ for (idx,s) in f.stmts.iter().enumerate(){
+  if let Stmt::Assign(_,dst,Expr::Var(src))=s {
+   if pending.contains(dst) && strings.contains(src) {
+    proved.insert(dst.clone());
+    strings.insert(dst.clone());
+   }
+  }
+  pending.retain(|n|!stmt_mentions(s,n));
+  if let Stmt::Local(_,n,e)=s {
+   if declarations[n]!=1 || f.params.contains(n) {continue;}
+   if matches!(e,Expr::Nil) && !stmts_mention(&f.stmts[..idx],n) {
+    pending.insert(n.clone());
+   } else if borrowed_constant(e).is_some() {
+    strings.insert(n.clone());
+   }
+  }
+ }
+ proved
+}
 // Conservative structural proof, including unreachable statements. Unknown
 // statement forms are never evidence for a NIL-only function.
 fn nil_only_body(ss:&[Stmt])->Option<bool>{
@@ -592,7 +625,10 @@ impl Ir {
   Stmt::Local(_,n,e) if self.owned_preset.contains(n) =>{
    let ps=self.tmp();let ls=self.tmp();let fs=self.tmp();
    self.allocas.push(format!("  {} = alloca ptr\n  {} = alloca i64\n  {} = alloca i64\n",ps,ls,fs));
-   let (vp,vl,own)=self.strval(n,e)?;
+   // A proved bare LOCAL still starts with no value or allocation. The
+   // first straight-line store dominates every read. A return before that
+   // store sees the zero ownership flag and has nothing to release.
+   let (vp,vl,own)=if matches!(e,Expr::Nil) {("null".into(),"0".into(),false)} else {self.strval(n,e)?};
    self.line(format!("store ptr {}, ptr {}",vp,ps));
    self.line(format!("store i64 {}, ptr {}",vl,ls));
    self.line(format!("store i64 {}, ptr {}",if own{"1"}else{"0"},fs));
@@ -773,6 +809,7 @@ pub fn emit(funcs:&[Func],sigs:&[Sig],target:Target,traced:bool)->Result<String,
    .filter(|(n,c)| c.0==1 && c.1==0 && assigns.contains(*n))
    .filter(|(n,_)| { let e=&inits[*n]; borrowed_constant(e).is_some() || (matches!(e,Expr::Bin('+',_,_)) && ir.borrowed_constant_tree(e).is_some()) })
    .map(|(n,_)| n.clone()).collect();
+  ir.owned_preset.extend(dominated_nil_strings(f));
   if ir.windows && !ir.owned_preset.is_empty() { return Err("LLVM scalar: owned string locals are measured on Linux only in this increment".into()); }
  }
 ir.fname=f.name.clone();ir.void_return=ir.voids.contains(&f.name);let begin=ir.out.len();ir.out.push_str(&format!("define {} @ll_{}({}) {{\nentry:\n",if ir.void_return{"void"}else{"i64"},f.name,f.params.iter().enumerate().map(|(i,_)|format!("i64 %arg{}",i)).collect::<Vec<_>>().join(", ")));if traced {ir.frame=ir.tmp();ir.line(format!("{} = alloca [3 x i64]",ir.frame));let old=ir.tmp();ir.line(format!("{} = load ptr, ptr @hbc_trace_top",old));ir.line(format!("store ptr {}, ptr {}",old,ir.frame));let text=ir.tmp();let len=ir.tmp();ir.line(format!("{} = getelementptr [3 x i64], ptr {}, i64 0, i64 1",text,ir.frame));ir.line(format!("{} = getelementptr [3 x i64], ptr {}, i64 0, i64 2",len,ir.frame));ir.line(format!("store ptr null, ptr {}",text));ir.line(format!("store i64 0, ptr {}",len));ir.line(format!("store volatile ptr {}, ptr @hbc_trace_top",ir.frame));}ir.trace_at(f.stmts.first().map(stmt_line).unwrap_or(0));for n in &f.params{let p=ir.tmp();ir.line(format!("{} = alloca i64",p));ir.vars.insert(n.clone(),p);}for(i,p)in f.params.iter().enumerate(){if matches!(sigs.iter().find(|s|s.name==f.name).unwrap().params[i],Ty::Bool){ir.bools.insert(p.clone());}let ptr=ir.ptr(p)?;ir.line(format!("store i64 %arg{}, ptr {}",i,ptr));}if !ir.stmts(&f.stmts)?{ir.free_owned();ir.unlink();ir.line(if ir.void_return{"ret void".into()}else{"ret i64 0".into()});}let idx=begin+ir.out[begin..].find("entry:\n").unwrap()+7;ir.out.insert_str(idx,&ir.allocas.concat());ir.out.push_str("}\n");}

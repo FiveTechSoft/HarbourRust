@@ -29,7 +29,12 @@ Linux AOT, a direct assignment can also copy an existing string local into
 another already initialized function-body string local. Immutable constant
 bytes may stay borrowed; values read from runtime slots get a private byte
 copy before the old target is released. The source stays usable. This does
-not add NIL stores, aliases, string arguments, or string returns.
+not add general NIL stores, aliases, string arguments, or string returns.
+A bare function-body local can be a copy destination if its first mention is
+an unconditional direct copy from an earlier string local. No read before
+that store is admitted, including reads in the same declaration list, or
+across a branch or loop that might skip the store. Until the store there is
+no owned buffer. This is not a tagged NIL/string representation.
 Arithmetic uses wrapping LLVM operations, without invented nsw/nuw promises.
 Native three-word trace frames preserve the tested diagnostic paths. See the
 dated follow-ups below for the evidence and historical configurations.

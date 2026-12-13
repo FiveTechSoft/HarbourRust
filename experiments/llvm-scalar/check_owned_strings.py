@@ -37,7 +37,17 @@ COPY_CASES = {
     'strcopyself': (b'\nabc', 0),
     'strcopybinary': (b'a\x00bc |  |', 2),
 }
+# Exact pinned Harbour outputs. The growth case models the original's two
+# copy/double phases without depending on Len(owned) or OutErr support.
+NIL_COPY_CASES = {
+    'strnilgrowth': (b'ab ' + b'ab' * 4096 + b' ' + b'ab' * 131072, 1, 1),
+    'strnilreturn': (b'prefixabc          1', 2, 2),
+    'strnilcontinue': (b'prefixabc          2', 2, 2),
+    'strnilorder': (b'\n         1         10         10z', 0, 1),
+    'strnilloop': (b'qxxx qxxxx', 2, 1),
+}
 DELTA_CASES.extend(COPY_CASES)
+DELTA_CASES.extend(NIL_COPY_CASES)
 BLOCK_REJECT = 'strblocklocal'
 BLOCK_REJECT_SOURCE = 'procedure main()\nlocal i\nfor i := 1 to 4\nif .t.\nlocal s := "x"\ns := s + "a"\n? s\nendif\nnext\nreturn\n'
 rows = 0
@@ -71,10 +81,17 @@ for case in DELTA_CASES:
     ir = pathlib.Path(f'run/{case}-d.ll')
     text = ir.read_text()
     text = text.replace('define i64 @ll_main()', '@hbc_mem_allocs = external dso_local global i64\n@hbc_mem_frees = external dso_local global i64\ndefine i64 @ll_main()', 1)
-    assert text.count('ret i64 0') == 1
-    text = text.replace('ret i64 0', '%d_a = load i64, ptr @hbc_mem_allocs\n  %d_f = load i64, ptr @hbc_mem_frees\n  %d_d = sub i64 %d_a, %d_f\n  call void @rt_int(i64 %d_d)\n  ret i64 0', 1)
-    if case in COPY_CASES:
-        assert text.count('call ptr @rt_strcpy(') == COPY_CASES[case][1], case
+    assert text.count('ret i64 0') == (NIL_COPY_CASES[case][2] if case in NIL_COPY_CASES else 1)
+    def counted_exit(i):
+        return (f'%d_a{i} = load i64, ptr @hbc_mem_allocs\n'
+                f'  %d_f{i} = load i64, ptr @hbc_mem_frees\n'
+                f'  %d_d{i} = sub i64 %d_a{i}, %d_f{i}\n'
+                f'  call void @rt_int(i64 %d_d{i})\n  ret i64 0')
+    parts = text.split('ret i64 0')
+    text = parts[0] + ''.join(counted_exit(i) + part for i, part in enumerate(parts[1:]))
+    expected = COPY_CASES.get(case) or NIL_COPY_CASES.get(case)
+    if expected:
+        assert text.count('call ptr @rt_strcpy(') == expected[1], case
     ir.write_text(text)
     subprocess.run(['python3', 'llvm_aot.py', f'run/{case}-d.ll', f'run/{case}-d.o'], check=True, env=dict(os.environ))
     subprocess.run(['python3', 'link_runtime.py', f'run/{case}-d.ll.runtime.s'], check=True)
@@ -83,8 +100,8 @@ for case in DELTA_CASES:
     subprocess.run(['ld', '-o', f'run/{case}-d-llvm', f'run/{case}-d.o', f'run/{case}-d-rt.o'], check=True)
     r = subprocess.run([f'run/{case}-d-llvm'], capture_output=True, timeout=60)
     assert r.returncode == 0 and not r.stderr, (case, r.returncode, r.stderr)
-    if case in COPY_CASES:
-        assert r.stdout == COPY_CASES[case][0] + b'         0', (case, r.stdout)
+    if expected:
+        assert r.stdout == expected[0] + b'         0', (case, r.stdout[-40:])
     else:
         assert r.stdout.split()[-1] == b'0', (case, r.stdout)
     print(f'PASS {case} exact output and delta=0 (direct counters)')
@@ -94,15 +111,22 @@ r = subprocess.run([hbc, f'run/{BLOCK_REJECT}.prg', f'run/{BLOCK_REJECT}.ll', '-
 assert r.returncode == 1 and b'borrowed constant string reassignment unsupported' in r.stderr, (BLOCK_REJECT, r.returncode, r.stderr)
 print(f'PASS {BLOCK_REJECT} rejects like base (block-local declaration)')
 
-# NIL is still observable and is not silently reinterpreted as a string.
-# A local list desugars to the same sequence of NIL declarations.
-for decl in ('LOCAL dst', 'LOCAL i, dst, other'):
-    for rhs in ('"value"', 'src'):
-        src = pathlib.Path('run/strcopyreject.prg')
-        src.write_text(f'PROCEDURE Main()\nLOCAL src := "s"\n{decl}\ndst := {rhs}\n? dst\nRETURN\n')
-        r = subprocess.run([hbc, str(src), 'run/strcopyreject.ll', '--experimental-llvm'], capture_output=True)
-        assert r.returncode == 1 and b'expression unsupported: Nil' in r.stderr, (decl, rhs, r.stderr)
-print('PASS NIL destinations stay outside the string-copy route (four forms)')
+# Do not silently make observable NIL an empty string. Stores in conditional
+# or repeated blocks are not a dominance proof for a later read.
+src = pathlib.Path('run/strcopyreject.prg')
+for body in (
+    'LOCAL dst\ndst := "value"\n? dst',
+    'LOCAL i, dst, other\ndst := src\n? dst',  # unrelated NILs stay unsupported
+    'LOCAL dst\n? dst\ndst := src\n? dst',
+    'LOCAL dst, printed := ( QOut( dst ), 1 )\ndst := src\n? dst',
+    'LOCAL dst\nIF Len( "x" ) == 0\ndst := src\nENDIF\n? dst',
+    'LOCAL dst, i\nFOR i := 1 TO 0\ndst := src\nsrc := "s"\nNEXT\n? dst',
+    'LOCAL dst\ndst := dst\ndst := src\n? dst',
+):
+    src.write_text(f'PROCEDURE Main()\nLOCAL src := "s"\n{body}\nRETURN\n')
+    r = subprocess.run([hbc, str(src), 'run/strcopyreject.ll', '--experimental-llvm'], capture_output=True)
+    assert r.returncode == 1 and b'expression unsupported: Nil' in r.stderr, (body, r.stderr)
+print('PASS seven unproved NIL destinations remain rejected')
 
 src.write_text('PROCEDURE Main()\nLOCAL src := "s", dst := "d"\nsrc := src + "1"\ndst := dst + src\n? dst\nRETURN\n')
 r = subprocess.run([hbc, str(src), 'run/strcopyreject.ll', '--experimental-llvm'], capture_output=True)
