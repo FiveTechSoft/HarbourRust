@@ -921,8 +921,39 @@ fn closed_output_block(f:&Func)->Option<(String,Vec<Expr>)>{
  }
  None
 }
+// A parameterless function whose body is a single RETURN of an all-strings
+// array literal has no observable effect when EVERY call site in the
+// program discards the result. The value crosses the function boundary
+// only nominally, so purity is structural: any capture, index, measure,
+// escape, non-literal element or extra reference keeps the current
+// rejection. The frontend's DArrS typing of the exact body is required as
+// well, so the elision never invents the classification.
+fn discarded_arrlit_returns(funcs:&[Func], sigs:&[Sig]) -> std::collections::BTreeSet<String> {
+ let mut out=std::collections::BTreeSet::new();
+ if !LLVM_STRING_COPY.with(|v|v.get()) || THREADS.with(|v|v.get()) || uses_macro_runtime() || EXTERNS.with(|names|!names.borrow().is_empty()) {return out;}
+ for f in funcs {
+  if f.name=="main" || f.init || f.name.ends_with("$exit") || !f.params.is_empty() {continue;}
+  let [Stmt::Ret(_,Some(Expr::ArrLit(items)))]=f.stmts.as_slice() else {continue;};
+  if items.is_empty() || !items.iter().all(|e|matches!(e,Expr::Str(_))) {continue;}
+  if !sigs.iter().any(|s|s.name==f.name && s.ret==Some(Ty::DArrS)) {continue;}
+  let mut calls=0usize; let mut discards=0usize; let mut other_ref=false;
+  for g in funcs {
+   visit_stmts_ref(&g.stmts,&mut |st:&Stmt| {
+    if let Stmt::CallStmt(_,Expr::Call(n,args))=st { if n==&f.name && args.is_empty() {discards+=1;} }
+   },&mut |e:&Expr| match e {
+    Expr::Call(n,_) if n==&f.name=>calls+=1,
+    Expr::FuncRef(n) if n==&f.name=>other_ref=true,
+    _=>{},
+   });
+  }
+  if !other_ref && calls>0 && calls==discards {out.insert(f.name.clone());}
+ }
+ out
+}
 pub fn emit(funcs:&[Func],sigs:&[Sig],target:Target,traced:bool)->Result<String,String>{
- let voids:std::collections::BTreeSet<String>=funcs.iter().filter(|f|f.name!="main"&&sigs.iter().any(|s|s.name==f.name&&s.ret==Some(Ty::Dyn))&&nil_only_body(&f.stmts)==Some(true)).map(|f|f.name.clone()).collect();
+ let mut voids:std::collections::BTreeSet<String>=funcs.iter().filter(|f|f.name!="main"&&sigs.iter().any(|s|s.name==f.name&&s.ret==Some(Ty::Dyn))&&nil_only_body(&f.stmts)==Some(true)).map(|f|f.name.clone()).collect();
+ let darrlits=discarded_arrlit_returns(funcs,sigs);
+ for n in &darrlits {voids.insert(n.clone());}
  for f in funcs{check_effect_uses(&f.stmts,&voids)?;}
  let literal_effect=literal_effect_binding(funcs,sigs,&voids);
  for s in sigs{if (!literal_effect.as_ref().is_some_and(|(f,_)|f==&s.name) && !s.params.iter().all(|t|matches!(t,Ty::I64|Ty::Bool))) || (!matches!(s.ret,None|Some(Ty::I64)|Some(Ty::Bool))&&!voids.contains(&s.name)){return Err("LLVM scalar: only I64/logical scalar signatures supported".into())}}
@@ -973,8 +1004,9 @@ pub fn emit(funcs:&[Func],sigs:&[Sig],target:Target,traced:bool)->Result<String,
  if specialized {
   ir.strings.insert(f.params[0].clone(),ir.literal_effect.as_ref().unwrap().1.clone());
  }
+ let elided=darrlits.contains(&f.name);
  let params=if specialized {&[][..]} else {f.params.as_slice()};
-ir.fname=f.name.clone();ir.void_return=ir.voids.contains(&f.name);let begin=ir.out.len();ir.out.push_str(&format!("define {}{} @ll_{}({}) {{\nentry:\n",if specialized{"internal "}else{""},if ir.void_return{"void"}else{"i64"},f.name,params.iter().enumerate().map(|(i,_)|format!("i64 %arg{}",i)).collect::<Vec<_>>().join(", ")));if traced {ir.frame=ir.tmp();ir.line(format!("{} = alloca [3 x i64]",ir.frame));let old=ir.tmp();ir.line(format!("{} = load ptr, ptr @hbc_trace_top",old));ir.line(format!("store ptr {}, ptr {}",old,ir.frame));let text=ir.tmp();let len=ir.tmp();ir.line(format!("{} = getelementptr [3 x i64], ptr {}, i64 0, i64 1",text,ir.frame));ir.line(format!("{} = getelementptr [3 x i64], ptr {}, i64 0, i64 2",len,ir.frame));ir.line(format!("store ptr null, ptr {}",text));ir.line(format!("store i64 0, ptr {}",len));ir.line(format!("store volatile ptr {}, ptr @hbc_trace_top",ir.frame));}ir.trace_at(f.stmts.first().map(stmt_line).unwrap_or(0));for n in params{let p=ir.tmp();ir.line(format!("{} = alloca i64",p));ir.vars.insert(n.clone(),p);}for(i,p)in params.iter().enumerate(){if matches!(sigs.iter().find(|s|s.name==f.name).unwrap().params[i],Ty::Bool){ir.bools.insert(p.clone());}let ptr=ir.ptr(p)?;ir.line(format!("store i64 %arg{}, ptr {}",i,ptr));}if !ir.stmts(&f.stmts)?{ir.free_owned();ir.unlink();ir.line(if ir.void_return{"ret void".into()}else{"ret i64 0".into()});}let idx=begin+ir.out[begin..].find("entry:\n").unwrap()+7;ir.out.insert_str(idx,&ir.allocas.concat());ir.out.push_str("}\n");}
+ir.fname=f.name.clone();ir.void_return=ir.voids.contains(&f.name);let begin=ir.out.len();ir.out.push_str(&format!("define {}{} @ll_{}({}) {{\nentry:\n",if specialized{"internal "}else{""},if ir.void_return{"void"}else{"i64"},f.name,params.iter().enumerate().map(|(i,_)|format!("i64 %arg{}",i)).collect::<Vec<_>>().join(", ")));if traced {ir.frame=ir.tmp();ir.line(format!("{} = alloca [3 x i64]",ir.frame));let old=ir.tmp();ir.line(format!("{} = load ptr, ptr @hbc_trace_top",old));ir.line(format!("store ptr {}, ptr {}",old,ir.frame));let text=ir.tmp();let len=ir.tmp();ir.line(format!("{} = getelementptr [3 x i64], ptr {}, i64 0, i64 1",text,ir.frame));ir.line(format!("{} = getelementptr [3 x i64], ptr {}, i64 0, i64 2",len,ir.frame));ir.line(format!("store ptr null, ptr {}",text));ir.line(format!("store i64 0, ptr {}",len));ir.line(format!("store volatile ptr {}, ptr @hbc_trace_top",ir.frame));}ir.trace_at(f.stmts.first().map(stmt_line).unwrap_or(0));for n in params{let p=ir.tmp();ir.line(format!("{} = alloca i64",p));ir.vars.insert(n.clone(),p);}for(i,p)in params.iter().enumerate(){if matches!(sigs.iter().find(|s|s.name==f.name).unwrap().params[i],Ty::Bool){ir.bools.insert(p.clone());}let ptr=ir.ptr(p)?;ir.line(format!("store i64 %arg{}, ptr {}",i,ptr));}if !if elided {false} else {ir.stmts(&f.stmts)?} {ir.free_owned();ir.unlink();ir.line(if ir.void_return{"ret void".into()}else{"ret i64 0".into()});}let idx=begin+ir.out[begin..].find("entry:\n").unwrap()+7;ir.out.insert_str(idx,&ir.allocas.concat());ir.out.push_str("}\n");}
  // The experimental AOT linker includes the trace global in this executable; no DSO runtime.
  let copy_decl=if ir.out.contains("call ptr @rt_strcpy(") {"declare ptr @rt_strcpy(ptr, i64)\n"} else {""};
  let decimal_decl=if ir.out.contains("call void @rt_print_decimal(") {"declare void @rt_print_decimal(double, i64)\n"} else {""};

@@ -1177,3 +1177,20 @@ the unmodified base for native assembly and Windows diagnostic comparison.
 It compares seven project-owned fixtures against freshly built Harbour
 GTSTD with streams separated and combined, in both LLVM trace modes, and
 checks the denied forms. It does not run any original Harbour source.
+
+### Discarded literal string-array returns (Linux x86-64)
+
+A parameterless function whose only statement returns a nonempty array
+of string literals can be emitted as a void function when the frontend
+already types the return as DArrS and every reference is a direct,
+argument-free call statement. The call remains in place, including its
+normal trace frame when enabled, but the body does not allocate or
+materialize the discarded array. This does not add a DArrS calling
+convention, admit calls as array elements, or allow observing the result.
+
+Run `check_discarded_string_array.py --compiler /path/to/hbc --base-compiler
+/path/to/base-hbc --hbmk2 /path/to/hbmk2` with pinned Harbour and
+`HARBOUR_LLVM_LIB` as above. The gate compares fresh GTSTD output on
+separate and combined streams, checks the allocation balance in both
+trace modes, and checks rejection cases and native assembly parity.
+It does not execute original Harbour sources.
