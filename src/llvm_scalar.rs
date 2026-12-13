@@ -440,6 +440,49 @@ impl Ir {
    _=>Err(format!("LLVM scalar: string value shape unsupported: {:?}",e)),
   }
  }
+ // Print-position read-only variant of strval: any string local leaf is a
+ // borrow (no target, no ownership transfer); concat intermediates are freed
+ // by the Bin arm, and the outermost owned result is returned for the caller
+ // to free after printing.
+ fn print_string_concat(&self, e:&Expr) -> bool {
+  // All-constant trees are folded by the borrowed arm before this runs, so a
+  // match here always involves at least one string local leaf.
+  fn leaf(slf: &Ir, x:&Expr) -> bool {
+   borrowed_constant(x).is_some() || slf.borrowed_constant_tree(x).is_some()
+    || matches!(x,Expr::Var(n) if slf.owned.contains_key(n) || slf.strings.contains_key(n))
+  }
+  match e {
+   Expr::Bin(op,a,b) if *op=='+' => (leaf(self,a) || self.print_string_concat(a)) && (leaf(self,b) || self.print_string_concat(b)),
+   _=>false,
+  }
+ }
+ fn print_strval(&mut self, e:&Expr) -> Result<(String,String,bool),String> {
+  if let Some(t)=borrowed_constant(e).or_else(||self.borrowed_constant_tree(e)) {
+   let k=self.globals.len();let bytes=t.as_bytes();
+   self.globals.push(format!("@str{} = private constant [{} x i8] c\"{}\"",k,bytes.len(),bytes.iter().map(|b|format!("\\{:02X}",b)).collect::<String>()));
+   return Ok((format!("@str{}",k),bytes.len().to_string(),false));
+  }
+  match e {
+   Expr::Var(n) if self.owned.contains_key(n) => {
+    let (ps,ls,_)=self.owned[n].clone();
+    let p=self.tmp();self.line(format!("{} = load ptr, ptr {}",p,ps));
+    let l=self.tmp();self.line(format!("{} = load i64, ptr {}",l,ls));
+    Ok((p,l,false))
+   },
+   Expr::Bin(op,a,b) if *op=='+' => {
+    let (ap,al,aown)=self.print_strval(a)?;
+    let (bp,bl,bown)=self.print_strval(b)?;
+    let r=self.tmp();
+    self.line(format!("{} = call ptr @rt_strcat(ptr {}, i64 {}, ptr {}, i64 {})",r,ap,al,bp,bl));
+    if aown {self.line(format!("call void @rt_freestr(ptr {})",ap));}
+    if bown {self.line(format!("call void @rt_freestr(ptr {})",bp));}
+    let h=self.tmp();self.line(format!("{} = getelementptr i8, ptr {}, i64 -8",h,r));
+    let l=self.tmp();self.line(format!("{} = load i64, ptr {}",l,h));
+    Ok((r,l,true))
+   },
+   _=>Err(format!("LLVM scalar: print string shape unsupported: {:?}",e)),
+  }
+ }
  fn free_owned(&mut self) {
   for (_,(ps,_,fs)) in self.owned.clone().iter() {
    let f=self.tmp();self.line(format!("{} = load i64, ptr {}",f,fs));
@@ -456,6 +499,7 @@ impl Ir {
  fn print_items(&mut self,es:&[Expr],inline:bool,raw:bool)->Result<(),String>{
   // Evaluate every item before emitting the outer newline or separator.
   let mut vals=Vec::new();
+  let mut print_temps: Vec<(usize,String)>=Vec::new();
   for (_ei,e) in es.iter().enumerate() {
    let borrowed=match e {
     // A literal NIL is rendered as fixed bytes only in direct print position.
@@ -470,6 +514,17 @@ impl Ir {
     vals.push((p,Some(l),false));continue
    }}
    let e=borrowed.as_ref().unwrap_or(e);
+   // Print-position string concatenation (B-str): leaves are constants,
+   // borrowed or owned string locals, all read-only (no ownership moves, no
+   // aliases). The owned result is a temporary printed and then freed below,
+   // after its own item prints; list order and the evaluate-all-before-print
+   // protocol are unchanged.
+   if self.print_string_concat(e) {
+    let (v,l,own)=self.print_strval(e)?;
+    vals.push((v.clone(),Some(l),false));
+    if own { print_temps.push((vals.len()-1,v)); }
+    continue
+   }
    // Nested print-only selection evaluates only the selected conditions.
    // Every leaf is statically borrowed, so no string value ABI is needed.
    if matches!(e,Expr::Call(n,a) if is_builtin(n,"iif") && a.len()==3) && self.printable_constant_tree(e){
@@ -518,6 +573,7 @@ impl Ir {
     if !raw && !self.linux_console(){self.line("call void @rt_pflush()".into());}
     self.line(format!("call void @rt_{}(i64 {})",if *lit{"int"}else{"computed"},v));
    }
+   for (ti,tv) in print_temps.iter() { if *ti==i { self.line(format!("call void @rt_freestr(ptr {})",tv)); } }
   }
   if self.linux_console() && !raw {self.line("call void @rt_console_end()".into());}
   Ok(())

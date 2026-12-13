@@ -21,7 +21,10 @@ reassignment to a literal or self-concatenation reading the previous value
 (the slot carries data pointer, explicit byte length and an owned flag;
 concat allocates a fresh owned string via hbc_strcat, reassignment frees the
 old value, function exit frees the remainder). Explicit binary length, so
-embedded NUL and the empty string are ordinary content.
+embedded NUL and the empty string are ordinary content. Concatenation also
+prints directly as a ?/OutStd item: leaves (constants, string locals) are
+read-only, intermediate concats are freed as they are consumed, and the
+resulting temporary is freed right after its own item prints.
 Arithmetic uses wrapping LLVM operations, without invented nsw/nuw promises.
 Native three-word trace frames preserve the tested diagnostic paths. See the
 dated follow-ups below for the evidence and historical configurations.

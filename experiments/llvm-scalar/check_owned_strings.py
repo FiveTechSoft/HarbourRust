@@ -11,12 +11,22 @@ Covers the retired 'string-reassign' rejection from check_rejections.py.
 import os, pathlib, resource, subprocess
 os.chdir(pathlib.Path(__file__).resolve().parent)
 hbc = 'run/hbc'
-CASES = ['strconcat', 'strrepeat', 'strempty', 'strnul', 'strbalance']
+CASES = ['strconcat', 'strrepeat', 'strempty', 'strnul', 'strbalance',
+         # Print-position concat (B-str print): ?/OutStd read a concat of
+         # constants and string locals read-only; the owned temporary is freed
+         # right after its own item prints, list order unchanged.
+         'strprintconcat', 'strprintorder', 'strprintnul', 'strprintempty',
+         'strprintnested', 'strprintoutstd', 'strprinttwolocals',
+         # Observability: OutStd with mixed multi-args, and a ? list whose
+         # middle items are scalar assignments (visible partial output, then
+         # the effected value prints after).
+         'strprintoutmulti', 'strprinteffect']
 # C2 review repros: nested concat dropped intermediate ownership (+1 alloc at
 # exit), and a block-local string declaration was unreachable at block exit.
 # The first must now balance (delta 0 via direct counters); the second stays
 # rejected exactly like the base compiler (depth-0 declarations only).
-DELTA_CASES = ['strnested']
+DELTA_CASES = ['strnested', 'strprintconcat', 'strprintorder', 'strprintnested',
+             'strprintoutmulti', 'strprinteffect']
 BLOCK_REJECT = 'strblocklocal'
 BLOCK_REJECT_SOURCE = 'procedure main()\nlocal i\nfor i := 1 to 4\nif .t.\nlocal s := "x"\ns := s + "a"\n? s\nendif\nnext\nreturn\n'
 rows = 0
