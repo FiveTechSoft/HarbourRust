@@ -42,7 +42,15 @@ left-to-right before rendering to stderr. It writes raw counted string bytes
 It does not alter the stdout console line state. Direct integer literals and
 already-supported `Len()` shapes are admitted; arbitrary numeric results
 need display-width provenance this backend does not track. This does not
-add `Len()` over runtime string slots or make output calls scalar values.
+make output calls scalar values.
+
+`Len(local)` can also read the stored byte count of an initialized runtime
+string slot in this Linux AOT slice. It does not allocate, read the buffer, or
+change the existing computed-integer display width. Bare locals still need
+the existing dominating store proof. `python3 check_owned_len.py` checks the
+local cases; pass the pinned Harbour `tests/longstr2.prg` as its only argument
+to check the untouched original's output hashes and direct balance, without
+adding it to a manifest.
 Run `python3 check_outerr.py` with `run/hbc` built and `HARBOUR_LLVM_LIB` set
 to check separate streams against pinned Harbour captures and direct balance.
 Arithmetic uses wrapping LLVM operations, without invented nsw/nuw promises.

@@ -353,6 +353,13 @@ impl Ir {
    },
    Expr::Call(n,args) if is_builtin(n,"len") && args.len()==1=>{match &args[0] {
     Expr::Var(v) if self.asz.contains_key(v)=>self.asz[v].to_string(),
+    // Owned slots are lexical, with a proved first store for bare LOCALs.
+    // The stored byte count already follows each replacement. No pointer
+    // access, allocation or read of bytes is needed, even for empty strings.
+    Expr::Var(v) if LLVM_STRING_COPY.with(|flag|flag.get()) && self.owned.contains_key(v)=>{
+     let len=self.owned[v].1.clone();
+     let value=self.tmp();self.line(format!("{} = load i64, ptr {}",value,len));value
+    },
     e if self.borrowed_constant_tree(e).is_some()=>self.borrowed_constant_tree(e).unwrap().as_bytes().len().to_string(),
     _=>return Err("LLVM scalar: len() only on fixed I64 arrays or borrowed constant strings".into())
    }},
