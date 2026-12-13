@@ -7,7 +7,8 @@ cases={
  'string-dead-escape': 'procedure f(s)\n? s\nreturn\nprocedure main()\nlocal s := "x"\nreturn\nf(s)\n',
  'string-dead-reassign': 'procedure main()\nlocal s := "x"\nreturn\ns := "y"\n',
  'string-capture': 'procedure main()\nlocal s := "x"\nlocal b := {|| s}\nreturn\n',
- 'string-reassign': 'procedure main()\nlocal s := "x"\ns := "y"\n? s\nreturn\n',
+ # 'string-reassign' retired by the owned-string slice: literal reassign is
+ # admitted with slot-based ownership (see check_owned_strings.py).
  'string-return': 'function f()\nlocal s := "x"\nreturn s\nprocedure main()\nf()\nreturn\n',
  'string-escape-arg': 'procedure f(s)\n? s\nreturn\nprocedure main()\nlocal s := "x"\nf(s)\nreturn\n',
  'string-byref': 'procedure f(s)\ns := "y"\nreturn\nprocedure main()\nlocal s := "x"\nf(@s)\nreturn\n',

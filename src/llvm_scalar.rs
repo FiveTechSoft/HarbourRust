@@ -62,7 +62,7 @@ fn check_effect_uses(ss:&[Stmt],voids:&std::collections::BTreeSet<String>)->Resu
  }}Ok(())
 }
 #[derive(Clone)]
-struct Ir { trace_texts: std::collections::BTreeMap<String,usize>, strings: std::collections::BTreeMap<String,String>, windows: bool, voids: std::collections::BTreeSet<String>, void_return: bool, out: String, n: usize, label: usize, vars: std::collections::BTreeMap<String,String>, arrays: std::collections::BTreeMap<String,String>, asz: std::collections::BTreeMap<String,usize>, globals: Vec<String>, allocas: Vec<String>, sig_names: std::collections::BTreeSet<String>, bool_returns: std::collections::BTreeSet<String>, bools: std::collections::BTreeSet<String>, traced: bool, frame: String, fname: String, current_line: usize, loops: Vec<(String,String)> }
+struct Ir { trace_texts: std::collections::BTreeMap<String,usize>, strings: std::collections::BTreeMap<String,String>, windows: bool, voids: std::collections::BTreeSet<String>, void_return: bool, out: String, n: usize, label: usize, vars: std::collections::BTreeMap<String,String>, arrays: std::collections::BTreeMap<String,String>, asz: std::collections::BTreeMap<String,usize>, globals: Vec<String>, allocas: Vec<String>, sig_names: std::collections::BTreeSet<String>, bool_returns: std::collections::BTreeSet<String>, bools: std::collections::BTreeSet<String>, traced: bool, frame: String, fname: String, current_line: usize, loops: Vec<(String,String)>, owned: std::collections::BTreeMap<String,(String,String,String)>, owned_preset: std::collections::BTreeSet<String> }
 impl Ir {
  fn tmp(&mut self)->String { self.n+=1; format!("%v{}",self.n) }
  fn line(&mut self,s:String){self.out.push_str(&format!("  {}\n",s));}
@@ -168,7 +168,7 @@ impl Ir {
     value.ok_or("LLVM scalar: empty sequence")?
    },
    Expr::Int(v)=>v.clone(), Expr::Log(v)=>if *v {"1".into()}else{"0".into()},
-   Expr::Var(n)=>{if self.strings.contains_key(n){return Err("LLVM scalar: borrowed constant string only allowed as a direct print item".into())}if self.arrays.contains_key(n){return Err(format!("LLVM scalar: whole-array value `{}` unsupported",n))}let p=self.ptr(n)?;let v=self.tmp();self.line(format!("{} = load i64, ptr {}",v,p));v},
+   Expr::Var(n)=>{if self.owned.contains_key(n){return Err(format!("LLVM scalar: owned string `{}` is only a value in assignment, concat and print",n))}if self.strings.contains_key(n){return Err("LLVM scalar: borrowed constant string only allowed as a direct print item".into())}if self.arrays.contains_key(n){return Err(format!("LLVM scalar: whole-array value `{}` unsupported",n))}let p=self.ptr(n)?;let v=self.tmp();self.line(format!("{} = load i64, ptr {}",v,p));v},
    Expr::Index(n,ie)=>{let ie=self.expr(ie)?;let p=self.slot(n,&ie)?;let v=self.tmp();self.line(format!("{} = load i64, ptr {}",v,p));v},
    Expr::Bin(op,a,b) if matches!(op,'+'|'-'|'*')=>{let a=self.expr(a)?;let b=self.expr(b)?;let v=self.tmp();self.line(format!("{} = {} i64 {}, {}",v,match op {'+'=>"add",'-'=>"sub",_=>"mul"},a,b));v},
    Expr::LNot(a)=>{
@@ -396,6 +396,63 @@ impl Ir {
   }}
   Err("LLVM scalar: print-only selection requires immutable constant leaves".into())
  }
+ // Owned string value (B-str slice): a slot-based local keeps three i64
+ // cells (data pointer, explicit byte length, owned flag). Literal leaves
+ // borrow immutable global bytes (flag 0, never freed); concat goes through
+ // hbc_strcat and yields a fresh owned allocation (flag 1). The length is
+ // explicit at every use, so embedded NUL bytes are ordinary content.
+ // A string-local Var leaf is readable only as the assignment target itself
+ // (self-concat reads the previous value before the free); aliases to other
+ // string locals stay outside this route, like the borrowed route.
+ fn strval(&mut self, target:&str, e:&Expr) -> Result<(String,String,bool),String> {
+  if let Some(t)=borrowed_constant(e).or_else(||self.borrowed_constant_tree(e)) {
+   let k=self.globals.len();let bytes=t.as_bytes();
+   self.globals.push(format!("@str{} = private constant [{} x i8] c\"{}\"",k,bytes.len(),bytes.iter().map(|b|format!("\\{:02X}",b)).collect::<String>()));
+   return Ok((format!("@str{}",k),bytes.len().to_string(),false));
+  }
+  match e {
+   Expr::Var(n) if self.owned.contains_key(n) || self.strings.contains_key(n) => {
+    if n!=target {return Err(format!("LLVM scalar: string alias `{}` outside this increment",n));}
+    if let Some(t)=self.strings.get(n).cloned() {
+     let k=self.globals.len();let bytes=t.as_bytes();
+     self.globals.push(format!("@str{} = private constant [{} x i8] c\"{}\"",k,bytes.len(),bytes.iter().map(|b|format!("\\{:02X}",b)).collect::<String>()));
+     return Ok((format!("@str{}",k),bytes.len().to_string(),false));
+    }
+    let (ps,ls,_)=self.owned[n].clone();
+    let p=self.tmp();self.line(format!("{} = load ptr, ptr {}",p,ps));
+    let l=self.tmp();self.line(format!("{} = load i64, ptr {}",l,ls));
+    Ok((p,l,false))
+   },
+   Expr::Bin(op,a,b) if *op=='+' => {
+    let (ap,al,aown)=self.strval(target,a)?;
+    let (bp,bl,bown)=self.strval(target,b)?;
+    let r=self.tmp();
+    self.line(format!("{} = call ptr @rt_strcat(ptr {}, i64 {}, ptr {}, i64 {})",r,ap,al,bp,bl));
+    // Intermediate owned results are consumed by the concat: free them once
+    // the fresh string exists. Borrowed operands (constants, locals) are
+    // never freed here.
+    if aown {self.line(format!("call void @rt_freestr(ptr {})",ap));}
+    if bown {self.line(format!("call void @rt_freestr(ptr {})",bp));}
+    let h=self.tmp();self.line(format!("{} = getelementptr i8, ptr {}, i64 -8",h,r));
+    let l=self.tmp();self.line(format!("{} = load i64, ptr {}",l,h));
+    Ok((r,l,true))
+   },
+   _=>Err(format!("LLVM scalar: string value shape unsupported: {:?}",e)),
+  }
+ }
+ fn free_owned(&mut self) {
+  for (_,(ps,_,fs)) in self.owned.clone().iter() {
+   let f=self.tmp();self.line(format!("{} = load i64, ptr {}",f,fs));
+   let c=self.tmp();self.line(format!("{} = icmp ne i64 {}, 0",c,f));
+   let fr=self.lab();let done=self.lab();
+   self.line(format!("br i1 {}, label %{}, label %{}",c,fr,done));
+   self.block(&fr);
+   let p=self.tmp();self.line(format!("{} = load ptr, ptr {}",p,ps));
+   self.line(format!("call void @rt_freestr(ptr {})",p));
+   self.line(format!("br label %{}",done));
+   self.block(&done);
+  }
+ }
  fn print_items(&mut self,es:&[Expr],inline:bool,raw:bool)->Result<(),String>{
   // Evaluate every item before emitting the outer newline or separator.
   let mut vals=Vec::new();
@@ -407,6 +464,11 @@ impl Ir {
     Expr::Call(n,args) if is_builtin(n,"hb_eol")&&args.is_empty()=>Some(Expr::Str(if self.windows{"\r\n"}else{"\n"}.into())),
     _=>self.borrowed_constant_tree(e).map(Expr::Str)
    };
+   if let Expr::Var(n)=e { if let Some((ps,ls,_))=self.owned.get(n).cloned() {
+    let p=self.tmp();self.line(format!("{} = load ptr, ptr {}",p,ps));
+    let l=self.tmp();self.line(format!("{} = load i64, ptr {}",l,ls));
+    vals.push((p,Some(l),false));continue
+   }}
    let e=borrowed.as_ref().unwrap_or(e);
    // Nested print-only selection evaluates only the selected conditions.
    // Every leaf is statically borrowed, so no string value ABI is needed.
@@ -470,12 +532,21 @@ impl Ir {
   // Block-local names may be reused with another type in disjoint arms.
   // Outer variables retain their frontend-checked type; local classifications
   // must not leak into the sibling arm or enclosing block.
-  let bindings=(self.vars.clone(),self.arrays.clone(),self.asz.clone(),self.bools.clone(),self.strings.clone());
+  let bindings=(self.vars.clone(),self.arrays.clone(),self.asz.clone(),self.bools.clone(),self.strings.clone(),self.owned.clone());
   let result=self.stmts_inner(ss);
-  (self.vars,self.arrays,self.asz,self.bools,self.strings)=bindings;
+  (self.vars,self.arrays,self.asz,self.bools,self.strings,self.owned)=bindings;
   result
  }
  fn stmts_inner(&mut self,ss:&[Stmt])->Result<bool,String>{for (si,s) in ss.iter().enumerate(){self.trace_at(stmt_line(s));match s {
+  Stmt::Local(_,n,e) if self.owned_preset.contains(n) =>{
+   let ps=self.tmp();let ls=self.tmp();let fs=self.tmp();
+   self.allocas.push(format!("  {} = alloca ptr\n  {} = alloca i64\n  {} = alloca i64\n",ps,ls,fs));
+   let (vp,vl,own)=self.strval(n,e)?;
+   self.line(format!("store ptr {}, ptr {}",vp,ps));
+   self.line(format!("store i64 {}, ptr {}",vl,ls));
+   self.line(format!("store i64 {}, ptr {}",if own{"1"}else{"0"},fs));
+   self.owned.insert(n.clone(),(ps,ls,fs));
+  },
   Stmt::Local(_,n,e) if matches!(e,Expr::Bin('+',_,_)) && self.borrowed_constant_tree(e).is_some()=>{
    // A pure concat reads its leaves without moving them. Direct aliases
    // remain outside this route: frontend heap move policy is unchanged.
@@ -530,8 +601,28 @@ impl Ir {
     self.line(format!("store i64 {}, ptr {}",v,p));
    }
   },
+  Stmt::Assign(_,n,e) if self.owned.contains_key(n)=>{
+   // s := s is the identity: no load, no free, no store.
+   if !matches!(e,Expr::Var(v) if v==n) {
+    let (vp,vl,own)=self.strval(n,e)?;
+    let (ps,ls,fs)=self.owned[n].clone();
+    // Compute before freeing: a self-concat reads the previous value first.
+    let of=self.tmp();self.line(format!("{} = load i64, ptr {}",of,fs));
+    let c=self.tmp();self.line(format!("{} = icmp ne i64 {}, 0",c,of));
+    let fr=self.lab();let done=self.lab();
+    self.line(format!("br i1 {}, label %{}, label %{}",c,fr,done));
+    self.block(&fr);
+    let op=self.tmp();self.line(format!("{} = load ptr, ptr {}",op,ps));
+    self.line(format!("call void @rt_freestr(ptr {})",op));
+    self.line(format!("br label %{}",done));
+    self.block(&done);
+    self.line(format!("store ptr {}, ptr {}",vp,ps));
+    self.line(format!("store i64 {}, ptr {}",vl,ls));
+    self.line(format!("store i64 {}, ptr {}",if own{"1"}else{"0"},fs));
+   }
+  },
   Stmt::Assign(_,n,e)=>{if self.strings.contains_key(n){return Err("LLVM scalar: borrowed constant string reassignment unsupported".into())}if self.arrays.contains_key(n){return Err(format!("LLVM scalar: whole-array assignment `{}` unsupported",n))}if self.isbool(e){self.bools.insert(n.clone());}let v=self.expr(e)?;let p=self.ptr(n)?;self.line(format!("store i64 {}, ptr {}",v,p));},
-  Stmt::Ret(_,e)=>{if self.void_return{if e.is_some(){return Err("LLVM scalar: value return in NIL-only effect function".into())}self.unlink();self.line("ret void".into());}else{let v=if let Some(e)=e{self.expr(e)?}else{"0".into()};self.unlink();self.line(format!("ret i64 {}",v));}self.check_dead(&ss[si+1..])?;return Ok(true)},
+  Stmt::Ret(_,e)=>{if self.void_return{if e.is_some(){return Err("LLVM scalar: value return in NIL-only effect function".into())}self.free_owned();self.unlink();self.line("ret void".into());}else{let v=if let Some(e)=e{self.expr(e)?}else{"0".into()};self.free_owned();self.unlink();self.line(format!("ret i64 {}",v));}self.check_dead(&ss[si+1..])?;return Ok(true)},
   Stmt::Print(_,es,inline)=>{self.print_items(es,*inline,false)?;},
   Stmt::If(_,c,a,b)=>{let c=self.cond(c)?;let t=self.lab();let f=self.lab();let end=self.lab();self.line(format!("br i1 {}, label %{}, label %{}",c,t,f));self.block(&t);let ta=self.stmts(a)?;if !ta{self.line(format!("br label %{}",end));}self.block(&f);let tb=self.stmts(b)?;if !tb{self.line(format!("br label %{}",end));}if ta&&tb{self.check_dead(&ss[si+1..])?;return Ok(true)}self.block(&end);},
   Stmt::While(_,c,b)=>{let h=self.lab();let body=self.lab();let end=self.lab();self.line(format!("br label %{}",h));self.block(&h);self.trace_at(stmt_line(s));let c=self.cond(c)?;self.line(format!("br i1 {}, label %{}, label %{}",c,body,end));self.block(&body);self.loops.push((h.clone(),end.clone()));let done=self.stmts(b)?;self.loops.pop();if !done{self.line(format!("br label %{}",h));}self.block(&end);},
@@ -580,8 +671,48 @@ pub fn emit(funcs:&[Func],sigs:&[Sig],target:Target,traced:bool)->Result<String,
  let voids:std::collections::BTreeSet<String>=funcs.iter().filter(|f|f.name!="main"&&sigs.iter().any(|s|s.name==f.name&&s.ret==Some(Ty::Dyn))&&nil_only_body(&f.stmts)==Some(true)).map(|f|f.name.clone()).collect();
  for f in funcs{check_effect_uses(&f.stmts,&voids)?;}
  for s in sigs{if !s.params.iter().all(|t|matches!(t,Ty::I64|Ty::Bool)) || (!matches!(s.ret,None|Some(Ty::I64)|Some(Ty::Bool))&&!voids.contains(&s.name)){return Err("LLVM scalar: only I64/logical scalar signatures supported".into())}}
- let mut ir=Ir{trace_texts:Default::default(),strings:Default::default(),windows:matches!(target,Target::Windows),voids,void_return:false,out:String::new(),n:0,label:0,vars:Default::default(),arrays:Default::default(),asz:Default::default(),globals:Vec::new(),allocas:Vec::new(),sig_names:funcs.iter().map(|f|f.name.clone()).collect(),bool_returns:sigs.iter().filter(|s|matches!(s.ret,Some(Ty::Bool))).map(|s|s.name.clone()).collect(),bools:Default::default(),traced,frame:String::new(),fname:String::new(),current_line:0,loops:Vec::new()};
- for f in funcs{ir.strings.clear();ir.vars.clear();ir.arrays.clear();ir.asz.clear();ir.bools.clear();ir.allocas.clear();ir.fname=f.name.clone();ir.void_return=ir.voids.contains(&f.name);let begin=ir.out.len();ir.out.push_str(&format!("define {} @ll_{}({}) {{\nentry:\n",if ir.void_return{"void"}else{"i64"},f.name,f.params.iter().enumerate().map(|(i,_)|format!("i64 %arg{}",i)).collect::<Vec<_>>().join(", ")));if traced {ir.frame=ir.tmp();ir.line(format!("{} = alloca [3 x i64]",ir.frame));let old=ir.tmp();ir.line(format!("{} = load ptr, ptr @hbc_trace_top",old));ir.line(format!("store ptr {}, ptr {}",old,ir.frame));let text=ir.tmp();let len=ir.tmp();ir.line(format!("{} = getelementptr [3 x i64], ptr {}, i64 0, i64 1",text,ir.frame));ir.line(format!("{} = getelementptr [3 x i64], ptr {}, i64 0, i64 2",len,ir.frame));ir.line(format!("store ptr null, ptr {}",text));ir.line(format!("store i64 0, ptr {}",len));ir.line(format!("store volatile ptr {}, ptr @hbc_trace_top",ir.frame));}ir.trace_at(f.stmts.first().map(stmt_line).unwrap_or(0));for n in &f.params{let p=ir.tmp();ir.line(format!("{} = alloca i64",p));ir.vars.insert(n.clone(),p);}for(i,p)in f.params.iter().enumerate(){if matches!(sigs.iter().find(|s|s.name==f.name).unwrap().params[i],Ty::Bool){ir.bools.insert(p.clone());}let ptr=ir.ptr(p)?;ir.line(format!("store i64 %arg{}, ptr {}",i,ptr));}if !ir.stmts(&f.stmts)?{ir.unlink();ir.line(if ir.void_return{"ret void".into()}else{"ret i64 0".into()});}let idx=begin+ir.out[begin..].find("entry:\n").unwrap()+7;ir.out.insert_str(idx,&ir.allocas.concat());ir.out.push_str("}\n");}
+ let mut ir=Ir{trace_texts:Default::default(),strings:Default::default(),windows:matches!(target,Target::Windows),voids,void_return:false,out:String::new(),n:0,label:0,vars:Default::default(),arrays:Default::default(),asz:Default::default(),globals:Vec::new(),allocas:Vec::new(),sig_names:funcs.iter().map(|f|f.name.clone()).collect(),bool_returns:sigs.iter().filter(|s|matches!(s.ret,Some(Ty::Bool))).map(|s|s.name.clone()).collect(),bools:Default::default(),traced,frame:String::new(),fname:String::new(),current_line:0,loops:Vec::new(),owned:Default::default(),owned_preset:Default::default()};
+ for f in funcs{ir.strings.clear();ir.vars.clear();ir.arrays.clear();ir.asz.clear();ir.bools.clear();ir.allocas.clear();ir.owned.clear();
+ // Slot-based string locals (B-str slice): a local whose sole declaration
+ // initializes it from a constant string tree and that is assigned again
+ // somewhere in the same function needs a runtime representation (borrowed
+ // constants are print-only and cannot be reassigned). One declaration per
+ // name: a shadowing second declaration keeps the name on prior paths.
+ {
+  // Depth-tracking prescan: only a top-level (depth-0) declaration may own a
+  // slot; a Local inside any block/loop would drop its owner on the
+  // block-exit map restore without a cleanup point.
+  fn prescan(ss:&[Stmt], depth:usize, decls:&mut std::collections::BTreeMap<String,(usize,usize)>, inits:&mut std::collections::BTreeMap<String,Expr>, assigns:&mut std::collections::BTreeSet<String>) {
+   fn sub(st:&Stmt)->Vec<&[Stmt]> {
+    match st {
+     Stmt::If(_,_,a,b)=>vec![a.as_slice(),b.as_slice()],
+     Stmt::While(_,_,b)|Stmt::ForEach(_,_,_,b,_)|Stmt::ForEachMulti(_,_,_,b,_)=>vec![b.as_slice()],
+     Stmt::For(_,_,_,_,_,b)=>vec![b.as_slice()],
+     Stmt::Switch(_,_,arms,other)=>{let mut v:Vec<&[Stmt]>=arms.iter().map(|(_,_,b)|b.as_slice()).collect();if let Some((_,b))=other{v.push(b);}v},
+     Stmt::Try(_,b,c,f)=>{let mut v=vec![b.as_slice()];if let Some((_,b))=c{v.push(b.as_slice());}if let Some(b)=f{v.push(b.as_slice());}v},
+     _=>vec![],
+    }
+   }
+   for st in ss {
+    match st {
+     Stmt::Local(_,n,e)=>{ let d=decls.entry(n.clone()).or_insert((0,usize::MAX)); d.0+=1; if depth==0 {d.1=0;} inits.entry(n.clone()).or_insert_with(||e.clone()); },
+     Stmt::Assign(_,n,_)=>{ assigns.insert(n.clone()); },
+     _=>{}
+    }
+    for b in sub(st) { prescan(b, depth+1, decls, inits, assigns); }
+   }
+  }
+  let mut decls: std::collections::BTreeMap<String,(usize,usize)> = Default::default();
+  let mut inits: std::collections::BTreeMap<String,Expr> = Default::default();
+  let mut assigns: std::collections::BTreeSet<String> = Default::default();
+  prescan(&f.stmts, 0, &mut decls, &mut inits, &mut assigns);
+  ir.owned_preset = decls.iter()
+   .filter(|(n,c)| c.0==1 && c.1==0 && assigns.contains(*n))
+   .filter(|(n,_)| { let e=&inits[*n]; borrowed_constant(e).is_some() || (matches!(e,Expr::Bin('+',_,_)) && ir.borrowed_constant_tree(e).is_some()) })
+   .map(|(n,_)| n.clone()).collect();
+  if ir.windows && !ir.owned_preset.is_empty() { return Err("LLVM scalar: owned string locals are measured on Linux only in this increment".into()); }
+ }
+ir.fname=f.name.clone();ir.void_return=ir.voids.contains(&f.name);let begin=ir.out.len();ir.out.push_str(&format!("define {} @ll_{}({}) {{\nentry:\n",if ir.void_return{"void"}else{"i64"},f.name,f.params.iter().enumerate().map(|(i,_)|format!("i64 %arg{}",i)).collect::<Vec<_>>().join(", ")));if traced {ir.frame=ir.tmp();ir.line(format!("{} = alloca [3 x i64]",ir.frame));let old=ir.tmp();ir.line(format!("{} = load ptr, ptr @hbc_trace_top",old));ir.line(format!("store ptr {}, ptr {}",old,ir.frame));let text=ir.tmp();let len=ir.tmp();ir.line(format!("{} = getelementptr [3 x i64], ptr {}, i64 0, i64 1",text,ir.frame));ir.line(format!("{} = getelementptr [3 x i64], ptr {}, i64 0, i64 2",len,ir.frame));ir.line(format!("store ptr null, ptr {}",text));ir.line(format!("store i64 0, ptr {}",len));ir.line(format!("store volatile ptr {}, ptr @hbc_trace_top",ir.frame));}ir.trace_at(f.stmts.first().map(stmt_line).unwrap_or(0));for n in &f.params{let p=ir.tmp();ir.line(format!("{} = alloca i64",p));ir.vars.insert(n.clone(),p);}for(i,p)in f.params.iter().enumerate(){if matches!(sigs.iter().find(|s|s.name==f.name).unwrap().params[i],Ty::Bool){ir.bools.insert(p.clone());}let ptr=ir.ptr(p)?;ir.line(format!("store i64 %arg{}, ptr {}",i,ptr));}if !ir.stmts(&f.stmts)?{ir.free_owned();ir.unlink();ir.line(if ir.void_return{"ret void".into()}else{"ret i64 0".into()});}let idx=begin+ir.out[begin..].find("entry:\n").unwrap()+7;ir.out.insert_str(idx,&ir.allocas.concat());ir.out.push_str("}\n");}
  // The experimental AOT linker includes the trace global in this executable; no DSO runtime.
- Ok(format!("{}\n{}\n@hbc_trace_top = external dso_local global ptr\ndeclare void @rt_inc_error() noreturn\ndeclare void @rt_bound_error() noreturn\ndeclare void @rt_console_begin()\ndeclare void @rt_console_end()\ndeclare void @rt_nl()\ndeclare void @rt_sep()\ndeclare void @rt_str(ptr, i64)\ndeclare void @rt_pstrt(ptr, i64)\ndeclare void @rt_pflush()\ndeclare void @rt_pdrop()\ndeclare void @rt_psep()\ndeclare void @rt_int(i64)\ndeclare void @rt_computed(i64)\ndeclare {{i64,i1}} @llvm.sadd.with.overflow.i64(i64,i64)\n",ir.globals.join("\n"),ir.out))
+ Ok(format!("{}\n{}\n@hbc_trace_top = external dso_local global ptr\ndeclare void @rt_inc_error() noreturn\ndeclare void @rt_bound_error() noreturn\ndeclare void @rt_console_begin()\ndeclare void @rt_console_end()\ndeclare void @rt_nl()\ndeclare void @rt_sep()\ndeclare void @rt_str(ptr, i64)\ndeclare void @rt_pstrt(ptr, i64)\ndeclare void @rt_pflush()\ndeclare void @rt_pdrop()\ndeclare void @rt_psep()\ndeclare void @rt_int(i64)\ndeclare void @rt_computed(i64)\ndeclare ptr @rt_strcat(ptr, i64, ptr, i64)\ndeclare void @rt_freestr(ptr)\ndeclare {{i64,i1}} @llvm.sadd.with.overflow.i64(i64,i64)\n",ir.globals.join("\n"),ir.out))
 }

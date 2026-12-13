@@ -15,12 +15,20 @@ Current supported slice: I64/logical scalar function signatures/locals, integer 
 signed comparisons, logical .AND./.OR./.NOT. with short-circuit evaluation,
 IF, WHILE, EXIT/LOOP, FOR with its existing signed-overflow termination, user calls and
 recursion, left-to-right scalar sequences, lazy IIF, integer and literal-string output, ProcLine current-frame
-or literal0, and fixed I64 stack-array literals/index reads/writes/len.
+or literal0, and fixed I64 stack-array literals/index reads/writes/len. Owned string locals in one closed
+shape: a single declaration initialized from a constant string tree, then
+reassignment to a literal or self-concatenation reading the previous value
+(the slot carries data pointer, explicit byte length and an owned flag;
+concat allocates a fresh owned string via hbc_strcat, reassignment frees the
+old value, function exit frees the remainder). Explicit binary length, so
+embedded NUL and the empty string are ordinary content.
 Arithmetic uses wrapping LLVM operations, without invented nsw/nuw promises.
 Native three-word trace frames preserve the tested diagnostic paths. See the
 dated follow-ups below for the evidence and historical configurations.
 
-Still rejected: dynamic values, floats, owned strings, byref ABI,
+Still rejected: dynamic values, floats, owned strings outside the closed
+slot-based local shape above (no aliases, arguments, returns, captures, @),
+byref ABI,
 most builtins, dynamic/growing/nested arrays, array parameters
 and whole-array copies. No native-Windows compiler packaging is provided.
 This is not full Harbour integer-promotion semantics or a replacement backend.
