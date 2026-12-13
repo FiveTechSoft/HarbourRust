@@ -10040,6 +10040,7 @@ fn real_main() {
     let mut llvm = false;
     let mut llvm_dyn_f1 = false;
     let mut llvm_dyn_f2 = false;
+    let mut llvm_dyn_f3 = false;
     let mut no_escape = false;
     let mut no_arena = false;
     let mut no_prune = false;
@@ -10076,6 +10077,7 @@ fn real_main() {
             "--experimental-llvm-no-trace" => {llvm = true; llvm_trace = false;},
             "--experimental-llvm-dyn-f1" => llvm_dyn_f1 = true,
             "--experimental-llvm-dyn-f2" => llvm_dyn_f2 = true,
+            "--experimental-llvm-dyn-f3" => llvm_dyn_f3 = true,
             "-D" | "-d" => { ai += 1; match args.get(ai) {Some(v)=>cli_defines.push(v.clone()),None=>{eprintln!("error: -D needs a definition");process::exit(2);}} }
             _ if a.starts_with("-D") || a.starts_with("-d") => cli_defines.push(a[2..].to_string()),
             "-I" => { ai += 1; incdirs.push(args.get(ai).expect("-I needs a directory").clone()); }
@@ -10093,6 +10095,7 @@ fn real_main() {
   flag --external-as keeps the external as/ld path; --instrument, --no-arena, --no-prune, --no-peephole, --no-loopreg, --no-escape-analysis, --experimental-llvm[-no-trace]
   --experimental-llvm-dyn-f1 enables the Linux x86-64 numeric-cell experiment with --experimental-llvm[-no-trace]
   --experimental-llvm-dyn-f2 enables the Linux x86-64 numeric while-loop experiment, instead of F1
+  --experimental-llvm-dyn-f3 enables the Linux x86-64 numeric base-case branch experiment, instead of F1/F2
   --harbour-rdd links Harbour 3.2's own VM + RDD for DBF access (Windows; needs MinGW gcc and --harbour-dir=<install> or HB_DIR; --harbour-dll links harbour-32-x64.dll)"); process::exit(2); }
             _ => pos.push(a),
         }
@@ -10110,6 +10113,7 @@ fn real_main() {
   flag --external-as keeps the external as/ld path; --instrument, --no-arena, --no-prune, --no-peephole, --no-loopreg, --no-escape-analysis, --experimental-llvm[-no-trace]
   --experimental-llvm-dyn-f1 enables the Linux x86-64 numeric-cell experiment with --experimental-llvm[-no-trace]
   --experimental-llvm-dyn-f2 enables the Linux x86-64 numeric while-loop experiment, instead of F1
+  --experimental-llvm-dyn-f3 enables the Linux x86-64 numeric base-case branch experiment, instead of F1/F2
   --harbour-rdd links Harbour 3.2's own VM + RDD for DBF access (Windows; needs MinGW gcc and --harbour-dir=<install> or HB_DIR; --harbour-dll links harbour-32-x64.dll)");
         process::exit(2);
     }
@@ -10129,13 +10133,14 @@ fn real_main() {
         }
         pos.push(&default_output);
     }
-    if llvm_dyn_f2 && llvm_dyn_f1 {
-        eprintln!("error: choose only one LLVM Dyn slice (F1 or F2)");
+    let dyn_slice = if llvm_dyn_f3 { "F3" } else if llvm_dyn_f2 { "F2" } else { "F1" };
+    if [llvm_dyn_f1, llvm_dyn_f2, llvm_dyn_f3].into_iter().filter(|&flag| flag).count() > 1 {
+        eprintln!("error: choose only one LLVM Dyn slice (F1, F2 or F3)");
         process::exit(1);
     }
-    if (llvm_dyn_f1 || llvm_dyn_f2) && (!llvm || target != Target::Linux || macho || macho_arm64
+    if (llvm_dyn_f1 || llvm_dyn_f2 || llvm_dyn_f3) && (!llvm || target != Target::Linux || macho || macho_arm64
         || !cfg!(all(target_os="linux", target_arch="x86_64")) || external_as || !with_files.is_empty()) {
-        eprintln!("error: LLVM Dyn {} requires --experimental-llvm[-no-trace], one input, and Linux x86-64 host and target", if llvm_dyn_f2 { "F2" } else { "F1" });
+        eprintln!("error: LLVM Dyn {} requires --experimental-llvm[-no-trace], one input, and Linux x86-64 host and target", dyn_slice);
         process::exit(1);
     }
     if macho_arm64 && (llvm || external_as) { eprintln!("error: Mach-O ARM64 requires the internal native backend"); process::exit(1); }
@@ -10203,9 +10208,9 @@ fn real_main() {
         process::exit(1);
     }
 
-    if llvm_dyn_f1 || llvm_dyn_f2 {
-        llvm_dyn_f1::compile(&src, &pre.origins, pos[1], llvm_trace, llvm_dyn_f2).unwrap_or_else(|e| {
-            eprintln!("error: LLVM Dyn {}: {}", if llvm_dyn_f2 { "F2" } else { "F1" }, e);
+    if llvm_dyn_f1 || llvm_dyn_f2 || llvm_dyn_f3 {
+        llvm_dyn_f1::compile(&src, &pre.origins, pos[1], llvm_trace, llvm_dyn_f2 || llvm_dyn_f3, llvm_dyn_f3).unwrap_or_else(|e| {
+            eprintln!("error: LLVM Dyn {}: {}", dyn_slice, e);
             process::exit(1);
         });
         return;
