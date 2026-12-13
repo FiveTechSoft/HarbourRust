@@ -243,6 +243,11 @@ mod propagate_switch_local_dispatch;
 mod rewrite_field_stmts_dispatch;
 mod prepare_variadic_headers_dispatch;
 mod mark_dynplus_rec_dispatch;
+mod compute_param_mut_dispatch;
+mod date_static_cond_dispatch;
+mod cg_sarr_store_dispatch;
+mod collect_blocks_stmts_dispatch;
+mod set_numeric_dispatch;
 mod check_stmt_ret_for;
 mod check_stmt_foreach_multi_loop;
 mod check_stmt_aaddsub_asizesub3;
@@ -1109,52 +1114,7 @@ thread_local! {
     static PARAM_MUT: std::cell::RefCell<std::collections::HashSet<(String, usize)>> = std::cell::RefCell::new(std::collections::HashSet::new());
 }
 fn compute_param_mut(funcs: &[Func]) {
-    let mut set: std::collections::HashSet<(String, usize)> = std::collections::HashSet::new();
-    let user: std::collections::HashSet<String> = funcs.iter().map(|f| f.name.clone()).collect();
-    const MUT_BUILTINS: [&str; 8] = ["asort", "afill", "ains", "adel", "asize", "aadd", "aeval", "acopy"];
-    loop {
-        let before = set.len();
-        for f in funcs {
-            for (i, p) in f.params.iter().enumerate() {
-                if set.contains(&(f.name.clone(), i)) { continue; }
-                let hit = std::cell::Cell::new(false);
-                let is_p = |e: &Expr| matches!(e, Expr::Var(v) | Expr::ByRef(v) if v.eq_ignore_ascii_case(p));
-                visit_stmts_ref(&f.stmts, &mut |st: &Stmt| {
-                    let name = match st {
-                        Stmt::ArrSet(_, n, ..) | Stmt::ArrSet2(_, n, ..) | Stmt::ArrSet3(_, n, ..) | Stmt::ArrSet4(_, n, ..)
-                        | Stmt::AIns(_, n, _) | Stmt::ADel(_, n, _) | Stmt::AFill(_, n, ..) | Stmt::AAdd(_, n, _) | Stmt::ASize(_, n, _)
-                        | Stmt::AAddSub(_, n, ..) | Stmt::ASizeSub(_, n, ..) | Stmt::AAddSub2(_, n, ..) | Stmt::ASizeSub2(_, n, ..)
-                        | Stmt::AAddSub3(_, n, ..) | Stmt::ASizeSub3(_, n, ..) => Some(n),
-                        Stmt::Local(_, _, e) | Stmt::Static(_, _, e) | Stmt::Assign(_, _, e) if is_p(e) => { hit.set(true); None }
-                        _ => None,
-                    };
-                    if name.map(|n| n.eq_ignore_ascii_case(p)).unwrap_or(false) { hit.set(true); }
-                }, &mut |e: &Expr| match e {
-                    Expr::IdxCompound(n, ..) if n.eq_ignore_ascii_case(p) => hit.set(true),
-                    Expr::Set(_, v) if is_p(v) => hit.set(true),
-                    Expr::Send(_, _, args) if args.iter().any(|a| is_p(a)) => hit.set(true),
-                    Expr::Call(id, args) => {
-                        for (j, a) in args.iter().enumerate() {
-                            if !is_p(a) { continue; }
-                            let lid = id.to_ascii_lowercase();
-                            if MUT_BUILTINS.contains(&lid.as_str()) { hit.set(true); }
-                            if user.contains(&lid) && set.contains(&(lid.clone(), j)) { hit.set(true); }
-                            if lid == "hb_threadstart" || lid == "eval" { hit.set(true); }
-                        }
-                    }
-                    Expr::BlockLit(_, _, body) => {
-                        let mut names = Vec::new();
-                        for x in body { expr_names(x, &mut names); }
-                        if names.iter().any(|n| n.eq_ignore_ascii_case(p)) { hit.set(true); }
-                    }
-                    _ => {}
-                });
-                if hit.get() { set.insert((f.name.clone(), i)); }
-            }
-        }
-        if set.len() == before { break; }
-    }
-    PARAM_MUT.with(|m| *m.borrow_mut() = set);
+    compute_param_mut_dispatch::compute_param_mut_dispatch(funcs)
 }
 fn param_mutated(callee: &str, i: usize) -> bool {
     PARAM_MUT.with(|m| m.borrow().contains(&(callee.to_ascii_lowercase(), i)))
@@ -1870,50 +1830,7 @@ fn is_sarr(id: &str) -> bool { module_static::current(id) == Some(Ty::Dyn) || sh
 // (float, then owned string; a tag-16 payload is registry-owned, never
 // freed) and the new pair lands.
 fn cg_sarr_store(id: &str, var_off: usize, ies: &[&Expr], e: &Expr, env: &[CgLocal], sigs: &[Sig], strs: &mut Vec<String>, out: &mut String, target: Target) {
-    let kw = fresh_lbl();
-    cg_data_value(e,env,sigs,strs,out,target);
-    shared_local::screen_value(out);
-    // Frame: value pair at (%rsp)/8(%rsp), a 16-byte scratch pair at
-    // 16(%rsp)/24(%rsp) for saving the cell address across calls; the
-    // n-1 leading indices push below the value (16 bytes each), so at
-    // walk time index k sits at 16*(n-2-k)(%rsp), the value pair at
-    // 16*(n-1)(%rsp) and the scratch pair at 16*(n-1)+16(%rsp).
-    out.push_str("    sub $48, %rsp\n    mov %rax, (%rsp)\n    mov %rdx, 8(%rsp)\n");
-    if shared_local::active(){out.push_str("    movq $0, 32(%rsp)\n    cmpq $0, hbc_seq_edepth(%rip)\n    je 87f\n    mov %rax, %rdi\n    mov %rdx, %rsi\n    call hbc_aux_push\n    movq $1, 32(%rsp)\n87:\n");}
-    let n = ies.len();
-    for x in &ies[..n-1] {
-        if expr_ty::expr_ty(x, env, sigs) == Ty::Dyn {
-            cg_expr(x, env, sigs, strs, out, target);
-            out.push_str("    call hbc_dyn_to_i64\n");
-        } else {
-            cg_expr(x, env, sigs, strs, out, target);
-        }
-        out.push_str("    sub $16, %rsp\n    mov %rax, (%rsp)\n");
-    }
-    let last = ies[n-1];
-    if expr_ty::expr_ty(last, env, sigs) == Ty::Dyn {
-        cg_expr(last, env, sigs, strs, out, target);
-        out.push_str("    call hbc_dyn_to_i64\n");
-    } else {
-        cg_expr(last, env, sigs, strs, out, target);
-    }
-    let regs = ["%rcx", "%rdx", "%rsi"];
-    for (k, r) in regs.iter().enumerate().take(n-1) {
-        out.push_str(&format!("    mov {}(%rsp), {}\n", 16*(n-2-k), r));
-    }
-    cg_sarr_root(id, var_off, "%r11", out);
-    for r in regs.iter().take(n-1) {
-        out.push_str(&format!("    cmp $1, {}\n    jl .Lsb{}\n    cmp (%r11), {}\n    jg .Lsb{}\n", r, kw, r, kw));
-        out.push_str(&format!("    mov 24(%r11), %r11\n    dec {}\n    shl $4, {}\n    add %r11, {}\n", r, r, r));
-        out.push_str(&format!("    @HBC_TAG_KIND@cmpq $16, ({})@HBC_TAG_END@\n    jne hbc_type_error\n    mov 8({}), %r11\n", r, r));
-    }
-    out.push_str(&format!("    cmp $1, %rax\n    jl .Lsb{}\n    cmp (%r11), %rax\n    jg .Lsb{}\n", kw, kw));
-    out.push_str("    mov 24(%r11), %r11\n    dec %rax\n    shl $4, %rax\n    add %rax, %r11\n");
-    let v = 16*(n-1);
-    let sc = v + 16;
-    out.push_str(&format!("    mov (%r11), %rax\n    mov 8(%r11), %rdx\n    mov %r11, {}(%rsp)\n    call hbc_float_release\n    mov {}(%rsp), %r11\n    @HBC_TAG_KIND@cmpq $4, (%r11)@HBC_TAG_END@\n    jne .Lsnf{}\n    mov 8(%r11), %rdi\n    test %rdi, %rdi\n    jz .Lsnf{}\n    call hbc_freestr\n.Lsnf{}:\n", sc, sc, kw, kw, kw));
-    if shared_local::active(){out.push_str(&format!("    cmpq $0, {}(%rsp)\n    je 88f\n    call hbc_aux_pop\n88:\n",v+32));}
-    out.push_str(&format!("    mov {}(%rsp), %r11\n    mov {}(%rsp), %rax\n    mov %rax, (%r11)\n    mov {}(%rsp), %rax\n    mov %rax, 8(%r11)\n    add ${}, %rsp\n    jmp .Lsd{}\n.Lsb{}:\n    call hbc_bound_error\n.Lsd{}:\n", sc, v, v+8, 48+16*(n-1), kw, kw, kw));
+    cg_sarr_store_dispatch::cg_sarr_store_dispatch(id, var_off, ies, e, env, sigs, strs, out, target)
 }
 
 // S4 root load with the tag-16 guard. A module static's canonical
@@ -1980,47 +1897,7 @@ fn cg_sarr_index(id: &str, var_off: usize, ies: &[&Expr], env: &[CgLocal], sigs:
 thread_local! {static FOR_LOCAL_NAMES: std::cell::RefCell<std::collections::HashSet<String>> = std::cell::RefCell::new(std::collections::HashSet::new());}
 thread_local! {static SCALAR_DYN_EMPTY_LOCALS: std::cell::RefCell<std::collections::HashSet<String>> = std::cell::RefCell::new(std::collections::HashSet::new());}
 fn set_numeric(f: &Func) {
-    let mut scalar=std::collections::HashSet::new();
-    visit_stmts_ref(&f.stmts,&mut |st|if let Stmt::Local(_,v,e)=st {if matches!(e,Expr::Nil)||matches!(e,Expr::Call(id,_)if id=="hbc_main_arg"){scalar.insert(v.clone());}},&mut |_|{});
-    // Syntactic scalar producer proof only, never a speculative type check.
-    // String concatenation of measured string leaves/producers cannot install
-    // an array/object into an ordinary Dyn local. Variables/user calls remain
-    // excluded; arity and argument typing still run in the normal checker.
-    fn scalar_string(e:&Expr)->bool {match e {
-        Expr::Str(_)=>true,
-        Expr::Bin('+',a,b)=>scalar_string(a)&&scalar_string(b),
-        Expr::Call(id,args) if ["hb_ps","hb_dirbase"].iter().any(|n|is_builtin(id,n))=>args.is_empty(),
-        Expr::Call(id,args) if builtin_names::is_nwuid_fallback(id) => matches!(args.as_slice(), [] | [Expr::Nil | Expr::Int(_) | Expr::Var(_)]),
-        Expr::Call(id,args) if ["upper","lower"].iter().any(|n|is_builtin(id,n))=>args.len()==1&&scalar_string(&args[0]),
-        Expr::Call(id,args) if ["chr","space"].iter().any(|n|is_builtin(id,n))=>matches!(args.as_slice(),[Expr::Int(_)]),
-        _=>false
-    }}
-    let scalar_literal=|e:&Expr|matches!(e,Expr::Nil|Expr::Int(_)|Expr::Float(..)|Expr::FloatV(..)|Expr::Str(_)|Expr::Log(_))||matches!(e,Expr::Call(id,_)if id=="hbc_main_arg")||scalar_string(e);
-    visit_stmts_ref(&f.stmts,&mut |st|match st {
-        Stmt::Assign(_,v,e)|Stmt::Local(_,v,e) if !scalar_literal(e)=>{scalar.remove(v);},
-        Stmt::For(_,v,..)|Stmt::ForEach(_,v,..)=>{scalar.remove(v);},
-        Stmt::ForEachMulti(_,vs,..)=>{for v in vs {scalar.remove(v);}},
-        _=>{}
-    },&mut |_|{});
-    visit_stmts_ref(&f.stmts,&mut |_|{},&mut |e|match e {
-        Expr::ByRef(v)|Expr::Inc(v,..)|Expr::Set(v,_)=>{scalar.remove(v);},
-        Expr::BlockLit(..)=>scalar.retain(|v|!expr_mentions(e,v)),
-        _=>{}
-    });
-    SCALAR_DYN_EMPTY_LOCALS.with(|v|*v.borrow_mut()=scalar);
-    let mut locals=std::collections::HashSet::new();
-    visit_stmts_ref(&f.stmts,&mut |s|if let Stmt::Local(_,v,_)=s{locals.insert(v.clone());},&mut |_|{});
-    // Captures anywhere in the function are excluded, including a block
-    // created before the FOR and called indirectly from its body.
-    visit_stmts_ref(&f.stmts,&mut |_|{},&mut |e|if let Expr::BlockLit(..)=e{locals.retain(|v|!expr_mentions(e,v));});
-    FOR_LOCAL_NAMES.with(|m|*m.borrow_mut()=locals);
-    OBJ_DYN_SLOTS.with(|s| *s.borrow_mut()=object_dyn_slots(&f.stmts));
-    NUM_LOCALS.with(|s| *s.borrow_mut()=prescan_numeric(f));
-    STATIC_DYN.with(|s|{
-        let mut roots:std::collections::HashSet<String>=f.stmts.iter().filter_map(|s|if let Stmt::Static(_,id,Expr::Nil)=s {if !matches!(module_static::kind(&f.name,id),Some(Ty::Obj(_))){Some(id.clone())}else{None}}else{None}).collect();
-        for p in &f.params {if root_param(&f.name,p){roots.insert(p.clone());}}
-        *s.borrow_mut()=roots;
-    });
+    set_numeric_dispatch::set_numeric_dispatch(f)
 }
 
 #[derive(Clone)]
@@ -3791,50 +3668,7 @@ fn cond_mentions_date(e: &Expr, env: &[Local]) -> bool {
     kids.into_iter().any(|k| cond_mentions_date(k, env))
 }
 fn date_static_cond(e: &Expr, env: &[Local]) -> Option<bool> {
-    let date_var = |x: &Expr| matches!(x, Expr::Var(v) if env.iter().any(|l| l.name == *v && l.ty == Ty::Date));
-    match e {
-        Expr::Log(b) => Some(*b),
-        Expr::LNot(x) => date_static_cond(x, env).map(|b| !b),
-        Expr::Call(id, args) if (is_builtin(id, "hb_isnumeric") || is_builtin(id, "hb_isarray"))
-            && matches!(args.as_slice(), [a] if date_var(a)) => Some(false),
-
-        Expr::Cmp(op, a, b) => {
-            // A typed date slot never holds NIL (DATEPIN-2).
-            if (matches!(a.as_ref(), Expr::Nil) && date_var(b)) || (matches!(b.as_ref(), Expr::Nil) && date_var(a)) {
-                return match op {
-                    CmpOp::Eq | CmpOp::EqEq => Some(false),
-                    CmpOp::Ne => Some(true),
-                    _ => None,
-                };
-            }
-            // HB_ISDATE/HB_ISNIL and friends desugar at parse time to
-            // `ValType(x) == letter`; over a date slot ValType is "D".
-            let vt_letter = |x: &Expr, y: &Expr| -> Option<bool> {
-                if let (Expr::Call(c, args), Expr::Str(l)) = (x, y) {
-                    if is_builtin(c, "valtype") && matches!(args.as_slice(), [u] if date_var(u)) {
-                        return Some(l == "D");
-                    }
-                }
-                None
-            };
-            if let Some(k) = vt_letter(a, b).or_else(|| vt_letter(b, a)) {
-                return match op {
-                    CmpOp::Eq | CmpOp::EqEq => Some(k),
-                    CmpOp::Ne => Some(!k),
-                    _ => None,
-                };
-            }
-            match (date_static_cond(a, env), date_static_cond(b, env)) {
-                (Some(x), Some(y)) => match op {
-                    CmpOp::Eq | CmpOp::EqEq => Some(x == y),
-                    CmpOp::Ne => Some(x != y),
-                    _ => None,
-                },
-                _ => None,
-            }
-        }
-        _ => None,
-    }
+    date_static_cond_dispatch::date_static_cond_dispatch(e, env)
 }
 fn check_stmts(stmts: &[Stmt], env: &mut Vec<Local>, sigs: &mut Vec<Sig>, ret: &mut Option<Ty>, ctxs: &mut Vec<ChkCtx>, dyn_names: &std::collections::HashSet<String>, byref_names: &std::collections::HashSet<String>, mixed_finally_line: Option<usize>) -> Result<bool, String> {
     let mut falls = true;
@@ -6361,48 +6195,7 @@ fn collect_blocks_expr(e: &Expr, out: &mut Vec<(usize, Vec<String>, Vec<Expr>)>)
     }
 }
 fn collect_blocks_stmts(stmts: &[Stmt], out: &mut Vec<(usize, Vec<String>, Vec<Expr>)>) {
-    for s in stmts {
-        match s {
-            Stmt::MemvarDecl(..)|Stmt::MemvarUse(..)=>{},
-            Stmt::Try(_, b, c, f) => {
-                collect_blocks_stmts(b, out);
-                if let Some((_, cb)) = c { collect_blocks_stmts(cb, out); }
-                if let Some(fb) = f { collect_blocks_stmts(fb, out); }
-            }
-            Stmt::CatchBind(..) => {}
-            Stmt::Break(_, e) => collect_blocks_expr(e, out),
-            Stmt::Local(_, _, e) | Stmt::Static(_, _, e) | Stmt::Assign(_, _, e) | Stmt::MemvarSet(_, _, _, e) => collect_blocks_expr(e, out),
-            Stmt::HDel(_, _, e) => { collect_blocks_expr(e, out); }
-            Stmt::HDelAt(_, _, e) => { collect_blocks_expr(e, out); }
-            Stmt::HClear(_, _) => {}
-            Stmt::HFill(_, _, e) => { collect_blocks_expr(e, out); }
-            Stmt::HSet(_, _, ke, ve) => { collect_blocks_expr(ke, out); collect_blocks_expr(ve, out); }
-            Stmt::HSetCaseMatch(_, _, e) => { collect_blocks_expr(e, out); }
-            Stmt::HMerge(_, _, _) => {}
-            Stmt::HCopy(_, _, _, se, ce) => { if let Some(e) = se { collect_blocks_expr(e, out); } if let Some(e) = ce { collect_blocks_expr(e, out); } }
-            Stmt::ArrSet(_, _, ie, e) => { collect_blocks_expr(ie, out); collect_blocks_expr(e, out); }
-            Stmt::Print(_, es, _) => { for e in es { collect_blocks_expr(e, out); } }
-            Stmt::Ret(_, Some(e)) => collect_blocks_expr(e, out),
-            Stmt::SelfSet(_, _, e) | Stmt::SendStmt(_, e) | Stmt::CallStmt(_, e) => collect_blocks_expr(e, out),
-            Stmt::SendSet(_, o, _, e) => { collect_blocks_expr(o, out); collect_blocks_expr(e, out); }
-            Stmt::Ret(_, None) | Stmt::Exit(_) | Stmt::Loop(_) => {}
-            Stmt::AAdd(_, _, e) | Stmt::ASize(_, _, e) => collect_blocks_expr(e, out),
-            Stmt::AIns(_, _, e) | Stmt::ADel(_, _, e) => collect_blocks_expr(e, out),
-            Stmt::AFill(_, _, e, se, ce) => { collect_blocks_expr(e, out); if let Some(x) = se { collect_blocks_expr(x, out); } if let Some(x) = ce { collect_blocks_expr(x, out); } }
-            Stmt::ArrSet2(_, _, ie, ie2, e) => { collect_blocks_expr(ie, out); collect_blocks_expr(ie2, out); collect_blocks_expr(e, out); }
-            Stmt::ArrSet3(_, _, ie, ie2, ie3, e) => { collect_blocks_expr(ie, out); collect_blocks_expr(ie2, out); collect_blocks_expr(ie3, out); collect_blocks_expr(e, out); }
-            Stmt::ArrSet4(_, _, ie, ie2, ie3, ie4, e) => { collect_blocks_expr(ie, out); collect_blocks_expr(ie2, out); collect_blocks_expr(ie3, out); collect_blocks_expr(ie4, out); collect_blocks_expr(e, out); }
-            Stmt::AAddSub(_, _, ie, e) | Stmt::ASizeSub(_, _, ie, e) => { collect_blocks_expr(ie, out); collect_blocks_expr(e, out); }
-            Stmt::AAddSub2(_, _, ie, ie2, e) | Stmt::ASizeSub2(_, _, ie, ie2, e) => { collect_blocks_expr(ie, out); collect_blocks_expr(ie2, out); collect_blocks_expr(e, out); }
-            Stmt::AAddSub3(_, _, ie, ie2, ie3, e) | Stmt::ASizeSub3(_, _, ie, ie2, ie3, e) => { collect_blocks_expr(ie, out); collect_blocks_expr(ie2, out); collect_blocks_expr(ie3, out); collect_blocks_expr(e, out); }
-            Stmt::If(_, c, a, b) => { collect_blocks_expr(c, out); collect_blocks_stmts(a, out); collect_blocks_stmts(b, out); }
-            Stmt::While(_, c, body) => { collect_blocks_expr(c, out); collect_blocks_stmts(body, out); }
-            Stmt::For(_, _, a, b, c, body) => { collect_blocks_expr(a, out); collect_blocks_expr(b, out); collect_blocks_expr(c,out); collect_blocks_stmts(body, out); }
-            Stmt::ForEach(_, _, c, body, _) => { collect_blocks_expr(c, out); collect_blocks_stmts(body, out); }
-            Stmt::ForEachMulti(_, _, cs, body, _) => { for c in cs { collect_blocks_expr(c, out); } collect_blocks_stmts(body, out); }
-            Stmt::Switch(_, sel, arms, otherwise) => { collect_blocks_expr(sel, out); for (_, _, b) in arms { collect_blocks_stmts(b, out); } if let Some((_, ob)) = otherwise { collect_blocks_stmts(ob, out); } }
-        }
-    }
+    collect_blocks_stmts_dispatch::collect_blocks_stmts_dispatch(stmts, out)
 }
 
 // Emit one block as a function with the standard convention: parameters
