@@ -145,6 +145,30 @@ are unknown, not failed/passed; review is limited to the Linux console profile.
 The reference Linux execution count19 is separate from default19 and LLVM14,
 not57 independent original programs. Run tools/coverage_ledger.py to regenerate.
 
+### Separate opt-in Linux x86-64 evidence: longstr2
+
+`reviewed-longstr2-linux-x86_64.json` lists only `tests/longstr2.prg`.
+Its `NOTEST` note recommends redirecting the large output. Run it manually
+from an isolated working directory on Linux x86-64 with the existing
+`tools/check_reviewed_originals.py --allowlist corpus/reviewed-longstr2-linux-x86_64.json`
+option and the usual explicit core, compiler, compiler SHA, hbmk2 and output
+directory flags. This does not add it to the default allowlists or CI.
+
+The runner checks the source hash and compares exit, stdout and stderr
+without normalization. Before recording the measurement, separately check
+that all three exit codes match `expected_exit` and compare `wc -c` and
+`sha256sum` for each captured `longstr2-{harbour,default,llvm}.{stdout,stderr}`
+file against the corresponding `reference_*` fields of the allowlist. The
+runner's result does not enforce those fields or emit a stderr hash. Store
+only the validated metadata, not the source or the captures.
+
+`longstr2-f22af4a-execution.json` records the exact result: 1,351,762 bytes on
+stdout and 32 intentional bytes on stderr, with exit 0 for fresh Harbour
+GTSTD, the default backend and LLVM AOT. This adds one source with verified
+execution (Harbour 19 to 20, default 19 to 20, LLVM 14 to 15). It was already
+manually reviewed, so the union stays at 211. No Windows, other architecture,
+compile-audit update or performance claim is made.
+
 ## Manual entrypoint/dependency review,25 sources
 
 `manual-entrypoint-dependencies-20261029.json` records full-source manual review

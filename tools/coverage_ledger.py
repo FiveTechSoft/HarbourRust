@@ -12,7 +12,38 @@ for filename in ['console14-89f3ead-execution.json','default5-cda9176-execution.
  d=json.loads((root/filename).read_text())
  for x in d['rows']:
   r=check(x);assert x['exact'];r['review']={'entrypoint':'reviewed-linux-console','dependencies':'reviewed-console-only','limits':'other targets not reviewed; no automatic bulk execution'}
-  for backend in x['outputs']:r['execution']['linux-'+backend]={'exact_with_reference':True,'compiler':d['compiler'],'evidence':filename,'exit':x['outputs'][backend]['exit'],'stdout_bytes':x['outputs'][backend]['stdout_bytes']}
+  for backend in x['outputs']:
+   profile='linux-'+backend
+   assert profile not in r['execution'], (x['file'],profile)
+   r['execution'][profile]={'exact_with_reference':True,'compiler':d['compiler'],'evidence':filename,'exit':x['outputs'][backend]['exit'],'stdout_bytes':x['outputs'][backend]['stdout_bytes']}
+# Explicit opt-in evidence; do not discover or rerun originals during reconciliation.
+filename='longstr2-f22af4a-execution.json'
+d=json.loads((root/filename).read_text())
+allow=json.loads((root/'reviewed-longstr2-linux-x86_64.json').read_text())
+assert d['reference']==allow['reference']==inv['reference']
+assert d['compiler']=='f22af4aaba7a62a2a4338a2d349fbdc695e72d11'
+x,=d['rows']
+expected,=allow['files']
+assert x['file']==expected['file']=='tests/longstr2.prg'
+r=check(x)
+assert x['sha256']==expected['sha256']
+assert x['target']=='linux' and x['arch']=='x86_64' and x['source']=='unchanged'
+assert x['exact'] is True and x['reference_compile_exit']==0
+assert set(x['outputs'])=={'harbour','default','llvm'}
+for backend, output in x['outputs'].items():
+ profile='linux-'+backend
+ assert profile not in r['execution'], (x['file'],profile)
+ assert output['exit']==expected['expected_exit']==0
+ channels={}
+ for channel in ('stdout','stderr'):
+  for field in ('bytes','sha256'):
+   key=f'{channel}_{field}'
+   assert output[key]==expected[f'reference_{key}'], (backend,key)
+   channels[key]=output[key]
+ r['execution'][profile]={'exact_with_reference':True,'compiler':d['compiler'],
+                          'evidence':filename,'exit':output['exit'],'arch':x['arch'],**channels}
+r['review']={'entrypoint':'reviewed-linux-console','dependencies':'reviewed-console-only',
+             'limits':'Linux x86-64 only; opt-in single case; no automatic bulk execution'}
 manual=json.loads((root/'manual-entrypoint-dependencies-20261029.json').read_text())
 assert len(manual['files']) == len({r['file'] for r in manual['files']}), 'duplicate manual review source'
 for x in manual['files']:

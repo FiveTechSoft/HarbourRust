@@ -1,0 +1,15 @@
+{
+  "reference": "694428e1c12f726675b19324d62167fa77d68185",
+  "review": "Opt-in manual console review on Linux x86-64 only. NOTEST recommends redirecting the large output; run in isolation and capture stdout and stderr separately.",
+  "files": [
+    {
+      "file": "tests/longstr2.prg",
+      "sha256": "e6988e6f3320bfc5ac75b66f7c8e51c4d2868f03a284dfe439976687f5f0504a",
+      "expected_exit": 0,
+      "reference_stdout_bytes": 1351762,
+      "reference_stdout_sha256": "cb7b9694116886ac1bb5ff04fd6c49619a15fc24efa1c99bc1b08569151c674c",
+      "reference_stderr_bytes": 32,
+      "reference_stderr_sha256": "1da04e0e83de0cdaad87976273da040fe7e6b4fa635e2a93684cb6bbc96e63a8"
+    }
+  ]
+}

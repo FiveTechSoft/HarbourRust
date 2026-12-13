@@ -9,9 +9,9 @@
     "frozen175_default_accepted": 20,
     "frozen175_llvm_accepted": 14,
     "execution_exact_by_profile": {
-      "linux-harbour": 19,
-      "linux-default": 19,
-      "linux-llvm": 14
+      "linux-harbour": 20,
+      "linux-default": 20,
+      "linux-llvm": 15
     }
   },
   "files": [
@@ -17563,11 +17563,45 @@
           "evidence": "tests268-9e9ff8b-compile.json"
         }
       },
-      "execution": {},
+      "execution": {
+        "linux-harbour": {
+          "exact_with_reference": true,
+          "compiler": "f22af4aaba7a62a2a4338a2d349fbdc695e72d11",
+          "evidence": "longstr2-f22af4a-execution.json",
+          "exit": 0,
+          "arch": "x86_64",
+          "stdout_bytes": 1351762,
+          "stdout_sha256": "cb7b9694116886ac1bb5ff04fd6c49619a15fc24efa1c99bc1b08569151c674c",
+          "stderr_bytes": 32,
+          "stderr_sha256": "1da04e0e83de0cdaad87976273da040fe7e6b4fa635e2a93684cb6bbc96e63a8"
+        },
+        "linux-default": {
+          "exact_with_reference": true,
+          "compiler": "f22af4aaba7a62a2a4338a2d349fbdc695e72d11",
+          "evidence": "longstr2-f22af4a-execution.json",
+          "exit": 0,
+          "arch": "x86_64",
+          "stdout_bytes": 1351762,
+          "stdout_sha256": "cb7b9694116886ac1bb5ff04fd6c49619a15fc24efa1c99bc1b08569151c674c",
+          "stderr_bytes": 32,
+          "stderr_sha256": "1da04e0e83de0cdaad87976273da040fe7e6b4fa635e2a93684cb6bbc96e63a8"
+        },
+        "linux-llvm": {
+          "exact_with_reference": true,
+          "compiler": "f22af4aaba7a62a2a4338a2d349fbdc695e72d11",
+          "evidence": "longstr2-f22af4a-execution.json",
+          "exit": 0,
+          "arch": "x86_64",
+          "stdout_bytes": 1351762,
+          "stdout_sha256": "cb7b9694116886ac1bb5ff04fd6c49619a15fc24efa1c99bc1b08569151c674c",
+          "stderr_bytes": 32,
+          "stderr_sha256": "1da04e0e83de0cdaad87976273da040fe7e6b4fa635e2a93684cb6bbc96e63a8"
+        }
+      },
       "review": {
-        "entrypoint": "manually-reviewed-profile-specific",
-        "dependencies": "requirements-and-harness-risks-reviewed",
-        "limits": "metadata review only; no execution readiness or permission inferred"
+        "entrypoint": "reviewed-linux-console",
+        "dependencies": "reviewed-console-only",
+        "limits": "Linux x86-64 only; opt-in single case; no automatic bulk execution"
       },
       "manual_review": {
         "evidence": "manual-entrypoint-dependencies-20261029.json",
