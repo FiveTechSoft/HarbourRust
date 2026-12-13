@@ -51,6 +51,16 @@ the existing dominating store proof. `python3 check_owned_len.py` checks the
 local cases; pass the pinned Harbour `tests/longstr2.prg` as its only argument
 to check the untouched original's output hashes and direct balance, without
 adding it to a manifest.
+
+Linux x86-64 AOT can specialize one private NIL-only print callee in a
+closed program, when every call to it discards the result and passes the same
+single string literal. The compiler proves every statement in every function
+is a permitted output, direct effect call, or bare return. The formal is an
+immutable constant in the callee and has no string calling convention.
+Computed arguments, indirect calls, references, captures, writes and other
+unproved uses are not admitted. `check_literal_effect.py` checks both trace
+modes and optionally checks the untouched pinned `tests/calling.prg`.
+
 Run `python3 check_outerr.py` with `run/hbc` built and `HARBOUR_LLVM_LIB` set
 to check separate streams against pinned Harbour captures and direct balance.
 Arithmetic uses wrapping LLVM operations, without invented nsw/nuw promises.
