@@ -1,0 +1,16 @@
+# F4: propuesta privada de llamada numérica por valor
+
+Estado: sólo diseño y sonda. No cambia F3 ni autoriza publicaciones. F3 revisado queda como punto de partida, separado del árbol público.
+
+## Contrato mínimo
+
+- Mantener el `Main` sin parámetros y admitir exactamente una función auxiliar privada del módulo, con un parámetro numérico por valor y un retorno numérico explícito. En el primer corte, sólo se admite una llamada directa a esa función desde una asignación en `Main`, con un local numérico inicializado como argumento. La función auxiliar es hoja: no puede llamarse a sí misma, a `Main`, a otra función ni a un builtin del lenguaje. Las reglas ya probadas de F3 no cambian.
+- La interfaz interna LLVM pasa y retorna el agregado completo `%f1_cell`, `{ i64, i8, i1 }`: payload, ancho y etiqueta. El parámetro se copia al slot inicializado de la función; asignarle otro valor no puede tocar el slot del llamador. El retorno carga y entrega exactamente la celda; no infiere ancho de su valor, no fuerza la conversión de i64 a binary64 y no devuelve puntero al marco. `Main` conserva su punto de entrada y retorno de proceso anteriores. El nombre del auxiliar en IR se deriva de un identificador interno fijo, no de texto fuente.
+- Auxiliar inicial: locales numéricos, copia, aritmética existente, `?` y `RETURN` final con valor. Para conectar después el núcleo iterativo, permitir de forma separada `IF` y `DO WHILE` ya probados en el cuerpo, todavía con un retorno al final. Si se debe admitir el `RETURN` temprano del caso base original, auditar antes terminadores de bloque, caminos que retornan y desenlace del marco de traza; no simularlo en F4. Para un retorno numérico, evaluar la expresión antes de desenlazar la traza de la función. Validar nombres, aridad y clase de llamada antes de emitir los archivos.
+- Fuera: ABI externa, múltiples auxiliares o parámetros, argumentos omitidos, funciones como valores, llamadas anidadas, recursión, `FOR`, byref y arrays. El driver original todavía necesita `FOR` y sus dos llamadas, una a la variante recursiva. No se pretende ejecutar el original como parte de esta sonda.
+
+## Qué discrimina la captura
+
+`f4-numeric-call-cell.prg` llama a una función hoja que imprime el argumento al entrar, lo copia, sobrescribe el parámetro y devuelve la copia. Sus tres llamadas separan enteros iguales con distinto ancho de origen, y una celda promovida. Las impresiones antes, dentro y después detectan pérdida de ancho en ambas fronteras. La suma con el opuesto exacto verifica que la imagen decimal no sustituyó al payload; `+ 3` en el borde de precisión distingue aritmética binario64 de aritmética i64 aunque la representación impresa por sí sola oculte la etiqueta. El llamador también conserva sus celdas tras la reasignación del parámetro.
+
+Entrada original del equipo, no adaptada de fuente del oráculo. Capturar stdout/stderr/exit por separado con Harbour GTSTD fijado. En el futuro, exigir emisión y verificación de IR, objeto, enlace y ejecución exacta en los dos modos de traza, reejecutar F1-F3 y confirmar rechazos de aridad, llamada desconocida, llamada desde la hoja, byref, array, FOR y retorno sin valor en el auxiliar antes de ampliar.

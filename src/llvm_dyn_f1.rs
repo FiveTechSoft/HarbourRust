@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: MIT
 //! Closed, opt-in LLVM experiment. Numeric cells have no heap ownership or
 //! user-call ABI. Reuse the project's lexer/parser and Linux output sidecar.
-use super::{parse_units, real_main_emit, stmt_line, tokenizer, CmpOp, Expr, Stmt, Target, Tok};
+use super::{
+    parse_units, real_main_emit, stmt_line, tokenizer, CmpOp, Expr, Func, Stmt, Target, Tok,
+};
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
 
@@ -16,11 +18,13 @@ pub(super) fn compile(
     traced: bool,
     loops: bool,
     branches: bool,
+    calls: bool,
 ) -> Result<(), String> {
     // The full parser rewrites some constructs and folds constant subtrees.
     // Check the source token surface first so a rewrite cannot admit them.
     let mut header = false;
     let mut ended = false;
+    let mut leaf = false;
     for (i, raw) in src.lines().enumerate() {
         let line = i + 1;
         let tokens = tokenizer::tokenize(raw, line)?;
@@ -35,6 +39,15 @@ pub(super) fn compile(
             header = true;
             continue;
         }
+        if ended
+            && calls
+            && !leaf
+            && matches!(&tokens[..], [Tok::KwFunction, Tok::Ident(n), Tok::LParen, Tok::Ident(_), Tok::RParen] if n != "main")
+        {
+            leaf = true;
+            ended = false;
+            continue;
+        }
         if ended {
             return Err(reject(line, "statements after RETURN are outside F1"));
         }
@@ -45,7 +58,16 @@ pub(super) fn compile(
             [Tok::Ident(verb), Tok::KwWhile, rest @ ..] if loops && verb == "do" => (rest, true),
             [Tok::KwEnddo] if loops => continue,
             [Tok::IncTok, Tok::Ident(_)] if loops => continue,
-            [Tok::KwReturn] => {
+            [Tok::KwReturn, Tok::Ident(_)] if leaf => {
+                ended = true;
+                continue;
+            }
+            [Tok::Ident(_), Tok::Assign, Tok::Ident(_), Tok::LParen, Tok::Ident(_), Tok::RParen]
+                if calls && !leaf =>
+            {
+                continue
+            }
+            [Tok::KwReturn] if !leaf => {
                 ended = true;
                 continue;
             }
@@ -93,8 +115,12 @@ pub(super) fn compile(
         return Err("expected a closing bare RETURN".into());
     }
     let prog = parse_units(src, true)?;
-    let [main] = &prog.funcs[..] else {
-        return Err("expected one Main".into());
+    let (main, helper) = match (&prog.funcs[..], calls) {
+        ([main], false | true) if !leaf => (main, None),
+        ([main, helper], true) if leaf && !helper.init && helper.params.len() == 1 => {
+            (main, Some(helper))
+        }
+        _ => return Err("expected Main and, in F4 only, one optional numeric leaf".into()),
     };
     if main.init
         || main.name != "main"
@@ -105,7 +131,7 @@ pub(super) fn compile(
     {
         return Err("expected a single parameterless Main with numeric locals".into());
     }
-    let ir = emit(&main.stmts, origins, traced, loops, branches)?;
+    let ir = emit(&main.stmts, origins, traced, loops, branches, helper)?;
     let mut runtime = real_main_emit::llvm_runtime(Target::Linux);
     runtime.push_str("\n.globl hbc_trace_top\n.text\nhbc_aclone_alloc:\n    jmp hbc_alloc\n");
     std::fs::write(format!("{output}.runtime.s"), runtime).map_err(|e| e.to_string())?;
@@ -118,6 +144,8 @@ struct Emitter {
     ir: String,
     text: String,
     slots: BTreeMap<String, String>,
+    callee: Option<String>,
+    leaf_name: Option<String>,
 }
 
 impl Emitter {
@@ -184,7 +212,8 @@ impl Emitter {
             .get(line.saturating_sub(1))
             .map(|(f, n)| (f.as_str(), *n))
             .unwrap_or(("<unknown>", line));
-        let s = format!("  at main ({file}:{original})\n");
+        let function = self.leaf_name.as_deref().unwrap_or("main");
+        let s = format!("  at {function} ({file}:{original})\n");
         let label = format!("@f1_at{}", self.next);
         self.next += 1;
         let hex: String = s.bytes().map(|b| format!("\\{b:02X}")).collect();
@@ -204,15 +233,29 @@ fn emit(
     traced: bool,
     loops: bool,
     branches: bool,
+    helper: Option<&Func>,
 ) -> Result<String, String> {
-    let mut g = Emitter::default();
+    let mut g = Emitter {
+        callee: helper.map(|f| f.name.clone()),
+        ..Emitter::default()
+    };
     g.ir.push_str("define i64 @ll_main() {\nentry:\n");
-    if traced {
-        g.ir.push_str("  %f1_frame = alloca [3 x i64], align 8\n  %f1_prev = load ptr, ptr @hbc_trace_top\n  %f1_trace_text = getelementptr [3 x i64], ptr %f1_frame, i64 0, i64 1\n  %f1_trace_len = getelementptr [3 x i64], ptr %f1_frame, i64 0, i64 2\n  store ptr %f1_prev, ptr %f1_frame\n  store ptr null, ptr %f1_trace_text\n  store i64 0, ptr %f1_trace_len\n  store volatile ptr %f1_frame, ptr @hbc_trace_top\n");
-    }
+    trace_prologue(&mut g, traced);
     emit_stmts(
         &mut g, stmts, origins, traced, loops, branches, false, false,
     )?;
+    if let Some(f) = helper {
+        g.ir.push_str("}\ndefine internal %f1_cell @f4_leaf(%f1_cell %arg) {\nentry:\n");
+        g.slots.clear();
+        g.leaf_name = Some(f.name.clone());
+        trace_prologue(&mut g, traced);
+        let slot = g.temp("alloca %f1_cell, align 8");
+        writeln!(g.ir, "  store %f1_cell %arg, ptr {slot}").unwrap();
+        g.slots.insert(f.params[0].clone(), slot);
+        emit_stmts(
+            &mut g, &f.stmts, origins, traced, false, false, false, false,
+        )?;
+    }
     Ok(format!(
         "{}\n{}\n{}}}\n",
         include_str!("llvm_dyn_f1.ll"),
@@ -223,6 +266,12 @@ fn emit(
         },
         g.ir
     ))
+}
+
+fn trace_prologue(g: &mut Emitter, traced: bool) {
+    if traced {
+        g.ir.push_str("  %f1_frame = alloca [3 x i64], align 8\n  %f1_prev = load ptr, ptr @hbc_trace_top\n  %f1_trace_text = getelementptr [3 x i64], ptr %f1_frame, i64 0, i64 1\n  %f1_trace_len = getelementptr [3 x i64], ptr %f1_frame, i64 0, i64 2\n  store ptr %f1_prev, ptr %f1_frame\n  store ptr null, ptr %f1_trace_text\n  store i64 0, ptr %f1_trace_len\n  store volatile ptr %f1_frame, ptr @hbc_trace_top\n");
+    }
 }
 
 fn emit_stmts(
@@ -246,6 +295,21 @@ fn emit_stmts(
             }
             Stmt::Local(..) if in_loop => {
                 return Err(reject(line, "declare numeric locals before the loop"))
+            }
+            Stmt::Assign(_, n, Expr::Call(f, args))
+                if !in_loop && !in_arm && g.leaf_name.is_none() && g.callee.as_ref() == Some(f) =>
+            {
+                let [arg @ Expr::Var(_)] = &args[..] else {
+                    return Err(reject(line, "F4 requires one numeric local argument"));
+                };
+                let arg = g.value(arg, line)?;
+                let slot = g
+                    .slots
+                    .get(n)
+                    .ok_or_else(|| reject(line, "call result needs a declared local"))?
+                    .clone();
+                let result = g.temp(format_args!("call %f1_cell @f4_leaf(%f1_cell {arg})"));
+                writeln!(g.ir, "  store %f1_cell {result}, ptr {slot}").unwrap();
             }
             Stmt::Local(_, n, e) | Stmt::Assign(_, n, e) => {
                 let v = g.value(e, line)?;
@@ -317,7 +381,14 @@ fn emit_stmts(
                     "F2 requires one non-nested loop level and a numeric < condition",
                 ))
             }
-            Stmt::Ret(_, None) if !in_loop && !in_arm => {
+            Stmt::Ret(_, Some(e @ Expr::Var(_))) if g.leaf_name.is_some() => {
+                let result = g.value(e, line)?;
+                if traced {
+                    g.ir.push_str("  store volatile ptr %f1_prev, ptr @hbc_trace_top\n");
+                }
+                writeln!(g.ir, "  ret %f1_cell {result}").unwrap();
+            }
+            Stmt::Ret(_, None) if !in_loop && !in_arm && g.leaf_name.is_none() => {
                 if traced {
                     g.ir.push_str("  store volatile ptr %f1_prev, ptr @hbc_trace_top\n");
                 }
