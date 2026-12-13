@@ -112,6 +112,32 @@ if llvm {
             if ir.contains("declare ptr @rt_strcpy(") {
                 rt.push_str("\n.text\n.globl rt_strcpy\nrt_strcpy:\n    jmp hbc_strcpy\n");
             }
+            // Attach only the stderr renderers this module calls. Their
+            // legacy register convention needs a small SysV adapter.
+            let adapters=[("estr","str","    mov %rdi, %rax\n    mov %rsi, %rdx\n"),
+                ("eint","i64","    mov %rdi, %rax\n"),
+                ("ecomputed","i64c","    mov %rdi, %rax\n")];
+            let mut numeric_helpers=Vec::new();
+            let mut needs_stderr=false;
+            for (name,helper,setup) in adapters {
+                if ir.contains(&format!("declare void @rt_{}(",name)) {
+                    needs_stderr=true;
+                    if helper!="str" {numeric_helpers.push(helper);}
+                    rt.push_str(&format!("\n.text\n.globl rt_{name}\nrt_{name}:\n{setup}    jmp hbc_eprint_{helper}\n"));
+                }
+            }
+            if ir.contains("declare void @rt_esep(") {
+                rt.push_str("\n.text\n.globl rt_esep\nrt_esep:\n    lea .Lpad20(%rip), %rax\n    mov $1, %edx\n    jmp hbc_eprint_str\n");
+                needs_stderr=true;
+            }
+            if needs_stderr {
+                // Every stderr renderer uses the raw writer, including
+                // integer renderers when no string or separator is emitted.
+                let mut helpers=vec!["str"];
+                helpers.extend(numeric_helpers);
+                let original=rt.clone();
+                super::finalize_trace_dispatch::append_stderr_helpers(&mut rt,&original,target,&helpers);
+            }
             rt.push_str("\n.globl hbc_trace_top\n");
             // Same hbc_aclone_alloc stub the main path appends (VAS never
             // active on the LLVM path): the unpruned sidecar references it

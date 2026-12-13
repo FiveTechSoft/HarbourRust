@@ -35,6 +35,16 @@ an unconditional direct copy from an earlier string local. No read before
 that store is admitted, including reads in the same declaration list, or
 across a branch or loop that might skip the store. Until the store there is
 no owned buffer. This is not a tagged NIL/string representation.
+
+On Linux x86-64 LLVM AOT, a discarded `OutErr(...)` evaluates arguments
+left-to-right before rendering to stderr. It writes raw counted string bytes
+(including NUL), with one separator between arguments and no implicit newline.
+It does not alter the stdout console line state. Direct integer literals and
+already-supported `Len()` shapes are admitted; arbitrary numeric results
+need display-width provenance this backend does not track. This does not
+add `Len()` over runtime string slots or make output calls scalar values.
+Run `python3 check_outerr.py` with `run/hbc` built and `HARBOUR_LLVM_LIB` set
+to check separate streams against pinned Harbour captures and direct balance.
 Arithmetic uses wrapping LLVM operations, without invented nsw/nuw promises.
 Native three-word trace frames preserve the tested diagnostic paths. See the
 dated follow-ups below for the evidence and historical configurations.

@@ -94,6 +94,8 @@ fn check_effect_uses(ss:&[Stmt],voids:&std::collections::BTreeSet<String>)->Resu
   _=>return Err("LLVM scalar: statement outside effect-use proof".into())
  }}Ok(())
 }
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Output { Formatted, Raw, Stderr }
 #[derive(Clone)]
 struct Ir { trace_texts: std::collections::BTreeMap<String,usize>, strings: std::collections::BTreeMap<String,String>, windows: bool, voids: std::collections::BTreeSet<String>, void_return: bool, out: String, n: usize, label: usize, vars: std::collections::BTreeMap<String,String>, arrays: std::collections::BTreeMap<String,String>, asz: std::collections::BTreeMap<String,usize>, globals: Vec<String>, allocas: Vec<String>, sig_names: std::collections::BTreeSet<String>, bool_returns: std::collections::BTreeSet<String>, bools: std::collections::BTreeSet<String>, traced: bool, frame: String, fname: String, current_line: usize, loops: Vec<(String,String)>, owned: std::collections::BTreeMap<String,(String,String,String)>, owned_preset: std::collections::BTreeSet<String> }
 impl Ir {
@@ -389,7 +391,9 @@ impl Ir {
    },
    Expr::Seq(es)=>{for e in es{self.effect(e)?;}Ok(())},
    Expr::Set(..)=>{self.expr(e)?;Ok(())},
-   Expr::Call(n,args) if (is_builtin(n,"qout") || is_builtin(n,"qqout") || is_builtin(n,"outstd"))=>self.print_items(args,!is_builtin(n,"qout"),is_builtin(n,"outstd")),
+   Expr::Call(n,args) if is_builtin(n,"outerr") && self.linux_console() && cfg!(target_arch="x86_64")=>self.print_items(args,true,Output::Stderr),
+   Expr::Call(n,args) if is_builtin(n,"outstd")=>self.print_items(args,true,Output::Raw),
+   Expr::Call(n,args) if is_builtin(n,"qout") || is_builtin(n,"qqout")=>self.print_items(args,!is_builtin(n,"qout"),Output::Formatted),
    Expr::Call(n,args) if is_builtin(n,"iif") && args.len()==3=>{
     let c=self.cond(&args[0])?;let t=self.lab();let f=self.lab();let end=self.lab();
     self.line(format!("br i1 {}, label %{}, label %{}",c,t,f));
@@ -524,7 +528,9 @@ impl Ir {
    self.block(&done);
   }
  }
- fn print_items(&mut self,es:&[Expr],inline:bool,raw:bool)->Result<(),String>{
+ fn print_items(&mut self,es:&[Expr],inline:bool,output:Output)->Result<(),String>{
+  let raw=output!=Output::Formatted;
+  let stderr=output==Output::Stderr;
   // Evaluate every item before emitting the outer newline or separator.
   let mut vals=Vec::new();
   let mut print_temps: Vec<(usize,String)>=Vec::new();
@@ -574,6 +580,13 @@ impl Ir {
      vals.push((format!("@str{}",k),Some(bytes.len().to_string()),false));
     },
     _=>{
+     // LLVM scalar cells do not carry the native integer display-width
+     // stamp. Do not guess it for a variable, call result or arithmetic
+     // expression; that would misalign an otherwise valid OutErr item.
+     if stderr && !(matches!(e,Expr::Int(_))
+         || matches!(e,Expr::Call(n,args) if is_builtin(n,"len") && args.len()==1)) {
+      return Err("LLVM scalar: OutErr integer items require a literal or supported Len()".into());
+     }
      let v=self.expr(e)?;
      let literal=fold_int(e).is_some() || matches!(e,Expr::Call(n,_) if is_builtin(n,"procline"));
      vals.push((v,None,literal));
@@ -590,16 +603,16 @@ impl Ir {
    if self.windows {self.line("call void @rt_pflush()".into());}else if !self.linux_console(){self.line("call void @rt_pdrop()".into());}
    self.line("call void @rt_nl()".into());
   }
-  else if raw && !self.linux_console(){self.line("call void @rt_pdrop()".into());}
+  else if raw && !stderr && !self.linux_console(){self.line("call void @rt_pdrop()".into());}
   for(i,(v,len,lit))in vals.iter().enumerate(){
-   if i>0{self.line(if raw || self.linux_console(){"call void @rt_sep()".into()}else{"call void @rt_psep()".into()});}
+   if i>0{self.line(if stderr {"call void @rt_esep()".into()}else if raw || self.linux_console(){"call void @rt_sep()".into()}else{"call void @rt_psep()".into()});}
    if let Some(n)=len{
-    if !raw{self.line(format!("call void @rt_pstrt(ptr {}, i64 {})",v,n));}
-    else{self.line(format!("call void @rt_str(ptr {}, i64 {})",v,n));}
+    let printer=match output {Output::Formatted=>"pstrt",Output::Raw=>"str",Output::Stderr=>"estr"};
+    self.line(format!("call void @rt_{}(ptr {}, i64 {})",printer,v,n));
    }
    else{
     if !raw && !self.linux_console(){self.line("call void @rt_pflush()".into());}
-    self.line(format!("call void @rt_{}(i64 {})",if *lit{"int"}else{"computed"},v));
+    self.line(format!("call void @rt_{}{}(i64 {})",if stderr {"e"} else {""},if *lit{"int"}else{"computed"},v));
    }
    for (ti,tv) in print_temps.iter() { if *ti==i { self.line(format!("call void @rt_freestr(ptr {})",tv)); } }
   }
@@ -722,7 +735,7 @@ impl Ir {
   },
   Stmt::Assign(_,n,e)=>{if self.strings.contains_key(n){return Err("LLVM scalar: borrowed constant string reassignment unsupported".into())}if self.arrays.contains_key(n){return Err(format!("LLVM scalar: whole-array assignment `{}` unsupported",n))}if self.isbool(e){self.bools.insert(n.clone());}let v=self.expr(e)?;let p=self.ptr(n)?;self.line(format!("store i64 {}, ptr {}",v,p));},
   Stmt::Ret(_,e)=>{if self.void_return{if e.is_some(){return Err("LLVM scalar: value return in NIL-only effect function".into())}self.free_owned();self.unlink();self.line("ret void".into());}else{let v=if let Some(e)=e{self.expr(e)?}else{"0".into()};self.free_owned();self.unlink();self.line(format!("ret i64 {}",v));}self.check_dead(&ss[si+1..])?;return Ok(true)},
-  Stmt::Print(_,es,inline)=>{self.print_items(es,*inline,false)?;},
+  Stmt::Print(_,es,inline)=>{self.print_items(es,*inline,Output::Formatted)?;},
   Stmt::If(_,c,a,b)=>{let c=self.cond(c)?;let t=self.lab();let f=self.lab();let end=self.lab();self.line(format!("br i1 {}, label %{}, label %{}",c,t,f));self.block(&t);let ta=self.stmts(a)?;if !ta{self.line(format!("br label %{}",end));}self.block(&f);let tb=self.stmts(b)?;if !tb{self.line(format!("br label %{}",end));}if ta&&tb{self.check_dead(&ss[si+1..])?;return Ok(true)}self.block(&end);},
   Stmt::While(_,c,b)=>{let h=self.lab();let body=self.lab();let end=self.lab();self.line(format!("br label %{}",h));self.block(&h);self.trace_at(stmt_line(s));let c=self.cond(c)?;self.line(format!("br i1 {}, label %{}, label %{}",c,body,end));self.block(&body);self.loops.push((h.clone(),end.clone()));let done=self.stmts(b)?;self.loops.pop();if !done{self.line(format!("br label %{}",h));}self.block(&end);},
   Stmt::For(_,n,a,b,step,ss)=>{
@@ -815,5 +828,8 @@ pub fn emit(funcs:&[Func],sigs:&[Sig],target:Target,traced:bool)->Result<String,
 ir.fname=f.name.clone();ir.void_return=ir.voids.contains(&f.name);let begin=ir.out.len();ir.out.push_str(&format!("define {} @ll_{}({}) {{\nentry:\n",if ir.void_return{"void"}else{"i64"},f.name,f.params.iter().enumerate().map(|(i,_)|format!("i64 %arg{}",i)).collect::<Vec<_>>().join(", ")));if traced {ir.frame=ir.tmp();ir.line(format!("{} = alloca [3 x i64]",ir.frame));let old=ir.tmp();ir.line(format!("{} = load ptr, ptr @hbc_trace_top",old));ir.line(format!("store ptr {}, ptr {}",old,ir.frame));let text=ir.tmp();let len=ir.tmp();ir.line(format!("{} = getelementptr [3 x i64], ptr {}, i64 0, i64 1",text,ir.frame));ir.line(format!("{} = getelementptr [3 x i64], ptr {}, i64 0, i64 2",len,ir.frame));ir.line(format!("store ptr null, ptr {}",text));ir.line(format!("store i64 0, ptr {}",len));ir.line(format!("store volatile ptr {}, ptr @hbc_trace_top",ir.frame));}ir.trace_at(f.stmts.first().map(stmt_line).unwrap_or(0));for n in &f.params{let p=ir.tmp();ir.line(format!("{} = alloca i64",p));ir.vars.insert(n.clone(),p);}for(i,p)in f.params.iter().enumerate(){if matches!(sigs.iter().find(|s|s.name==f.name).unwrap().params[i],Ty::Bool){ir.bools.insert(p.clone());}let ptr=ir.ptr(p)?;ir.line(format!("store i64 %arg{}, ptr {}",i,ptr));}if !ir.stmts(&f.stmts)?{ir.free_owned();ir.unlink();ir.line(if ir.void_return{"ret void".into()}else{"ret i64 0".into()});}let idx=begin+ir.out[begin..].find("entry:\n").unwrap()+7;ir.out.insert_str(idx,&ir.allocas.concat());ir.out.push_str("}\n");}
  // The experimental AOT linker includes the trace global in this executable; no DSO runtime.
  let copy_decl=if ir.out.contains("call ptr @rt_strcpy(") {"declare ptr @rt_strcpy(ptr, i64)\n"} else {""};
- Ok(format!("{}\n{}\n{copy_decl}@hbc_trace_top = external dso_local global ptr\ndeclare void @rt_inc_error() noreturn\ndeclare void @rt_bound_error() noreturn\ndeclare void @rt_console_begin()\ndeclare void @rt_console_end()\ndeclare void @rt_nl()\ndeclare void @rt_sep()\ndeclare void @rt_str(ptr, i64)\ndeclare void @rt_pstrt(ptr, i64)\ndeclare void @rt_pflush()\ndeclare void @rt_pdrop()\ndeclare void @rt_psep()\ndeclare void @rt_int(i64)\ndeclare void @rt_computed(i64)\ndeclare ptr @rt_strcat(ptr, i64, ptr, i64)\ndeclare void @rt_freestr(ptr)\ndeclare {{i64,i1}} @llvm.sadd.with.overflow.i64(i64,i64)\n",ir.globals.join("\n"),ir.out))
+ let err_decl=[("estr","ptr, i64"),("esep",""),("eint","i64"),("ecomputed","i64")].iter()
+  .filter(|(name,_)|ir.out.contains(&format!("call void @rt_{}(",name)))
+  .map(|(name,args)|format!("declare void @rt_{}({})\n",name,args)).collect::<String>();
+ Ok(format!("{}\n{}\n{copy_decl}{err_decl}@hbc_trace_top = external dso_local global ptr\ndeclare void @rt_inc_error() noreturn\ndeclare void @rt_bound_error() noreturn\ndeclare void @rt_console_begin()\ndeclare void @rt_console_end()\ndeclare void @rt_nl()\ndeclare void @rt_sep()\ndeclare void @rt_str(ptr, i64)\ndeclare void @rt_pstrt(ptr, i64)\ndeclare void @rt_pflush()\ndeclare void @rt_pdrop()\ndeclare void @rt_psep()\ndeclare void @rt_int(i64)\ndeclare void @rt_computed(i64)\ndeclare ptr @rt_strcat(ptr, i64, ptr, i64)\ndeclare void @rt_freestr(ptr)\ndeclare {{i64,i1}} @llvm.sadd.with.overflow.i64(i64,i64)\n",ir.globals.join("\n"),ir.out))
 }

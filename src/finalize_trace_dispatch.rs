@@ -100,6 +100,28 @@ use super::{
     TIME_LINUX, TIME_WINDOWS, TZ_LINUX,
 };
 
+// The raw writer, not the console wrapper, owns stderr's byte route.
+pub(crate) fn append_stderr_helpers(out: &mut String, original: &str, target: Target, names: &[&str]) {
+    out.push_str("\n    .text\n");
+    for &name in names {
+        let label = if name == "str" { "\nhbc_write_bytes:".to_string() }
+            else { format!("\nhbc_print_{}:", name) };
+        let start = original.find(&label).expect("print helper exists") + 1;
+        let rest = &original[start..];
+        let end = rest.find("\nhbc_").unwrap_or(rest.len());
+        let end = rest[..end].find("\n    .section").unwrap_or(end);
+        let mut helper = rest[..end].replace("hbc_write_bytes", "hbc_eprint_str")
+            .replace("hbc_print_", "hbc_eprint_")
+            .replace(".Lfixed_", ".Lefixed_").replace(".Lf64_", ".Lef64_").replace(".Lnum_", ".Lenum_").replace(".Ldynfloat_", ".Ledynfloat_");
+        helper = match target {
+            Target::Linux => helper.replace("mov $1, %edi", "mov $2, %edi"),
+            Target::Windows => helper.replace("mov $-11, %ecx", "mov $-12, %ecx"),
+        };
+        out.push_str(&helper);
+        out.push('\n');
+    }
+}
+
 pub(crate) fn finalize_trace_dispatch(mut out: String, target: Target) -> String {
 if FRAME_UNWIND.with(|v|v.get()) {
     out=out.replace("    imul $80, %rax\n    lea hbc_seq_pads", "    imul $96, %rax\n    lea hbc_seq_pads")
@@ -258,26 +280,7 @@ if out.contains("hbc_date_core_c") || out.contains("call hbc_date_days")
 // nested OutStd/QOut and controlled diagnostics retain their destination.
 if out.contains("call hbc_eprint_") {
     let original = out.clone();
-    out.push_str("\n    .text\n");
-    // The raw writer, not the console wrapper, owns stderr's byte
-    // route. dynlit is obsolete; numeric-local F64 has its own entry.
-    for name in ["str", "sep", "i64", "i64c", "i64w", "dyn", "dyncell", "num_f64", "f64"] {
-        let label = if name == "str" { "\nhbc_write_bytes:".to_string() }
-            else { format!("\nhbc_print_{}:", name) };
-        let start = original.find(&label).expect("print helper exists") + 1;
-        let rest = &original[start..];
-        let end = rest.find("\nhbc_").unwrap_or(rest.len());
-        let end = rest[..end].find("\n    .section").unwrap_or(end);
-        let mut helper = rest[..end].replace("hbc_write_bytes", "hbc_eprint_str")
-            .replace("hbc_print_", "hbc_eprint_")
-            .replace(".Lfixed_", ".Lefixed_").replace(".Lf64_", ".Lef64_").replace(".Lnum_", ".Lenum_").replace(".Ldynfloat_", ".Ledynfloat_");
-        helper = match target {
-            Target::Linux => helper.replace("mov $1, %edi", "mov $2, %edi"),
-            Target::Windows => helper.replace("mov $-11, %ecx", "mov $-12, %ecx"),
-        };
-        out.push_str(&helper);
-        out.push('\n');
-    }
+    append_stderr_helpers(&mut out, &original, target, &["str", "sep", "i64", "i64c", "i64w", "dyn", "dyncell", "num_f64", "f64"]);
 }
 let (old, new) = match target {
     Target::Linux => ("    mov $60, %eax\n    mov $1, %edi\n    syscall", "    jmp hbc_panic_exit"),
