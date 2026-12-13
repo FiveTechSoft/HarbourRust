@@ -67,6 +67,34 @@ for output in x['outputs'].values():
  assert output['stderr_sha256']=='e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855'
 r['execution']['linux-llvm']={'exact_with_reference':True,'compiler':d['compiler'],
                              'evidence':filename,'arch':x['arch'],**x['outputs']['llvm']}
+# First execution record for t1; the untraced LLVM run validates the traced profile.
+filename='t1-1879d471-execution.json'
+d=json.loads((root/filename).read_text())
+allow=json.loads((root/'reviewed-t1-linux-x86_64.json').read_text())
+assert d['reference']==allow['reference']==inv['reference']
+assert d['compiler']=='1879d471c5e732fb2b73d686218909c96306e6ea'
+x,=d['rows']
+expected,=allow['files']
+assert x['file']==expected['file']=='tests/t1.prg'
+r=check(x)
+assert x['sha256']==expected['sha256']
+assert x['target']=='linux' and x['arch']=='x86_64' and x['source']=='unchanged'
+assert x['exact'] is True and x['reference_compile_exit']==0
+assert set(x['outputs'])=={'harbour','default','llvm','llvm-no-trace'}
+assert x['outputs']['llvm-no-trace']==x['outputs']['llvm']
+assert set(r['execution'])==set(), (x['file'],r['execution'].keys())
+for output in x['outputs'].values():
+ assert output['exit']==expected['expected_exit']==0
+ for channel in ('stdout','stderr'):
+  for field in ('bytes','sha256'):
+   key=f'{channel}_{field}'
+   assert output[key]==expected[f'reference_{key}'], key
+for backend in ('harbour','default','llvm'):
+ profile='linux-'+backend
+ r['execution'][profile]={'exact_with_reference':True,'compiler':d['compiler'],
+                          'evidence':filename,'arch':x['arch'],**x['outputs'][backend]}
+r['review']={'entrypoint':'reviewed-linux-console','dependencies':'reviewed-console-only',
+             'limits':'Linux x86-64 only; opt-in single case; no automatic bulk execution'}
 manual=json.loads((root/'manual-entrypoint-dependencies-20261029.json').read_text())
 assert len(manual['files']) == len({r['file'] for r in manual['files']}), 'duplicate manual review source'
 for x in manual['files']:

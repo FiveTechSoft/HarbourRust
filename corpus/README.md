@@ -720,3 +720,15 @@ backend receives each phase first; the LLVM subset keeps its explicit named
 rejection for the same constructs until separately implemented, as with
 previous pieces. Exit gate: the twelve tests/mt originals one by one, with
 deterministic outputs byte-exact against the pinned reference.
+
+### t1: first execution record on Linux x86-64
+
+`t1-1879d471-execution.json` records an isolated run of unchanged
+`tests/t1.prg` against the explicit opt-in allowlist
+`reviewed-t1-linux-x86_64.json`. Harbour GTSTD, the default backend and
+LLVM AOT all exit 0 with 16000 bytes of stdout and empty stderr; the LLVM
+run is recorded with tracing and validated by an identical untraced run.
+The three missing Linux execution profiles are joined (Harbour 20 to 21,
+default 20 to 21, LLVM 16 to 17). The source was already manually
+reviewed, so the union stays at 211. No Windows, other architecture,
+compile-audit update or performance claim is made.

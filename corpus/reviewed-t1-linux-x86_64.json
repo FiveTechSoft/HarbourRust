@@ -1,0 +1,15 @@
+{
+  "reference": "694428e1c12f726675b19324d62167fa77d68185",
+  "review": "Opt-in manual console review on Linux x86-64 only. Deterministic loop counter and marker output; run in isolation and capture stdout and stderr separately.",
+  "files": [
+    {
+      "file": "tests/t1.prg",
+      "sha256": "250205eaa1f29140bd069a4e988955fca45f8b4a20f5027085fd8716b41757ad",
+      "expected_exit": 0,
+      "reference_stdout_bytes": 16000,
+      "reference_stdout_sha256": "1a209150d6c161635869b126412956562b573a0fff9525c511cc87f16893d0c2",
+      "reference_stderr_bytes": 0,
+      "reference_stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    }
+  ]
+}
