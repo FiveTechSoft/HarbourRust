@@ -10042,6 +10042,7 @@ fn real_main() {
     let mut llvm_dyn_f2 = false;
     let mut llvm_dyn_f3 = false;
     let mut llvm_dyn_f4 = false;
+    let mut llvm_dyn_f5 = false;
     let mut no_escape = false;
     let mut no_arena = false;
     let mut no_prune = false;
@@ -10080,6 +10081,7 @@ fn real_main() {
             "--experimental-llvm-dyn-f2" => llvm_dyn_f2 = true,
             "--experimental-llvm-dyn-f3" => llvm_dyn_f3 = true,
             "--experimental-llvm-dyn-f4" => llvm_dyn_f4 = true,
+            "--experimental-llvm-dyn-f5" => llvm_dyn_f5 = true,
             "-D" | "-d" => { ai += 1; match args.get(ai) {Some(v)=>cli_defines.push(v.clone()),None=>{eprintln!("error: -D needs a definition");process::exit(2);}} }
             _ if a.starts_with("-D") || a.starts_with("-d") => cli_defines.push(a[2..].to_string()),
             "-I" => { ai += 1; incdirs.push(args.get(ai).expect("-I needs a directory").clone()); }
@@ -10135,12 +10137,12 @@ fn real_main() {
         }
         pos.push(&default_output);
     }
-    let dyn_slice = if llvm_dyn_f4 { "F4" } else if llvm_dyn_f3 { "F3" } else if llvm_dyn_f2 { "F2" } else { "F1" };
-    if [llvm_dyn_f1, llvm_dyn_f2, llvm_dyn_f3, llvm_dyn_f4].into_iter().filter(|&flag| flag).count() > 1 {
-        eprintln!("error: choose only one LLVM Dyn slice (F1, F2, F3 or F4)");
+    let dyn_slice = if llvm_dyn_f5 { "F5" } else if llvm_dyn_f4 { "F4" } else if llvm_dyn_f3 { "F3" } else if llvm_dyn_f2 { "F2" } else { "F1" };
+    if [llvm_dyn_f1, llvm_dyn_f2, llvm_dyn_f3, llvm_dyn_f4, llvm_dyn_f5].into_iter().filter(|&flag| flag).count() > 1 {
+        eprintln!("error: choose only one LLVM Dyn slice (F1, F2, F3, F4 or F5)");
         process::exit(1);
     }
-    if (llvm_dyn_f1 || llvm_dyn_f2 || llvm_dyn_f3 || llvm_dyn_f4) && (!llvm || target != Target::Linux || macho || macho_arm64
+    if (llvm_dyn_f1 || llvm_dyn_f2 || llvm_dyn_f3 || llvm_dyn_f4 || llvm_dyn_f5) && (!llvm || target != Target::Linux || macho || macho_arm64
         || !cfg!(all(target_os="linux", target_arch="x86_64")) || external_as || !with_files.is_empty()) {
         eprintln!("error: LLVM Dyn {} requires --experimental-llvm[-no-trace], one input, and Linux x86-64 host and target", dyn_slice);
         process::exit(1);
@@ -10210,8 +10212,8 @@ fn real_main() {
         process::exit(1);
     }
 
-    if llvm_dyn_f1 || llvm_dyn_f2 || llvm_dyn_f3 || llvm_dyn_f4 {
-        llvm_dyn_f1::compile(&src, &pre.origins, pos[1], llvm_trace, llvm_dyn_f2 || llvm_dyn_f3 || llvm_dyn_f4, llvm_dyn_f3 || llvm_dyn_f4, llvm_dyn_f4).unwrap_or_else(|e| {
+    if llvm_dyn_f1 || llvm_dyn_f2 || llvm_dyn_f3 || llvm_dyn_f4 || llvm_dyn_f5 {
+        llvm_dyn_f1::compile(&src, &pre.origins, pos[1], llvm_trace, llvm_dyn_f2 || llvm_dyn_f3 || llvm_dyn_f4 || llvm_dyn_f5, llvm_dyn_f3 || llvm_dyn_f4 || llvm_dyn_f5, llvm_dyn_f4 || llvm_dyn_f5, llvm_dyn_f5).unwrap_or_else(|e| {
             eprintln!("error: LLVM Dyn {}: {}", dyn_slice, e);
             process::exit(1);
         });

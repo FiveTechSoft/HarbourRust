@@ -19,6 +19,7 @@ pub(super) fn compile(
     loops: bool,
     branches: bool,
     calls: bool,
+    leaf_flow: bool,
 ) -> Result<(), String> {
     // The full parser rewrites some constructs and folds constant subtrees.
     // Check the source token surface first so a rewrite cannot admit them.
@@ -131,7 +132,15 @@ pub(super) fn compile(
     {
         return Err("expected a single parameterless Main with numeric locals".into());
     }
-    let ir = emit(&main.stmts, origins, traced, loops, branches, helper)?;
+    let ir = emit(
+        &main.stmts,
+        origins,
+        traced,
+        loops,
+        branches,
+        helper,
+        leaf_flow,
+    )?;
     let mut runtime = real_main_emit::llvm_runtime(Target::Linux);
     runtime.push_str("\n.globl hbc_trace_top\n.text\nhbc_aclone_alloc:\n    jmp hbc_alloc\n");
     std::fs::write(format!("{output}.runtime.s"), runtime).map_err(|e| e.to_string())?;
@@ -234,6 +243,7 @@ fn emit(
     loops: bool,
     branches: bool,
     helper: Option<&Func>,
+    leaf_flow: bool,
 ) -> Result<String, String> {
     let mut g = Emitter {
         callee: helper.map(|f| f.name.clone()),
@@ -253,7 +263,7 @@ fn emit(
         writeln!(g.ir, "  store %f1_cell %arg, ptr {slot}").unwrap();
         g.slots.insert(f.params[0].clone(), slot);
         emit_stmts(
-            &mut g, &f.stmts, origins, traced, false, false, false, false,
+            &mut g, &f.stmts, origins, traced, leaf_flow, leaf_flow, false, false,
         )?;
     }
     Ok(format!(
@@ -381,7 +391,9 @@ fn emit_stmts(
                     "F2 requires one non-nested loop level and a numeric < condition",
                 ))
             }
-            Stmt::Ret(_, Some(e @ Expr::Var(_))) if g.leaf_name.is_some() => {
+            Stmt::Ret(_, Some(e @ Expr::Var(_)))
+                if g.leaf_name.is_some() && !in_loop && !in_arm =>
+            {
                 let result = g.value(e, line)?;
                 if traced {
                     g.ir.push_str("  store volatile ptr %f1_prev, ptr @hbc_trace_top\n");
