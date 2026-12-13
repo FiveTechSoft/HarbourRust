@@ -433,7 +433,7 @@ fn walk(f: &Func, e: &Expr, sigs: &[Sig], lit: &[(String, Ty)], pin: &mut Vec<Op
             // +,-,* pins a parameter operand F64. Division pins
             // nothing: `p / 2` is float-VALUED with an integer p
             // (oracle hk292), so p keeps its own type
-            // and converts inside the op like Harbour's (double)n.
+            // and is converted by our floating-point operation.
             let f64_side = *op != '/' && (f64_typed(a, lit, sigs, f, pin) || f64_typed(b, lit, sigs, f, pin));
             if matches!(*op,'+'|'-') && date_typed(a,lit,sigs,f,pin) {
                 pin_vars(f,a,Ty::Date,pin,n)?;

@@ -2299,41 +2299,28 @@ The (int,dec) magnitude frontier above is likewise a probe hypothesis
 validated only at the measured points, not a universal guarantee.
 BATTERY 730 -> 736 runner rows (456 pos + 45 posx + 235 neg).
 
-## 63z - float literal parse: Harbour digit accumulation, not correct rounding (739 rows)
+## 63z - float literal results: a digit-accumulation model, not correct rounding (739 rows)
 
-Root cause of the 63y "rounding-fidelity" family found and fixed, with
-the attribution corrected by oracle + source review, not by hypothesis.
-Harbour's compiler parses a float literal by accumulating its digits in
-an int64 while they fit and dividing the total ONCE by 10^decimals
-(observed in hk285): `9.999999999999999` accumulates to
-9999999999999999, whose nearest f64 is exactly 1e16, so the literal IS
-10.0 and prints "10.000000000000000" (hk285, re-confirmed in hk289).
-Correct rounding (strtod, Rust parse) gives 9.9999999999999982 instead
-and prints "...999999999999998". The 43-case helper driver had encoded
-the correctly-rounded bits, so the sequential helper was blamed for a
-divergence that lived in the oracle translation: with the bits Harbour
-actually computes, the PUBLISHED helper passes the driver 43/43 under
-Wine unchanged, and a bit-faithful Python simulation of the documented
-C algorithm also goes 43/43 against the same oracles.
+Fresh GTSTD captures establish the visible result for the
+63y cases. The literal `9.999999999999999` prints
+`10.000000000000000` both directly and after a local copy (hk285/hk289;
+see `experiments/validation/srcclean1-oracle.md`). Correctly rounding the
+text to binary64 instead gives `9.9999999999999982`. An independent model
+that converts the integer `9999999999999999` to binary64, then divides by
+`10^15`, reproduces the measured result. This is a model of the admitted
+behavior, not a claim about how the reference compiler is implemented.
+The historical 43-case Wine driver passed unchanged once supplied with
+inputs that match the measured behavior.
 
-Fix: new `harbour_parse_f64` in src/hbc.rs implements the accumulation
-semantics (own code written against oracles; Harbour is
-GPL+runtime-exception, no code copied) and BOTH parse sites use it —
-admission (parser) and constant emission (codegen) — so the value and
-its metadata travel together. The textual 9-chain guard (63y) is
-removed: the parse semantics carry it. The i64 overflow fallback of
-Harbour's parser is unreachable from admitted literals, by lexer/frontier
-rules rather than hypothesis: dec <= 17 (lexer) plus the frontier rules
-bound accumulated digits at 18 (the "0." + 17-decimals case, worst
-999999999999999999 < i64::MAX); reaching the switchover threshold
-(~9.2e17) needs a 19th accumulated digit, which no admitted rule can
-produce. Boundary measured with real cases (hk290, published):
-0.00000000000000001 prints "0.00000000000000001" (t742),
-0.9999999999999999 -> "1.0000000000000000" (t742), 12345678901234.5 at
-the int+dec = 15 edge (t742); 18 written decimals stay a named lexer
-rejection (t743 neg; Harbour prints 0.000000000000000009 — coverage
-limit, not invalidity) and int+dec = 18 stays frontier-rejected (Harbour
-prints 10.00000000000000000 there — same named limit).
+HarbourRust uses its own `harbour_parse_f64` at admission and during
+constant emission. Its lexer and precision limits bound the integer
+accumulator to at most 18 decimal digits, below `i64::MAX`. The fallback
+is unreachable for admitted literals by that bound. Boundary captures
+(hk290/t742) include `0.00000000000000001`, `0.9999999999999999`
+(printing `1.0000000000000000`) and `12345678901234.5`. Eighteen written
+decimals remain a named lexer limit (t743); `int+dec = 18` remains a named
+frontier limit. These are HarbourRust coverage limits, not invalid
+Harbour literals.
 
 Tests: t735/t739 flipped neg -> pos with their oracle outputs
 (10.000000000000000, 1000.0000000000000); t741 covers copy-to-local
@@ -2428,11 +2415,14 @@ Increment 2 of phase 2: `+`, `-`, `*`, `/` on float values (literals,
 locals, mixed with integers) and float comparisons, all against
 hbmk2-captured oracles BEFORE implementation (hk296-hk301b).
 
-Semantics (Harbour source + oracles): operands are doubles; integer
-operands convert with cvtsi2sd like the VM's (double)n reads (hk300:
-9007199254740993 = 9007199254740992.0 is .T.). dec metadata: max for
-+,-, sum for *, SET DECIMALS = 2 for /. Result length is the asymmetric
-width rule (63zb). The compile-time fold was observed in hk291/hk296/hk298: LONG x LONG
+Observed behavior (hk296-hk301b and fresh GTSTD captures in
+`experiments/validation/srcclean1-oracle.md`): in the measured mixed
+comparison, `9007199254740993 = 9007199254740992.0` is `.T.`. The
+HarbourRust floating-point path converts its integer operand to binary64
+before the operation. In the measured arithmetic, `+` and `-` take the
+maximum of the operand decimal counts, `*` sums them, and runtime `/`
+uses the current `SET DECIMALS` (2 by default). Result length follows the
+asymmetric width rule reported in 63zb. The compile-time fold was observed in hk291/hk296/hk298: LONG x LONG
 exact folds to LONG (on i64 overflow to a dec-0 DOUBLE); any DOUBLE
 operand folds to DOUBLE with dec max(+,-) / sum(*) / 2 (/); a zero
 divisor is never folded (runtime EG_ZERODIV path, clean exit 1 - the

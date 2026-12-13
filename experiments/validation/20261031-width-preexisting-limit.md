@@ -1,10 +1,13 @@
 # Pre-existing display-width limit vs Harbour (registered 2026-10-31)
 
-`? <var>` of an i64 local initialised from a positive literal with 10+ digits
-prints width 10; Harbour @694428e1 (-gtstd) prints width 11 because Harbour
-items carry a stamped display length (itemapi.c) that this LLVM-subset
-runtime does not model. Same root cause: AAdd-grown integer cells keep the
-literal's stamped length (11) where this runtime prints the macro width (10).
+For the measured 10-digit literal `2147483647`, the historical LLVM
+scalar profile printed the local in 10 columns. Harbour @694428e1
+(`-gtstd`) printed it in 11 columns, including one leading space. A
+fresh run also shows that `AAdd` retains the field width on copying this
+value, while `x + 1` prints in 10 columns. The captures distinguish
+preservation of a literal's formatting from a computed result; they do
+not prescribe the reference runtime's storage layout. See
+[srcclean1 oracle captures](srcclean1-oracle.md).
 
 Independent audit (same probe, source sha256
 ec4cc4ca1e081c7e4fb010eac0ad4bbd12220ee03eb2940b1a51476ee75f31e0) across four

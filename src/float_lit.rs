@@ -13,9 +13,9 @@ const P10: [f64; 18] = [
     1e10, 1e11, 1e12, 1e13, 1e14, 1e15, 1e16, 1e17,
 ];
 
-// Float-literal parse semantics, clean-room from black-box oracles
-// hk278-hk289 (measured behaviour only): digits accumulate in an i64
-// while they fit, the total converts to f64 and is divided ONCE by
+// Own model of the float-literal results in black-box oracles
+// hk278-hk289: accumulate digits in an i64 while they fit, convert
+// the total to f64, and divide once by
 // 10^decimals. This is NOT correct rounding: `9.999999999999999`
 // accumulates to 9999999999999999, whose nearest f64 is exactly 1e16,
 // so the literal IS 10.0 and prints "10.000000000000000" (oracle
@@ -29,9 +29,9 @@ const P10: [f64; 18] = [
 // digits; (c) int <= 9 with int+dec = 16: <= 16 digits; (d) int <= 2 with
 // int+dec = 17: <= 17 digits. The switchover threshold LLIMV ~ 9.2e17 is
 // only reachable from a 19th accumulated digit, which no admitted rule can
-// produce, so the f64 fallback below (Harbour's overflow path) is
-// unreachable from admitted literals; it is kept so the function stays
-// total, and literals beyond these rules stay rejected by name.
+// produce. Our model falls back to f64 accumulation if the digits do
+// not fit in i64. Admitted literals never take that fallback; it keeps
+// the helper defined for inputs beyond the admission limits.
 pub(crate) fn harbour_parse_f64(txt: &str) -> Option<f64> {
     let (neg, s) = match txt.strip_prefix('-') {
         Some(r) => (true, r),

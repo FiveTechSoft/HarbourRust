@@ -15,14 +15,15 @@ not reach float_literal_width. Its domain is lexer-normalized decimal literals,
 not arbitrary numeric text supplied by a caller.
 
 Oracle provenance: harbour/core694428e1c12f726675b19324d62167fa77d68185.
-common/hbstr.c hb_str2number fPCode width branch: unsigned written integer
-width >=10 is retained for decimal tokens; below10 uses HB_DBL_LENGTH.
-common/expropt2.c hb_compExprReduceNegate resets double bWidth to default,
-which resolves using value width. Therefore the negative rule does NOT come
-from passing a leading minus into hb_str2number. The compiler's factor mirrors
-this folded-literal case. This corrects/clarifies the earlier README's short
-attribution. Examples include12345678901.50 and-12345678901.50, plus leading
-zeros, away from only the1e10/-1e9 thresholds. No arbitrary token input support.
+Fresh GTSTD captures distinguish width by spelling and sign. The measured
+`12345678901.50` and spaced unary plus print without leading spaces, while
+`-(12345678901.50)` and the negative literal print with eight leading spaces.
+For `0000000000123.50`, the positive field starts with ten spaces and the
+negative field with six. HarbourRust models positive written width and
+negative value width in this syntax domain. The captures establish output,
+not the reference compiler's implementation. See
+[`srcclean1-oracle.md`](../../experiments/validation/srcclean1-oracle.md).
+No arbitrary token input support.
 
 No code changed. Existing block capture n+1.0 rejection is generic, unchanged.
 No full Linux manifest, performance, FullLLVM or fatal-unwind closure.

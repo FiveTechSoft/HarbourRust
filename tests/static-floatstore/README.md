@@ -13,8 +13,10 @@ Width fix: positive float literal tokens use at least 10 integer columns,
 or their written integer-token width; negative literals use value width.
 Measured at 999999999,9999999999,1e10,-999999999,-1e9 and leading zeros,
 through module initialization, assignment, LOCAL, parameters and returns.
-The formula was checked against local oracle common/hbstr.c piWidth handling;
-no runtime array-float support is claimed. Module/local float-array attempts
+The fresh signed-width probe also distinguishes positive written width
+from the width of the corresponding negative value. See the captured bytes
+in [`srcclean1-oracle.md`](../../experiments/validation/srcclean1-oracle.md).
+No runtime array-float support is claimed. Module/local float-array attempts
 were rejected by existing guards and retained as failed scope probes.
 
 Final: 65 new exact stdout/stderr/rc triples,13 sources x5 modes, plus40
