@@ -1,0 +1,7 @@
+PROCEDURE Main()
+LOCAL i := 0
+WHILE i < 400000
+   OutStd("0123456789ABCDEF")
+   i++
+ENDDO
+RETURN

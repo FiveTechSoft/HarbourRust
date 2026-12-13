@@ -158,8 +158,9 @@ impl Ir {
   if !self.traced{return}
   let (path,original)=TRACE_ORIGINS.with(|m|m.borrow().get(line.saturating_sub(1)).cloned()).unwrap_or_else(||("<unknown>".into(),line));
   let text=format!("  at {} ({}:{})\n",self.fname,path,original);
-  // Text identity is not part of the diagnostic contract. Reuse identical
-  // immutable bytes, while preserving EVERY volatile pointer/length update.
+  // Each call still writes the volatile pointer and length. Interning only
+  // reuses the immutable bytes. The caller may omit the one redundant
+  // statement-zero call described in emit.
   let k=if let Some(&k)=self.trace_texts.get(&text){k}else{
    let k=self.globals.len();self.globals.push(format!("@str{} = private constant [{} x i8] c\"{}\"",k,text.len(),text.as_bytes().iter().map(|b|format!("\\{:02X}",b)).collect::<String>()));
    self.trace_texts.insert(text.clone(),k);k
@@ -699,16 +700,17 @@ impl Ir {
   if !ss.is_empty(){let mut probe=self.clone();probe.stmts(ss)?;}
   Ok(())
  }
- fn stmts(&mut self,ss:&[Stmt])->Result<bool,String>{
+ fn stmts(&mut self,ss:&[Stmt])->Result<bool,String>{self.stmts_with_entry_mark(ss,false)}
+ fn stmts_with_entry_mark(&mut self,ss:&[Stmt],marked:bool)->Result<bool,String>{
   // Block-local names may be reused with another type in disjoint arms.
   // Outer variables retain their frontend-checked type; local classifications
   // must not leak into the sibling arm or enclosing block.
   let bindings=(self.vars.clone(),self.arrays.clone(),self.asz.clone(),self.bools.clone(),self.strings.clone(),self.owned.clone());
-  let result=self.stmts_inner(ss);
+  let result=self.stmts_inner(ss,marked);
   (self.vars,self.arrays,self.asz,self.bools,self.strings,self.owned)=bindings;
   result
  }
- fn stmts_inner(&mut self,ss:&[Stmt])->Result<bool,String>{for (si,s) in ss.iter().enumerate(){self.trace_at(stmt_line(s));match s {
+ fn stmts_inner(&mut self,ss:&[Stmt],marked:bool)->Result<bool,String>{for (si,s) in ss.iter().enumerate(){if !marked || si!=0 {self.trace_at(stmt_line(s));}match s {
   Stmt::Local(_,n,Expr::BlockLit(..)) if self.closed_block.as_ref().is_some_and(|(name,_)|name==n)=>{},
   Stmt::CallStmt(_,Expr::Call(id,args)) if is_builtin(id,"eval") && matches!(args.as_slice(),[Expr::Var(v)] if self.closed_block.as_ref().is_some_and(|(name,_)|name==v))=>{
    let effects=self.closed_block.as_ref().unwrap().1.clone();
@@ -1006,7 +1008,13 @@ pub fn emit(funcs:&[Func],sigs:&[Sig],target:Target,traced:bool)->Result<String,
  }
  let elided=darrlits.contains(&f.name);
  let params=if specialized {&[][..]} else {f.params.as_slice()};
-ir.fname=f.name.clone();ir.void_return=ir.voids.contains(&f.name);let begin=ir.out.len();ir.out.push_str(&format!("define {}{} @ll_{}({}) {{\nentry:\n",if specialized{"internal "}else{""},if ir.void_return{"void"}else{"i64"},f.name,params.iter().enumerate().map(|(i,_)|format!("i64 %arg{}",i)).collect::<Vec<_>>().join(", ")));if traced {ir.frame=ir.tmp();ir.line(format!("{} = alloca [3 x i64]",ir.frame));let old=ir.tmp();ir.line(format!("{} = load ptr, ptr @hbc_trace_top",old));ir.line(format!("store ptr {}, ptr {}",old,ir.frame));let text=ir.tmp();let len=ir.tmp();ir.line(format!("{} = getelementptr [3 x i64], ptr {}, i64 0, i64 1",text,ir.frame));ir.line(format!("{} = getelementptr [3 x i64], ptr {}, i64 0, i64 2",len,ir.frame));ir.line(format!("store ptr null, ptr {}",text));ir.line(format!("store i64 0, ptr {}",len));ir.line(format!("store volatile ptr {}, ptr @hbc_trace_top",ir.frame));}ir.trace_at(f.stmts.first().map(stmt_line).unwrap_or(0));for n in params{let p=ir.tmp();ir.line(format!("{} = alloca i64",p));ir.vars.insert(n.clone(),p);}for(i,p)in params.iter().enumerate(){if matches!(sigs.iter().find(|s|s.name==f.name).unwrap().params[i],Ty::Bool){ir.bools.insert(p.clone());}let ptr=ir.ptr(p)?;ir.line(format!("store i64 %arg{}, ptr {}",i,ptr));}if !if elided {false} else {ir.stmts(&f.stmts)?} {ir.free_owned();ir.unlink();ir.line(if ir.void_return{"ret void".into()}else{"ret i64 0".into()});}let idx=begin+ir.out[begin..].find("entry:\n").unwrap()+7;ir.out.insert_str(idx,&ir.allocas.concat());ir.out.push_str("}\n");}
+ir.fname=f.name.clone();ir.void_return=ir.voids.contains(&f.name);let begin=ir.out.len();ir.out.push_str(&format!("define {}{} @ll_{}({}) {{\nentry:\n",if specialized{"internal "}else{""},if ir.void_return{"void"}else{"i64"},f.name,params.iter().enumerate().map(|(i,_)|format!("i64 %arg{}",i)).collect::<Vec<_>>().join(", ")));if traced {ir.frame=ir.tmp();ir.line(format!("{} = alloca [3 x i64]",ir.frame));let old=ir.tmp();ir.line(format!("{} = load ptr, ptr @hbc_trace_top",old));ir.line(format!("store ptr {}, ptr {}",old,ir.frame));let text=ir.tmp();let len=ir.tmp();ir.line(format!("{} = getelementptr [3 x i64], ptr {}, i64 0, i64 1",text,ir.frame));ir.line(format!("{} = getelementptr [3 x i64], ptr {}, i64 0, i64 2",len,ir.frame));ir.line(format!("store ptr null, ptr {}",text));ir.line(format!("store i64 0, ptr {}",len));ir.line(format!("store volatile ptr {}, ptr @hbc_trace_top",ir.frame));}
+ // Main is entered once; preserve its layout. In other functions, keep
+ // the entry mark and omit the duplicate for statement zero only. The
+ // intervening parameter setup contains only i64 allocas and stores;
+ // nested blocks retain their own marks and every frame remains linked.
+ ir.trace_at(f.stmts.first().map(stmt_line).unwrap_or(0));
+ for n in params{let p=ir.tmp();ir.line(format!("{} = alloca i64",p));ir.vars.insert(n.clone(),p);}for(i,p)in params.iter().enumerate(){if matches!(sigs.iter().find(|s|s.name==f.name).unwrap().params[i],Ty::Bool){ir.bools.insert(p.clone());}let ptr=ir.ptr(p)?;ir.line(format!("store i64 %arg{}, ptr {}",i,ptr));}if !if elided {false} else {ir.stmts_with_entry_mark(&f.stmts,traced && f.name!="main")?}{ir.free_owned();ir.unlink();ir.line(if ir.void_return{"ret void".into()}else{"ret i64 0".into()});}let idx=begin+ir.out[begin..].find("entry:\n").unwrap()+7;ir.out.insert_str(idx,&ir.allocas.concat());ir.out.push_str("}\n");}
  // The experimental AOT linker includes the trace global in this executable; no DSO runtime.
  let copy_decl=if ir.out.contains("call ptr @rt_strcpy(") {"declare ptr @rt_strcpy(ptr, i64)\n"} else {""};
  let decimal_decl=if ir.out.contains("call void @rt_print_decimal(") {"declare void @rt_print_decimal(double, i64)\n"} else {""};

@@ -1194,3 +1194,28 @@ Run `check_discarded_string_array.py --compiler /path/to/hbc --base-compiler
 separate and combined streams, checks the allocation balance in both
 trace modes, and checks rejection cases and native assembly parity.
 It does not execute original Harbour sources.
+
+### Duplicate entry trace mark
+
+In traced functions other than `Main`, the first source location is
+installed on the trace frame before setting up the scalar parameters.
+Only the identical update at statement zero is omitted: parameter setup
+is just local allocation and stores, with no call or branch able to
+observe a different location. Frames, nested blocks and all later source
+locations remain unchanged. This is a synchronous diagnostic guarantee,
+not a claim about sampling or about the cost of tracing in general.
+
+Historical benchmark only: the results below compare candidate `4b42d813`
+with its base `b7cbb2ee`. No performance measurement was made on this
+integration tree. In the traced recursive benchmark, independent review
+measured about 16.7% less process CPU time. The `ll_tree` kernel shrank
+from 163 to 145 bytes and from 34 to 32 instructions. The integrator's
+separate `wall_ns` series measured elapsed time in its own environment
+(medians 154.4 to 128.7 ms); the independent review's elapsed-time delta
+had an interquartile range that included zero. These results do not
+establish a repeatable wall-time improvement or a general speedup.
+
+Run `check_trace_entry.py --compiler /path/to/hbc --base-compiler
+/path/to/base-hbc` with `HARBOUR_LLVM_LIB` set as above. It checks exit status
+and exact output on both separate and combined streams, plus unchanged
+untraced IR and sidecars. Windows controls verify COFF generation only.
