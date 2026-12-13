@@ -1,0 +1,6 @@
+PROCEDURE Main()
+LOCAL v
+v := 45
+HB_SYMBOL_UNUSED( v )
+OutStd( "ok" )
+RETURN

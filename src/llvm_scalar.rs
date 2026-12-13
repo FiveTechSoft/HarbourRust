@@ -44,6 +44,27 @@ pub(crate) fn dominated_nil_strings(f:&Func)->std::collections::BTreeSet<String>
  }
  proved
 }
+// A bare local whose sole store is an unconditional literal can omit its
+// unobservable NIL prefix. The only supported reads of this narrow shape
+// are bare discarded reads (including expanded HB_SYMBOL_UNUSED).
+fn discarded_literal_slots(f:&Func)->std::collections::BTreeMap<String,bool>{
+ let mut slots=std::collections::BTreeMap::new();
+ if !LLVM_STRING_COPY.with(|v|v.get()) || uses_macro_runtime() {return slots;}
+ for (i,decl) in f.stmts.iter().enumerate(){
+  let Stmt::Local(_,name,Expr::Nil)=decl else{continue;};
+  if f.params.contains(name) || stmts_mention(&f.stmts[..i],name){continue;}
+  let rest=&f.stmts[i+1..];
+  let Some(j)=rest.iter().position(|st|stmt_mentions(st,name)) else{continue;};
+  let Stmt::Assign(_,dst,value)=&rest[j] else{continue;};
+  if dst!=name || !matches!(value,Expr::Int(_)|Expr::Str(_)){continue;}
+  let mut read=false;
+  if rest[j+1..].iter().all(|st|match st {
+   Stmt::CallStmt(_,Expr::Var(v)) if v==name=>{read=true;true},
+   _=>!stmt_mentions(st,name),
+  }) && read {slots.insert(name.clone(),matches!(value,Expr::Str(_)));}
+ }
+ slots
+}
 // Conservative structural proof, including unreachable statements. Unknown
 // statement forms are never evidence for a NIL-only function.
 fn nil_only_body(ss:&[Stmt])->Option<bool>{
@@ -97,7 +118,7 @@ fn check_effect_uses(ss:&[Stmt],voids:&std::collections::BTreeSet<String>)->Resu
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Output { Formatted, Raw, Stderr }
 #[derive(Clone)]
-struct Ir { closed_block: Option<(String,Vec<Expr>)>, literal_effect: Option<(String,String)>, trace_texts: std::collections::BTreeMap<String,usize>, strings: std::collections::BTreeMap<String,String>, windows: bool, voids: std::collections::BTreeSet<String>, void_return: bool, out: String, n: usize, label: usize, vars: std::collections::BTreeMap<String,String>, arrays: std::collections::BTreeMap<String,String>, asz: std::collections::BTreeMap<String,usize>, globals: Vec<String>, allocas: Vec<String>, sig_names: std::collections::BTreeSet<String>, bool_returns: std::collections::BTreeSet<String>, bools: std::collections::BTreeSet<String>, traced: bool, frame: String, fname: String, current_line: usize, loops: Vec<(String,String)>, owned: std::collections::BTreeMap<String,(String,String,String)>, owned_preset: std::collections::BTreeSet<String> }
+struct Ir { discard_slots: std::collections::BTreeMap<String,bool>, closed_block: Option<(String,Vec<Expr>)>, literal_effect: Option<(String,String)>, trace_texts: std::collections::BTreeMap<String,usize>, strings: std::collections::BTreeMap<String,String>, windows: bool, voids: std::collections::BTreeSet<String>, void_return: bool, out: String, n: usize, label: usize, vars: std::collections::BTreeMap<String,String>, arrays: std::collections::BTreeMap<String,String>, asz: std::collections::BTreeMap<String,usize>, globals: Vec<String>, allocas: Vec<String>, sig_names: std::collections::BTreeSet<String>, bool_returns: std::collections::BTreeSet<String>, bools: std::collections::BTreeSet<String>, traced: bool, frame: String, fname: String, current_line: usize, loops: Vec<(String,String)>, owned: std::collections::BTreeMap<String,(String,String,String)>, owned_preset: std::collections::BTreeSet<String> }
 impl Ir {
  fn tmp(&mut self)->String { self.n+=1; format!("%v{}",self.n) }
  fn line(&mut self,s:String){self.out.push_str(&format!("  {}\n",s));}
@@ -672,6 +693,10 @@ impl Ir {
    // No address, alias, reassignment, return or argument use is admitted.
    self.strings.insert(n.clone(),borrowed_constant(e).unwrap());
   },
+  Stmt::CallStmt(_,Expr::Var(n)) if self.discard_slots.contains_key(n)=>{},
+  Stmt::Local(_,n,Expr::Nil) if self.discard_slots.get(n)==Some(&false)=>{
+   let p=self.tmp();self.allocas.push(format!("  {} = alloca i64\n",p));self.vars.insert(n.clone(),p);
+  },
   Stmt::Local(_,n,e)=>{
    // Physical slots are unique per declaration and live in the entry block;
    // only initialization executes here (including inside repeated loops).
@@ -857,8 +882,8 @@ pub fn emit(funcs:&[Func],sigs:&[Sig],target:Target,traced:bool)->Result<String,
  for f in funcs{check_effect_uses(&f.stmts,&voids)?;}
  let literal_effect=literal_effect_binding(funcs,sigs,&voids);
  for s in sigs{if (!literal_effect.as_ref().is_some_and(|(f,_)|f==&s.name) && !s.params.iter().all(|t|matches!(t,Ty::I64|Ty::Bool))) || (!matches!(s.ret,None|Some(Ty::I64)|Some(Ty::Bool))&&!voids.contains(&s.name)){return Err("LLVM scalar: only I64/logical scalar signatures supported".into())}}
- let mut ir=Ir{closed_block:None,literal_effect,trace_texts:Default::default(),strings:Default::default(),windows:matches!(target,Target::Windows),voids,void_return:false,out:String::new(),n:0,label:0,vars:Default::default(),arrays:Default::default(),asz:Default::default(),globals:Vec::new(),allocas:Vec::new(),sig_names:funcs.iter().map(|f|f.name.clone()).collect(),bool_returns:sigs.iter().filter(|s|matches!(s.ret,Some(Ty::Bool))).map(|s|s.name.clone()).collect(),bools:Default::default(),traced,frame:String::new(),fname:String::new(),current_line:0,loops:Vec::new(),owned:Default::default(),owned_preset:Default::default()};
- for f in funcs{ir.closed_block=closed_output_block(f);ir.strings.clear();ir.vars.clear();ir.arrays.clear();ir.asz.clear();ir.bools.clear();ir.allocas.clear();ir.owned.clear();
+ let mut ir=Ir{discard_slots:Default::default(),closed_block:None,literal_effect,trace_texts:Default::default(),strings:Default::default(),windows:matches!(target,Target::Windows),voids,void_return:false,out:String::new(),n:0,label:0,vars:Default::default(),arrays:Default::default(),asz:Default::default(),globals:Vec::new(),allocas:Vec::new(),sig_names:funcs.iter().map(|f|f.name.clone()).collect(),bool_returns:sigs.iter().filter(|s|matches!(s.ret,Some(Ty::Bool))).map(|s|s.name.clone()).collect(),bools:Default::default(),traced,frame:String::new(),fname:String::new(),current_line:0,loops:Vec::new(),owned:Default::default(),owned_preset:Default::default()};
+ for f in funcs{ir.discard_slots=discarded_literal_slots(f);ir.closed_block=closed_output_block(f);ir.strings.clear();ir.vars.clear();ir.arrays.clear();ir.asz.clear();ir.bools.clear();ir.allocas.clear();ir.owned.clear();
  // Slot-based string locals (B-str slice): a local whose sole declaration
  // initializes it from a constant string tree and that is assigned again
  // somewhere in the same function needs a runtime representation (borrowed
@@ -897,6 +922,7 @@ pub fn emit(funcs:&[Func],sigs:&[Sig],target:Target,traced:bool)->Result<String,
    .filter(|(n,_)| { let e=&inits[*n]; borrowed_constant(e).is_some() || (matches!(e,Expr::Bin('+',_,_)) && ir.borrowed_constant_tree(e).is_some()) })
    .map(|(n,_)| n.clone()).collect();
   ir.owned_preset.extend(dominated_nil_strings(f));
+  ir.owned_preset.extend(ir.discard_slots.iter().filter(|(_,string)|**string).map(|(n,_)|n.clone()));
   if ir.windows && !ir.owned_preset.is_empty() { return Err("LLVM scalar: owned string locals are measured on Linux only in this increment".into()); }
  }
  let specialized=ir.literal_effect.as_ref().is_some_and(|(name,_)|name==&f.name);

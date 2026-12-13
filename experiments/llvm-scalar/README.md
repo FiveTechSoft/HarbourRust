@@ -1137,3 +1137,23 @@ five project-owned fixtures against a fresh Harbour GTSTD build, checks
 separate and combined streams and direct allocation counters with and
 without LLVM tracing, and checks the denied forms. It does not run an
 original Harbour test source.
+
+### Discarded-literal LOCALs (Linux x86-64)
+
+A bare `LOCAL` (implicit NIL) whose first mention is a single unconditional
+integer or string literal store, and whose only later mentions are bare
+discarded reads such as `HB_SYMBOL_UNUSED`, does not need to represent the
+unobservable NIL prefix. The whole lexical lifetime is checked by name and
+order: a prior or nested mention, a visible read, a second assignment, an
+alias or capture, a conditional or loop store, a redeclaration, an
+effectful right-hand side or any macro use stays on the previous fail-closed
+route. String slots start as an empty owned slot; the first store
+dominates every read, so an earlier return has nothing to release. It is
+not general uninitialized-local or dynamic memvar support.
+
+Run `check_discarded_literal.py --compiler /path/to/hbc --hbmk2
+/path/to/hbmk2` with the pinned Harbour oracle and `HARBOUR_LLVM_LIB` set
+as above. It checks four project-owned fixtures against a fresh Harbour
+GTSTD build on separate and combined streams with direct allocation
+counters, with and without LLVM tracing, the denied forms and the Windows
+route.

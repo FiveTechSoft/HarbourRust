@@ -1,0 +1,7 @@
+PROCEDURE Main()
+LOCAL v, i := 0
+IF i == 1
+   v := 17
+ENDIF
+HB_SYMBOL_UNUSED( v )
+RETURN

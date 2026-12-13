@@ -1,0 +1,6 @@
+PROCEDURE Main()
+LOCAL v
+? v
+v := "x"
+HB_SYMBOL_UNUSED( v )
+RETURN
