@@ -9891,6 +9891,7 @@ enum Target { Linux, Windows }
 
 #[path = "llvm_scalar.rs"]
 mod llvm_scalar;
+mod llvm_dyn_f1;
 
 // Persistent root values may not escape. Explicit @root calls use the
 // distinct stable-root reference category discovered above; owned Dyn
@@ -10037,6 +10038,7 @@ fn real_main() {
     let mut cli_defines: Vec<String> = Vec::new();
     let mut instrument = false;
     let mut llvm = false;
+    let mut llvm_dyn_f1 = false;
     let mut no_escape = false;
     let mut no_arena = false;
     let mut no_prune = false;
@@ -10071,6 +10073,7 @@ fn real_main() {
             "--no-vas-arrays" => no_vas = true,
             "--experimental-llvm" => llvm = true,
             "--experimental-llvm-no-trace" => {llvm = true; llvm_trace = false;},
+            "--experimental-llvm-dyn-f1" => llvm_dyn_f1 = true,
             "-D" | "-d" => { ai += 1; match args.get(ai) {Some(v)=>cli_defines.push(v.clone()),None=>{eprintln!("error: -D needs a definition");process::exit(2);}} }
             _ if a.starts_with("-D") || a.starts_with("-d") => cli_defines.push(a[2..].to_string()),
             "-I" => { ai += 1; incdirs.push(args.get(ai).expect("-I needs a directory").clone()); }
@@ -10086,6 +10089,7 @@ fn real_main() {
   --hash-logical-case is obsolete and has no effect (the logical hash flag contract is the default)
   --with=unit.prg compiles and links an extra source unit with the input (repeatable; calls resolve across unit boundaries, hbmk2 several .prg style)
   flag --external-as keeps the external as/ld path; --instrument, --no-arena, --no-prune, --no-peephole, --no-loopreg, --no-escape-analysis, --experimental-llvm[-no-trace]
+  --experimental-llvm-dyn-f1 enables the Linux x86-64 numeric-cell experiment with --experimental-llvm[-no-trace]
   --harbour-rdd links Harbour 3.2's own VM + RDD for DBF access (Windows; needs MinGW gcc and --harbour-dir=<install> or HB_DIR; --harbour-dll links harbour-32-x64.dll)"); process::exit(2); }
             _ => pos.push(a),
         }
@@ -10101,6 +10105,7 @@ fn real_main() {
   --hash-logical-case is obsolete and has no effect (the logical hash flag contract is the default)
   --with=unit.prg compiles and links an extra source unit with the input (repeatable; calls resolve across unit boundaries, hbmk2 several .prg style)
   flag --external-as keeps the external as/ld path; --instrument, --no-arena, --no-prune, --no-peephole, --no-loopreg, --no-escape-analysis, --experimental-llvm[-no-trace]
+  --experimental-llvm-dyn-f1 enables the Linux x86-64 numeric-cell experiment with --experimental-llvm[-no-trace]
   --harbour-rdd links Harbour 3.2's own VM + RDD for DBF access (Windows; needs MinGW gcc and --harbour-dir=<install> or HB_DIR; --harbour-dll links harbour-32-x64.dll)");
         process::exit(2);
     }
@@ -10119,6 +10124,11 @@ fn real_main() {
             process::exit(2);
         }
         pos.push(&default_output);
+    }
+    if llvm_dyn_f1 && (!llvm || target != Target::Linux || macho || macho_arm64
+        || !cfg!(all(target_os="linux", target_arch="x86_64")) || external_as || !with_files.is_empty()) {
+        eprintln!("error: LLVM Dyn F1 requires --experimental-llvm[-no-trace], one input, and Linux x86-64 host and target");
+        process::exit(1);
     }
     if macho_arm64 && (llvm || external_as) { eprintln!("error: Mach-O ARM64 requires the internal native backend"); process::exit(1); }
     if macho && (llvm || external_as) { eprintln!("error: Mach-O Intel currently requires the internal native backend; LLVM and --external-as are not ported"); process::exit(1); }
@@ -10183,6 +10193,14 @@ fn real_main() {
     if llvm && pre.has_bare_text {
         eprintln!("error: LLVM scalar: bare TEXT literal streams require exact terminal presentation outside this increment");
         process::exit(1);
+    }
+
+    if llvm_dyn_f1 {
+        llvm_dyn_f1::compile(&src, &pre.origins, pos[1], llvm_trace).unwrap_or_else(|e| {
+            eprintln!("error: LLVM Dyn F1: {}", e);
+            process::exit(1);
+        });
+        return;
     }
 
     // S16: Memory(n) is the pinned build's constant table (oracle probes m1/m2).

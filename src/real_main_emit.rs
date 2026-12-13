@@ -80,6 +80,19 @@ use super::{
     SET_CONSOLE_LINE, STR_PRELUDE, THREADS,
 };
 
+pub(crate) fn llvm_runtime(target: Target) -> String {
+    // Sidecar-only console profile. Do not enable native frontend
+    // admissions or change the Windows/Darwin experimental routes.
+    LLVM_CONSOLE_SIDECAR.with(|v|v.set(target==Target::Linux && !THREADS.with(|t|t.get())));
+    let mut rt = emit_asm(&[], &[], &[], target, false);
+    LLVM_CONSOLE_SIDECAR.with(|v|v.set(false));
+    if target==Target::Linux && !THREADS.with(|t|t.get()) {
+        rt.push_str("\n.text\n.globl rt_console_begin\nrt_console_begin:\n    movq $1, hbc_console_mode(%rip)\n    ret\n.globl rt_console_end\nrt_console_end:\n    sub $8, %rsp\n    call hbc_gtstd_finish\n    add $8, %rsp\n    movq $0, hbc_console_mode(%rip)\n    ret\n");
+    }
+    rt = rt.replace("call hbc_fn_main", "call ll_main");
+    rt
+}
+
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn real_main_emit(pos: &Vec<&String>, target: Target, macho: bool, macho_arm64: bool, ext_dylib: &Option<String>, instrument: bool, llvm: bool, no_arena: bool, no_prune: bool, no_peephole: bool, no_loopreg: bool, external_as: bool, llvm_trace: bool, harbour_dir: &Option<String>, harbour_dll: bool, explicit_output: bool, funcs: &Vec<Func>, mut sigs: Vec<Sig>, externs: &Vec<String>) {
 // Pass 2: generate x86-64 assembly from the validated AST only.
@@ -98,15 +111,7 @@ if llvm {
                 fs::write(format!("{}.runtime.s",pos[1]), llvm_darwin::intel()).unwrap();
                 return;
             }
-            // Sidecar-only console profile. Do not enable native frontend
-            // admissions or change the Windows/Darwin experimental routes.
-            LLVM_CONSOLE_SIDECAR.with(|v|v.set(target==Target::Linux && !THREADS.with(|t|t.get())));
-            let mut rt = emit_asm(&[], &[], &[], target, false);
-            LLVM_CONSOLE_SIDECAR.with(|v|v.set(false));
-            if target==Target::Linux && !THREADS.with(|t|t.get()) {
-                rt.push_str("\n.text\n.globl rt_console_begin\nrt_console_begin:\n    movq $1, hbc_console_mode(%rip)\n    ret\n.globl rt_console_end\nrt_console_end:\n    sub $8, %rsp\n    call hbc_gtstd_finish\n    add $8, %rsp\n    movq $0, hbc_console_mode(%rip)\n    ret\n");
-            }
-            rt = rt.replace("call hbc_fn_main", "call ll_main");
+            let mut rt = llvm_runtime(target);
             // Linux x86-64 hbc_strcpy already takes ptr/len in rdi/rsi and
             // returns the independent allocation in rax.
             // SysV passes the double in xmm0 and the independent display
