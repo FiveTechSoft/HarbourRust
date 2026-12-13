@@ -1,0 +1,5 @@
+PROCEDURE Main()
+LOCAL x := 0.125
+x := 2.50
+? x
+RETURN

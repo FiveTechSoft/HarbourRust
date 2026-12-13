@@ -109,6 +109,11 @@ if llvm {
             rt = rt.replace("call hbc_fn_main", "call ll_main");
             // Linux x86-64 hbc_strcpy already takes ptr/len in rdi/rsi and
             // returns the independent allocation in rax.
+            // SysV passes the double in xmm0 and the independent display
+            // metadata in rdi, exactly the existing sidecar convention.
+            if ir.contains("declare void @rt_print_decimal(") {
+                rt.push_str("\n.text\n.globl rt_print_decimal\nrt_print_decimal:\n    jmp hbc_print_f64\n");
+            }
             if ir.contains("declare ptr @rt_strcpy(") {
                 rt.push_str("\n.text\n.globl rt_strcpy\nrt_strcpy:\n    jmp hbc_strcpy\n");
             }

@@ -1157,3 +1157,23 @@ as above. It checks four project-owned fixtures against a fresh Harbour
 GTSTD build on separate and combined streams with direct allocation
 counters, with and without LLVM tracing, the denied forms and the Windows
 route.
+
+### Print-only decimal literals (Linux x86-64)
+
+A written decimal literal can be printed as a direct item in a lowered
+print statement (`?`, `??`, or `QOut` used as a statement). A function-body
+local initialized by such a literal can be used the same way when the
+whole lexical lifetime, including dead code, contains only later direct
+print uses. The emitter passes literal bits and display width and scale to
+its existing GTSTD sidecar renderer, without storing an LLVM F64 local.
+This does not admit folded arithmetic, assignment, aliasing, captures,
+escapes, expression-position `QOut`, `OutStd`/`OutErr` decimal items, or
+formatting options. Other targets are unchanged.
+
+Run `check_print_decimal.py --compiler /path/to/hbc --base-compiler
+/path/to/base-hbc --hbmk2 /path/to/hbmk2` with the pinned Harbour oracle and
+`HARBOUR_LLVM_LIB` set as above. The gate requires a compiler built from
+the unmodified base for native assembly and Windows diagnostic comparison.
+It compares seven project-owned fixtures against freshly built Harbour
+GTSTD with streams separated and combined, in both LLVM trace modes, and
+checks the denied forms. It does not run any original Harbour source.

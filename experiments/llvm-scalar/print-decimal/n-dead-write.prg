@@ -1,0 +1,7 @@
+PROCEDURE Main()
+LOCAL x := 0.125
+IF .F.
+x := 2.50
+ENDIF
+? x
+RETURN

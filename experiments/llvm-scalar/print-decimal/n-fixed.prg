@@ -1,0 +1,5 @@
+PROCEDURE Main()
+LOCAL x := 0.6250
+SET FIXED ON
+? x
+RETURN

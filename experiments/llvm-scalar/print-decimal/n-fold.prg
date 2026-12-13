@@ -1,0 +1,3 @@
+PROCEDURE Main()
+? 0.5 + 0.25
+RETURN

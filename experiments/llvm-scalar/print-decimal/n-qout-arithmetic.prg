@@ -1,0 +1,4 @@
+PROCEDURE Main()
+LOCAL d := 0.6250
+QOut( d + 1 )
+RETURN

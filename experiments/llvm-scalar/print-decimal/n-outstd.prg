@@ -1,0 +1,4 @@
+PROCEDURE Main()
+LOCAL x := 0.125
+OutStd( x )
+RETURN
