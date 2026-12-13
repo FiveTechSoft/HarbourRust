@@ -4,7 +4,7 @@
 use super::{
     parse_units, real_main_emit, stmt_line, tokenizer, CmpOp, Expr, Func, Stmt, Target, Tok,
 };
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
 
 fn reject(line: usize, reason: &str) -> String {
@@ -22,6 +22,7 @@ pub(super) fn compile(
     leaf_flow: bool,
     for_driver: bool,
     recursive: bool,
+    combined: bool,
 ) -> Result<(), String> {
     // The full parser rewrites some constructs and folds constant subtrees.
     // Check the source token surface first so a rewrite cannot admit them.
@@ -44,7 +45,7 @@ pub(super) fn compile(
         }
         if ended
             && calls
-            && !leaf
+            && (!leaf || combined)
             && matches!(&tokens[..], [Tok::KwFunction, Tok::Ident(n), Tok::LParen, Tok::Ident(_), Tok::RParen] if n != "main")
         {
             leaf = true;
@@ -96,6 +97,18 @@ pub(super) fn compile(
             [Tok::IncTok, Tok::Ident(_)] if loops => continue,
             [Tok::Ident(_), Tok::Assign, Tok::Ident(_), Tok::LParen, Tok::Ident(_), Tok::Minus, Tok::Int(k), Tok::RParen]
                 if recursive && leaf && matches!(k.as_str(), "1" | "2") =>
+            {
+                continue
+            }
+            [Tok::Question, Tok::Ident(_), Tok::LParen, Tok::Ident(_), Tok::RParen]
+                if combined && !leaf =>
+            {
+                continue
+            }
+            [Tok::Ident(_), Tok::Assign, Tok::Ident(_), Tok::LParen, Tok::Ident(_), Tok::Minus, Tok::Int(left), Tok::RParen, Tok::Plus, Tok::Ident(_), Tok::LParen, Tok::Ident(_), Tok::Minus, Tok::Int(right), Tok::RParen]
+                if combined
+                    && leaf
+                    && matches!((left.as_str(), right.as_str()), ("1", "2") | ("2", "1")) =>
             {
                 continue
             }
@@ -156,10 +169,31 @@ pub(super) fn compile(
         return Err("expected a closing bare RETURN".into());
     }
     let prog = parse_units(src, true)?;
-    let (main, helper) = match (&prog.funcs[..], calls) {
-        ([main], false | true) if !leaf => (main, None),
+    let (main, helper, second) = match (&prog.funcs[..], calls) {
+        ([main, a, b], true)
+            if combined
+                && !a.init
+                && !b.init
+                && a.params.len() == 1
+                && b.params.len() == 1
+                && a.name != b.name =>
+        {
+            match (
+                validate_binary_recursion(a, true).is_ok(),
+                validate_binary_recursion(b, true).is_ok(),
+            ) {
+                (true, false) => (main, Some(b), Some(a)),
+                (false, true) => (main, Some(a), Some(b)),
+                _ => return Err(
+                    "F8 requires one bounded binary-recursive helper and one nonrecursive helper"
+                        .into(),
+                ),
+            }
+        }
+        _ if combined => return Err("F8 requires Main and exactly two one-argument helpers".into()),
+        ([main], false | true) if !leaf => (main, None, None),
         ([main, helper], true) if leaf && !helper.init && helper.params.len() == 1 => {
-            (main, Some(helper))
+            (main, Some(helper), None)
         }
         _ => return Err("expected Main and, in F4 only, one optional numeric leaf".into()),
     };
@@ -172,9 +206,9 @@ pub(super) fn compile(
     {
         return Err("expected a single parameterless Main with numeric locals".into());
     }
-    if recursive {
+    if recursive && !combined {
         let f = helper.ok_or("F7 requires one recursive function")?;
-        validate_binary_recursion(f)?;
+        validate_binary_recursion(f, false)?;
     }
     let ir = emit(
         &main.stmts,
@@ -183,9 +217,11 @@ pub(super) fn compile(
         loops,
         branches,
         helper,
+        second,
         leaf_flow,
         for_driver,
         recursive,
+        combined,
     )?;
     let mut runtime = real_main_emit::llvm_runtime(Target::Linux);
     runtime.push_str("\n.globl hbc_trace_top\n.text\nhbc_aclone_alloc:\n    jmp hbc_alloc\n");
@@ -198,7 +234,7 @@ pub(super) fn compile(
 
 // Prove this cut has an unchanged parameter, a base case, and only two
 // strictly decreasing self-calls. Do not infer termination for other ASTs.
-fn validate_binary_recursion(f: &Func) -> Result<(), String> {
+fn validate_binary_recursion(f: &Func, direct: bool) -> Result<(), String> {
     let fail = || {
         "F7 requires an unchanged parameter, n < 2 base case, two decreasing self-calls, and a final local return".to_string()
     };
@@ -214,23 +250,38 @@ fn validate_binary_recursion(f: &Func) -> Result<(), String> {
     {
         return Err(fail());
     }
-    if !decls
-        .iter()
-        .all(|s| matches!(s, Stmt::Local(_, id, Expr::Int(n)) if id != param && n == "0"))
-    {
+    if !decls.iter().all(|s| {
+        matches!(s, Stmt::Local(_, id, Expr::Int(n)) if id != param && n == "0")
+            || (direct && matches!(s, Stmt::Local(_, id, Expr::Nil) if id == ret))
+    }) {
         return Err(fail());
     }
     if !matches!(&yes[..], [Stmt::Assign(_, dest, Expr::Var(src))] if dest == ret && src == param) {
+        return Err(fail());
+    }
+    let decreases_by = |args: &[Expr], by: &str| {
+        matches!(args,
+        [Expr::Bin('-', p, k)] if matches!(&**p, Expr::Var(p) if p == param) && matches!(&**k, Expr::Int(k) if k == by))
+    };
+    if direct {
+        if let [Stmt::Assign(_, dest, Expr::Bin('+', lhs, rhs))] = &no[..] {
+            if let (Expr::Call(fa, aa), Expr::Call(fb, ab)) = (&**lhs, &**rhs) {
+                if dest == ret
+                    && fa == &f.name
+                    && fb == &f.name
+                    && ((decreases_by(aa, "1") && decreases_by(ab, "2"))
+                        || (decreases_by(aa, "2") && decreases_by(ab, "1")))
+                {
+                    return Ok(());
+                }
+            }
+        }
         return Err(fail());
     }
     let [Stmt::Assign(_, a, Expr::Call(fa, aa)), Stmt::Assign(_, b, Expr::Call(fb, ab)), Stmt::Assign(_, dest, Expr::Bin('+', left, right))] =
         &no[..]
     else {
         return Err(fail());
-    };
-    let decreases_by = |args: &[Expr], by: &str| {
-        matches!(args,
-        [Expr::Bin('-', p, k)] if matches!(&**p, Expr::Var(p) if p == param) && matches!(&**k, Expr::Int(k) if k == by))
     };
     if a == b
         || a == param
@@ -256,14 +307,37 @@ struct Emitter {
     ir: String,
     text: String,
     slots: BTreeMap<String, String>,
+    unassigned: BTreeSet<String>,
+    // Absent means no signed-integer range is known. Never infer a tag from
+    // an unordered or mixed-type comparison.
+    int_ranges: BTreeMap<String, (i64, i64)>,
+    leaf_has_unknown_argument: bool,
     callee: Option<String>,
     leaf_name: Option<String>,
     for_driver: bool,
     in_for: bool,
     recursive: bool,
+    combined: bool,
+    rec_callee: Option<String>,
 }
 
 impl Emitter {
+    fn int_range(&self, e: &Expr) -> Option<(i64, i64)> {
+        match e {
+            Expr::Int(raw) => raw.parse().ok().map(|n| (n, n)),
+            Expr::Var(name) => self.int_ranges.get(name).copied(),
+            // Only exact literal/copy facts are needed. In particular, don't
+            // assume arithmetic kept the integer tag rather than promoting.
+            _ => None,
+        }
+    }
+
+    fn note_leaf_argument(&mut self, e: &Expr) {
+        if self.combined && self.int_range(e).is_none() {
+            self.leaf_has_unknown_argument = true;
+        }
+    }
+
     fn temp(&mut self, inst: impl std::fmt::Display) -> String {
         self.next += 1;
         let dest = format!("%f1_{}", self.next);
@@ -300,6 +374,12 @@ impl Emitter {
                 Ok(format!("{{ i64 {bits}, i8 0, i1 true }}"))
             }
             Expr::Var(name) => {
+                if self.unassigned.contains(name) {
+                    return Err(reject(
+                        line,
+                        &format!("F8 local `{name}` read before guaranteed assignment"),
+                    ));
+                }
                 let slot = self
                     .slots
                     .get(name)
@@ -349,14 +429,18 @@ fn emit(
     loops: bool,
     branches: bool,
     helper: Option<&Func>,
+    second: Option<&Func>,
     leaf_flow: bool,
     for_driver: bool,
     recursive: bool,
+    combined: bool,
 ) -> Result<String, String> {
     let mut g = Emitter {
         callee: helper.map(|f| f.name.clone()),
         for_driver,
         recursive,
+        combined,
+        rec_callee: second.map(|f| f.name.clone()),
         ..Emitter::default()
     };
     g.ir.push_str("define i64 @ll_main() {\nentry:\n");
@@ -364,15 +448,31 @@ fn emit(
     emit_stmts(
         &mut g, stmts, origins, traced, loops, branches, false, false,
     )?;
-    if let Some(f) = helper {
-        g.ir.push_str("}\ndefine internal %f1_cell @f4_leaf(%f1_cell %arg) {\nentry:\n");
+    for (f, symbol, check_cap) in helper
+        .map(|f| (f, "f4_leaf", recursive && !combined))
+        .into_iter()
+        .chain(second.map(|f| (f, "f8_recur", true)))
+    {
+        writeln!(
+            g.ir,
+            "}}\ndefine internal %f1_cell @{symbol}(%f1_cell %arg) {{\nentry:"
+        )
+        .unwrap();
         g.slots.clear();
+        g.unassigned.clear();
+        g.int_ranges.clear();
+        // All calls to the iterative helper go through the two Main call
+        // sites checked during emission. No other helper may call it.
+        if combined && !check_cap && !g.leaf_has_unknown_argument {
+            g.int_ranges
+                .insert(f.params[0].clone(), (i64::MIN, i64::MAX));
+        }
         g.leaf_name = Some(f.name.clone());
         trace_prologue(&mut g, traced);
         let slot = g.temp("alloca %f1_cell, align 8");
         writeln!(g.ir, "  store %f1_cell %arg, ptr {slot}").unwrap();
         g.slots.insert(f.params[0].clone(), slot);
-        if recursive {
+        if check_cap {
             if traced {
                 g.trace(stmt_line(&f.stmts[0]), origins);
             }
@@ -427,8 +527,40 @@ fn emit_stmts(
             Stmt::Local(..) if in_loop => {
                 return Err(reject(line, "declare numeric locals before the loop"))
             }
+            Stmt::Assign(_, n, Expr::Bin('+', lhs, rhs))
+                if g.combined
+                    && in_arm
+                    && !in_loop
+                    && g.leaf_name.is_some()
+                    && g.leaf_name == g.rec_callee =>
+            {
+                // F8 validated both calls and their decreasing single arguments.
+                // Evaluate left, then right, independent of their decrements.
+                let (Expr::Call(_, aa), Expr::Call(_, ab)) = (&**lhs, &**rhs) else {
+                    return Err(reject(line, "expected checked recursive call pair"));
+                };
+                let arg = g.value(&aa[0], line)?;
+                let a = g.temp(format_args!("call %f1_cell @f8_recur(%f1_cell {arg})"));
+                let arg = g.value(&ab[0], line)?;
+                let b = g.temp(format_args!("call %f1_cell @f8_recur(%f1_cell {arg})"));
+                let result = g.temp(format_args!(
+                    "call %f1_cell @f1_addsub(%f1_cell {a}, %f1_cell {b}, i1 false)"
+                ));
+                let slot = g
+                    .slots
+                    .get(n)
+                    .ok_or_else(|| reject(line, "recursive result needs a declared local"))?
+                    .clone();
+                writeln!(g.ir, "  store %f1_cell {result}, ptr {slot}").unwrap();
+                g.unassigned.remove(n);
+                g.int_ranges.remove(n);
+            }
             Stmt::Assign(_, n, Expr::Call(f, args))
-                if g.recursive && in_arm && !in_loop && g.leaf_name.as_ref() == Some(f) =>
+                if g.recursive
+                    && !g.combined
+                    && in_arm
+                    && !in_loop
+                    && g.leaf_name.as_ref() == Some(f) =>
             {
                 // validate_binary_recursion proved the sole argument and call shape.
                 let arg = g.value(&args[0], line)?;
@@ -439,6 +571,8 @@ fn emit_stmts(
                     .clone();
                 let result = g.temp(format_args!("call %f1_cell @f4_leaf(%f1_cell {arg})"));
                 writeln!(g.ir, "  store %f1_cell {result}, ptr {slot}").unwrap();
+                g.unassigned.remove(n);
+                g.int_ranges.remove(n);
             }
             Stmt::Assign(_, n, Expr::Call(f, args))
                 if (!in_loop || g.in_for)
@@ -449,6 +583,7 @@ fn emit_stmts(
                 let [arg @ Expr::Var(_)] = &args[..] else {
                     return Err(reject(line, "F4 requires one numeric local argument"));
                 };
+                g.note_leaf_argument(arg);
                 let arg = g.value(arg, line)?;
                 let slot = g
                     .slots
@@ -457,6 +592,16 @@ fn emit_stmts(
                     .clone();
                 let result = g.temp(format_args!("call %f1_cell @f4_leaf(%f1_cell {arg})"));
                 writeln!(g.ir, "  store %f1_cell {result}, ptr {slot}").unwrap();
+                g.unassigned.remove(n);
+                g.int_ranges.remove(n);
+            }
+            Stmt::Local(_, n, Expr::Nil) if g.combined => {
+                if g.slots.contains_key(n) {
+                    return Err(reject(line, "duplicate local"));
+                }
+                let slot = g.temp("alloca %f1_cell, align 8");
+                g.slots.insert(n.clone(), slot);
+                g.unassigned.insert(n.clone());
             }
             Stmt::Local(_, n, e) | Stmt::Assign(_, n, e) => {
                 let v = g.value(e, line)?;
@@ -474,9 +619,44 @@ fn emit_stmts(
                         .clone()
                 };
                 writeln!(g.ir, "  store %f1_cell {v}, ptr {slot}").unwrap();
+                g.unassigned.remove(n);
+                if g.combined {
+                    if let Some(range) = g.int_range(e) {
+                        g.int_ranges.insert(n.clone(), range);
+                    } else {
+                        g.int_ranges.remove(n);
+                    }
+                }
             }
             Stmt::Print(_, es, false) if es.len() == 1 => {
-                let v = g.value(&es[0], line)?;
+                let v = match &es[0] {
+                    Expr::Call(f, args)
+                        if g.combined
+                            && g.leaf_name.is_none()
+                            && !in_arm
+                            && (!in_loop || g.in_for) =>
+                    {
+                        let target = if g.rec_callee.as_ref() == Some(f) {
+                            "f8_recur"
+                        } else if g.callee.as_ref() == Some(f) {
+                            "f4_leaf"
+                        } else {
+                            return Err(reject(
+                                line,
+                                "F8 direct output requires a declared helper",
+                            ));
+                        };
+                        let [arg @ Expr::Var(_)] = &args[..] else {
+                            return Err(reject(line, "F8 requires one numeric local argument"));
+                        };
+                        if target == "f4_leaf" {
+                            g.note_leaf_argument(arg);
+                        }
+                        let arg = g.value(arg, line)?;
+                        g.temp(format_args!("call %f1_cell @{target}(%f1_cell {arg})"))
+                    }
+                    e => g.value(e, line)?,
+                };
                 writeln!(g.ir, "  call void @rt_console_begin()\n  call void @rt_nl()\n  call void @f1_print(%f1_cell {v})\n  call void @rt_console_end()").unwrap();
             }
             Stmt::If(_, Expr::Cmp(CmpOp::Lt, lhs, rhs), yes, no)
@@ -484,6 +664,10 @@ fn emit_stmts(
             {
                 let tag = g.next;
                 g.next += 1;
+                let else_bound = match (&**lhs, g.int_range(rhs)) {
+                    (Expr::Var(n), Some((lo, hi))) if lo == hi => Some((n, lo)),
+                    _ => None,
+                };
                 let lhs = g.value(lhs, line)?;
                 let rhs = g.value(rhs, line)?;
                 let condition = g.temp(format_args!(
@@ -494,9 +678,24 @@ fn emit_stmts(
                     "  br i1 {condition}, label %f3_yes{tag}, label %f3_no{tag}\nf3_yes{tag}:"
                 )
                 .unwrap();
+                let before = g.unassigned.clone();
+                let ranges_before = g.int_ranges.clone();
                 emit_stmts(g, yes, origins, traced, loops, branches, false, true)?;
+                let yes_unassigned = std::mem::replace(&mut g.unassigned, before);
+                let yes_ranges = std::mem::replace(&mut g.int_ranges, ranges_before);
+                if let Some((name, bound)) = else_bound {
+                    if let Some((lo, hi)) = g.int_ranges.get_mut(name) {
+                        if bound <= *hi {
+                            *lo = (*lo).max(bound);
+                        }
+                    }
+                }
                 writeln!(g.ir, "  br label %f3_join{tag}\nf3_no{tag}:").unwrap();
                 emit_stmts(g, no, origins, traced, loops, branches, false, true)?;
+                // A name can be read after the join only if both arms assigned it.
+                g.unassigned.extend(yes_unassigned);
+                g.int_ranges
+                    .retain(|name, range| yes_ranges.get(name) == Some(range));
                 writeln!(g.ir, "  br label %f3_join{tag}\nf3_join{tag}:").unwrap();
             }
             Stmt::If(..) if branches => {
@@ -561,9 +760,27 @@ fn emit_stmts(
                     "  br i1 {within}, label %f6_body{tag}, label %f6_done{tag}\nf6_body{tag}:"
                 )
                 .unwrap();
+                // The counter store precedes even a zero-trip FOR, unlike body stores.
+                g.unassigned.remove(counter);
+                let before_body = g.unassigned.clone();
+                // An earlier iteration could have changed any body destination.
+                if g.combined {
+                    for stmt in body {
+                        if let Stmt::Assign(_, name, _) = stmt {
+                            g.int_ranges.remove(name);
+                        }
+                    }
+                    if first <= last {
+                        g.int_ranges.insert(counter.clone(), (first, last));
+                    } else {
+                        g.int_ranges.remove(counter);
+                    }
+                }
                 g.in_for = true;
                 emit_stmts(g, body, origins, traced, loops, branches, true, false)?;
                 g.in_for = false;
+                g.unassigned = before_body;
+                g.int_ranges.clear();
                 let next = g.temp(format_args!("call %f1_cell @f1_addsub(%f1_cell {cell}, %f1_cell {{i64 1, i8 10, i1 false}}, i1 false)"));
                 writeln!(
                     g.ir,
@@ -572,6 +789,11 @@ fn emit_stmts(
                 .unwrap();
             }
             Stmt::While(_, Expr::Cmp(CmpOp::Lt, lhs, rhs), body) if loops && !in_loop => {
+                let enters = g.combined
+                    && g.leaf_name.is_some()
+                    && g.leaf_name == g.callee
+                    && matches!((g.int_range(lhs), g.int_range(rhs)),
+                        (Some((_, max)), Some((min, _))) if max < min);
                 let tag = g.next;
                 g.next += 1;
                 writeln!(g.ir, "  br label %f2_test{tag}\nf2_test{tag}:").unwrap();
@@ -588,7 +810,13 @@ fn emit_stmts(
                     "  br i1 {condition}, label %f2_body{tag}, label %f2_done{tag}\nf2_body{tag}:"
                 )
                 .unwrap();
+                let before_body = g.unassigned.clone();
+                g.int_ranges.clear();
                 emit_stmts(g, body, origins, traced, loops, branches, true, in_arm)?;
+                g.int_ranges.clear();
+                if !enters {
+                    g.unassigned = before_body;
+                }
                 writeln!(g.ir, "  br label %f2_test{tag}\nf2_done{tag}:").unwrap();
             }
             Stmt::While(..) if loops => {

@@ -1,0 +1,12 @@
+# Private F8: combined numeric helpers
+
+Based on `d840c6bde8a63389d066c2d92531f2967e99c817`. On Linux x86-64, set `HARBOUR_LLVM_LIB` to LLVM 23.1.5 and use `--experimental-llvm-dyn-f8` with either existing LLVM mode. Do not combine Dyn flags.
+
+F8 admits exactly two one-argument helpers in addition to Main: a nonrecursive numeric helper and a bounded binary-recursive helper. The latter assigns the sum of two direct self-calls with decrements one and two, in either written order, in its nonbase branch. Arguments and returns pass the full cell by value. Direct single-item numeric `?` calls from Main or its top-level FOR are supported. Self-recursion remains guarded at runtime (integer argument <=24); no mutual recursion, byref, arrays or calls inside the nonrecursive helper. A bare local declaration emits storage without an initial store. Before a read, assignment must hold on all paths: both IF arms at a join, the FOR counter store even for zero trips, and the iterative helper can carry WHILE body assignments past the loop only if both entry operands have proven integer ranges and `max(left) < min(right)`. The proof uses checked Main call sites, literal/copy facts and a lower bound from a false integer `<` test. Unknown tags or modified bounds do not establish a first trip. Existing F1-F7 modes do not gain these admissions.
+
+```sh
+rustc --edition=2021 src/hbc.rs -o /tmp/hbc-f8
+python3 experiments/llvm-dyn-f8/check.py /tmp/hbc-f8 /path/to/evidence/captures
+```
+
+The independent combined probe was run using the pinned Harbour GTSTD executable (`694428e1c12f726675b19324d62167fa77d68185`) without reading its sources. Both F8 modes match its stdout (29 fields, 319 bytes), stderr and status, and the independent inverse-order probe matches its own capture. The gate verifies the emitted order of self-calls by their SSA arguments, since stdout cannot distinguish the two orders. A declaration-order variant has the same output on F8. A separate deferred-local probe has 297 exact stdout bytes. A separate first-entry probe also has 297 exact stdout bytes and places the only nonbase result store inside WHILE. The gate rejects premature reads before FOR, across IF arms and after possibly zero-trip loops, including stale or unproved entry facts. The gate checks admitted IR, LLVM verification and ELF linking, rejection guards and trace mode. The pinned original is not this probe and was not run by the author. Test it separately, intact, before claiming parity.
