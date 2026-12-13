@@ -97,7 +97,7 @@ fn check_effect_uses(ss:&[Stmt],voids:&std::collections::BTreeSet<String>)->Resu
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Output { Formatted, Raw, Stderr }
 #[derive(Clone)]
-struct Ir { literal_effect: Option<(String,String)>, trace_texts: std::collections::BTreeMap<String,usize>, strings: std::collections::BTreeMap<String,String>, windows: bool, voids: std::collections::BTreeSet<String>, void_return: bool, out: String, n: usize, label: usize, vars: std::collections::BTreeMap<String,String>, arrays: std::collections::BTreeMap<String,String>, asz: std::collections::BTreeMap<String,usize>, globals: Vec<String>, allocas: Vec<String>, sig_names: std::collections::BTreeSet<String>, bool_returns: std::collections::BTreeSet<String>, bools: std::collections::BTreeSet<String>, traced: bool, frame: String, fname: String, current_line: usize, loops: Vec<(String,String)>, owned: std::collections::BTreeMap<String,(String,String,String)>, owned_preset: std::collections::BTreeSet<String> }
+struct Ir { closed_block: Option<(String,Vec<Expr>)>, literal_effect: Option<(String,String)>, trace_texts: std::collections::BTreeMap<String,usize>, strings: std::collections::BTreeMap<String,String>, windows: bool, voids: std::collections::BTreeSet<String>, void_return: bool, out: String, n: usize, label: usize, vars: std::collections::BTreeMap<String,String>, arrays: std::collections::BTreeMap<String,String>, asz: std::collections::BTreeMap<String,usize>, globals: Vec<String>, allocas: Vec<String>, sig_names: std::collections::BTreeSet<String>, bool_returns: std::collections::BTreeSet<String>, bools: std::collections::BTreeSet<String>, traced: bool, frame: String, fname: String, current_line: usize, loops: Vec<(String,String)>, owned: std::collections::BTreeMap<String,(String,String,String)>, owned_preset: std::collections::BTreeSet<String> }
 impl Ir {
  fn tmp(&mut self)->String { self.n+=1; format!("%v{}",self.n) }
  fn line(&mut self,s:String){self.out.push_str(&format!("  {}\n",s));}
@@ -645,6 +645,11 @@ impl Ir {
   result
  }
  fn stmts_inner(&mut self,ss:&[Stmt])->Result<bool,String>{for (si,s) in ss.iter().enumerate(){self.trace_at(stmt_line(s));match s {
+  Stmt::Local(_,n,Expr::BlockLit(..)) if self.closed_block.as_ref().is_some_and(|(name,_)|name==n)=>{},
+  Stmt::CallStmt(_,Expr::Call(id,args)) if is_builtin(id,"eval") && matches!(args.as_slice(),[Expr::Var(v)] if self.closed_block.as_ref().is_some_and(|(name,_)|name==v))=>{
+   let effects=self.closed_block.as_ref().unwrap().1.clone();
+   for e in &effects {self.effect(e)?;}
+  },
   Stmt::Local(_,n,e) if self.owned_preset.contains(n) =>{
    let ps=self.tmp();let ls=self.tmp();let fs=self.tmp();
    self.allocas.push(format!("  {} = alloca ptr\n  {} = alloca i64\n  {} = alloca i64\n",ps,ls,fs));
@@ -824,13 +829,36 @@ fn literal_effect_binding(funcs:&[Func], sigs:&[Sig], voids:&std::collections::B
  }
  Some((callee.name.clone(),literal?.clone()))
 }
+// A function-body local used only by discarded Eval statements
+// does not need a runtime block. Prove its whole lexical lifetime first.
+fn closed_output_block(f:&Func)->Option<(String,Vec<Expr>)>{
+ if !LLVM_STRING_COPY.with(|v|v.get()) || THREADS.with(|v|v.get()) || uses_macro_runtime()
+    || EXTERNS.with(|names|!names.borrow().is_empty()) || USER_FUNC_NAMES.with(|names|names.borrow().contains("eval")){return None;}
+ fn permitted_uses(ss:&[Stmt],name:&str,seen:&mut bool)->bool {
+  ss.iter().all(|s|match s {
+   Stmt::CallStmt(_,Expr::Call(n,args)) if is_builtin(n,"eval") && matches!(args.as_slice(),[Expr::Var(v)] if v==name)=>{*seen=true;true},
+   Stmt::If(_,cond,a,b)=>!expr_mentions(cond,name)&&permitted_uses(a,name,seen)&&permitted_uses(b,name,seen),
+   Stmt::While(_,cond,body)=>!expr_mentions(cond,name)&&permitted_uses(body,name,seen),
+   Stmt::For(_,v,start,end,step,body)=>v!=name && [start,end,step].iter().all(|e|!expr_mentions(e,name))&&permitted_uses(body,name,seen),
+   _=>!stmt_mentions(s,name),
+  })
+ }
+ for (i,s) in f.stmts.iter().enumerate(){
+  let Stmt::Local(_,name,Expr::BlockLit(_,params,body))=s else {continue;};
+  if !params.is_empty() || body.is_empty() || f.params.contains(name) || stmts_mention(&f.stmts[..i],name){continue;}
+  if !body.iter().all(|e|matches!(e,Expr::Call(n,args) if is_output_call(n) && args.iter().all(|a|matches!(a,Expr::Str(_)|Expr::Int(_)|Expr::Log(_)|Expr::Nil)))) {continue;}
+  let mut seen=false;
+  if permitted_uses(&f.stmts[i+1..],name,&mut seen) && seen {return Some((name.clone(),body.clone()));}
+ }
+ None
+}
 pub fn emit(funcs:&[Func],sigs:&[Sig],target:Target,traced:bool)->Result<String,String>{
  let voids:std::collections::BTreeSet<String>=funcs.iter().filter(|f|f.name!="main"&&sigs.iter().any(|s|s.name==f.name&&s.ret==Some(Ty::Dyn))&&nil_only_body(&f.stmts)==Some(true)).map(|f|f.name.clone()).collect();
  for f in funcs{check_effect_uses(&f.stmts,&voids)?;}
  let literal_effect=literal_effect_binding(funcs,sigs,&voids);
  for s in sigs{if (!literal_effect.as_ref().is_some_and(|(f,_)|f==&s.name) && !s.params.iter().all(|t|matches!(t,Ty::I64|Ty::Bool))) || (!matches!(s.ret,None|Some(Ty::I64)|Some(Ty::Bool))&&!voids.contains(&s.name)){return Err("LLVM scalar: only I64/logical scalar signatures supported".into())}}
- let mut ir=Ir{literal_effect,trace_texts:Default::default(),strings:Default::default(),windows:matches!(target,Target::Windows),voids,void_return:false,out:String::new(),n:0,label:0,vars:Default::default(),arrays:Default::default(),asz:Default::default(),globals:Vec::new(),allocas:Vec::new(),sig_names:funcs.iter().map(|f|f.name.clone()).collect(),bool_returns:sigs.iter().filter(|s|matches!(s.ret,Some(Ty::Bool))).map(|s|s.name.clone()).collect(),bools:Default::default(),traced,frame:String::new(),fname:String::new(),current_line:0,loops:Vec::new(),owned:Default::default(),owned_preset:Default::default()};
- for f in funcs{ir.strings.clear();ir.vars.clear();ir.arrays.clear();ir.asz.clear();ir.bools.clear();ir.allocas.clear();ir.owned.clear();
+ let mut ir=Ir{closed_block:None,literal_effect,trace_texts:Default::default(),strings:Default::default(),windows:matches!(target,Target::Windows),voids,void_return:false,out:String::new(),n:0,label:0,vars:Default::default(),arrays:Default::default(),asz:Default::default(),globals:Vec::new(),allocas:Vec::new(),sig_names:funcs.iter().map(|f|f.name.clone()).collect(),bool_returns:sigs.iter().filter(|s|matches!(s.ret,Some(Ty::Bool))).map(|s|s.name.clone()).collect(),bools:Default::default(),traced,frame:String::new(),fname:String::new(),current_line:0,loops:Vec::new(),owned:Default::default(),owned_preset:Default::default()};
+ for f in funcs{ir.closed_block=closed_output_block(f);ir.strings.clear();ir.vars.clear();ir.arrays.clear();ir.asz.clear();ir.bools.clear();ir.allocas.clear();ir.owned.clear();
  // Slot-based string locals (B-str slice): a local whose sole declaration
  // initializes it from a constant string tree and that is assigned again
  // somewhere in the same function needs a runtime representation (borrowed

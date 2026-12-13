@@ -1120,3 +1120,20 @@ both Linux/Windows). A frozen source hash and byte/length update-sequence hash
 protect against silently dropping repeated updates; unique constant references,
 lengths and all volatile pointer-store counts are checked separately. This adds
 no timing work and does not turn compile-only checks into runtime coverage.
+
+### Closed local Eval (Linux x86-64)
+
+A function-body `LOCAL` initialized with a zero-parameter block of literal
+output calls may be used only as the sole argument to a discarded builtin
+`Eval`. The compiler checks the entire lexical lifetime before emitting the
+output at each `Eval`; it does not create a codeblock or add a calling
+convention. Reads, writes, shadowing, captures, aliases and escaping uses
+are outside this cut, including uses in dead code. It is not general
+`Eval` or codeblock support.
+
+Run `check_closed_eval.py --compiler /path/to/hbc --hbmk2 /path/to/hbmk2`
+with the pinned Harbour oracle and `HARBOUR_LLVM_LIB` set as above. It uses
+five project-owned fixtures against a fresh Harbour GTSTD build, checks
+separate and combined streams and direct allocation counters with and
+without LLVM tracing, and checks the denied forms. It does not run an
+original Harbour test source.
