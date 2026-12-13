@@ -169,6 +169,19 @@ execution (Harbour 19 to 20, default 19 to 20, LLVM 14 to 15). It was already
 manually reviewed, so the union stays at 211. No Windows, other architecture,
 compile-audit update or performance claim is made.
 
+### Existing calling row: LLVM AOT execution supplement
+
+`calling-9f969e4-execution.json` records an isolated run of unchanged
+`tests/calling.prg` on Linux x86-64. For reproduction, extract only its row
+from `reviewed-default-only-originals.json` into a temporary allowlist with
+the original `reference`, then supply that file via `--allowlist` to the
+reviewed-originals runner without `--default-only`. Verify exit and both
+captured channels against the evidence as for `longstr2` above. Harbour
+GTSTD, default and LLVM AOT all exit 0 with 121 bytes of stdout and empty
+stderr. Only the missing LLVM profile is joined (15 to 16); Harbour and
+default remain at 20 each with their historical records unchanged. There
+is no increase in the number of distinct sources or any claim for Windows.
+
 ## Manual entrypoint/dependency review,25 sources
 
 `manual-entrypoint-dependencies-20261029.json` records full-source manual review

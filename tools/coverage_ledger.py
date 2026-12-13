@@ -44,6 +44,29 @@ for backend, output in x['outputs'].items():
                           'evidence':filename,'exit':output['exit'],'arch':x['arch'],**channels}
 r['review']={'entrypoint':'reviewed-linux-console','dependencies':'reviewed-console-only',
              'limits':'Linux x86-64 only; opt-in single case; no automatic bulk execution'}
+# Add only the missing LLVM profile; the other two runs validate this evidence.
+filename='calling-9f969e4-execution.json'
+d=json.loads((root/filename).read_text())
+allow=json.loads((root/'reviewed-default-only-originals.json').read_text())
+assert d['reference']==allow['reference']==inv['reference']
+assert d['compiler']=='9f969e496e4db3bf8bf7afa42b514763a5e1892c'
+x,=d['rows']
+assert x['file']=='tests/calling.prg'
+expected,=(item for item in allow['files'] if item['file']==x['file'])
+r=check(x)
+assert x['sha256']==expected['sha256']
+assert x['target']=='linux' and x['arch']=='x86_64' and x['source']=='unchanged'
+assert x['exact'] is True and x['reference_compile_exit']==0
+assert set(x['outputs'])=={'harbour','default','llvm'}
+assert set(r['execution'])=={'linux-harbour','linux-default'}, (x['file'],r['execution'].keys())
+for output in x['outputs'].values():
+ assert output['exit']==expected['expected_exit']==0
+ assert output['stdout_bytes']==expected['reference_stdout_bytes']
+ assert output['stdout_sha256']==expected['reference_stdout_sha256']
+ assert output['stderr_bytes']==0
+ assert output['stderr_sha256']=='e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855'
+r['execution']['linux-llvm']={'exact_with_reference':True,'compiler':d['compiler'],
+                             'evidence':filename,'arch':x['arch'],**x['outputs']['llvm']}
 manual=json.loads((root/'manual-entrypoint-dependencies-20261029.json').read_text())
 assert len(manual['files']) == len({r['file'] for r in manual['files']}), 'duplicate manual review source'
 for x in manual['files']:
