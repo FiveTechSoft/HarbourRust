@@ -21,6 +21,7 @@ pub(super) fn compile(
     calls: bool,
     leaf_flow: bool,
     for_driver: bool,
+    recursive: bool,
 ) -> Result<(), String> {
     // The full parser rewrites some constructs and folds constant subtrees.
     // Check the source token surface first so a rewrite cannot admit them.
@@ -93,6 +94,11 @@ pub(super) fn compile(
             [Tok::Ident(verb), Tok::KwWhile, rest @ ..] if loops && verb == "do" => (rest, true),
             [Tok::KwEnddo] if loops => continue,
             [Tok::IncTok, Tok::Ident(_)] if loops => continue,
+            [Tok::Ident(_), Tok::Assign, Tok::Ident(_), Tok::LParen, Tok::Ident(_), Tok::Minus, Tok::Int(k), Tok::RParen]
+                if recursive && leaf && matches!(k.as_str(), "1" | "2") =>
+            {
+                continue
+            }
             [Tok::KwReturn, Tok::Ident(_)] if leaf => {
                 ended = true;
                 continue;
@@ -166,6 +172,10 @@ pub(super) fn compile(
     {
         return Err("expected a single parameterless Main with numeric locals".into());
     }
+    if recursive {
+        let f = helper.ok_or("F7 requires one recursive function")?;
+        validate_binary_recursion(f)?;
+    }
     let ir = emit(
         &main.stmts,
         origins,
@@ -175,11 +185,69 @@ pub(super) fn compile(
         helper,
         leaf_flow,
         for_driver,
+        recursive,
     )?;
     let mut runtime = real_main_emit::llvm_runtime(Target::Linux);
     runtime.push_str("\n.globl hbc_trace_top\n.text\nhbc_aclone_alloc:\n    jmp hbc_alloc\n");
+    if recursive {
+        runtime.push_str("\n.section .rodata\n.Lf7_limit:\n    .ascii \"Limit: F7 requires an integer recursive argument no larger than 24\\n\"\n.Lf7_limit_end:\n.text\n.globl rt_f7_limit\nrt_f7_limit:\n    lea .Lf7_limit(%rip), %rax\n    mov $(.Lf7_limit_end-.Lf7_limit), %edx\n    sub $8, %rsp\n    call hbc_print_str\n    jmp hbc_panic_exit\n");
+    }
     std::fs::write(format!("{output}.runtime.s"), runtime).map_err(|e| e.to_string())?;
     std::fs::write(output, ir).map_err(|e| e.to_string())
+}
+
+// Prove this cut has an unchanged parameter, a base case, and only two
+// strictly decreasing self-calls. Do not infer termination for other ASTs.
+fn validate_binary_recursion(f: &Func) -> Result<(), String> {
+    let fail = || {
+        "F7 requires an unchanged parameter, n < 2 base case, two decreasing self-calls, and a final local return".to_string()
+    };
+    let param = &f.params[0];
+    let [decls @ .., Stmt::If(_, Expr::Cmp(CmpOp::Lt, p, two), yes, no), Stmt::Ret(_, Some(Expr::Var(ret)))] =
+        &f.stmts[..]
+    else {
+        return Err(fail());
+    };
+    if !matches!(&**p, Expr::Var(p) if p == param)
+        || !matches!(&**two, Expr::Int(n) if n == "2")
+        || ret == param
+    {
+        return Err(fail());
+    }
+    if !decls
+        .iter()
+        .all(|s| matches!(s, Stmt::Local(_, id, Expr::Int(n)) if id != param && n == "0"))
+    {
+        return Err(fail());
+    }
+    if !matches!(&yes[..], [Stmt::Assign(_, dest, Expr::Var(src))] if dest == ret && src == param) {
+        return Err(fail());
+    }
+    let [Stmt::Assign(_, a, Expr::Call(fa, aa)), Stmt::Assign(_, b, Expr::Call(fb, ab)), Stmt::Assign(_, dest, Expr::Bin('+', left, right))] =
+        &no[..]
+    else {
+        return Err(fail());
+    };
+    let decreases_by = |args: &[Expr], by: &str| {
+        matches!(args,
+        [Expr::Bin('-', p, k)] if matches!(&**p, Expr::Var(p) if p == param) && matches!(&**k, Expr::Int(k) if k == by))
+    };
+    if a == b
+        || a == param
+        || b == param
+        || a == ret
+        || b == ret
+        || dest != ret
+        || fa != &f.name
+        || fb != &f.name
+        || !decreases_by(aa, "1")
+        || !decreases_by(ab, "2")
+        || !matches!(&**left, Expr::Var(n) if n == a)
+        || !matches!(&**right, Expr::Var(n) if n == b)
+    {
+        return Err(fail());
+    }
+    Ok(())
 }
 
 #[derive(Default)]
@@ -192,6 +260,7 @@ struct Emitter {
     leaf_name: Option<String>,
     for_driver: bool,
     in_for: bool,
+    recursive: bool,
 }
 
 impl Emitter {
@@ -282,10 +351,12 @@ fn emit(
     helper: Option<&Func>,
     leaf_flow: bool,
     for_driver: bool,
+    recursive: bool,
 ) -> Result<String, String> {
     let mut g = Emitter {
         callee: helper.map(|f| f.name.clone()),
         for_driver,
+        recursive,
         ..Emitter::default()
     };
     g.ir.push_str("define i64 @ll_main() {\nentry:\n");
@@ -301,13 +372,24 @@ fn emit(
         let slot = g.temp("alloca %f1_cell, align 8");
         writeln!(g.ir, "  store %f1_cell %arg, ptr {slot}").unwrap();
         g.slots.insert(f.params[0].clone(), slot);
+        if recursive {
+            if traced {
+                g.trace(stmt_line(&f.stmts[0]), origins);
+            }
+            g.ir.push_str("  %f7_tag = extractvalue %f1_cell %arg, 2\n  %f7_payload = extractvalue %f1_cell %arg, 0\n  %f7_large = icmp sgt i64 %f7_payload, 24\n  %f7_outside = or i1 %f7_tag, %f7_large\n  br i1 %f7_outside, label %f7_error, label %f7_body\nf7_error:\n  call void @rt_f7_limit()\n  unreachable\nf7_body:\n");
+        }
         emit_stmts(
             &mut g, &f.stmts, origins, traced, leaf_flow, leaf_flow, false, false,
         )?;
     }
     Ok(format!(
-        "{}\n{}\n{}}}\n",
+        "{}\n{}{}\n{}}}\n",
         include_str!("llvm_dyn_f1.ll"),
+        if recursive {
+            "declare void @rt_f7_limit() noreturn\n"
+        } else {
+            ""
+        },
         if loops {
             format!("{}\n{}", include_str!("llvm_dyn_f2.ll"), g.text)
         } else {
@@ -344,6 +426,19 @@ fn emit_stmts(
             }
             Stmt::Local(..) if in_loop => {
                 return Err(reject(line, "declare numeric locals before the loop"))
+            }
+            Stmt::Assign(_, n, Expr::Call(f, args))
+                if g.recursive && in_arm && !in_loop && g.leaf_name.as_ref() == Some(f) =>
+            {
+                // validate_binary_recursion proved the sole argument and call shape.
+                let arg = g.value(&args[0], line)?;
+                let slot = g
+                    .slots
+                    .get(n)
+                    .ok_or_else(|| reject(line, "recursive result needs a declared local"))?
+                    .clone();
+                let result = g.temp(format_args!("call %f1_cell @f4_leaf(%f1_cell {arg})"));
+                writeln!(g.ir, "  store %f1_cell {result}, ptr {slot}").unwrap();
             }
             Stmt::Assign(_, n, Expr::Call(f, args))
                 if (!in_loop || g.in_for)
