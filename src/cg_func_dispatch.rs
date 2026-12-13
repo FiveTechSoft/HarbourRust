@@ -315,6 +315,11 @@ if let Some(off)=unwind_off {
     // Unlink before cleanup on either path, so propagation visits only
     // still-live outer frames. No exception is popped or replaced.
     out.push_str(&format!("    mov -{off}(%rbp), %r11\n    mov %r11, hbc_frame_top(%rip)\n    jmp .Lfuclean_{lbl}\n.Lfucatch_{lbl}:\n    movq $2, -{}(%rbp)\n.Lfuclean_{lbl}:\n",off-32));
+    if MACRO_CONTEXT.with(|v|v.get()) {
+        // On propagation the skipped stack can have held trace entries
+        // for unregistered frames. Expose the current owner while freeing.
+        out.push_str(&format!("    lea -{trace_off}(%rbp), %r11\n    mov %r11, hbc_trace_top(%rip)\n"));
+    }
 }
 // The return value waits on the stack while the frees run: hbc_free
 // clobbers rax (and rdx on Windows) and a slot still owned here must
@@ -414,10 +419,17 @@ if f64_ret {
 } else {
     out.push_str("    mov (%rsp), %rax\n    mov 8(%rsp), %rdx\n    add $16, %rsp\n");
 }
+let macro_unwind = MACRO_CONTEXT.with(|v|v.get()) && unwind_off.is_some();
+let propagate = |out: &mut String| {
+    if let Some(off)=unwind_off {
+        out.push_str(&format!("    cmpq $2, -{}(%rbp)\n    je hbc_seq_unwind\n",off-32));
+    }
+};
+// Normal returns leave their context frame. An exceptional exit must
+// instead leave all skipped MEMVAR frames to the receiving sequence pad.
+if macro_unwind { propagate(out); }
 trace_unlink(trace_off, out);
-if let Some(off)=unwind_off {
-    out.push_str(&format!("    cmpq $2, -{}(%rbp)\n    je hbc_seq_unwind\n",off-32));
-}
+if !macro_unwind { propagate(out); }
 out.push_str("    leave\n    ret\n\n");
 // Block literals used by this function are emitted right after it.
 // Captures registered by the analysis map to THIS frame's slots: the

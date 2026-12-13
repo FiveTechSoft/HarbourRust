@@ -7137,7 +7137,10 @@ fn emit_asm_inner(funcs: &[Func], sigs: &[Sig], externs: &[String], target: Targ
         process::exit(1);
     }
     if uses_macro_runtime() { MACRO_CONTEXT.with(|state| state.set(true)); }
-    FRAME_UNWIND.with(|v|v.set(recoverable && matches!(target,Target::Linux|Target::Windows) && !MACHO_MODE.with(|v|v.get()) && !THREADS.with(|c|c.get()) && !MACRO_CONTEXT.with(|c|c.get()) && !(STR_PRELUDE.with(|c|c.get()) && !THREADS.with(|c|c.get()))));
+    // MEMVAR cleanup is measured on ordinary Linux only. Its owner-frame
+    // landing path leaves the context intact for the destination pad.
+    let frame_profile = !MACRO_CONTEXT.with(|c|c.get()) || CURDIR_LINUX_NATIVE.with(|c|c.get());
+    FRAME_UNWIND.with(|v|v.set(recoverable && matches!(target,Target::Linux|Target::Windows) && !MACHO_MODE.with(|v|v.get()) && !THREADS.with(|c|c.get()) && frame_profile && !(STR_PRELUDE.with(|c|c.get()) && !THREADS.with(|c|c.get()))));
     if MACRO_CONTEXT.with(|c|c.get())&&THREADS.with(|c|c.get()){eprintln!("error: MEMVAR/macro contexts with threads are outside this stage");process::exit(1);}
     if INDEXKEY_INTRINSIC.with(|used|used.get())&&THREADS.with(|c|c.get()){eprintln!("error: IndexKey() does not support programs that start threads: the DBF adapter state is unlocked");process::exit(1);}
     if QUIT_USED.with(|v|v.get()) {
