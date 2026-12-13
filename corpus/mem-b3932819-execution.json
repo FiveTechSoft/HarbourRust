@@ -1,0 +1,47 @@
+{
+  "reference": "694428e1c12f726675b19324d62167fa77d68185",
+  "compiler": "b39328192363dc01d7453285fd9e99d03ebec047",
+  "scope": "Supplement only for the existing mem.prg row: unchanged source on Linux x86-64. LLVM AOT agrees with fresh Harbour GTSTD and the default backend for exit and both streams; the untraced LLVM run validates the traced profile. Preserve historical execution profiles. No Windows, other architecture, bulk execution or performance claim.",
+  "rows": [
+    {
+      "file": "tests/mem.prg",
+      "sha256": "1bf2e483a27bedd1cbb93f4b5df5ed896c10b9fe9afa052247e8cf7721ed0078",
+      "target": "linux",
+      "source": "unchanged",
+      "review": "manually inspected: no output; no files,network,GUI,interactive input or data mutation",
+      "outputs": {
+        "harbour": {
+          "exit": 0,
+          "stdout_bytes": 0,
+          "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+          "stderr_bytes": 0,
+          "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        "default": {
+          "exit": 0,
+          "stdout_bytes": 0,
+          "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+          "stderr_bytes": 0,
+          "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        "llvm": {
+          "exit": 0,
+          "stdout_bytes": 0,
+          "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+          "stderr_bytes": 0,
+          "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        "llvm-no-trace": {
+          "exit": 0,
+          "stdout_bytes": 0,
+          "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+          "stderr_bytes": 0,
+          "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        }
+      },
+      "reference_compile_exit": 0,
+      "exact": true,
+      "arch": "x86_64"
+    }
+  ]
+}

@@ -732,3 +732,17 @@ The three missing Linux execution profiles are joined (Harbour 20 to 21,
 default 20 to 21, LLVM 16 to 17). The source was already manually
 reviewed, so the union stays at 211. No Windows, other architecture,
 compile-audit update or performance claim is made.
+
+### Existing mem row: LLVM AOT execution supplement
+
+`mem-b3932819-execution.json` records an isolated run of unchanged
+`tests/mem.prg` on Linux x86-64. For reproduction, extract only its row
+from `reviewed-default-only-originals.json` into a temporary allowlist with
+the original `reference`, then supply that file via `--allowlist` to the
+reviewed-originals runner without `--default-only`. Harbour GTSTD, default
+and LLVM AOT all exit 0 with empty stdout and stderr; the untraced LLVM
+run validates the traced profile. Only the missing LLVM profile is joined
+(17 to 18); Harbour and default remain at 21 each with their historical
+records unchanged. The empty output carries no behavioural claim beyond
+exit and stream agreement. No Windows, other architecture or performance
+claim is made.
