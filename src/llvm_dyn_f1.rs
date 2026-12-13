@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 //! Closed, opt-in LLVM experiment. Numeric cells have no heap ownership or
 //! user-call ABI. Reuse the project's lexer/parser and Linux output sidecar.
-use super::{parse_units, real_main_emit, stmt_line, tokenizer, Expr, Stmt, Target, Tok};
+use super::{parse_units, real_main_emit, stmt_line, tokenizer, CmpOp, Expr, Stmt, Target, Tok};
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
 
@@ -14,6 +14,7 @@ pub(super) fn compile(
     origins: &[(String, usize)],
     output: &str,
     traced: bool,
+    loops: bool,
 ) -> Result<(), String> {
     // The full parser rewrites some constructs and folds constant subtrees.
     // Check the source token surface first so a rewrite cannot admit them.
@@ -36,13 +37,17 @@ pub(super) fn compile(
         if ended {
             return Err(reject(line, "statements after RETURN are outside F1"));
         }
-        let rest = match &tokens[..] {
+        let (rest, condition) = match &tokens[..] {
+            [Tok::KwWhile, rest @ ..] if loops => (rest, true),
+            [Tok::Ident(verb), Tok::KwWhile, rest @ ..] if loops && verb == "do" => (rest, true),
+            [Tok::KwEnddo] if loops => continue,
+            [Tok::IncTok, Tok::Ident(_)] if loops => continue,
             [Tok::KwReturn] => {
                 ended = true;
                 continue;
             }
             [Tok::KwLocal | Tok::Question, rest @ ..] | [Tok::Ident(_), Tok::Assign, rest @ ..] => {
-                rest
+                (rest, false)
             }
             _ => {
                 return Err(reject(
@@ -52,10 +57,11 @@ pub(super) fn compile(
             }
         };
         if !rest.iter().all(|t| {
-            matches!(
-                t,
-                Tok::Ident(_) | Tok::Int(_) | Tok::Plus | Tok::Minus | Tok::Comma | Tok::Assign
-            )
+            (condition && matches!(t, Tok::Lt))
+                || matches!(
+                    t,
+                    Tok::Ident(_) | Tok::Int(_) | Tok::Plus | Tok::Minus | Tok::Comma | Tok::Assign
+                )
         }) {
             return Err(reject(
                 line,
@@ -72,7 +78,9 @@ pub(super) fn compile(
             // represents that signed source spelling as a dec-0 Float.
             let unary_minus = index > 0
                 && rest[index - 1] == Tok::Minus
-                && (index == 1 || matches!(rest[index - 2], Tok::Assign | Tok::Plus | Tok::Minus));
+                && (index == 1
+                    || matches!(rest[index - 2], Tok::Assign | Tok::Plus | Tok::Minus)
+                    || (condition && rest[index - 2] == Tok::Lt));
             if !unary_minus || raw.parse::<u64>() != Ok(1u64 << 63) {
                 return Err(reject(line, "integer outside signed 64-bit range"));
             }
@@ -94,7 +102,7 @@ pub(super) fn compile(
     {
         return Err("expected a single parameterless Main with numeric locals".into());
     }
-    let ir = emit(&main.stmts, origins, traced)?;
+    let ir = emit(&main.stmts, origins, traced, loops)?;
     let mut runtime = real_main_emit::llvm_runtime(Target::Linux);
     runtime.push_str("\n.globl hbc_trace_top\n.text\nhbc_aclone_alloc:\n    jmp hbc_alloc\n");
     std::fs::write(format!("{output}.runtime.s"), runtime).map_err(|e| e.to_string())?;
@@ -187,18 +195,47 @@ impl Emitter {
     }
 }
 
-fn emit(stmts: &[Stmt], origins: &[(String, usize)], traced: bool) -> Result<String, String> {
+fn emit(
+    stmts: &[Stmt],
+    origins: &[(String, usize)],
+    traced: bool,
+    loops: bool,
+) -> Result<String, String> {
     let mut g = Emitter::default();
     g.ir.push_str("define i64 @ll_main() {\nentry:\n");
     if traced {
         g.ir.push_str("  %f1_frame = alloca [3 x i64], align 8\n  %f1_prev = load ptr, ptr @hbc_trace_top\n  %f1_trace_text = getelementptr [3 x i64], ptr %f1_frame, i64 0, i64 1\n  %f1_trace_len = getelementptr [3 x i64], ptr %f1_frame, i64 0, i64 2\n  store ptr %f1_prev, ptr %f1_frame\n  store ptr null, ptr %f1_trace_text\n  store i64 0, ptr %f1_trace_len\n  store volatile ptr %f1_frame, ptr @hbc_trace_top\n");
     }
+    emit_stmts(&mut g, stmts, origins, traced, loops, false)?;
+    Ok(format!(
+        "{}\n{}\n{}}}\n",
+        include_str!("llvm_dyn_f1.ll"),
+        if loops {
+            format!("{}\n{}", include_str!("llvm_dyn_f2.ll"), g.text)
+        } else {
+            g.text
+        },
+        g.ir
+    ))
+}
+
+fn emit_stmts(
+    g: &mut Emitter,
+    stmts: &[Stmt],
+    origins: &[(String, usize)],
+    traced: bool,
+    loops: bool,
+    in_loop: bool,
+) -> Result<(), String> {
     for s in stmts {
         let line = stmt_line(s);
-        if traced {
+        if traced && !matches!(s, Stmt::While(..)) {
             g.trace(line, origins);
         }
         match s {
+            Stmt::Local(..) if in_loop => {
+                return Err(reject(line, "declare numeric locals before the loop"))
+            }
             Stmt::Local(_, n, e) | Stmt::Assign(_, n, e) => {
                 let v = g.value(e, line)?;
                 let slot = if matches!(s, Stmt::Local(..)) {
@@ -220,7 +257,33 @@ fn emit(stmts: &[Stmt], origins: &[(String, usize)], traced: bool) -> Result<Str
                 let v = g.value(&es[0], line)?;
                 writeln!(g.ir, "  call void @rt_console_begin()\n  call void @rt_nl()\n  call void @f1_print(%f1_cell {v})\n  call void @rt_console_end()").unwrap();
             }
-            Stmt::Ret(_, None) => {
+            Stmt::While(_, Expr::Cmp(CmpOp::Lt, lhs, rhs), body) if loops && !in_loop => {
+                let tag = g.next;
+                g.next += 1;
+                writeln!(g.ir, "  br label %f2_test{tag}\nf2_test{tag}:").unwrap();
+                if traced {
+                    g.trace(line, origins);
+                }
+                let lhs = g.value(lhs, line)?;
+                let rhs = g.value(rhs, line)?;
+                let condition = g.temp(format_args!(
+                    "call i1 @f2_lt(%f1_cell {lhs}, %f1_cell {rhs})"
+                ));
+                writeln!(
+                    g.ir,
+                    "  br i1 {condition}, label %f2_body{tag}, label %f2_done{tag}\nf2_body{tag}:"
+                )
+                .unwrap();
+                emit_stmts(g, body, origins, traced, loops, true)?;
+                writeln!(g.ir, "  br label %f2_test{tag}\nf2_done{tag}:").unwrap();
+            }
+            Stmt::While(..) if loops => {
+                return Err(reject(
+                    line,
+                    "F2 requires one non-nested loop level and a numeric < condition",
+                ))
+            }
+            Stmt::Ret(_, None) if !in_loop => {
                 if traced {
                     g.ir.push_str("  store volatile ptr %f1_prev, ptr @hbc_trace_top\n");
                 }
@@ -234,10 +297,5 @@ fn emit(stmts: &[Stmt], origins: &[(String, usize)], traced: bool) -> Result<Str
             }
         }
     }
-    Ok(format!(
-        "{}\n{}\n{}}}\n",
-        include_str!("llvm_dyn_f1.ll"),
-        g.text,
-        g.ir
-    ))
+    Ok(())
 }
