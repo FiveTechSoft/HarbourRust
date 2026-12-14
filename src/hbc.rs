@@ -248,6 +248,16 @@ mod date_static_cond_dispatch;
 mod cg_sarr_store_dispatch;
 mod collect_blocks_stmts_dispatch;
 mod set_numeric_dispatch;
+mod emit_class_runtime_dispatch;
+mod lower_dyn_send_dispatch;
+mod bare_local_stores_only_dispatch;
+mod foreach_string_body_safe_m_dispatch;
+mod gtstd_terminal_boundaries_dispatch;
+mod discard_main_return_values_dispatch;
+mod cg_expr_dispatch;
+mod emit_sarr_desc_dispatch;
+mod cg_hb_at_dispatch;
+mod cg_round_discard_arg_dispatch;
 mod check_stmt_ret_for;
 mod check_stmt_foreach_multi_loop;
 mod check_stmt_aaddsub_asizesub3;
@@ -2801,47 +2811,7 @@ fn dyn_name_pure(e: &Expr) -> bool {
     }
 }
 fn lower_dyn_send(recv: &Expr, name: &str, args: &[Expr], ci: u32, env: &mut [Local], sigs: &mut Vec<Sig>, n: usize) -> Result<Expr, String> {
-    let (nm, rest) = match args.split_first() { Some(x) => x, None => return Err(format!("line {}: malformed dynamic send", n)) };
-    let _ = name;
-    if !DYN_SEND_LINUX.with(|v| v.get()) {
-        return Err(format!("line {}: `obj:&name(...)` dynamic send is only supported on the Linux target in this increment (its not-found stop is a Linux runtime stop); Windows, Mach-O and LLVM reject it at compile time", n));
-    }
-    if !dyn_name_pure(nm) {
-        return Err(format!("line {}: the message name of `obj:&(expr)` must be a variable, a string literal or a concatenation of those in this increment (the name is compared once per candidate method)", n));
-    }
-    if type_expr(nm, env, sigs, n)? != Ty::Str && !matches!(type_expr(nm, env, sigs, n)?, Ty::StrOwn) {
-        return Err(format!("line {}: the message name of `obj:&name` must be a string (Harbour: runtime error on a non-string name)", n));
-    }
-    let slots: Vec<(String, String)> = CLASSES.with(|c| c.borrow()[ci as usize].slots.clone());
-    let mut cands: Vec<(String, Expr)> = Vec::new();
-    let mut first_err: Option<String> = None;
-    for (lname, fname) in slots {
-        if lname.starts_with('@') || lname.starts_with('_') || cands.iter().any(|(l, _)| *l == lname) { continue; }
-        let np = match sigs.iter().find(|s| s.name == fname) { Some(s) => s.params.len(), None => continue };
-        if np != rest.len() + 1 { continue; }
-        if scope_check(ci, &lname, false, n).is_err() { continue; }
-        if CLASSES.with(|c| c.borrow()[ci as usize].ctor.as_deref() == Some(fname.as_str())) { continue; } // constructor: returns the instance, outside this increment
-        let call = Expr::Send(Box::new(recv.clone()), lname.clone(), rest.to_vec());
-        // A method whose static parameter types do not accept these arguments is left out of the chain: reaching it
-        // at run time is the loud "not resolved" stop (Harbour would run it: declared false stop).
-        match type_expr(&call, env, sigs, n) { Ok(_) => cands.push((lname, call)), Err(e) => { if first_err.is_none() { first_err = Some(e); } } }
-    }
-    if cands.is_empty() && first_err.is_some() { return Err(first_err.unwrap()); }
-    if cands.is_empty() {
-        return Err(format!("line {}: class `{}` has no method taking {} argument(s) for `obj:&name(...)` (Harbour: runtime error 1004 Message not found; loud rejection here)", n, class_name(ci), rest.len()));
-    }
-    // A name known at compile time (string literal or concatenation of literals) selects its method statically
-    // (one branch: the expression takes that method's type; an unknown name or arity stays a loud stop).
-    fn const_name(e: &Expr) -> Option<String> {
-        match e { Expr::Str(s) => Some(s.to_lowercase()), Expr::Bin('+', a, b) => Some(const_name(a)? + &const_name(b)?), _ => None }
-    }
-    if let Some(cn) = const_name(nm) { cands.retain(|(l, _)| *l == cn); }
-    if cands.is_empty() {
-        return Err(format!("line {}: class `{}` has no method `{}` taking {} argument(s) for `obj:&name(...)` (Harbour: runtime error 1004 Message not found; loud rejection here)", n, class_name(ci), const_name(nm).unwrap_or_default(), rest.len()));
-    }
-    let mut parts = vec![nm.clone()];
-    for (lname, call) in cands { parts.push(Expr::Str(lname)); parts.push(call); }
-    Ok(Expr::Call("@dynchain".to_string(), parts))
+    lower_dyn_send_dispatch::lower_dyn_send_dispatch(recv, name, args, ci, env, sigs, n)
 }
 fn type_expr(e: &Expr, env: &mut [Local], sigs: &mut Vec<Sig>, n: usize) -> Result<Ty, String> {
     type_expr_dispatch::type_expr_dispatch(e, env, sigs, n)
@@ -3076,46 +3046,7 @@ fn foreach_string_body_safe(stmts: &[Stmt], lv: &str) -> bool { foreach_string_b
 // STRARR-3: `asg` also admits `x := <scalar expression>` where the loop
 // variable appears only as the direct argument of Len/Asc/ValType/Empty.
 fn foreach_string_body_safe_m(stmts: &[Stmt], lv: &str, asg: bool) -> bool {
-    fn int_only(e: &Expr, lv: &str) -> bool {
-        match e {
-            Expr::Int(_) | Expr::Float(..) | Expr::FloatV(..) | Expr::Str(_) | Expr::Nil | Expr::Log(_) => true,
-            Expr::Var(v) => v != lv,
-            Expr::Bin(_, a, b) | Expr::Cmp(_, a, b) | Expr::LAnd(a, b) | Expr::LOr(a, b) => int_only(a, lv) && int_only(b, lv),
-            Expr::LNot(e) => int_only(e, lv),
-            // h[ c ]: the borrowed string as a hash key (the checker types
-            // the lookup; a non-hash root is rejected there).
-            Expr::Index(_, ix) => matches!(ix.as_ref(), Expr::Var(v) if v == lv) || int_only(ix, lv),
-            Expr::Call(id, args) if ["len", "asc", "valtype", "empty"].iter().any(|n| is_builtin(id, n)) =>
-                args.iter().all(|a| matches!(a, Expr::Var(v) if v == lv) || int_only(a, lv)),
-            _ => false,
-        }
-    }
-    fn read(e: &Expr, lv: &str) -> bool {
-        match e {
-            Expr::Int(_) | Expr::Float(..) | Expr::FloatV(..) | Expr::Str(_)
-                | Expr::Var(_) | Expr::Nil | Expr::Log(_) => true,
-            Expr::Bin(_, a, b) | Expr::Cmp(_, a, b)
-                | Expr::LAnd(a, b) | Expr::LOr(a, b) => read(a, lv) && read(b, lv),
-            Expr::LNot(e) => read(e, lv),
-            Expr::Index(_, ix) => read(ix, lv),
-            // Getter spelling alone never proves a user method is pure.
-            Expr::Send(recv,name,args) if args.is_empty()
-                && matches!(recv.as_ref(),Expr::Var(id) if id==lv || ENUM_INDEX_CHECK.with(|v|v.borrow().contains(id)))
-                && ["__enumindex","__enumisfirst","__enumislast"].iter().any(|n|name.eq_ignore_ascii_case(n)) => true,
-            Expr::Call(id, args) if ["asc", "len", "valtype", "empty", "chr",
-                "hb_ntos", "str", "trim", "ltrim", "rtrim", "alltrim", "iif"]
-                .iter().any(|n| is_builtin(id, n)) => args.iter().all(|e|read(e, lv)),
-            _ => false,
-        }
-    }
-    stmts.iter().all(|s| match s {
-        Stmt::Print(_, es, _) => es.iter().all(|e|read(e, lv)),
-        Stmt::If(_, c, a, b) => read(c, lv) && foreach_string_body_safe_m(a, lv, asg)
-            && foreach_string_body_safe_m(b, lv, asg),
-        Stmt::Assign(_, id, e) if asg => id != lv && int_only(e, lv),
-        Stmt::Exit(_) | Stmt::Loop(_) | Stmt::Ret(_, None) => true,
-        _ => false,
-    })
+    foreach_string_body_safe_m_dispatch::foreach_string_body_safe_m_dispatch(stmts, lv, asg)
 }
 
 // A STATIC-ARRAY `for each` variable materializes a plain i64 copy
@@ -3209,45 +3140,7 @@ fn foreach_lv_readonly(stmts: &[Stmt], name: &str) -> bool {
 // parenthesized list does both in order. Any other value form (operators,
 // indexing) keeps the "main must end with return" rejection.
 fn discard_main_return_values(funcs:&mut [Func]) {
-    fn pure(e:&Expr)->bool {
-        matches!(e, Expr::Int(_) | Expr::Float(..) | Expr::FloatV(..) | Expr::Str(_) | Expr::Var(_) | Expr::Log(_) | Expr::Nil)
-    }
-    // The value's parts in evaluation order; None when one part is neither
-    // a plain value nor a call.
-    fn parts(e:Expr,out:&mut Vec<Expr>)->bool {
-        match e {
-            Expr::Seq(es) => es.into_iter().all(|x|parts(x,out)),
-            // ALTD() stays a statement only (tests/altd-stmt).
-            Expr::Call(id,_) if is_builtin(&id,"altd")||is_builtin(&id,"ctinit")||is_builtin(&id,"ctexit") => false,
-            Expr::Call(..) => {out.push(e);true}
-            e => pure(&e),
-        }
-    }
-    fn walk(stmts:&mut Vec<Stmt>) {
-        let mut i=0;
-        while i<stmts.len() {
-            match &mut stmts[i] {
-                Stmt::If(_,_,t,e) => {walk(t);walk(e);}
-                // FOR EACH bodies are left alone: returning the loop
-                // variable keeps its borrow diagnostics (t346, t1556).
-                Stmt::While(_,_,b) | Stmt::For(_,_,_,_,_,b) => walk(b),
-                Stmt::Ret(n,Some(e)) => {
-                    let n=*n;
-                    let mut calls=Vec::new();
-                    if parts(e.clone(),&mut calls) {
-                        stmts[i]=Stmt::Ret(n,None);
-                        for c in calls {
-                            stmts.insert(i,Stmt::CallStmt(n,c));
-                            i+=1;
-                        }
-                    }
-                }
-                _ => {}
-            }
-            i+=1;
-        }
-    }
-    for f in funcs.iter_mut().filter(|f|f.name=="main") { walk(&mut f.stmts); }
+    discard_main_return_values_dispatch::discard_main_return_values_dispatch(funcs)
 }
 
 // Only the real entry's original argv bindings may use the Dyn date reader.
@@ -3437,47 +3330,7 @@ fn bare_local_is_hvalues(stmts:&[Stmt],idx:usize,name:&str)->bool {
     bare_local_stores_only(stmts,idx,name,"hb_hvalues")
 }
 fn bare_local_stores_only(stmts:&[Stmt],idx:usize,name:&str,builtin:&str)->bool {
-    if !CURDIR_LINUX_NATIVE.with(|v|v.get()) || !DECIMAL_LOCAL_PROFILE.with(|v|v.get()) || MACRO_CONTEXT.with(|v|v.get()) || shared_local::active(){return false;}
-    let mut escaped=false;
-    visit_stmts_ref(stmts,&mut |_|{},&mut |e| {match e {
-        Expr::ByRef(n)|Expr::Set(n,_)|Expr::Inc(n,_,_) if n==name=>escaped=true,
-        Expr::BlockLit(_,_,_) if expr_mentions(e,name)=>escaped=true,
-        _=>{}
-    }});
-    if escaped{return false;}
-    fn walk(ss:&[Stmt],name:&str,builtin:&str,mut ready:bool,saw:&mut bool)->Option<bool> {
-        for st in ss {match st {
-            Stmt::Assign(_,id,e) if id==name=> {
-                let shape_ok=if builtin=="hb_atokens" {matches!(e,Expr::Call(f,aa) if is_builtin(f,"hb_atokens") && matches!(aa.as_slice(),[Expr::Var(v),Expr::Str(_)] if v!=name))} else {matches!(e,Expr::Call(f,aa) if is_builtin(f,builtin) && matches!(aa.as_slice(),[Expr::Var(v)] if v!=name))};
-                if !shape_ok {return None;}
-                ready=true;*saw=true;
-            },
-            Stmt::Local(_,id,_)|Stmt::Static(_,id,_) if id==name=>return None,
-            Stmt::If(_,c,a,b)=> {
-                if !ready&&expr_mentions(c,name){return None;}
-                let ra=walk(a,name,builtin,ready,saw)?;let rb=walk(b,name,builtin,ready,saw)?;ready=ra&&rb;
-            },
-            Stmt::While(_,c,b)=> {if !ready&&expr_mentions(c,name){return None;}walk(b,name,builtin,ready,saw)?;},
-            Stmt::For(_,id,a,b,c,body)=> {
-                if id==name || (!ready&&(expr_mentions(a,name)||expr_mentions(b,name)||expr_mentions(c,name))){return None;}
-                walk(body,name,builtin,ready,saw)?;
-            },
-            Stmt::ForEach(_,id,c,body, _)=> {
-                if id==name || (!ready&&expr_mentions(c,name)){return None;}
-                walk(body,name,builtin,ready,saw)?;
-            },
-            Stmt::ForEachMulti(_,vs,cs,body, _)=> {
-                if vs.iter().any(|id| id==name) || (!ready&&cs.iter().any(|c| expr_mentions(c,name))){return None;}
-                walk(body,name,builtin,ready,saw)?;
-            },
-            // Exception paths, switch flow and dynamic storage are not
-            // a definite-initialization proof in this bounded analysis.
-            Stmt::Try(..)|Stmt::Switch(..)|Stmt::MemvarDecl(..)|Stmt::MemvarSet(..)|Stmt::CatchBind(..) if stmt_mentions(st,name)=>return None,
-            _ if !ready&&stmt_mentions(st,name)=>return None,
-            _=>{}
-        }}Some(ready)
-    }
-    let mut saw=false;walk(&stmts[idx+1..],name,builtin,false,&mut saw).is_some()&&saw
+    bare_local_stores_only_dispatch::bare_local_stores_only_dispatch(stmts, idx, name, builtin)
 }
 // Preserve a reused Dyn slot, including the observable NIL before FOR.
 // Only the loop itself may reseat it. Unknown statement forms fail closed.
@@ -5537,45 +5390,7 @@ fn i64_meta_ref(v: &CgLocal) -> bool {
 // I64 format is carried in rdx: 1 literal/copy, 0 runtime result.
 // This is an output-format step only, not the full I32/I64/F64 cell model.
 fn cg_expr(e: &Expr, env: &[CgLocal], sigs: &[Sig], strs: &mut Vec<String>, out: &mut String, target: Target) {
-    if expr_ty::expr_ty(e, env, sigs) == Ty::I64 {
-        if let Expr::Call(id, args) = e {
-            if (is_builtin(id, "min") || is_builtin(id, "max")) && args.len() == 2 {
-                cg_expr(&args[0], env, sigs, strs, out, target);
-                out.push_str("    sub $16, %rsp\n    mov %rax, (%rsp)\n    mov %rdx, 8(%rsp)\n");
-                cg_expr(&args[1], env, sigs, strs, out, target);
-                let k = fresh_lbl();
-                // On equality Harbour returns the first item's metadata.
-                out.push_str(&format!("    cmp %rax, (%rsp)\n    {} .Limeta{}\n    mov (%rsp), %rax\n    mov 8(%rsp), %rdx\n.Limeta{}:\n    add $16, %rsp\n", if is_builtin(id, "min") { "jg" } else { "jl" }, k, k));
-                return;
-            }
-        }
-    }
-    let op_start = out.len();
-    cg_expr_inner(e, env, sigs, strs, out, target);
-    match e {
-        Expr::Bin(op, a, b) if operr_simple(a) && operr_simple(b) => { if let Some(c) = operr_code_for_expr(e) { let _ = op; operr_rewrite(target, out, op_start, c); } }
-        Expr::Call(id, args) if args.iter().all(operr_simple) && operr_builtin_code(id, args.len()).is_some() => { operr_rewrite(target, out, op_start, operr_builtin_code(id, args.len()).unwrap()); }
-        Expr::Inc(_, d, _) => { operr_rewrite(target, out, op_start, if *d > 0 { 1086 } else { 1087 }); }
-        Expr::Cmp(op, a, b) if operr_simple(a) && operr_simple(b) => { if let Some(c) = operr_code_for_cmp(op) { operr_rewrite(target, out, op_start, c); } }
-        _ => {}
-    }
-    if expr_ty::expr_ty(e, env, sigs) != Ty::I64 { return; }
-    match e {
-        Expr::Var(id) if cg_expr_i64_var::handles_i64_var() => { cg_expr_i64_var::cg_expr_i64_var_builtin(id, env, out); }
-        // These routes already return the selected/snapshotted metadata.
-        Expr::Inc(..) | Expr::Set(..) | Expr::Seq(_) => {}
-        // Integer Int inputs keep display provenance, including tag-9 Dyn.
-        // The Dyn truncation adapter returns runtime metadata for floats.
-        Expr::Call(id, args) if is_builtin(id, "int") && args.len() == 1
-            && matches!(expr_ty::expr_ty(&args[0], env, sigs), Ty::I64 | Ty::Dyn) => {}
-        Expr::Call(id, _) if is_builtin(id, "iif") || is_builtin(id, "eval")
-            || sigs.iter().any(|s| s.name == *id && s.ret == Some(Ty::I64)) => {}
-        _ => out.push_str(if fold_int(e).is_some() {
-            "    mov $1, %edx\n"
-        } else {
-            "    xor %edx, %edx\n"
-        }),
-    }
+    cg_expr_dispatch::cg_expr_dispatch(e, env, sigs, strs, out, target)
 }
 
 // Convert an evaluated integer to the existing float ABI while carrying
@@ -5709,47 +5524,7 @@ fn cg_data_value(e: &Expr, env: &[CgLocal], sigs: &[Sig], strs: &mut Vec<String>
 // 0 name, 8 parent, 16 own_start, 20 ndatas, 24 nslots, 32 mtable,
 // 40 init_own, 48 tpl, 56 freelist, 64 chunk_left, 72 chunk.
 fn emit_class_runtime(sigs: &[Sig], strs: &mut Vec<String>, out: &mut String, target: Target) {
-    let classes = CLASSES.with(|c| c.borrow().clone());
-    for (i, c) in classes.iter().enumerate() {
-        if c.inits.is_empty() { continue; }
-        out.push_str(&format!("hrobj_init_{}:\n    push %rbp\n    mov %rsp, %rbp\n    push %rbx\n    mov %rdi, %rbx\n", i));
-        for (off, e) in &c.inits {
-            cg_data_value(e, &[], sigs, strs, out, target);
-            out.push_str(&format!("    mov %rax, {}(%rbx)\n    mov %rdx, {}(%rbx)\n", 16 * *off, 16 * *off + 8));
-        }
-        out.push_str("    pop %rbx\n    pop %rbp\n    ret\n");
-    }
-    for (i, c) in classes.iter().enumerate() {
-        out.push_str(&format!("    .section .rodata\n.Lclsname{}: .asciz \"{}\"\n", i, c.name));
-        out.push_str(&format!(".Lclsupper{}: .ascii \"{}\"\n", i, c.name.to_ascii_uppercase()));
-        if !c.slots.is_empty() {
-            out.push_str(&format!("    .align 8\n.Lclsmt{}:\n", i));
-            for (_, f) in &c.slots {
-                out.push_str(&format!("    .quad hbc_fn_{}\n", f));
-            }
-        }
-        let parent = c.parent.map(|p| format!("hrobj_desc_{}", p)).unwrap_or_else(|| "0".to_string());
-        let mt = if c.slots.is_empty() { "0".to_string() } else { format!(".Lclsmt{}", i) };
-        let init = if c.inits.is_empty() { "0".to_string() } else { format!("hrobj_init_{}", i) };
-        let lock = if THREADS.with(|c| c.get()) { "    .quad 0\n" } else { "" };
-        out.push_str(&format!("    .data\n    .align 8\nhrobj_desc_{}:\n    .quad .Lclsname{}\n    .quad {}\n    .long {}, {}\n    .long {}, 0\n    .quad {}\n    .quad {}\n    .quad 0\n    .quad 0\n    .quad 0\n    .quad 0\n{}    .text\n", i, i, parent, c.own_start, c.ndatas, c.slots.len(), mt, init, lock));
-    }
-    let blob = match (THREADS.with(|c| c.get()), matches!(target, Target::Windows)) {
-        (false, false) if method_results::active()||timestamp::object_lifetimes() => {out.push_str(&method_results::runtime()); ""},
-        (false, false) => HROBJ_BLOB,
-        (true, false) => HROBJ_BLOB_MT,
-        (false, true) => HROBJ_BLOB_WIN,
-        (true, true) => HROBJ_BLOB_MT_WIN,
-    };
-    // Object-valued DATA: the release routine also frees tag-13 (object) slots,
-    // by recursive release. Only programs with an object DATA get this text;
-    // every other program keeps the original blob byte for byte.
-    let patched: String;
-    let blob = if !blob.is_empty() && DATA_OBJ.with(|m| !m.borrow().is_empty()) { patched = hrobj_blob_object_slots(blob); patched.as_str() } else { blob };
-    out.push_str(blob);
-    // The Linux blobs end in `.note` marker sections and the Windows
-    // ones may end mid-body; re-enter .text for whatever comes next.
-    out.push_str("\n    .text\n");
+    emit_class_runtime_dispatch::emit_class_runtime_dispatch(sigs, strs, out, target)
 }
 
 fn hrobj_blob_object_slots(blob: &str) -> String {
@@ -5775,43 +5550,7 @@ fn cg_i64_tagged(out: &mut String) {
 // before bounds can call user code. Only the range calculation and scan differ;
 // each scanner sees a safe clipped slice through its unchanged ABI.
 fn cg_hb_at(args:&[Expr],env:&[CgLocal],sigs:&[Sig],strs:&mut Vec<String>,out:&mut String,target:Target,reverse:bool) {
-    let guard=fresh_lbl();
-    if reverse {
-        out.push_str(&format!("    sub $80, %rsp\n    movq $0, (%rsp)\n    movq $0, 16(%rsp)\n    movq $0, 56(%rsp)\n    cmpq $0, hbc_seq_edepth(%rip)\n    je .Lhbat_eval{guard}\n    lea .Lhbat_catch{guard}(%rip), %rdi\n    call hbc_seq_push\n    movq $1, 56(%rsp)\n.Lhbat_eval{guard}:\n"));
-    } else {
-        // A bare SEQUENCE catches explicit BREAK but must not see RTL faults.
-        // Use its existing break-only pad when no error-catching pad is active.
-        out.push_str(&format!("    sub $80, %rsp\n    movq $0, (%rsp)\n    movq $0, 16(%rsp)\n    movq $0, 56(%rsp)\n    cmpq $0, hbc_seq_edepth(%rip)\n    jne .Lhbat_errorpad{guard}\n    cmpq $0, hbc_seq_depth(%rip)\n    je .Lhbat_eval{guard}\n    lea .Lhbat_catch{guard}(%rip), %rdi\n    call hbc_seq_push_bo\n    jmp .Lhbat_padready{guard}\n.Lhbat_errorpad{guard}:\n    lea .Lhbat_catch{guard}(%rip), %rdi\n    call hbc_seq_push\n.Lhbat_padready{guard}:\n    movq $1, 56(%rsp)\n.Lhbat_eval{guard}:\n"));
-    }
-    for i in 0..2 {
-        cg_value::cg_value(&args[i],env,sigs,strs,out,target);
-        if expr_ty::expr_ty(&args[i],env,sigs)==Ty::Dyn {
-            let k=fresh_lbl();
-            out.push_str(&format!("    @HBC_TAG_KIND@cmp $2, %rax@HBC_TAG_END@\n    je .Lhbat_string{k}\n    @HBC_TAG_KIND@cmp $4, %rax@HBC_TAG_END@\n    jne hbc_type_error\n.Lhbat_string{k}:\n    mov %rdx, %rax\n    mov -8(%rax), %rdx\n"));
-        }
-        out.push_str("    mov %rax, 64(%rsp)\n    mov %rax, %rdi\n    mov %rdx, %rsi\n    call hbc_strcpy\n");
-        out.push_str(&format!("    mov %rax, {}(%rsp)\n    mov %rdx, {}(%rsp)\n",i*16,i*16+8));
-        if expr_ty::expr_ty(&args[i],env,sigs)==Ty::StrOwn && !matches!(&args[i],Expr::Var(_)) {out.push_str("    mov 64(%rsp), %rdi\n    call hbc_freestr\n");}
-    }
-    if args.len()>2 && !matches!(&args[2],Expr::Nil) {cg_value::cg_value(&args[2],env,sigs,strs,out,target);}
-    else {out.push_str("    mov $1, %eax\n");}
-    out.push_str("    mov %rax, 32(%rsp)\n");
-    if args.len()>3 && !matches!(&args[3],Expr::Nil) {cg_value::cg_value(&args[3],env,sigs,strs,out,target);}
-    else {out.push_str("    mov 24(%rsp), %rax\n");}
-    out.push_str(&format!("    mov %rax, 40(%rsp)\n    cmpq $0, 56(%rsp)\n    je .Lhbat_invoke{guard}\n    call hbc_seq_pop\n.Lhbat_invoke{guard}:\n"));
-    let k=fresh_lbl();
-    if reverse {
-        // The oracle clamps starts below 1. It subtracts needle length
-        // from end at signed 64-bit width, then caps that last start by
-        // the last physically readable byte offset before moving pointers.
-        out.push_str(&format!("    mov 32(%rsp), %r8\n    cmp $1, %r8\n    jge .Lhbrat_start{k}\n    mov $1, %r8d\n.Lhbrat_start{k}:\n    dec %r8\n    mov %r8, 32(%rsp)\n    mov 8(%rsp), %rsi\n    test %rsi, %rsi\n    jz .Lhbrat_miss{k}\n    mov 24(%rsp), %rax\n    sub %rsi, %rax\n    js .Lhbrat_miss{k}\n    mov 40(%rsp), %rcx\n    sub %rsi, %rcx\n    cmp %rax, %rcx\n    cmovg %rax, %rcx\n    cmp %r8, %rcx\n    jl .Lhbrat_miss{k}\n    sub %r8, %rcx\n    add %rsi, %rcx\n    mov 16(%rsp), %rdx\n    add %r8, %rdx\n    mov (%rsp), %rdi\n    call hbc_rat\n    test %rax, %rax\n    jz .Lhbrat_done{k}\n    add 32(%rsp), %rax\n    jmp .Lhbrat_done{k}\n.Lhbrat_miss{k}:\n    xor %eax, %eax\n.Lhbrat_done{k}:\n"));
-    } else {
-        out.push_str(&format!("    mov 32(%rsp), %r8\n    test %r8, %r8\n    js .Lhbat_miss{}\n    jnz .Lhbat_start{}\n    mov $1, %r8d\n.Lhbat_start{}:\n    dec %r8\n    mov %r8, 32(%rsp)\n    cmp 24(%rsp), %r8\n    jae .Lhbat_miss{}\n    mov 40(%rsp), %rcx\n    cmp 24(%rsp), %rcx\n    jbe .Lhbat_end{}\n    mov 24(%rsp), %rcx\n.Lhbat_end{}:\n    cmp %r8, %rcx\n    jbe .Lhbat_miss{}\n    sub %r8, %rcx\n    mov 16(%rsp), %rdx\n    add %r8, %rdx\n    mov (%rsp), %rdi\n    mov 8(%rsp), %rsi\n    call hbc_at\n    test %rax, %rax\n    jz .Lhbat_done{}\n    add 32(%rsp), %rax\n    jmp .Lhbat_done{}\n.Lhbat_miss{}:\n    xor %eax, %eax\n.Lhbat_done{}:\n",k,k,k,k,k,k,k,k,k,k,k));
-    }
-    out.push_str("    mov %rax, 48(%rsp)\n    mov (%rsp), %rdi\n    call hbc_freestr\n    mov 16(%rsp), %rdi\n    call hbc_freestr\n    mov 48(%rsp), %rax\n    xor %edx, %edx\n    add $80, %rsp\n");    out.push_str(&format!("    jmp .Lhbat_exit{guard}\n.Lhbat_catch{guard}:\n"));
-    for i in 0..2 {out.push_str(&format!("    mov {}(%rsp), %rdi\n    test %rdi, %rdi\n    je .Lhbat_skip{guard}_{i}\n    call hbc_freestr\n.Lhbat_skip{guard}_{i}:\n",i*16));}
-    out.push_str(&format!("    add $80, %rsp\n    jmp hbc_seq_unwind\n.Lhbat_exit{guard}:\n"));
-
+    cg_hb_at_dispatch::cg_hb_at_dispatch(args,env,sigs,strs,out,target,reverse)
 }
 
 // Evaluate one Round argument for its effects and discard the value,
@@ -5827,43 +5566,7 @@ fn cg_hb_at(args:&[Expr],env:&[CgLocal],sigs:&[Sig],strs:&mut Vec<String>,out:&m
 // per-type helpers the CallStmt discard and the epilogue use. Borrowed
 // Vars never release.
 fn cg_round_discard_arg(a: &Expr, t: Ty, env: &[CgLocal], sigs: &[Sig], strs: &mut Vec<String>, out: &mut String, target: Target) {
-    // Literals have no effects; nothing to perform.
-    if matches!(a, Expr::Str(_) | Expr::Int(_) | Expr::Log(_) | Expr::Nil
-        | Expr::Float(..) | Expr::FloatV(..)) { return; }
-    if t == Ty::F64 { cg_f64_load(a, env, sigs, strs, out, target); return; }
-    if t == Ty::Dyn && dyn_expr_owned::dyn_expr_owned(a) {
-        cg_value::cg_value(a, env, sigs, strs, out, target);
-        out.push_str("    sub $32, %rsp\n    mov %rax, (%rsp)\n    mov %rdx, 8(%rsp)\n");
-        out.push_str("    mov (%rsp), %rax\n    mov 8(%rsp), %rdx\n    call hbc_float_release\n");
-        let k = fresh_lbl();
-        if CLASSES.with(|c| !c.borrow().is_empty()) {
-            out.push_str(&format!("    @HBC_TAG_KIND@cmpq $4, (%rsp)@HBC_TAG_END@\n    jne .Lrdisca{}\n    mov 8(%rsp), %rdi\n    test %rdi, %rdi\n    je .Lrdiscz{}\n    call hbc_freestr\n    jmp .Lrdiscz{}\n.Lrdisca{}:\n    @HBC_TAG_KIND@cmpq $8, (%rsp)@HBC_TAG_END@\n    jne .Lrdiscb{}\n    mov 8(%rsp), %rdi\n    test %rdi, %rdi\n    je .Lrdiscz{}\n    mov -8(%rdi), %rsi\n    call hbc_dfree\n    jmp .Lrdiscz{}\n.Lrdiscb{}:\n    @HBC_TAG_KIND@cmpq $13, (%rsp)@HBC_TAG_END@\n    jne .Lrdiscz{}\n    mov 8(%rsp), %rdi\n    test %rdi, %rdi\n    je .Lrdiscz{}\n    call hrobj_release\n.Lrdiscz{}:\n", k, k, k, k, k, k, k, k, k, k, k));
-        } else {
-            out.push_str(&format!("    @HBC_TAG_KIND@cmpq $4, (%rsp)@HBC_TAG_END@\n    jne .Lrdisca{}\n    mov 8(%rsp), %rdi\n    test %rdi, %rdi\n    je .Lrdiscz{}\n    call hbc_freestr\n    jmp .Lrdiscz{}\n.Lrdisca{}:\n    @HBC_TAG_KIND@cmpq $8, (%rsp)@HBC_TAG_END@\n    jne .Lrdiscz{}\n    mov 8(%rsp), %rdi\n    test %rdi, %rdi\n    je .Lrdiscz{}\n    mov -8(%rdi), %rsi\n    call hbc_dfree\n.Lrdiscz{}:\n", k, k, k, k, k, k, k));
-        }
-        out.push_str("    add $32, %rsp\n");
-        return;
-    }
-    cg_expr(a, env, sigs, strs, out, target);
-    if !matches!(a, Expr::Var(_)) {
-        match t {
-            Ty::StrOwn => out.push_str("    mov %rax, %rdi\n    call hbc_freestr\n"),
-            Ty::DArrU => vas::emit_flat(out, "    mov %rax, %rdi\n    mov $16, %esi\n    call hbc_free\n"),
-            Ty::DArr => vas::emit_flat(out, "    mov %rax, %rdi\n    call hbc_float_cells_release\n    mov $16, %esi\n    call hbc_free\n"),
-            Ty::DArrDyn => out.push_str("    mov %rax, %rdi\n    mov %rdx, %rsi\n    call hbc_dfree\n"),
-            Ty::DArrS => out.push_str("    mov %rax, %rdi\n    mov %rdx, %rsi\n    call hbc_sfree\n"),
-            Ty::DArr2 => out.push_str("    mov %rax, %rdi\n    mov %rdx, %rsi\n    call hbc_free2\n"),
-            Ty::DArr3 => out.push_str("    mov %rax, %rdi\n    mov %rdx, %rsi\n    mov $2, %edx\n    call hbc_rfree\n"),
-            Ty::DArr4 => out.push_str("    mov %rax, %rdi\n    mov %rdx, %rsi\n    mov $3, %edx\n    call hbc_rfree\n"),
-            Ty::Hash => out.push_str("    mov %rax, %rdi\n    mov %rdx, %rsi\n    call hbc_hfree\n"),
-            Ty::Obj(_) => {
-                if CLASSES.with(|c| !c.borrow().is_empty()) {
-                    out.push_str("    mov %rax, %rdi\n    test %rdi, %rdi\n    je 97f\n    call hrobj_release\n97:\n");
-                }
-            }
-            _ => {}
-        }
-    }
+    cg_round_discard_arg_dispatch::cg_round_discard_arg_dispatch(a, t, env, sigs, strs, out, target)
 }
 
 // cg_val_discard_arg: evaluate one Val argument for its effects and
@@ -6266,44 +5969,7 @@ fn finalize_tag_kind_accessors(out: String, dbf: bool) -> String {
 // descriptor label. Private105/106 leaves become owned float/scalar date
 // runtime cells during build; neither descriptor tag escapes into cells.
 fn emit_sarr_desc(out: &mut String, strs: &mut Vec<String>, expr: &Expr) -> String {
-    let id = fresh_lbl();
-    let label = format!(".Lsarrd{}", id);
-    let es = match expr { Expr::ArrLit(es) => es.clone(), Expr::DArrNew => Vec::new(), _ => unreachable!("checked STATIC") };
-    let mut body = String::new();
-    for e in &es {
-        match e {
-            Expr::Int(v) => body.push_str(&format!("    .quad 0, {}\n", v)),
-            Expr::Call(_,aa)=>{
-                let text=match &aa[0]{Expr::Str(t)=>t,_=>unreachable!("checked date literal")};
-                let ix=strs.len();strs.push(text.clone());
-                out.push_str(&format!("    .data\n    .align 8\n.Lsarrdate{id}_{ix}: .quad {}, .Lstr{ix}\n    .text\n",text.len()));
-                body.push_str(&format!("    .quad 106, .Lsarrdate{id}_{ix}\n"));
-            }
-            Expr::Float(..)|Expr::FloatV(..)=>{
-                let (bits,meta)=match e{
-                    Expr::Float(t,d)=>(float_lit::harbour_parse_f64(t).expect("checked float").to_bits(),(10u64<<16)|(*d as u64)),
-                    Expr::FloatV(b,d)=>{let v=f64::from_bits(*b);(*b,((if v>9999999999.0||v< -999999999.0{20u64}else{10u64})<<16)|(*d as u64))},
-                    _=>unreachable!(),
-                };
-                out.push_str(&format!("    .data\n    .align 8\n.Lsarrf{id}_{}: .quad {bits}, {meta}\n    .text\n",body.len()));
-                body.push_str(&format!("    .quad 105, .Lsarrf{id}_{}\n",body.len()));
-            }
-            Expr::Log(v) => body.push_str(&format!("    .quad 3, {}\n", if *v {1} else {0})),
-            Expr::Nil => body.push_str("    .quad 1, 0\n"),
-            Expr::Str(text) => {
-                let ix = strs.len(); strs.push(text.clone());
-                out.push_str(&format!("    .data\n    .align 8\n.Lsarrs{}_{}: .quad {}, .Lstr{}\n    .text\n", id, ix, text.len(), ix));
-                body.push_str(&format!("    .quad 4, .Lsarrs{}_{}\n", id, ix));
-            }
-            Expr::ArrLit(_) | Expr::DArrNew => {
-                let child = emit_sarr_desc(out, strs, e);
-                body.push_str(&format!("    .quad 16, {}\n", child));
-            }
-            _ => unreachable!("checked STATIC"),
-        }
-    }
-    out.push_str(&format!("    .data\n    .align 8\n{}: .quad {}\n{}    .text\n", label, es.len(), body));
-    label
+    emit_sarr_desc_dispatch::emit_sarr_desc_dispatch(out, strs, expr)
 }
 
 thread_local! {static EVAL_HINT: std::cell::RefCell<(std::collections::HashMap<usize, Vec<Ty>>, std::collections::HashMap<String, usize>)> = std::cell::RefCell::new((std::collections::HashMap::new(), std::collections::HashMap::new()));}
@@ -9823,45 +9489,7 @@ fn finalize_trace(out: String, target: Target) -> String {
 
 // Final native Linux assembly boundary pass, after all helper appenders.
 fn gtstd_terminal_boundaries(out: String) -> String {
-    // Include late fixed-message handlers as well as the early runtime.
-    // A final exit guard alone cannot preserve message-vs-pending-LF order.
-    let out=out.split("\nhbc_").map(|block| {
-        let write="    mov $1, %eax\n    mov $1, %edi\n    syscall";
-        if block.contains("jmp hbc_panic_exit") {
-            // Fatal helpers that only appear after the early pass: same
-            // open-line LF as the exit(1) blocks above.
-            block.replace(write,&format!("    call hbc_gtstd_before_fatal_line\n{}",write))
-        } else if block.contains("mov $60, %eax") {
-            block.replace(write,&format!("    call hbc_gtstd_before_fatal\n{}",write))
-        } else {block.to_string()}
-    }).collect::<Vec<_>>().join("\nhbc_");
-    let mut result=String::new();
-    let mut owner=String::new();
-    for line in out.lines() {
-        let t=line.trim();
-        if t.ends_with(':') && !t.starts_with('.') && !t.starts_with('#') {
-            owner=t.trim_end_matches(':').to_string();
-        }
-        // These terminal writers may be appended after finalize_trace and
-        // write their message on stderr before reaching their exit helper.
-        if t=="hrm_fail:" || t=="hbc_sdf_fail:" || t=="hbc_opf_fail:" {
-            result.push_str(line);result.push_str("\n    call hbc_gtstd_before_fatal\n");continue;
-        }
-        // Generated DBF has diagnostic writes in app_open and field get/set
-        // as well as app_fail. Guard the syscall values at runtime: ordinary
-        // file IO is untouched, only stdout's pending state before stderr.
-        if t=="syscall" && owner.starts_with("hrdbf_") {
-            result.push_str("    call hbc_gtstd_before_dbf_system\n");
-        }
-        // A final safety boundary for every direct exit(60), regardless of
-        // argument setup order. Earlier diagnostic boundaries own ordering.
-        let compact=t.split_whitespace().collect::<String>();
-        if compact=="mov$60,%eax" || compact=="movl$60,%eax" {
-            result.push_str("    call hbc_gtstd_before_fatal\n");
-        }
-        result.push_str(line);result.push('\n');
-    }
-    result
+    gtstd_terminal_boundaries_dispatch::gtstd_terminal_boundaries_dispatch(out)
 }
 
 fn emit_f64_consts(out: &mut String) {
