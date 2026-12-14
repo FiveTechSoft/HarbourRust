@@ -81,36 +81,36 @@ fn nil_only_body(ss:&[Stmt])->Option<bool>{
 }
 // Check every expression, including dead arms and post-return code. Discard
 // context propagates only through sequence prefixes and lazy IIF arms.
-fn effect_uses(e:&Expr,discard:bool,voids:&std::collections::BTreeSet<String>)->Result<(),String>{
+fn effect_uses(e:&Expr,discard:bool,voids:&std::collections::BTreeSet<String>,proc_stack:bool)->Result<(),String>{
  match e {
   Expr::Call(n,args)=>{
-   if (is_builtin(n,"procname")||is_builtin(n,"procline")) && !(args.is_empty()||matches!(&args[..],[Expr::Int(v)]if v=="0")){return Err("LLVM scalar: ProcName/ProcLine ancestor or dynamic level is not supported".into())}
+   if !proc_stack && (is_builtin(n,"procname")||is_builtin(n,"procline")) && !(args.is_empty()||matches!(&args[..],[Expr::Int(v)]if v=="0")){return Err("LLVM scalar: ProcName/ProcLine ancestor or dynamic level is not supported".into())}
    if voids.contains(n)&&!discard{return Err(format!("LLVM scalar: NIL-only effect call `{}` cannot be used as a value",n))}
-   for(i,a)in args.iter().enumerate(){effect_uses(a,discard&&is_builtin(n,"iif")&&i>0,voids)?;}
+   for(i,a)in args.iter().enumerate(){effect_uses(a,discard&&is_builtin(n,"iif")&&i>0,voids,proc_stack)?;}
   },
-  Expr::Seq(es)=>for(i,a)in es.iter().enumerate(){effect_uses(a,discard||i+1<es.len(),voids)?;},
-  Expr::Bin(_,a,b)|Expr::Cmp(_,a,b)|Expr::LAnd(a,b)|Expr::LOr(a,b)=>{effect_uses(a,false,voids)?;effect_uses(b,false,voids)?;},
-  Expr::LNot(a)|Expr::Index(_,a)=>effect_uses(a,false,voids)?,
-  Expr::IdxCompound(_,a,_,b)=>{effect_uses(a,false,voids)?;effect_uses(b,false,voids)?;},
-  Expr::Set(_,r)=>effect_uses(r,discard,voids)?,
-  Expr::ArrLit(es)|Expr::BlockLit(_,_,es)=>for a in es{effect_uses(a,false,voids)?;},
-  Expr::Index2(_,a,b)=>{effect_uses(a,false,voids)?;effect_uses(b,false,voids)?;},
-  Expr::Index3(_,a,b,c)=>for e in [a,b,c]{effect_uses(e,false,voids)?;},
-  Expr::Index4(_,a,b,c,d)=>for e in [a,b,c,d]{effect_uses(e,false,voids)?;},
-  Expr::HashLit(es)=>for(a,b)in es{effect_uses(a,false,voids)?;effect_uses(b,false,voids)?;},
-  Expr::Send(a,_,args)=>{effect_uses(a,false,voids)?;for e in args{effect_uses(e,false,voids)?;}},
+  Expr::Seq(es)=>for(i,a)in es.iter().enumerate(){effect_uses(a,discard||i+1<es.len(),voids,proc_stack)?;},
+  Expr::Bin(_,a,b)|Expr::Cmp(_,a,b)|Expr::LAnd(a,b)|Expr::LOr(a,b)=>{effect_uses(a,false,voids,proc_stack)?;effect_uses(b,false,voids,proc_stack)?;},
+  Expr::LNot(a)|Expr::Index(_,a)=>effect_uses(a,false,voids,proc_stack)?,
+  Expr::IdxCompound(_,a,_,b)=>{effect_uses(a,false,voids,proc_stack)?;effect_uses(b,false,voids,proc_stack)?;},
+  Expr::Set(_,r)=>effect_uses(r,discard,voids,proc_stack)?,
+  Expr::ArrLit(es)|Expr::BlockLit(_,_,es)=>for a in es{effect_uses(a,false,voids,proc_stack)?;},
+  Expr::Index2(_,a,b)=>{effect_uses(a,false,voids,proc_stack)?;effect_uses(b,false,voids,proc_stack)?;},
+  Expr::Index3(_,a,b,c)=>for e in [a,b,c]{effect_uses(e,false,voids,proc_stack)?;},
+  Expr::Index4(_,a,b,c,d)=>for e in [a,b,c,d]{effect_uses(e,false,voids,proc_stack)?;},
+  Expr::HashLit(es)=>for(a,b)in es{effect_uses(a,false,voids,proc_stack)?;effect_uses(b,false,voids,proc_stack)?;},
+  Expr::Send(a,_,args)=>{effect_uses(a,false,voids,proc_stack)?;for e in args{effect_uses(e,false,voids,proc_stack)?;}},
   Expr::FloatV(..)|Expr::Float(..)|Expr::Int(_)|Expr::Str(_)|Expr::Var(_)|Expr::Inc(..)|Expr::ByRef(_)|Expr::RefEval(_)|Expr::FuncRef(_)|Expr::DArrNew|Expr::SelfObj|Expr::SelfGet(_)|Expr::Nil|Expr::Log(_)=>{}
  }Ok(())
 }
-fn check_effect_uses(ss:&[Stmt],voids:&std::collections::BTreeSet<String>)->Result<(),String>{
+fn check_effect_uses(ss:&[Stmt],voids:&std::collections::BTreeSet<String>,proc_stack:bool)->Result<(),String>{
  for s in ss {match s {
-  Stmt::CallStmt(_,e)=>effect_uses(e,true,voids)?,
-  Stmt::Local(_,_,e)|Stmt::Assign(_,_,e)|Stmt::Ret(_,Some(e))=>effect_uses(e,false,voids)?,
-  Stmt::Print(_,es,_)=>for e in es{effect_uses(e,false,voids)?;},
-  Stmt::If(_,e,a,b)=>{effect_uses(e,false,voids)?;check_effect_uses(a,voids)?;check_effect_uses(b,voids)?;},
-  Stmt::While(_,e,b)=>{effect_uses(e,false,voids)?;check_effect_uses(b,voids)?;},
-  Stmt::For(_,_,a,b,c,body)=>{effect_uses(a,false,voids)?;effect_uses(b,false,voids)?;effect_uses(c,false,voids)?;check_effect_uses(body,voids)?;},
-  Stmt::ArrSet(_,_,a,b)=>{effect_uses(a,false,voids)?;effect_uses(b,false,voids)?;},
+  Stmt::CallStmt(_,e)=>effect_uses(e,true,voids,proc_stack)?,
+  Stmt::Local(_,_,e)|Stmt::Assign(_,_,e)|Stmt::Ret(_,Some(e))=>effect_uses(e,false,voids,proc_stack)?,
+  Stmt::Print(_,es,_)=>for e in es{effect_uses(e,false,voids,proc_stack)?;},
+  Stmt::If(_,e,a,b)=>{effect_uses(e,false,voids,proc_stack)?;check_effect_uses(a,voids,proc_stack)?;check_effect_uses(b,voids,proc_stack)?;},
+  Stmt::While(_,e,b)=>{effect_uses(e,false,voids,proc_stack)?;check_effect_uses(b,voids,proc_stack)?;},
+  Stmt::For(_,_,a,b,c,body)=>{effect_uses(a,false,voids,proc_stack)?;effect_uses(b,false,voids,proc_stack)?;effect_uses(c,false,voids,proc_stack)?;check_effect_uses(body,voids,proc_stack)?;},
+  Stmt::ArrSet(_,_,a,b)=>{effect_uses(a,false,voids,proc_stack)?;effect_uses(b,false,voids,proc_stack)?;},
   Stmt::Ret(_,None)|Stmt::Exit(_)|Stmt::Loop(_)=>{},
   _=>return Err("LLVM scalar: statement outside effect-use proof".into())
  }}Ok(())
@@ -146,15 +146,60 @@ fn immutable_print_decimals(f:&Func)->std::collections::BTreeMap<String,(u64,u32
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Output { Formatted, Raw, Stderr }
 #[derive(Clone)]
-struct Ir { print_decimals: std::collections::BTreeMap<String,(u64,u32)>, discard_slots: std::collections::BTreeMap<String,bool>, closed_block: Option<(String,Vec<Expr>)>, literal_effect: Option<(String,String)>, trace_texts: std::collections::BTreeMap<String,usize>, strings: std::collections::BTreeMap<String,String>, windows: bool, voids: std::collections::BTreeSet<String>, void_return: bool, out: String, n: usize, label: usize, vars: std::collections::BTreeMap<String,String>, arrays: std::collections::BTreeMap<String,String>, asz: std::collections::BTreeMap<String,usize>, globals: Vec<String>, allocas: Vec<String>, sig_names: std::collections::BTreeSet<String>, bool_returns: std::collections::BTreeSet<String>, bools: std::collections::BTreeSet<String>, traced: bool, frame: String, fname: String, current_line: usize, loops: Vec<(String,String)>, owned: std::collections::BTreeMap<String,(String,String,String)>, owned_preset: std::collections::BTreeSet<String> }
+struct Ir { print_decimals: std::collections::BTreeMap<String,(u64,u32)>, discard_slots: std::collections::BTreeMap<String,bool>, closed_block: Option<(String,Vec<Expr>)>, literal_effect: Option<(String,String)>, trace_texts: std::collections::BTreeMap<String,usize>, strings: std::collections::BTreeMap<String,String>, windows: bool, voids: std::collections::BTreeSet<String>, void_return: bool, out: String, n: usize, label: usize, vars: std::collections::BTreeMap<String,String>, arrays: std::collections::BTreeMap<String,String>, asz: std::collections::BTreeMap<String,usize>, globals: Vec<String>, allocas: Vec<String>, sig_names: std::collections::BTreeSet<String>, bool_returns: std::collections::BTreeSet<String>, bools: std::collections::BTreeSet<String>, traced: bool, frame: String, proc_stack: bool, proc_frame: String, fname: String, current_line: usize, loops: Vec<(String,String)>, owned: std::collections::BTreeMap<String,(String,String,String)>, owned_preset: std::collections::BTreeSet<String> }
 impl Ir {
  fn tmp(&mut self)->String { self.n+=1; format!("%v{}",self.n) }
  fn line(&mut self,s:String){self.out.push_str(&format!("  {}\n",s));}
  fn lab(&mut self)->String {self.label+=1; format!("bb{}",self.label)}
  fn block(&mut self,l:&str){self.out.push_str(&format!("{}:\n",l));}
  fn ptr(&mut self,n:&str)->Result<String,String>{self.vars.get(n).cloned().ok_or(format!("LLVM scalar: unknown local {}",n))}
+ fn proc_line(&self)->usize {
+  PROC_LINES.with(|m|m.borrow().get(self.current_line.saturating_sub(1)).copied()).unwrap_or(self.current_line)
+ }
+ fn proc_field(&mut self,frame:&str,index:usize)->String {
+  let addr=self.tmp();
+  self.line(format!("{} = getelementptr %ll_proc_frame, ptr {}, i32 0, i32 {}",addr,frame,index));
+  addr
+ }
+ fn link_proc(&mut self){
+  if !self.proc_stack{return}
+  // Separate from the panic chain: no-trace builds still have language frames.
+  let name=self.fname.to_ascii_uppercase();
+  let k=self.globals.len();
+  self.globals.push(format!("@str{} = private constant [{} x i8] c\"{}\"",k,name.len(),name.bytes().map(|b|format!("\\{:02X}",b)).collect::<String>()));
+  let frame=self.tmp();
+  self.line(format!("{} = alloca %ll_proc_frame",frame));
+  let prev=self.tmp();self.line(format!("{} = load ptr, ptr @ll_proc_top",prev));
+  self.line(format!("store ptr {}, ptr {}",prev,frame));
+  let ptr=self.proc_field(&frame,1);self.line(format!("store ptr @str{}, ptr {}",k,ptr));
+  let len=self.proc_field(&frame,2);self.line(format!("store i64 {}, ptr {}",name.len(),len));
+  self.proc_frame=frame;
+  self.line(format!("store ptr {}, ptr @ll_proc_top",self.proc_frame));
+ }
+ fn proc_lookup(&mut self,args:&[Expr])->Result<String,String>{
+  let level=match args {
+   []=>"0".into(),[expr]=>self.expr(expr)?,
+   _=>return Err("LLVM scalar: expected one I64 ProcName/ProcLine level".into())
+  };
+  let depth=self.tmp();
+  self.line(format!("{} = trunc i64 {} to i32",depth,level));
+  let frame=self.tmp();
+  self.line(format!("{} = call ptr @ll_proc_at(i32 {})",frame,depth));
+  Ok(frame)
+ }
+ fn read_proc_field(&mut self,frame:&str,index:usize)->String {
+  let addr=self.proc_field(frame,index);
+  let value=self.tmp();self.line(format!("{} = load {}, ptr {}",value,if index==1{"ptr"} else {"i64"},addr));
+  value
+ }
+ fn proc_mark(&mut self,line:usize) {
+  self.current_line=line;
+  let frame=self.proc_frame.clone();let loc=self.proc_field(&frame,3);
+  self.line(format!("store i64 {}, ptr {}",self.proc_line(),loc));
+ }
  fn trace_at(&mut self,line:usize) {
   self.current_line=line;
+  if self.proc_stack {self.proc_mark(line);}
   if !self.traced{return}
   let (path,original)=TRACE_ORIGINS.with(|m|m.borrow().get(line.saturating_sub(1)).cloned()).unwrap_or_else(||("<unknown>".into(),line));
   let text=format!("  at {} ({}:{})\n",self.fname,path,original);
@@ -168,7 +213,12 @@ impl Ir {
   let p=self.tmp();self.line(format!("{} = getelementptr [3 x i64], ptr {}, i64 0, i64 1",p,self.frame));self.line(format!("store volatile ptr @str{}, ptr {}",k,p));
   let q=self.tmp();self.line(format!("{} = getelementptr [3 x i64], ptr {}, i64 0, i64 2",q,self.frame));self.line(format!("store volatile i64 {}, ptr {}",text.len(),q));
  }
- fn unlink(&mut self){if self.traced {let p=self.tmp();self.line(format!("{} = load ptr, ptr {}",p,self.frame));self.line(format!("store volatile ptr {}, ptr @hbc_trace_top",p));}}
+ fn unlink(&mut self){
+  if self.proc_stack {
+   let prev=self.tmp();self.line(format!("{} = load ptr, ptr {}",prev,self.proc_frame));
+   self.line(format!("store ptr {}, ptr @ll_proc_top",prev));
+  }
+  if self.traced {let p=self.tmp();self.line(format!("{} = load ptr, ptr {}",p,self.frame));self.line(format!("store volatile ptr {}, ptr @hbc_trace_top",p));}}
  fn slot(&mut self,n:&str,idx:&str)->Result<String,String>{
   let base=self.arrays.get(n).cloned().ok_or(format!("LLVM scalar: indexed access `{}` is not a fixed I64 array",n))?;
   let k=self.asz[n];
@@ -367,6 +417,19 @@ impl Ir {
     let scalar=self.empty_selection(&args[0]).unwrap();self.expr(&scalar)?
    },
    Expr::Call(n,args) if is_builtin(n,"empty") && args.len()==1=>{
+    // A procedure name is either an identifier, PROCNAME, or empty; none
+    // of its nonempty forms is whitespace. No string value is materialized.
+    if self.proc_stack {
+     if let Expr::Call(id,depth)=&args[0] {
+      if is_builtin(id,"procname") {
+       let frame=self.proc_lookup(depth)?;
+       let len=self.read_proc_field(&frame,2);
+       let empty=self.tmp();self.line(format!("{} = icmp eq i64 {}, 0",empty,len));
+       let result=self.tmp();self.line(format!("{} = zext i1 {} to i64",result,empty));
+       return Ok(result);
+      }
+     }
+    }
     // Observing a literal NIL needs no scalar sentinel or NIL value ABI.
     if matches!(&args[0],Expr::Nil){return Ok("1".into())}
     if let Expr::Var(v)=&args[0]{if let Some(k)=self.asz.get(v){return Ok(if *k==0{"1".into()}else{"0".into()})}}
@@ -413,7 +476,10 @@ impl Ir {
     e if self.borrowed_constant_tree(e).is_some()=>self.borrowed_constant_tree(e).unwrap().as_bytes().len().to_string(),
     _=>return Err("LLVM scalar: len() only on fixed I64 arrays or borrowed constant strings".into())
    }},
-   Expr::Call(n,args) if is_builtin(n,"procline") && (args.is_empty() || matches!(&args[..], [Expr::Int(v)] if v=="0"))=>PROC_LINES.with(|m|m.borrow().get(self.current_line.saturating_sub(1)).copied()).unwrap_or(self.current_line).to_string(),
+   Expr::Call(n,args) if is_builtin(n,"procline") && (args.is_empty() || matches!(&args[..], [Expr::Int(v)] if v=="0"))=>self.proc_line().to_string(),
+   Expr::Call(n,args) if self.proc_stack && is_builtin(n,"procline")=>{
+    let frame=self.proc_lookup(args)?;self.read_proc_field(&frame,3)
+   },
    Expr::Inc(n,delta,prefix)=>{let ptr=self.ptr(n)?;let old=self.tmp();self.line(format!("{} = load i64, ptr {}",old,ptr));let pair=self.tmp();self.line(format!("{} = call {{i64,i1}} @llvm.sadd.with.overflow.i64(i64 {}, i64 {})",pair,old,delta));let next=self.tmp();let ov=self.tmp();self.line(format!("{} = extractvalue {{i64,i1}} {}, 0",next,pair));self.line(format!("{} = extractvalue {{i64,i1}} {}, 1",ov,pair));let bad=self.lab();let good=self.lab();self.line(format!("br i1 {}, label %{}, label %{}",ov,bad,good));self.block(&bad);self.line("call void @rt_inc_error()".into());self.line("unreachable".into());self.block(&good);self.line(format!("store i64 {}, ptr {}",next,ptr));if *prefix {next}else{old}},
    Expr::Call(n,args) if is_builtin(n,"iif") && args.len()==3=>{let c=self.cond(&args[0])?;let t=self.lab();let f=self.lab();let end=self.lab();let slot=self.tmp();self.allocas.push(format!("  {} = alloca i64\n",slot));self.line(format!("br i1 {}, label %{}, label %{}",c,t,f));self.block(&t);let a=self.expr(&args[1])?;self.line(format!("store i64 {}, ptr {}",a,slot));self.line(format!("br label %{}",end));self.block(&f);let b=self.expr(&args[2])?;self.line(format!("store i64 {}, ptr {}",b,slot));self.line(format!("br label %{}",end));self.block(&end);let r=self.tmp();self.line(format!("{} = load i64, ptr {}",r,slot));r},
    Expr::Call(n,_) if self.voids.contains(n)=>return Err(format!("LLVM scalar: NIL-only effect call `{}` cannot be used as a value",n)),
@@ -548,13 +614,32 @@ impl Ir {
    _=>false,
   }
  }
- fn print_strval(&mut self, e:&Expr) -> Result<(String,String,bool),String> {
-  if let Some(t)=borrowed_constant(e).or_else(||self.borrowed_constant_tree(e)) {
+ // Closed output-only trees, with at least one procedure-name leaf. Do not
+ // admit local storage, a string return/call ABI, or arbitrary string leaves.
+ fn proc_print_tree(e:&Expr)->Option<bool> {
+  match e {
+   Expr::Call(n,_) if is_builtin(n,"procname")=>Some(true),
+   Expr::Call(n,args) if is_builtin(n,"hb_eol") && args.is_empty()=>Some(false),
+   Expr::Str(_)=>Some(false),
+   Expr::Bin('+',a,b)=>Some(Self::proc_print_tree(a)? | Self::proc_print_tree(b)?),
+   _=>None,
+  }
+ }
+ fn print_strval(&mut self, e:&Expr, proc_tree:bool) -> Result<(String,String,bool),String> {
+  let text=if proc_tree && matches!(e,Expr::Call(n,args) if is_builtin(n,"hb_eol") && args.is_empty()) {
+   Some("\n".into())
+  } else {borrowed_constant(e).or_else(||self.borrowed_constant_tree(e))};
+  if let Some(t)=text {
    let k=self.globals.len();let bytes=t.as_bytes();
    self.globals.push(format!("@str{} = private constant [{} x i8] c\"{}\"",k,bytes.len(),bytes.iter().map(|b|format!("\\{:02X}",b)).collect::<String>()));
    return Ok((format!("@str{}",k),bytes.len().to_string(),false));
   }
   match e {
+   Expr::Call(n,args) if proc_tree && is_builtin(n,"procname")=>{
+    let frame=self.proc_lookup(args)?;
+    let ptr=self.read_proc_field(&frame,1);let len=self.read_proc_field(&frame,2);
+    Ok((ptr,len,false))
+   },
    Expr::Var(n) if self.owned.contains_key(n) => {
     let (ps,ls,_)=self.owned[n].clone();
     let p=self.tmp();self.line(format!("{} = load ptr, ptr {}",p,ps));
@@ -562,8 +647,8 @@ impl Ir {
     Ok((p,l,false))
    },
    Expr::Bin(op,a,b) if *op=='+' => {
-    let (ap,al,aown)=self.print_strval(a)?;
-    let (bp,bl,bown)=self.print_strval(b)?;
+    let (ap,al,aown)=self.print_strval(a,proc_tree)?;
+    let (bp,bl,bown)=self.print_strval(b,proc_tree)?;
     let r=self.tmp();
     self.line(format!("{} = call ptr @rt_strcat(ptr {}, i64 {}, ptr {}, i64 {})",r,ap,al,bp,bl));
     if aown {self.line(format!("call void @rt_freestr(ptr {})",ap));}
@@ -599,6 +684,12 @@ impl Ir {
   let mut decimal_items=std::collections::BTreeMap::new();
   let mut print_temps: Vec<(usize,String)>=Vec::new();
   for e in es {
+   if self.proc_stack && output==Output::Formatted && Self::proc_print_tree(e)==Some(true) {
+    let (v,l,own)=self.print_strval(e,true)?;
+    vals.push((v.clone(),Some(l),false));
+    if own {print_temps.push((vals.len()-1,v));}
+    continue;
+   }
    if statement && LLVM_STRING_COPY.with(|v|v.get()) && self.linux_console() && !uses_macro_runtime()
       && EXTERNS.with(|v|v.borrow().is_empty()) {
     let decimal=match e {Expr::Var(n)=>self.print_decimals.get(n).copied(), _=>print_decimal(e)};
@@ -627,7 +718,7 @@ impl Ir {
    // after its own item prints; list order and the evaluate-all-before-print
    // protocol are unchanged.
    if self.print_string_concat(e) {
-    let (v,l,own)=self.print_strval(e)?;
+    let (v,l,own)=self.print_strval(e,false)?;
     vals.push((v.clone(),Some(l),false));
     if own { print_temps.push((vals.len()-1,v)); }
     continue
@@ -831,6 +922,12 @@ impl Ir {
    let h=self.lab();let body=self.lab();let inc=self.lab();let store=self.lab();let end=self.lab();
    self.line(format!("br label %{}",h));self.block(&h);
    // TO precedes STEP at every condition; STEP may have effects on counter.
+   // The procedure line of repeated TO/STEP calls is outside this cut.
+   if self.proc_stack {
+    let mut calls=false;
+    for expr in [b,step] {visit_expr_ref(expr,&mut |e|calls |= matches!(e,Expr::Call(..)));}
+    if calls {return Err("LLVM scalar: procedure stack with calls in FOR TO/STEP is not supported".into());}
+   }
    let bound=self.expr(b)?;let delta=self.expr(step)?;
    let v=self.tmp();self.line(format!("{} = load i64, ptr {}",v,p));
    let pos=self.tmp();self.line(format!("{} = icmp sge i64 {}, 0",pos,delta));
@@ -956,10 +1053,25 @@ pub fn emit(funcs:&[Func],sigs:&[Sig],target:Target,traced:bool)->Result<String,
  let mut voids:std::collections::BTreeSet<String>=funcs.iter().filter(|f|f.name!="main"&&sigs.iter().any(|s|s.name==f.name&&s.ret==Some(Ty::Dyn))&&nil_only_body(&f.stmts)==Some(true)).map(|f|f.name.clone()).collect();
  let darrlits=discarded_arrlit_returns(funcs,sigs);
  for n in &darrlits {voids.insert(n.clone());}
- for f in funcs{check_effect_uses(&f.stmts,&voids)?;}
+ // Preserve the old constant ProcLine(0) path and the IR of programs
+ // without stack queries. Start with closed Linux x86-64 function calls.
+ let mut proc_stack=false;
+ let mut blocks=false;
+ for f in funcs {
+  visit_stmts_ref(&f.stmts,&mut |_|{},&mut |e|match e {
+   Expr::Call(n,args) if is_builtin(n,"procname") || (is_builtin(n,"procline") && !(args.is_empty()||matches!(&args[..],[Expr::Int(v)] if v=="0")))=>proc_stack=true,
+   Expr::BlockLit(..)=>blocks=true,
+   _=>{},
+  });
+ }
+ proc_stack &= target==Target::Linux && cfg!(all(target_os="linux",target_arch="x86_64"));
+ if proc_stack && (blocks || THREADS.with(|v|v.get()) || uses_macro_runtime() || EXTERNS.with(|v|!v.borrow().is_empty()) || funcs.iter().any(|f|f.init || f.name.contains("__br"))) {
+  return Err("LLVM scalar: ProcName/ProcLine stack queries require closed, single-threaded function calls".into());
+ }
+ for f in funcs{check_effect_uses(&f.stmts,&voids,proc_stack)?;}
  let literal_effect=literal_effect_binding(funcs,sigs,&voids);
  for s in sigs{if (!literal_effect.as_ref().is_some_and(|(f,_)|f==&s.name) && !s.params.iter().all(|t|matches!(t,Ty::I64|Ty::Bool))) || (!matches!(s.ret,None|Some(Ty::I64)|Some(Ty::Bool))&&!voids.contains(&s.name)){return Err("LLVM scalar: only I64/logical scalar signatures supported".into())}}
- let mut ir=Ir{print_decimals:Default::default(),discard_slots:Default::default(),closed_block:None,literal_effect,trace_texts:Default::default(),strings:Default::default(),windows:matches!(target,Target::Windows),voids,void_return:false,out:String::new(),n:0,label:0,vars:Default::default(),arrays:Default::default(),asz:Default::default(),globals:Vec::new(),allocas:Vec::new(),sig_names:funcs.iter().map(|f|f.name.clone()).collect(),bool_returns:sigs.iter().filter(|s|matches!(s.ret,Some(Ty::Bool))).map(|s|s.name.clone()).collect(),bools:Default::default(),traced,frame:String::new(),fname:String::new(),current_line:0,loops:Vec::new(),owned:Default::default(),owned_preset:Default::default()};
+ let mut ir=Ir{print_decimals:Default::default(),discard_slots:Default::default(),closed_block:None,literal_effect,trace_texts:Default::default(),strings:Default::default(),windows:matches!(target,Target::Windows),voids,void_return:false,out:String::new(),n:0,label:0,vars:Default::default(),arrays:Default::default(),asz:Default::default(),globals:Vec::new(),allocas:Vec::new(),sig_names:funcs.iter().map(|f|f.name.clone()).collect(),bool_returns:sigs.iter().filter(|s|matches!(s.ret,Some(Ty::Bool))).map(|s|s.name.clone()).collect(),bools:Default::default(),traced,frame:String::new(),proc_stack,proc_frame:String::new(),fname:String::new(),current_line:0,loops:Vec::new(),owned:Default::default(),owned_preset:Default::default()};
  for f in funcs{ir.print_decimals=immutable_print_decimals(f);ir.discard_slots=discarded_literal_slots(f);ir.closed_block=closed_output_block(f);ir.strings.clear();ir.vars.clear();ir.arrays.clear();ir.asz.clear();ir.bools.clear();ir.allocas.clear();ir.owned.clear();
  // Slot-based string locals (B-str slice): a local whose sole declaration
  // initializes it from a constant string tree and that is assigned again
@@ -1013,6 +1125,7 @@ ir.fname=f.name.clone();ir.void_return=ir.voids.contains(&f.name);let begin=ir.o
  // the entry mark and omit the duplicate for statement zero only. The
  // intervening parameter setup contains only i64 allocas and stores;
  // nested blocks retain their own marks and every frame remains linked.
+ ir.link_proc();
  ir.trace_at(f.stmts.first().map(stmt_line).unwrap_or(0));
  for n in params{let p=ir.tmp();ir.line(format!("{} = alloca i64",p));ir.vars.insert(n.clone(),p);}for(i,p)in params.iter().enumerate(){if matches!(sigs.iter().find(|s|s.name==f.name).unwrap().params[i],Ty::Bool){ir.bools.insert(p.clone());}let ptr=ir.ptr(p)?;ir.line(format!("store i64 %arg{}, ptr {}",i,ptr));}if !if elided {false} else {ir.stmts_with_entry_mark(&f.stmts,traced && f.name!="main")?}{ir.free_owned();ir.unlink();ir.line(if ir.void_return{"ret void".into()}else{"ret i64 0".into()});}let idx=begin+ir.out[begin..].find("entry:\n").unwrap()+7;ir.out.insert_str(idx,&ir.allocas.concat());ir.out.push_str("}\n");}
  // The experimental AOT linker includes the trace global in this executable; no DSO runtime.
@@ -1021,5 +1134,6 @@ ir.fname=f.name.clone();ir.void_return=ir.voids.contains(&f.name);let begin=ir.o
  let err_decl=[("estr","ptr, i64"),("esep",""),("eint","i64"),("ecomputed","i64")].iter()
   .filter(|(name,_)|ir.out.contains(&format!("call void @rt_{}(",name)))
   .map(|(name,args)|format!("declare void @rt_{}({})\n",name,args)).collect::<String>();
- Ok(format!("{}\n{}\n{copy_decl}{decimal_decl}{err_decl}@hbc_trace_top = external dso_local global ptr\ndeclare void @rt_inc_error() noreturn\ndeclare void @rt_bound_error() noreturn\ndeclare void @rt_console_begin()\ndeclare void @rt_console_end()\ndeclare void @rt_nl()\ndeclare void @rt_sep()\ndeclare void @rt_str(ptr, i64)\ndeclare void @rt_pstrt(ptr, i64)\ndeclare void @rt_pflush()\ndeclare void @rt_pdrop()\ndeclare void @rt_psep()\ndeclare void @rt_int(i64)\ndeclare void @rt_computed(i64)\ndeclare ptr @rt_strcat(ptr, i64, ptr, i64)\ndeclare void @rt_freestr(ptr)\ndeclare {{i64,i1}} @llvm.sadd.with.overflow.i64(i64,i64)\n",ir.globals.join("\n"),ir.out))
+ let proc_ir=if proc_stack {include_str!("llvm_scalar_proc.ll")}else{""};
+ Ok(format!("{proc_ir}{}\n{}\n{copy_decl}{decimal_decl}{err_decl}@hbc_trace_top = external dso_local global ptr\ndeclare void @rt_inc_error() noreturn\ndeclare void @rt_bound_error() noreturn\ndeclare void @rt_console_begin()\ndeclare void @rt_console_end()\ndeclare void @rt_nl()\ndeclare void @rt_sep()\ndeclare void @rt_str(ptr, i64)\ndeclare void @rt_pstrt(ptr, i64)\ndeclare void @rt_pflush()\ndeclare void @rt_pdrop()\ndeclare void @rt_psep()\ndeclare void @rt_int(i64)\ndeclare void @rt_computed(i64)\ndeclare ptr @rt_strcat(ptr, i64, ptr, i64)\ndeclare void @rt_freestr(ptr)\ndeclare {{i64,i1}} @llvm.sadd.with.overflow.i64(i64,i64)\n",ir.globals.join("\n"),ir.out))
 }
