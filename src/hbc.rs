@@ -8986,6 +8986,7 @@ enum Target { Linux, Windows }
 mod llvm_scalar;
 mod llvm_dyn_f1;
 mod llvm_dyn_borrow;
+mod llvm_closed_matrix;
 
 // Persistent root values may not escape. Explicit @root calls use the
 // distinct stable-root reference category discovered above; owned Dyn
@@ -9108,6 +9109,7 @@ fn real_main() {
     let mut llvm_dyn_f7 = false;
     let mut llvm_dyn_f8 = false;
     let mut llvm_dyn_borrow = false;
+    let mut llvm_closed_matrix = false;
     let mut no_escape = false;
     let mut no_arena = false;
     let mut no_prune = false;
@@ -9151,6 +9153,7 @@ fn real_main() {
             "--experimental-llvm-dyn-f7" => llvm_dyn_f7 = true,
             "--experimental-llvm-dyn-f8" => llvm_dyn_f8 = true,
             "--experimental-llvm-dyn-borrow" => llvm_dyn_borrow = true,
+            "--experimental-llvm-closed-matrix" => llvm_closed_matrix = true,
             "-D" | "-d" => { ai += 1; match args.get(ai) {Some(v)=>cli_defines.push(v.clone()),None=>{eprintln!("error: -D needs a definition");process::exit(2);}} }
             _ if a.starts_with("-D") || a.starts_with("-d") => cli_defines.push(a[2..].to_string()),
             "-I" => { ai += 1; incdirs.push(args.get(ai).expect("-I needs a directory").clone()); }
@@ -9205,6 +9208,12 @@ fn real_main() {
             process::exit(2);
         }
         pos.push(&default_output);
+    }
+    if llvm_closed_matrix && (!llvm || target != Target::Linux || macho || macho_arm64
+        || !cfg!(all(target_os="linux", target_arch="x86_64")) || external_as || !with_files.is_empty()
+        || llvm_dyn_borrow || [llvm_dyn_f1, llvm_dyn_f2, llvm_dyn_f3, llvm_dyn_f4, llvm_dyn_f5, llvm_dyn_f6, llvm_dyn_f7, llvm_dyn_f8].into_iter().any(|f| f)) {
+        eprintln!("error: --experimental-llvm-closed-matrix requires its own LLVM profile, one input, and Linux x86-64 host and target");
+        process::exit(1);
     }
     let dyn_slice = if llvm_dyn_borrow { "borrow" } else if llvm_dyn_f8 { "F8" } else if llvm_dyn_f7 { "F7" } else if llvm_dyn_f6 { "F6" } else if llvm_dyn_f5 { "F5" } else if llvm_dyn_f4 { "F4" } else if llvm_dyn_f3 { "F3" } else if llvm_dyn_f2 { "F2" } else { "F1" };
     if [llvm_dyn_f1, llvm_dyn_f2, llvm_dyn_f3, llvm_dyn_f4, llvm_dyn_f5, llvm_dyn_f6, llvm_dyn_f7, llvm_dyn_f8, llvm_dyn_borrow].into_iter().filter(|&flag| flag).count() > 1 {
@@ -9280,6 +9289,14 @@ fn real_main() {
     if llvm && pre.has_bare_text {
         eprintln!("error: LLVM scalar: bare TEXT literal streams require exact terminal presentation outside this increment");
         process::exit(1);
+    }
+
+    if llvm_closed_matrix {
+        llvm_closed_matrix::compile(&src, &pre.origins, pos[1], llvm_trace).unwrap_or_else(|e| {
+            eprintln!("error: LLVM closed matrix: {}", e);
+            process::exit(1);
+        });
+        return;
     }
 
     if llvm_dyn_borrow {
