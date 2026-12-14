@@ -8989,6 +8989,7 @@ mod llvm_scalar;
 mod llvm_dyn_f1;
 mod llvm_dyn_borrow;
 mod llvm_closed_matrix;
+mod llvm_closed_init;
 
 // Persistent root values may not escape. Explicit @root calls use the
 // distinct stable-root reference category discovered above; owned Dyn
@@ -9103,6 +9104,7 @@ fn real_main() {
     let mut instrument = false;
     let mut llvm = false;
     let mut llvm_closed_static_eval = false;
+    let mut llvm_closed_init = false;
     let mut llvm_dyn_f1 = false;
     let mut llvm_dyn_f2 = false;
     let mut llvm_dyn_f3 = false;
@@ -9148,6 +9150,7 @@ fn real_main() {
             "--experimental-llvm" => llvm = true,
             "--experimental-llvm-no-trace" => {llvm = true; llvm_trace = false;},
             "--experimental-llvm-closed-static-eval" => llvm_closed_static_eval = true,
+            "--experimental-llvm-closed-init" => llvm_closed_init = true,
             "--experimental-llvm-dyn-f1" => llvm_dyn_f1 = true,
             "--experimental-llvm-dyn-f2" => llvm_dyn_f2 = true,
             "--experimental-llvm-dyn-f3" => llvm_dyn_f3 = true,
@@ -9212,6 +9215,13 @@ fn real_main() {
             process::exit(2);
         }
         pos.push(&default_output);
+    }
+    if llvm_closed_init && (!llvm || target != Target::Linux || macho || macho_arm64
+        || !cfg!(all(target_os="linux", target_arch="x86_64")) || external_as || !with_files.is_empty()
+        || llvm_dyn_borrow || llvm_closed_matrix || llvm_closed_static_eval
+        || [llvm_dyn_f1, llvm_dyn_f2, llvm_dyn_f3, llvm_dyn_f4, llvm_dyn_f5, llvm_dyn_f6, llvm_dyn_f7, llvm_dyn_f8].into_iter().any(|f| f)) {
+        eprintln!("error: --experimental-llvm-closed-init requires its own LLVM profile, one input, and Linux x86-64 host and target");
+        process::exit(1);
     }
     if llvm_closed_static_eval {
         if !llvm || target != Target::Linux || !cfg!(all(target_os="linux", target_arch="x86_64"))
@@ -9330,6 +9340,13 @@ fn real_main() {
         return;
     }
 
+    if llvm_closed_init {
+        if let Err(msg) = llvm_closed_init::check_source(&src) {
+            eprintln!("error: {}", msg);
+            process::exit(1);
+        }
+    }
+
     // S16: Memory(n) is the pinned build's constant table (oracle probes m1/m2).
     // Appended as an ordinary user FUNCTION only when the program calls
     // Memory( and does not define its own, so every other program is unchanged.
@@ -9396,6 +9413,12 @@ fn real_main() {
                 eprintln!("error: function `{}` is defined in more than one input unit (Harbour link-time duplicate symbol)", f.name);
                 process::exit(1);
             }
+        }
+    }
+    if llvm_closed_init {
+        if let Err(msg) = llvm_closed_init::lower(&mut prog) {
+            eprintln!("error: {}", msg);
+            process::exit(1);
         }
     }
     let (mut funcs, externs, prog_has_externs, generated_hex_allowed) = real_main_prepare::real_main_prepare(prog, macho, macho_arm64, llvm, target, hash_case_mode);
