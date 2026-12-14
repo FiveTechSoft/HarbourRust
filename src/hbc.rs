@@ -8985,6 +8985,7 @@ enum Target { Linux, Windows }
 #[path = "llvm_scalar.rs"]
 mod llvm_scalar;
 mod llvm_dyn_f1;
+mod llvm_dyn_borrow;
 
 // Persistent root values may not escape. Explicit @root calls use the
 // distinct stable-root reference category discovered above; owned Dyn
@@ -9106,6 +9107,7 @@ fn real_main() {
     let mut llvm_dyn_f6 = false;
     let mut llvm_dyn_f7 = false;
     let mut llvm_dyn_f8 = false;
+    let mut llvm_dyn_borrow = false;
     let mut no_escape = false;
     let mut no_arena = false;
     let mut no_prune = false;
@@ -9148,6 +9150,7 @@ fn real_main() {
             "--experimental-llvm-dyn-f6" => llvm_dyn_f6 = true,
             "--experimental-llvm-dyn-f7" => llvm_dyn_f7 = true,
             "--experimental-llvm-dyn-f8" => llvm_dyn_f8 = true,
+            "--experimental-llvm-dyn-borrow" => llvm_dyn_borrow = true,
             "-D" | "-d" => { ai += 1; match args.get(ai) {Some(v)=>cli_defines.push(v.clone()),None=>{eprintln!("error: -D needs a definition");process::exit(2);}} }
             _ if a.starts_with("-D") || a.starts_with("-d") => cli_defines.push(a[2..].to_string()),
             "-I" => { ai += 1; incdirs.push(args.get(ai).expect("-I needs a directory").clone()); }
@@ -9203,12 +9206,13 @@ fn real_main() {
         }
         pos.push(&default_output);
     }
-    let dyn_slice = if llvm_dyn_f8 { "F8" } else if llvm_dyn_f7 { "F7" } else if llvm_dyn_f6 { "F6" } else if llvm_dyn_f5 { "F5" } else if llvm_dyn_f4 { "F4" } else if llvm_dyn_f3 { "F3" } else if llvm_dyn_f2 { "F2" } else { "F1" };
-    if [llvm_dyn_f1, llvm_dyn_f2, llvm_dyn_f3, llvm_dyn_f4, llvm_dyn_f5, llvm_dyn_f6, llvm_dyn_f7, llvm_dyn_f8].into_iter().filter(|&flag| flag).count() > 1 {
-        eprintln!("error: choose only one LLVM Dyn slice (F1 through F8)");
+    let dyn_slice = if llvm_dyn_borrow { "borrow" } else if llvm_dyn_f8 { "F8" } else if llvm_dyn_f7 { "F7" } else if llvm_dyn_f6 { "F6" } else if llvm_dyn_f5 { "F5" } else if llvm_dyn_f4 { "F4" } else if llvm_dyn_f3 { "F3" } else if llvm_dyn_f2 { "F2" } else { "F1" };
+    if [llvm_dyn_f1, llvm_dyn_f2, llvm_dyn_f3, llvm_dyn_f4, llvm_dyn_f5, llvm_dyn_f6, llvm_dyn_f7, llvm_dyn_f8, llvm_dyn_borrow].into_iter().filter(|&flag| flag).count() > 1 {
+        if llvm_dyn_borrow { eprintln!("error: --experimental-llvm-dyn-borrow cannot be combined with an F1 through F8 slice"); }
+        else { eprintln!("error: choose only one LLVM Dyn slice (F1 through F8)"); }
         process::exit(1);
     }
-    if (llvm_dyn_f1 || llvm_dyn_f2 || llvm_dyn_f3 || llvm_dyn_f4 || llvm_dyn_f5 || llvm_dyn_f6 || llvm_dyn_f7 || llvm_dyn_f8) && (!llvm || target != Target::Linux || macho || macho_arm64
+    if (llvm_dyn_borrow || llvm_dyn_f1 || llvm_dyn_f2 || llvm_dyn_f3 || llvm_dyn_f4 || llvm_dyn_f5 || llvm_dyn_f6 || llvm_dyn_f7 || llvm_dyn_f8) && (!llvm || target != Target::Linux || macho || macho_arm64
         || !cfg!(all(target_os="linux", target_arch="x86_64")) || external_as || !with_files.is_empty()) {
         eprintln!("error: LLVM Dyn {} requires --experimental-llvm[-no-trace], one input, and Linux x86-64 host and target", dyn_slice);
         process::exit(1);
@@ -9276,6 +9280,14 @@ fn real_main() {
     if llvm && pre.has_bare_text {
         eprintln!("error: LLVM scalar: bare TEXT literal streams require exact terminal presentation outside this increment");
         process::exit(1);
+    }
+
+    if llvm_dyn_borrow {
+        llvm_dyn_borrow::compile(&src, &pre.origins, pos[1], llvm_trace).unwrap_or_else(|e| {
+            eprintln!("error: LLVM Dyn borrow: {}", e);
+            process::exit(1);
+        });
+        return;
     }
 
     if llvm_dyn_f1 || llvm_dyn_f2 || llvm_dyn_f3 || llvm_dyn_f4 || llvm_dyn_f5 || llvm_dyn_f6 || llvm_dyn_f7 || llvm_dyn_f8 {
