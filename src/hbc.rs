@@ -508,6 +508,7 @@ thread_local! {
     static LLVM_CLOSED_STATIC_EVAL_USED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     static LLVM_CONSOLE_SIDECAR: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     // Direct string-local copies currently have a Linux x86-64 AOT helper.
+    static LLVM_CLOSED_SEQUENCES: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     static LLVM_STRING_COPY: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     static LLVM_NIL_STRING_LOCALS: std::cell::RefCell<std::collections::BTreeMap<String,std::collections::BTreeSet<String>>> = const { std::cell::RefCell::new(std::collections::BTreeMap::new()) };
     static CURDIR_LINUX_NATIVE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
@@ -8991,6 +8992,7 @@ mod llvm_dyn_borrow;
 mod llvm_closed_matrix;
 mod llvm_closed_init;
 mod llvm_closed_digest;
+mod llvm_closed_sequences;
 
 // Persistent root values may not escape. Explicit @root calls use the
 // distinct stable-root reference category discovered above; owned Dyn
@@ -9107,6 +9109,7 @@ fn real_main() {
     let mut llvm_closed_static_eval = false;
     let mut llvm_closed_init = false;
     let mut llvm_closed_digest = false;
+    let mut llvm_closed_sequences = false;
     let mut llvm_dyn_f1 = false;
     let mut llvm_dyn_f2 = false;
     let mut llvm_dyn_f3 = false;
@@ -9154,6 +9157,7 @@ fn real_main() {
             "--experimental-llvm-closed-static-eval" => llvm_closed_static_eval = true,
             "--experimental-llvm-closed-init" => llvm_closed_init = true,
             "--experimental-llvm-closed-digest" => llvm_closed_digest = true,
+            "--experimental-llvm-closed-sequences" => llvm_closed_sequences = true,
             "--experimental-llvm-dyn-f1" => llvm_dyn_f1 = true,
             "--experimental-llvm-dyn-f2" => llvm_dyn_f2 = true,
             "--experimental-llvm-dyn-f3" => llvm_dyn_f3 = true,
@@ -9218,6 +9222,16 @@ fn real_main() {
             process::exit(2);
         }
         pos.push(&default_output);
+    }
+    if llvm_closed_sequences {
+        if !llvm || target != Target::Linux || macho || macho_arm64 || external_as || !with_files.is_empty()
+            || !cfg!(all(target_os="linux", target_arch="x86_64"))
+            || llvm_dyn_borrow || llvm_closed_matrix || llvm_closed_static_eval || llvm_closed_init || llvm_closed_digest
+            || [llvm_dyn_f1, llvm_dyn_f2, llvm_dyn_f3, llvm_dyn_f4, llvm_dyn_f5, llvm_dyn_f6, llvm_dyn_f7, llvm_dyn_f8].into_iter().any(|f| f) {
+            eprintln!("error: closed sequences requires its own LLVM profile, one input, Linux x86-64");
+            process::exit(1);
+        }
+        LLVM_CLOSED_SEQUENCES.with(|f|f.set(true));
     }
     if llvm_closed_digest && (!llvm || target != Target::Linux || macho || macho_arm64
         || !cfg!(all(target_os="linux", target_arch="x86_64")) || external_as || !with_files.is_empty()

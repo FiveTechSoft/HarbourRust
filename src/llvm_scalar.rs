@@ -508,6 +508,7 @@ impl Ir {
  fn effect(&mut self,e:&Expr)->Result<(),String>{
   match e {
    Expr::Nil=>Ok(()),
+   Expr::Str(_) if LLVM_CLOSED_SEQUENCES.with(|v|v.get())=>Ok(()),
    Expr::Call(n,_) if self.literal_effect.as_ref().is_some_and(|(f,_)|f==n)=>{
     self.line(format!("call void @ll_{}()",n));Ok(())
    },
@@ -534,9 +535,12 @@ impl Ir {
  fn linux_console(&self)->bool {cfg!(target_os="linux") && !self.windows && !THREADS.with(|v|v.get())}
  // Print-only tree proof checks both arms before any selection lowering.
  fn printable_constant_tree(&self,e:&Expr)->bool {
-  self.borrowed_constant_tree(e).is_some() || matches!(e,Expr::Call(n,a) if is_builtin(n,"iif") && a.len()==3 && self.printable_constant_tree(&a[1]) && self.printable_constant_tree(&a[2]))
+  (LLVM_CLOSED_SEQUENCES.with(|v|v.get()) && matches!(e, Expr::Seq(es) if matches!(es.split_last(),Some((last,prefix)) if prefix.iter().all(|x|matches!(x,Expr::Str(_))) && self.printable_constant_tree(last)))) || self.borrowed_constant_tree(e).is_some() || matches!(e,Expr::Call(n,a) if is_builtin(n,"iif") && a.len()==3 && self.printable_constant_tree(&a[1]) && self.printable_constant_tree(&a[2]))
  }
  fn print_constant_selection(&mut self,e:&Expr)->Result<(String,String),String>{
+  if LLVM_CLOSED_SEQUENCES.with(|v|v.get()) {
+   if let Expr::Seq(es)=e {if let Some((last,prefix))=es.split_last(){if prefix.iter().all(|x|matches!(x,Expr::Str(_))){return self.print_constant_selection(last);}}}
+  }
   if let Some(text)=self.borrowed_constant_tree(e){
    let k=self.globals.len();let bytes=text.as_bytes();
    self.globals.push(format!("@str{} = private constant [{} x i8] c\"{}\"",k,bytes.len(),bytes.iter().map(|b|format!("\\{:02X}",b)).collect::<String>()));
@@ -725,7 +729,7 @@ impl Ir {
    }
    // Nested print-only selection evaluates only the selected conditions.
    // Every leaf is statically borrowed, so no string value ABI is needed.
-   if matches!(e,Expr::Call(n,a) if is_builtin(n,"iif") && a.len()==3) && self.printable_constant_tree(e){
+   if (matches!(e,Expr::Call(n,a) if is_builtin(n,"iif") && a.len()==3) || (LLVM_CLOSED_SEQUENCES.with(|v|v.get()) && matches!(e,Expr::Seq(_)))) && self.printable_constant_tree(e){
     let (p,len)=self.print_constant_selection(e)?;vals.push((p,Some(len),false));continue
    }
    if self.isbool(e){
@@ -844,6 +848,9 @@ impl Ir {
     self.line(format!("store i64 0, ptr {}",p));self.vars.insert(n.clone(),p);
     continue
    }
+   if LLVM_CLOSED_SEQUENCES.with(|v|v.get()) && matches!(e,Expr::Nil) {
+    self.allocas.push(format!("  {} = alloca i64\n",p));self.vars.insert(n.clone(),p);continue
+   }
    if let Expr::ArrLit(items)=e {
     if items.iter().any(|e|matches!(e,Expr::Log(_)|Expr::ArrLit(_)|Expr::DArrNew)){
      return Err("LLVM scalar: tagged logical/mixed or nested array literals unsupported".into())
@@ -910,7 +917,7 @@ impl Ir {
     self.line(format!("store i64 {}, ptr {}",if own{"1"}else{"0"},fs));
    }
   },
-  Stmt::Assign(_,n,e)=>{if self.strings.contains_key(n){return Err("LLVM scalar: borrowed constant string reassignment unsupported".into())}if self.arrays.contains_key(n){return Err(format!("LLVM scalar: whole-array assignment `{}` unsupported",n))}if self.isbool(e){self.bools.insert(n.clone());}let v=self.expr(e)?;let p=self.ptr(n)?;self.line(format!("store i64 {}, ptr {}",v,p));},
+  Stmt::Assign(_,n,e)=>{if self.strings.contains_key(n){return Err("LLVM scalar: borrowed constant string reassignment unsupported".into())}if self.arrays.contains_key(n){return Err(format!("LLVM scalar: whole-array assignment `{}` unsupported",n))}let logical=self.isbool(e);if logical{self.bools.insert(n.clone());}let v=self.expr(e)?;if LLVM_CLOSED_SEQUENCES.with(|v|v.get()) {if logical{self.bools.insert(n.clone());}else{self.bools.remove(n);}}let p=self.ptr(n)?;self.line(format!("store i64 {}, ptr {}",v,p));},
   Stmt::Ret(_,e)=>{if self.void_return{if e.is_some(){return Err("LLVM scalar: value return in NIL-only effect function".into())}self.free_owned();self.unlink();self.line("ret void".into());}else{let v=if let Some(e)=e{self.expr(e)?}else{"0".into()};self.free_owned();self.unlink();self.line(format!("ret i64 {}",v));}self.check_dead(&ss[si+1..])?;return Ok(true)},
   Stmt::Print(_,es,inline)=>{self.print_items_impl(es,*inline,Output::Formatted,true)?;},
   Stmt::If(_,c,a,b)=>{let c=self.cond(c)?;let t=self.lab();let f=self.lab();let end=self.lab();self.line(format!("br i1 {}, label %{}, label %{}",c,t,f));self.block(&t);let ta=self.stmts(a)?;if !ta{self.line(format!("br label %{}",end));}self.block(&f);let tb=self.stmts(b)?;if !tb{self.line(format!("br label %{}",end));}if ta&&tb{self.check_dead(&ss[si+1..])?;return Ok(true)}self.block(&end);},
@@ -1050,6 +1057,7 @@ fn discarded_arrlit_returns(funcs:&[Func], sigs:&[Sig]) -> std::collections::BTr
  out
 }
 pub fn emit(funcs:&[Func],sigs:&[Sig],target:Target,traced:bool)->Result<String,String>{
+ if LLVM_CLOSED_SEQUENCES.with(|v|v.get()) {llvm_closed_sequences::validate(funcs)?;}
  let mut voids:std::collections::BTreeSet<String>=funcs.iter().filter(|f|f.name!="main"&&sigs.iter().any(|s|s.name==f.name&&s.ret==Some(Ty::Dyn))&&nil_only_body(&f.stmts)==Some(true)).map(|f|f.name.clone()).collect();
  let darrlits=discarded_arrlit_returns(funcs,sigs);
  for n in &darrlits {voids.insert(n.clone());}
