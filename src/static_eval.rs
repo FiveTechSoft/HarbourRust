@@ -24,7 +24,7 @@ fn eval_arg(e: &Expr) -> Option<&str> {
 // the source has no call. Leave such units to the normal STATIC guard.
 const VM_HOOKS: &[&str] = &["_appmain", "__dbgentry", "__hbvminit", "__sethelpk", "errorsys"];
 
-pub(crate) fn lower(funcs: &mut [Func], slots: &mut Vec<(usize, String, Expr, usize)>, memvars: &[String]) -> bool {
+pub(crate) fn lower(funcs: &mut [Func], slots: &mut Vec<(usize, String, Expr, usize)>, memvars: &[String], llvm: bool) -> bool {
     // The whole unit is closed: no other consumer can see block identity,
     // install an error callback, or inspect a frame while a block executes.
     let mut names = HashSet::new();
@@ -47,11 +47,18 @@ pub(crate) fn lower(funcs: &mut [Func], slots: &mut Vec<(usize, String, Expr, us
     })) { return false; }
     let blocks: HashMap<_, _> = slots.iter().map(|(_, n, e, _)| (n.as_str(), e)).collect();
     let leaf_names: HashSet<_> = leaves.map(|f| f.name.as_str()).collect();
+    // The earlier whole-unit checks rule out observers other than the
+    // matched Eval sites. For LLVM, carry the last literal binding to
+    // those sites; the closed program does not need a runtime memvar.
+    let mut public_value = None;
     let mut public_ready = false;
     let mut used = HashSet::new();
     for st in &mut entry.stmts {
         match st {
-            Stmt::MemvarSet(_, false, n, e) if text(e) && memvars == [n.as_str()] => { public_ready = true; }
+            Stmt::MemvarSet(_, false, n, e) if text(e) && memvars == [n.as_str()] => {
+                public_ready = true;
+                if llvm { public_value = Some(e.clone()); }
+            }
             Stmt::CallStmt(_, e) => {
                 let Some(key) = eval_arg(e) else { return false };
                 let Some(Expr::BlockLit(_, _, body)) = blocks.get(key) else { return false };
@@ -67,13 +74,19 @@ pub(crate) fn lower(funcs: &mut [Func], slots: &mut Vec<(usize, String, Expr, us
                 // Keep lookup at the original Eval site, not at static initialization.
                 if !public_ready || memvars != [n.as_str()] { return false; }
                 used.insert(key.to_string());
-                *e = Expr::Call(INTERNAL_MEMVAR_READ.into(), vec![Expr::Str(n.clone())]);
+                *e = if llvm {
+                    let Some(value) = &public_value else { return false };
+                    value.clone()
+                } else {
+                    Expr::Call(INTERNAL_MEMVAR_READ.into(), vec![Expr::Str(n.clone())])
+                };
             },
             Stmt::Ret(_, None | Some(Expr::Nil)) => {},
             _ => return false,
         }
     }
     if used.len() != slots.len() { return false; }
+    if llvm { entry.stmts.retain(|st| !matches!(st, Stmt::MemvarSet(..))); }
     slots.clear();
     true
 }

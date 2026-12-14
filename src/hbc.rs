@@ -504,6 +504,8 @@ thread_local! {
     static DIRMAKE_WIN: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     static DYN_SEND_LINUX: std::cell::Cell<bool> = const { std::cell::Cell::new(true) };
     static INKEY_WIN: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    static LLVM_CLOSED_STATIC_EVAL: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    static LLVM_CLOSED_STATIC_EVAL_USED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     static LLVM_CONSOLE_SIDECAR: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     // Direct string-local copies currently have a Linux x86-64 AOT helper.
     static LLVM_STRING_COPY: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
@@ -9100,6 +9102,7 @@ fn real_main() {
     let mut cli_defines: Vec<String> = Vec::new();
     let mut instrument = false;
     let mut llvm = false;
+    let mut llvm_closed_static_eval = false;
     let mut llvm_dyn_f1 = false;
     let mut llvm_dyn_f2 = false;
     let mut llvm_dyn_f3 = false;
@@ -9144,6 +9147,7 @@ fn real_main() {
             "--no-vas-arrays" => no_vas = true,
             "--experimental-llvm" => llvm = true,
             "--experimental-llvm-no-trace" => {llvm = true; llvm_trace = false;},
+            "--experimental-llvm-closed-static-eval" => llvm_closed_static_eval = true,
             "--experimental-llvm-dyn-f1" => llvm_dyn_f1 = true,
             "--experimental-llvm-dyn-f2" => llvm_dyn_f2 = true,
             "--experimental-llvm-dyn-f3" => llvm_dyn_f3 = true,
@@ -9208,6 +9212,17 @@ fn real_main() {
             process::exit(2);
         }
         pos.push(&default_output);
+    }
+    if llvm_closed_static_eval {
+        if !llvm || target != Target::Linux || !cfg!(all(target_os="linux", target_arch="x86_64"))
+            || macho || macho_arm64 || external_as || !with_files.is_empty()
+            || llvm_dyn_borrow || llvm_closed_matrix
+            || [llvm_dyn_f1, llvm_dyn_f2, llvm_dyn_f3, llvm_dyn_f4, llvm_dyn_f5, llvm_dyn_f6, llvm_dyn_f7, llvm_dyn_f8].into_iter().any(|f| f)
+        {
+            eprintln!("error: --experimental-llvm-closed-static-eval requires its own LLVM profile, one input, and Linux x86-64 host and target");
+            process::exit(1);
+        }
+        LLVM_CLOSED_STATIC_EVAL.with(|v|v.set(true));
     }
     if llvm_closed_matrix && (!llvm || target != Target::Linux || macho || macho_arm64
         || !cfg!(all(target_os="linux", target_arch="x86_64")) || external_as || !with_files.is_empty()
@@ -9338,6 +9353,10 @@ fn real_main() {
         Ok(p) => p,
         Err(msg) => { eprintln!("error: {}", msg); process::exit(1); }
     };
+    if llvm_closed_static_eval && !LLVM_CLOSED_STATIC_EVAL_USED.with(|v|v.get()) {
+        eprintln!("error: LLVM closed STATIC Eval requires a proven closed module block");
+        process::exit(1);
+    }
     if AIDX_USED.with(|c| c.get()) {
         src.push_str(&format!("\nFUNCTION {}(a, i)\nRETURN a[i]\n", aidx_name));
         AIDX_USED.with(|c| c.set(false));

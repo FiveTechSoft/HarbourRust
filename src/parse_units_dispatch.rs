@@ -359,12 +359,14 @@ for (ln, sym) in &requests {
     }
 }
 if let Some(line) = module_slots.iter().find_map(|(line, _, v, _)| matches!(v, Expr::BlockLit(..)).then_some(*line)) {
+    let llvm_static_eval = super::LLVM_CLOSED_STATIC_EVAL.with(|v| v.get());
     let allowed_unit = single_unit && explicit_public_main && !has_macro && !complex_file_memvar
-        && CURDIR_LINUX_NATIVE.with(|v| v.get()) && classes.is_empty() && methods.is_empty()
+        && (CURDIR_LINUX_NATIVE.with(|v| v.get()) || llvm_static_eval) && classes.is_empty() && methods.is_empty()
         && requests.is_empty() && externs.is_empty();
-    if !allowed_unit || !static_eval::lower(&mut funcs, &mut module_slots, &file_memvars) {
+    if !allowed_unit || !static_eval::lower(&mut funcs, &mut module_slots, &file_memvars, llvm_static_eval) {
         return Err(static_eval::diagnostic(line));
     }
+    if llvm_static_eval { super::LLVM_CLOSED_STATIC_EVAL_USED.with(|v| v.set(true)); }
 }
 if unit_static_mode && super::func_unit_ambiguous() && !module_slots.is_empty() {
     // Two units define the same function or method name and a module
