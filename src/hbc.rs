@@ -258,6 +258,16 @@ mod cg_expr_dispatch;
 mod emit_sarr_desc_dispatch;
 mod cg_hb_at_dispatch;
 mod cg_round_discard_arg_dispatch;
+mod fd1_floaty_dispatch;
+mod rewrite_field_expr_dispatch;
+mod cg_stmts_dispatch;
+mod str_dyn_fail_helper_dispatch;
+mod validate_persistent_dispatch;
+mod cg_sarr_index_dispatch;
+mod fd2_scan_float_assigns_dispatch;
+mod eval_hints_fn_dispatch;
+mod mark_stod_argv_dispatch;
+mod proc_metadata_needed_dispatch;
 mod check_stmt_ret_for;
 mod check_stmt_foreach_multi_loop;
 mod check_stmt_aaddsub_asizesub3;
@@ -883,36 +893,7 @@ fn trace_link(off: usize, strs: &mut Vec<String>, out: &mut String) {
 // expression/statement kind lands in the conservative `true` arm. Unknown
 // builtins, function references, Eval/macros and externs keep metadata enabled.
 fn proc_metadata_needed(funcs: &[Func], externs: bool) -> bool {
-    fn expr(e: &Expr, funcs: &[Func]) -> bool {
-        match e {
-            Expr::Int(_) | Expr::Float(..) | Expr::Str(_) | Expr::Log(_) | Expr::Nil | Expr::Var(_) => false,
-            Expr::Bin(_,a,b) | Expr::Cmp(_,a,b) | Expr::LAnd(a,b) | Expr::LOr(a,b) => expr(a,funcs)||expr(b,funcs),
-            Expr::LNot(a) | Expr::Set(_,a) => expr(a,funcs),
-            Expr::Call(id,args) => {
-                if ["procname", "procline", "eval"].iter().any(|n|is_builtin(id,n)) { return true; }
-                let direct = funcs.iter().any(|f| f.name == *id);
-                let safe_builtin = ["str", "len", "hb_ntos", "chr", "asc", "replicate", "space", "strtran", "substr", "upper", "lower", "left", "right", "at", "trim", "ltrim", "rtrim", "alltrim", "int", "abs", "padr", "valtype", "hb_eol", "empty", "round", "min", "max", "qout", "qqout", "outstd", "outerr", "padc", "rat", "stuff", "isdigit", "isalpha", "isupper", "islower", "strzero"].iter().any(|n|is_builtin(id,n));
-                (!direct && !safe_builtin) || args.iter().any(|a|expr(a,funcs))
-            }
-            _ => true,
-        }
-    }
-    fn stmts(ss:&[Stmt],funcs:&[Func])->bool {
-        ss.iter().any(|s|match s {
-            Stmt::Local(_,_,e)|Stmt::Static(_,_,e)|Stmt::Assign(_,_,e)|Stmt::CallStmt(_,e) => expr(e,funcs),
-            Stmt::Print(_,es,_) => es.iter().any(|e|expr(e,funcs)),
-            Stmt::Ret(_,e) => e.as_ref().map_or(false,|e|expr(e,funcs)),
-            Stmt::If(_,e,a,b) => expr(e,funcs)||stmts(a,funcs)||stmts(b,funcs),
-            Stmt::While(_,e,b) => expr(e,funcs)||stmts(b,funcs),
-            Stmt::For(_,_,a,b,c,ss) => expr(a,funcs)||expr(b,funcs)||expr(c,funcs)||stmts(ss,funcs),
-            Stmt::Try(_,b,c,f) => stmts(b,funcs)||c.as_ref().map_or(false,|(_,cb)|stmts(cb,funcs))||f.as_ref().map_or(false,|fb|stmts(fb,funcs)),
-            Stmt::CatchBind(..) => false,
-            Stmt::Break(_,e) => expr(e,funcs),
-            Stmt::Exit(_)|Stmt::Loop(_) => false,
-            _ => true,
-        })
-    }
-    externs || funcs.iter().any(|f| stmts(&f.stmts,funcs))
+    proc_metadata_needed_dispatch::proc_metadata_needed_dispatch(funcs, externs)
 }
 
 fn trace_unlink(off: usize, out: &mut String) {
@@ -1537,75 +1518,10 @@ const FD1_NONFLOAT_CALLS: &[&str] = &["qout", "qqout", "outstd", "outerr", "str"
 // The lhs is the identifier right before the operator (so `LOCAL d := .5` and `LOCAL a, d := .5` give `d`); the rhs ends
 // at `;`, `,` or the next assignment operator. A float expression has a decimal literal (`0.5`, `.5`) or `/`.
 fn fd2_scan_float_assigns(t: &str, out: &mut std::collections::HashSet<String>) {
-    let b = t.as_bytes();
-    let mut i = 0;
-    while i + 1 < b.len() {
-        let (oplen, divassign) = if b[i] == b':' && b[i + 1] == b'=' { (2, false) }
-            else if matches!(b[i], b'+' | b'-' | b'*' | b'%' | b'^') && b[i + 1] == b'=' { (2, false) }
-            else if b[i] == b'/' && b[i + 1] == b'=' { (2, true) }
-            else { i += 1; continue; };
-        // lhs identifier
-        let mut e = i;
-        while e > 0 && (b[e - 1] == b' ' || b[e - 1] == b'\t') { e -= 1; }
-        let mut st = e;
-        while st > 0 && (b[st - 1].is_ascii_alphanumeric() || b[st - 1] == b'_') { st -= 1; }
-        let lhs = &t[st..e];
-        // rhs
-        let mut r = i + oplen;
-        let rs = r;
-        let mut depth = 0i32;
-        while r < b.len() {
-            if b[r] == b'(' || b[r] == b'{' || b[r] == b'[' { depth += 1; }
-            if (b[r] == b')' || b[r] == b'}' || b[r] == b']') && depth > 0 { depth -= 1; }
-            if b[r] == b';' || (b[r] == b',' && depth == 0) { break; }
-            if r + 1 < b.len() && b[r + 1] == b'=' && matches!(b[r], b':' | b'+' | b'-' | b'*' | b'/' | b'%' | b'^') { break; }
-            r += 1;
-        }
-        let rhs = &t[rs..r];
-        let rb = rhs.as_bytes();
-        let mut fl = divassign || rhs.contains('/');
-        for k in 0..rb.len().saturating_sub(1) { if rb[k] == b'.' && rb[k + 1].is_ascii_digit() && (k == 0 || !(rb[k - 1].is_ascii_alphabetic() || rb[k - 1] == b'_')) { fl = true; } }
-        if fl && !lhs.is_empty() && !lhs.as_bytes()[0].is_ascii_digit() { out.insert(lhs.to_string()); }
-        i = r.max(i + oplen);
-    }
+    fd2_scan_float_assigns_dispatch::fd2_scan_float_assigns_dispatch(t, out)
 }
 fn fd1_floaty(src: &str) -> bool {
-    let l = src.to_lowercase();
-    if l.contains('/') || l.contains('^') || l.contains("**") { return true; }
-    // FD2d: a float can enter through a macro (`&("2"+"."+"5")`, measured silent) or a field/alias read (`->`, DBF): no float token is visible.
-    if l.contains('&') || l.contains("->") { return true; }
-    let b = l.as_bytes();
-    for i in 1..b.len().saturating_sub(1) { if b[i] == b'.' && b[i - 1].is_ascii_digit() && b[i + 1].is_ascii_digit() { return true; } }
-    // FD2d-3: `.5` (no digit before the dot) is a float literal too (measured: d := .5 gave a typed-integer path and a run-time Type error).
-    for i in 0..b.len().saturating_sub(1) { if b[i] == b'.' && b[i + 1].is_ascii_digit() && (i == 0 || !(b[i - 1].is_ascii_alphanumeric() || b[i - 1] == b'_')) { return true; } }
-    // identifier tokens
-    let mut toks: Vec<(usize, usize)> = Vec::new();
-    let mut i = 0;
-    while i < b.len() {
-        if b[i].is_ascii_alphabetic() || b[i] == b'_' {
-            let st = i;
-            while i < b.len() && (b[i].is_ascii_alphanumeric() || b[i] == b'_') { i += 1; }
-            toks.push((st, i));
-        } else { i += 1; }
-    }
-    let mut defined: std::collections::HashSet<&str> = std::collections::HashSet::new();
-    for w in 1..toks.len() {
-        let prev = &l[toks[w - 1].0..toks[w - 1].1];
-        if matches!(prev, "function" | "procedure" | "class") { defined.insert(&l[toks[w].0..toks[w].1]); }
-    }
-    for &(st, en) in &toks {
-        let mut k = en;
-        while k < b.len() && (b[k] == b' ' || b[k] == b'\t') { k += 1; }
-        if k >= b.len() || b[k] != b'(' { continue; }
-        if st > 0 && b[st - 1] == b':' { continue; }
-        let w = &l[st..en];
-        // FD1e: `METHOD name(` is a declaration, not a call, and it does not define a function that shadows a builtin.
-        { let pre = l[..st].trim_end(); let pb = pre.as_bytes();
-          if pre.ends_with("method") && (pb.len() == 6 || !(pb[pb.len() - 7].is_ascii_alphanumeric() || pb[pb.len() - 7] == b'_')) { continue; } }
-        if defined.contains(w) || FD1_NONFLOAT_CALLS.contains(&w) { continue; }
-        return true;
-    }
-    false
+    fd1_floaty_dispatch::fd1_floaty_dispatch(src)
 }
 
 // A bare `LOCAL cb` whose first mention is a top-level `cb := <block>` is a
@@ -1870,39 +1786,7 @@ fn cg_sarr_root(id: &str, off: usize, reg: &str, out: &mut String) {
 // down, then leave the final cell's BORROWED pair in rax/rdx. Numeric
 // labels 81/82 follow the sibling-arm pattern (each user emits its own).
 fn cg_sarr_index(id: &str, var_off: usize, ies: &[&Expr], env: &[CgLocal], sigs: &[Sig], strs: &mut Vec<String>, out: &mut String, target: Target) {
-    let n = ies.len();
-    for x in &ies[..n-1] {
-        if expr_ty::expr_ty(x, env, sigs) == Ty::Dyn {
-            cg_expr(x, env, sigs, strs, out, target);
-            out.push_str("    call hbc_dyn_to_i64\n");
-        } else {
-            cg_expr(x, env, sigs, strs, out, target);
-        }
-        out.push_str("    sub $16, %rsp\n    mov %rax, (%rsp)\n");
-    }
-    let last = ies[n-1];
-    if expr_ty::expr_ty(last, env, sigs) == Ty::Dyn {
-        cg_expr(last, env, sigs, strs, out, target);
-        out.push_str("    call hbc_dyn_to_i64\n");
-    } else {
-        cg_expr(last, env, sigs, strs, out, target);
-    }
-    // pop indices 1..n-1 into rcx, rdx, rsi (in order); rax = last index
-    let regs = ["%rcx", "%rdx", "%rsi"];
-    for (k, r) in regs.iter().enumerate().take(n-1) {
-        out.push_str(&format!("    mov {}(%rsp), {}\n", 16*(n-2-k), r));
-    }
-    if n > 1 { out.push_str(&format!("    add ${}, %rsp\n", 16*(n-1))); }
-    // root: guard tag 16, then walk
-    cg_sarr_root(id, var_off, "%r11", out);
-    for r in regs.iter().take(n-1) {
-        out.push_str(&format!("    cmp $1, {}\n    jl 81f\n    cmp (%r11), {}\n    jg 81f\n", r, r));
-        out.push_str(&format!("    mov 24(%r11), %r11\n    dec {}\n    shl $4, {}\n    add %r11, {}\n", r, r, r));
-        out.push_str(&format!("    @HBC_TAG_KIND@cmpq $16, ({})@HBC_TAG_END@\n    jne hbc_type_error\n    mov 8({}), %r11\n", r, r));
-    }
-    out.push_str("    cmp $1, %rax\n    jl 81f\n    cmp (%r11), %rax\n    jg 81f\n");
-    out.push_str("    mov 24(%r11), %r11\n    dec %rax\n    shl $4, %rax\n    add %r11, %rax\n    mov (%rax), %r11\n    mov 8(%rax), %rdx\n    mov %r11, %rax\n    jmp 82f\n");
-    out.push_str("81:\n    call hbc_bound_error\n82:\n");
+    cg_sarr_index_dispatch::cg_sarr_index_dispatch(id, var_off, ies, env, sigs, strs, out, target)
 }
 thread_local! {static FOR_LOCAL_NAMES: std::cell::RefCell<std::collections::HashSet<String>> = std::cell::RefCell::new(std::collections::HashSet::new());}
 thread_local! {static SCALAR_DYN_EMPTY_LOCALS: std::cell::RefCell<std::collections::HashSet<String>> = std::cell::RefCell::new(std::collections::HashSet::new());}
@@ -2513,41 +2397,7 @@ fn collect_declared(stmts: &[Stmt], out: &mut std::collections::HashSet<String>)
     }
 }
 fn rewrite_field_expr(e: &mut Expr, declared: &std::collections::HashSet<String>, shadows: &mut Vec<String>) {
-    match e {
-        Expr::Var(id) => {
-            if !declared.contains(id) && !shadows.iter().any(|x| x == id) {
-                let al = FIELD_MAP.with(|m| m.borrow().get(&id.to_ascii_lowercase()).cloned()).unwrap_or_default();
-                let mut a = vec![Expr::Str(id.clone())];
-                if !al.is_empty() { a.push(Expr::Str(al)); }
-                *e = Expr::Call("dbffieldref".to_string(), a);
-            }
-        }
-        // `(@x)` names stay as-is: declared variables read as borrows;
-        // undeclared ones fail at type_expr with the undefined-variable
-        // message (field-by-ref is outside S7).
-        Expr::RefEval(_) => {}
-        Expr::BlockLit(_, ps, es) => {
-            let base = shadows.len();
-            shadows.extend(ps.iter().cloned());
-            for x in es { rewrite_field_expr(x, declared, shadows); }
-            shadows.truncate(base);
-        }
-        Expr::Seq(es) | Expr::ArrLit(es) => { for x in es { rewrite_field_expr(x, declared, shadows); } }
-        Expr::Bin(_, a, b) | Expr::Cmp(_, a, b) | Expr::LAnd(a, b) | Expr::LOr(a, b) => { rewrite_field_expr(a, declared, shadows); rewrite_field_expr(b, declared, shadows); }
-        Expr::LNot(a) => rewrite_field_expr(a, declared, shadows),
-        Expr::Call(_, args) => { for a in args { rewrite_field_expr(a, declared, shadows); } }
-        Expr::Index(_, a) => rewrite_field_expr(a, declared, shadows),
-        Expr::Index2(_, a, b) => { rewrite_field_expr(a, declared, shadows); rewrite_field_expr(b, declared, shadows); }
-        Expr::Index3(_, a, b, c) => { rewrite_field_expr(a, declared, shadows); rewrite_field_expr(b, declared, shadows); rewrite_field_expr(c, declared, shadows); }
-        Expr::Index4(_, a, b, c, d) => { rewrite_field_expr(a, declared, shadows); rewrite_field_expr(b, declared, shadows); rewrite_field_expr(c, declared, shadows); rewrite_field_expr(d, declared, shadows); }
-        Expr::IdxCompound(_, a, _, r) => { rewrite_field_expr(a, declared, shadows); rewrite_field_expr(r, declared, shadows); }
-        Expr::Set(_, r) => rewrite_field_expr(r, declared, shadows),
-        Expr::HashLit(ps) => { for (k, v) in ps { rewrite_field_expr(k, declared, shadows); rewrite_field_expr(v, declared, shadows); } }
-        Expr::Send(o, _, args) => { rewrite_field_expr(o, declared, shadows); for a in args { rewrite_field_expr(a, declared, shadows); } }
-        Expr::FloatV(..) | Expr::Float(..) | Expr::Int(_) | Expr::Str(_) | Expr::Inc(..)
-        | Expr::ByRef(_) | Expr::FuncRef(_) | Expr::DArrNew | Expr::SelfObj | Expr::SelfGet(_)
-        | Expr::Nil | Expr::Log(_) => {}
-    }
+    rewrite_field_expr_dispatch::rewrite_field_expr_dispatch(e, declared, shadows)
 }
 fn rewrite_field_stmts(stmts: &mut [Stmt], declared: &std::collections::HashSet<String>, shadows: &mut Vec<String>) {
     rewrite_field_stmts_dispatch::rewrite_field_stmts_dispatch(stmts, declared, shadows)
@@ -3147,37 +2997,7 @@ fn discard_main_return_values(funcs:&mut [Func]) {
 // Permit one initial NIL-to-owned-date-text default. Other writes, borrows
 // and captures stay on the typed path; arbitrary Dyn is not admitted.
 fn mark_stod_argv(prog: &mut Prog) {
-    if prog.funcs.iter().any(|f| f.name == "hb_stod")
-        || prog.externs.iter().any(|(_, name)| name == "hb_stod") { return; }
-    let mut main_called = false;
-    for f in prog.funcs.iter().chain(prog.methods.iter().map(|m| &m.f)) {
-        visit_stmts_ref(&f.stmts, &mut |_| {}, &mut |e| {
-            if matches!(e, Expr::Call(id, _) | Expr::FuncRef(id) if id == "main") { main_called = true; }
-        });
-    }
-    if main_called { return; }
-    let default_builtins = !prog.funcs.iter().any(|f| matches!(f.name.as_str(), "iif" | "dtos" | "date" | "set"))
-        && !prog.externs.iter().any(|(_, name)| matches!(name.as_str(), "iif" | "dtos" | "date" | "set"));
-    let Some(f) = prog.funcs.iter_mut().find(|f| f.name == "main") else { return; };
-    let mut argv: std::collections::HashSet<_> = f.params.iter().cloned().collect();
-    let date_default = f.stmts.iter().find(|st| !matches!(st,
-        Stmt::CallStmt(_, Expr::Call(id, args)) if id == "set"
-        && matches!(args.as_slice(), [Expr::Int(setting), mask]
-            if setting == "4" && expr_shape::standard_date_mask(mask).is_some())))
-        .filter(|st| default_builtins && matches!(st,
-        Stmt::Assign(_, name, Expr::Call(id, args)) if id == "iif" && argv.contains(name)
-        && matches!(args.as_slice(), [Expr::Cmp(CmpOp::EqEq, left, right), Expr::Call(render, dt), Expr::Var(else_name)]
-            if matches!(left.as_ref(), Expr::Var(v) if v == name) && matches!(right.as_ref(), Expr::Nil)
-            && else_name == name && render == "dtos"
-            && matches!(dt.as_slice(), [Expr::Call(now, empty)] if now == "date" && empty.is_empty()))));
-    retain_readonly_argv(f, &mut argv, date_default);
-    visit_stmts_mut(&mut f.stmts, &mut |e, _| {
-        if let Expr::Call(id, args) = e {
-            if id == "hb_stod" && matches!(args.as_slice(), [Expr::Var(name)] if argv.contains(name)) {
-                *id = builtin_names::INTERNAL_STOD_ARGV.to_string();
-            }
-        }
-    });
+    mark_stod_argv_dispatch::mark_stod_argv_dispatch(prog)
 }
 
 fn retain_readonly_argv(f: &Func, argv: &mut std::collections::HashSet<String>, initial_default: Option<&Stmt>) {
@@ -5735,40 +5555,7 @@ fn operr_helper(target: Target) -> String {
 // writer is a relabelled copy of MACRO_FAIL_*; its exit empties the trace
 // and ends through the ordinary panic tail (rewritten per thread).
 fn str_dyn_fail_helper(target: Target) -> String {
-    let (fail,tail)=match target {
-        Target::Windows => (MACRO_FAIL_WINDOWS,"    call hbc_print_trace\n    call hbc_pflush\n    mov $1, %ecx\n    call ExitProcess\n"),
-        _ => (MACRO_FAIL_LINUX,"    call hbc_print_trace\n    mov $60, %eax\n    mov $1, %edi\n    syscall\n"),
-    };
-    let a=fail.find("hrm_contract_exit:\n").expect("hrm_contract_exit");
-    let b=fail[a..].find("\n\n").expect("exit end")+a+1;
-    let body=format!("{}hrm_contract_exit:\n    movq $0, hbc_trace_top(%rip)\n{}{}",&fail[..a],tail,&fail[b..]);
-    let body=body.replace("    .globl hrm_fail\n","").replace("hrm_fail","hbc_sdf_fail")
-        .replace(".Lhrmf_",".Lsdf_").replace("hrm_contract_","hbc_sdf_");
-    let rodata = if target == Target::Windows { ".section .rdata,\"r\"" } else { ".section .rodata" };
-    format!("
-    .text
-hbc_str_dyn_fail:
-    and $-16, %rsp
-    sub $64, %rsp
-    mov hbc_trace_top(%rip), %r11
-    mov %r11, (%rsp)
-    movq $0, 8(%rsp)
-    movq $0, 16(%rsp)
-    movq $0, 24(%rsp)
-    lea .Lsdf_msg(%rip), %r11
-    add $33, %r11
-    mov %r11, 32(%rsp)
-    movq $3, 40(%rsp)
-    mov %rsp, %r11
-    mov %r11, hbc_trace_top(%rip)
-    lea .Lsdf_msg(%rip), %rdi
-    mov $36, %esi
-    jmp hbc_sdf_fail
-{rodata}
-.Lsdf_msg:
-    .ascii \"Error BASE/1099  Argument error: STR\"
-    .text
-{body}")
+    str_dyn_fail_helper_dispatch::str_dyn_fail_helper_dispatch(target)
 }
 // hbc_fmt_f64 is hbc_print_f64 with its two writes turned into owned
 // copies: the same digits, rounding and stars, returned as rax/rdx.
@@ -5837,41 +5624,7 @@ thread_local! {static LIT_ORIGIN: std::cell::RefCell<std::collections::HashSet<S
 
 
 fn cg_stmts(stmts: &[Stmt], env: &mut Vec<CgLocal>, frame: &mut usize, sigs: &[Sig], strs: &mut Vec<String>, out: &mut String, target: Target, fname: &str, label: &mut usize, flow: &[CgFrame], slots: &[(usize, u8)], dyn_names: &std::collections::HashSet<String>, byref_names: &std::collections::HashSet<String>) {
-    // The arms below `continue`, so a statement's overflow entry is closed
-    // at the top of the next iteration and after the loop.
-    let mut open = false;
-    for (si, s) in stmts.iter().enumerate() {
-        if shared_local::active() {out.push_str("    call hbc_sarr_collect\n");}
-        if open { ovf_stmt_end::ovf_stmt_end(strs); }
-        let traced = stmt_may_raise_or_call::stmt_may_raise_or_call(s, env, sigs);
-        CUR_STMT_LINE.with(|c| c.set(stmt_line(s)));
-        let name = fname.split("__br").next().unwrap_or(fname);
-        if traced {
-            trace_location(name, stmt_line(s), strs, out);
-        }
-        OVF_SITES.with(|v| v.borrow_mut().push(if traced { None } else { Some((name.to_string(), stmt_line(s), None)) }));
-        open = true;
-        match s {
-            Stmt::SendStmt(..) | Stmt::SelfSet(..) | Stmt::SendSet(..) | Stmt::CallStmt(..) | Stmt::Static(..) | Stmt::Local(..) => { cg_stmt_send_local::cg_stmt_send_local(stmts, si, s, env, frame, sigs, strs, out, target, fname, label, flow, slots, dyn_names, byref_names); }
-            Stmt::Print(..) | Stmt::Ret(..) | Stmt::Switch(..) => { cg_stmt_print_ret_switch::cg_stmt_print_ret_switch(s, env, frame, sigs, strs, out, target, fname, label, flow, slots, dyn_names, byref_names); }
-            Stmt::If(..) | Stmt::While(..) => { cg_stmt_if_while::cg_stmt_if_while(s, env, frame, sigs, strs, out, target, fname, label, flow, slots, dyn_names, byref_names); }
-            Stmt::For(..) => { cg_stmt_for::cg_stmt_for(s, env, frame, sigs, strs, out, target, fname, label, flow, slots, dyn_names, byref_names); }
-            Stmt::ForEach(..) => { cg_stmt_foreach::cg_stmt_foreach(s, env, frame, sigs, strs, out, target, fname, label, flow, slots, dyn_names, byref_names); }
-            Stmt::ForEachMulti(..) => { cg_stmt_foreach_multi::cg_stmt_foreach_multi(s, env, frame, sigs, strs, out, target, fname, label, flow, slots, dyn_names, byref_names); }
-            Stmt::Try(..) => { cg_stmt_try::cg_stmt_try(s, env, frame, sigs, strs, out, target, fname, label, flow, slots, dyn_names, byref_names); }
-            Stmt::CatchBind(..) | Stmt::Break(..) => { cg_stmt_catchbind_break::cg_stmt_catchbind_break(s, env, frame, sigs, strs, out, target, fname, label, flow, slots, dyn_names, byref_names); }
-            Stmt::Exit(..) | Stmt::Loop(..) | Stmt::MemvarUse(..) | Stmt::MemvarDecl(..) | Stmt::MemvarSet(..) => { cg_stmt_exit_loop_memvar::cg_stmt_exit_loop_memvar(s, env, frame, sigs, strs, out, target, fname, label, flow, slots, dyn_names, byref_names); }
-            Stmt::Assign(..) => { cg_stmt_assign::cg_stmt_assign(s, env, frame, sigs, strs, out, target, fname, label, flow, slots, dyn_names, byref_names); }
-            Stmt::AAdd(..) => { cg_stmt_aadd::cg_stmt_aadd(s, env, frame, sigs, strs, out, target, fname, label, flow, slots, dyn_names, byref_names); }
-            Stmt::ASize(_, id, _) if env.iter().any(|v| v.name == *id && v.ty == Ty::Dyn) => { cg_stmt_asize_ains_adel::cg_stmt_asize_ains_adel(s, env, frame, sigs, strs, out, target, fname, label, flow, slots, dyn_names, byref_names); }
-            Stmt::AIns(..) | Stmt::ADel(..) => { cg_stmt_asize_ains_adel::cg_stmt_asize_ains_adel(s, env, frame, sigs, strs, out, target, fname, label, flow, slots, dyn_names, byref_names); }
-            Stmt::AFill(..) => { cg_stmt_afill::cg_stmt_afill(s, env, frame, sigs, strs, out, target, fname, label, flow, slots, dyn_names, byref_names); }
-            Stmt::ASize(..) | Stmt::AAddSub(..) | Stmt::ASizeSub(..) | Stmt::AAddSub2(..) | Stmt::ASizeSub2(..) | Stmt::AAddSub3(..) | Stmt::ASizeSub3(..) => { cg_stmt_asize_sub::cg_stmt_asize_sub(s, env, frame, sigs, strs, out, target, fname, label, flow, slots, dyn_names, byref_names); }
-            Stmt::HSet(..) | Stmt::HMerge(..) | Stmt::HCopy(..) | Stmt::HSetCaseMatch(..) | Stmt::HDel(..) | Stmt::HClear(..) | Stmt::HFill(..) | Stmt::HDelAt(..) => { cg_stmt_hash::cg_stmt_hash(s, env, frame, sigs, strs, out, target, fname, label, flow, slots, dyn_names, byref_names); }
-            Stmt::ArrSet(..) | Stmt::ArrSet2(..) | Stmt::ArrSet3(..) | Stmt::ArrSet4(..) => { cg_stmt_arrset::cg_stmt_arrset(s, env, frame, sigs, strs, out, target, fname, label, flow, slots, dyn_names, byref_names); }
-        }
-    }
-    if open { ovf_stmt_end::ovf_stmt_end(strs); }
+    cg_stmts_dispatch::cg_stmts_dispatch(stmts, env, frame, sigs, strs, out, target, fname, label, flow, slots, dyn_names, byref_names)
 }
 
 // Collect every block literal in a statement tree (deterministic order).
@@ -5985,37 +5738,7 @@ fn eval_hints(funcs: &[Func]) {
     eval_call_scope::analyze(funcs);
 }
 fn eval_hints_fn(f: &Func, ambiguous: &mut std::collections::HashSet<String>) {
-    let mut vars: std::collections::HashMap<String, usize> = std::collections::HashMap::new();
-    let mut arity: std::collections::HashMap<usize, usize> = std::collections::HashMap::new();
-    let mut lit: std::collections::HashMap<String, Ty> = std::collections::HashMap::new();
-    visit_stmts_ref(&f.stmts, &mut |st| match st {
-        Stmt::Local(_, v, Expr::BlockLit(id, ps, _)) | Stmt::Assign(_, v, Expr::BlockLit(id, ps, _)) => { vars.insert(v.clone(), *id); arity.insert(*id, ps.len()); }
-        Stmt::Local(_, v, Expr::Str(_)) => { lit.insert(v.clone(), Ty::Str); }
-        Stmt::Local(_, v, Expr::Int(_)) => { lit.insert(v.clone(), Ty::I64); }
-        _ => {}
-    }, &mut |_| {});
-    let mut hint: std::collections::HashMap<usize, Vec<Option<Ty>>> = std::collections::HashMap::new();
-    let mut conflict: std::collections::HashSet<(usize, usize)> = std::collections::HashSet::new();
-    visit_stmts_ref(&f.stmts, &mut |_| {}, &mut |e| {
-        if let Expr::Call(id, args) = e {
-            if is_builtin(id, "eval") && !args.is_empty() {
-                let bid = match &args[0] { Expr::BlockLit(i, ps, _) => { arity.insert(*i, ps.len()); Some(*i) }, Expr::Var(v) => vars.get(v).copied(), _ => None };
-                if let Some(bid) = bid {
-                    let k = arity.get(&bid).copied().unwrap_or(0);
-                    let h = hint.entry(bid).or_insert_with(|| vec![None; k]);
-                    for (i, a) in args[1..].iter().enumerate().take(k) {
-                        let t = match a { Expr::Str(_) => Ty::Str, Expr::Var(v) => lit.get(v).copied().unwrap_or(Ty::I64), _ => Ty::I64 };
-                        match h[i] { None => h[i] = Some(t), Some(o) if o != t => { conflict.insert((bid, i)); } _ => {} }
-                    }
-                }
-            }
-        }
-    });
-    EVAL_HINT.with(|m| {
-        let mut m = m.borrow_mut();
-        for (v, id) in vars { if let Some(o) = m.1.insert(v.clone(), id) { if o != id { ambiguous.insert(v); } } }
-        for (bid, h) in hint { let tys: Vec<Ty> = h.iter().enumerate().map(|(i, t)| if conflict.contains(&(bid, i)) { Ty::I64 } else { t.unwrap_or(Ty::I64) }).collect(); if tys.iter().any(|t| *t != Ty::I64) { m.0.insert(bid, tys); } }
-    });
+    eval_hints_fn_dispatch::eval_hints_fn_dispatch(f, ambiguous)
 }
 thread_local! {static ESC_ENV_USED: std::cell::Cell<bool> = std::cell::Cell::new(false);}
 // CLOSURE-1: the tagged-environment shim and the block alignment exist only
@@ -9532,40 +9255,7 @@ fn discover_root_params(fs:&[Func]) {
 }
 
 fn validate_persistent(f:&Func)->Result<(),String> {
-    use std::collections::HashSet;
-    let mut roots:HashSet<String>=f.stmts.iter().filter_map(|s|if let Stmt::Static(_,id,Expr::Nil)=s {if matches!(module_static::kind(&f.name,id),Some(Ty::Obj(_)|Ty::RefDyn)){None}else{Some(id.clone())}}else{None}).collect();
-    for p in &f.params {if root_param(&f.name,p){roots.insert(p.clone());}}
-    fn ex(e:&Expr,roots:&HashSet<String>,whole:bool)->bool {match e {
-        Expr::Var(v)=>!roots.contains(v)||whole,
-        Expr::ByRef(v)|Expr::Inc(v,..)=>!roots.contains(v),
-        Expr::Set(v,r)=>!roots.contains(v)&&ex(r,roots,false),
-        Expr::Index(_,i)=>ex(i,roots,false),
-        Expr::Call(id,args)=>args.iter().enumerate().all(|(i,e)|{
-            if let Expr::ByRef(v)=e {if roots.contains(v)&&(root_position(id,i)||(is_builtin(id,"hb_threadonce")&&i==0)){return true;}}
-            ex(e,roots,is_builtin(id,"valtype")||is_builtin(id,"len")||is_builtin(id,"hb_isarray"))
-        }),
-        Expr::Seq(es)|Expr::ArrLit(es)=>es.iter().all(|e|ex(e,roots,false)),
-        // Hash literal keys/values follow the ArrLit rule: scalar-producing parts (root[i], len(root), call results) may be stored; a whole root cell, or an expression that merely mentions one, may not be (the literal copies tag/payload without retaining an array payload).
-        Expr::HashLit(ps)=>ps.iter().all(|(k,v)|ex(k,roots,false)&&ex(v,roots,false)),
-        Expr::Bin(_,a,b)|Expr::Cmp(_,a,b)|Expr::LAnd(a,b)|Expr::LOr(a,b)=>ex(a,roots,false)&&ex(b,roots,false),
-        Expr::LNot(a)=>ex(a,roots,false),
-        _=>roots.iter().all(|r|!expr_mentions(e,r)),
-    }}
-    fn walk(ss:&[Stmt],roots:&HashSet<String>)->Result<(),String> {
-        for st in ss {let ok=match st {
-            Stmt::Assign(_,dst,Expr::Var(src)) if roots.contains(dst) && roots.contains(src)=>true,
-            Stmt::Static(_,_,e)|Stmt::Local(_,_,e)|Stmt::Assign(_,_,e)|Stmt::Ret(_,Some(e))|Stmt::CallStmt(_,e)=>ex(e,roots,false),
-            Stmt::Print(_,es,_)=>es.iter().all(|e|ex(e,roots,true)),
-            Stmt::ArrSet(_,id,i,e) if roots.contains(id)=>ex(e,roots,false)&&ex(i,roots,false),
-            Stmt::If(_,c,a,b)=>{walk(a,roots)?;walk(b,roots)?;ex(c,roots,false)},
-            Stmt::While(_,c,b)=>{walk(b,roots)?;ex(c,roots,false)},
-            Stmt::For(_,_,a,b,c,body)=>{walk(body,roots)?;ex(a,roots,false)&&ex(b,roots,false)&&ex(c,roots,false)},
-            Stmt::Switch(_,c,arms,other)=>{for(_,_,b)in arms{walk(b,roots)?;}if let Some((_,b))=other{walk(b,roots)?;}ex(c,roots,false)},
-            _=>roots.iter().all(|r|!stmt_mentions(st,r)),
-        };if !ok {return Err(format!("line {}: persistent tagged STATIC cannot escape, alias, borrow, or use an effectful index in this increment",stmt_line(st)));}}
-        Ok(())
-    }
-    walk(&f.stmts,&roots)
+    validate_persistent_dispatch::validate_persistent_dispatch(f)
 }
 
 // Memory(n): oracle (harbour/core 694428e1, gtstd build) table, measured for
