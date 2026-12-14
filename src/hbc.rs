@@ -8993,6 +8993,7 @@ mod llvm_closed_matrix;
 mod llvm_closed_init;
 mod llvm_closed_digest;
 mod llvm_closed_sequences;
+mod llvm_closed_text;
 
 // Persistent root values may not escape. Explicit @root calls use the
 // distinct stable-root reference category discovered above; owned Dyn
@@ -9110,6 +9111,7 @@ fn real_main() {
     let mut llvm_closed_init = false;
     let mut llvm_closed_digest = false;
     let mut llvm_closed_sequences = false;
+    let mut llvm_closed_text = false;
     let mut llvm_dyn_f1 = false;
     let mut llvm_dyn_f2 = false;
     let mut llvm_dyn_f3 = false;
@@ -9158,6 +9160,7 @@ fn real_main() {
             "--experimental-llvm-closed-init" => llvm_closed_init = true,
             "--experimental-llvm-closed-digest" => llvm_closed_digest = true,
             "--experimental-llvm-closed-sequences" => llvm_closed_sequences = true,
+            "--experimental-llvm-closed-text" => llvm_closed_text = true,
             "--experimental-llvm-dyn-f1" => llvm_dyn_f1 = true,
             "--experimental-llvm-dyn-f2" => llvm_dyn_f2 = true,
             "--experimental-llvm-dyn-f3" => llvm_dyn_f3 = true,
@@ -9222,6 +9225,13 @@ fn real_main() {
             process::exit(2);
         }
         pos.push(&default_output);
+    }
+    if llvm_closed_text && (!llvm || target != Target::Linux || macho || macho_arm64
+        || !cfg!(all(target_os="linux", target_arch="x86_64")) || external_as || !with_files.is_empty()
+        || llvm_dyn_borrow || llvm_closed_matrix || llvm_closed_static_eval || llvm_closed_init || llvm_closed_digest || llvm_closed_sequences
+        || [llvm_dyn_f1, llvm_dyn_f2, llvm_dyn_f3, llvm_dyn_f4, llvm_dyn_f5, llvm_dyn_f6, llvm_dyn_f7, llvm_dyn_f8].into_iter().any(|f| f)) {
+        eprintln!("error: --experimental-llvm-closed-text requires its own LLVM profile, one input, and Linux x86-64 host and target");
+        process::exit(1);
     }
     if llvm_closed_sequences {
         if !llvm || target != Target::Linux || macho || macho_arm64 || external_as || !with_files.is_empty()
@@ -9335,7 +9345,7 @@ fn real_main() {
         pre.end_lines.extend(wpre.end_lines);
     }
 
-    if llvm && pre.has_bare_text {
+    if llvm && pre.has_bare_text && !llvm_closed_text {
         eprintln!("error: LLVM scalar: bare TEXT literal streams require exact terminal presentation outside this increment");
         process::exit(1);
     }
@@ -9363,6 +9373,13 @@ fn real_main() {
         }
         return;
     }
+    if llvm_closed_text {
+        if let Err(msg) = llvm_closed_text::check_source(&src, pre.has_bare_text) {
+            eprintln!("error: {}", msg);
+            process::exit(1);
+        }
+    }
+
     if llvm_dyn_f1 || llvm_dyn_f2 || llvm_dyn_f3 || llvm_dyn_f4 || llvm_dyn_f5 || llvm_dyn_f6 || llvm_dyn_f7 || llvm_dyn_f8 {
         llvm_dyn_f1::compile(&src, &pre.origins, pos[1], llvm_trace, llvm_dyn_f2 || llvm_dyn_f3 || llvm_dyn_f4 || llvm_dyn_f5 || llvm_dyn_f6 || llvm_dyn_f7 || llvm_dyn_f8, llvm_dyn_f3 || llvm_dyn_f4 || llvm_dyn_f5 || llvm_dyn_f6 || llvm_dyn_f7 || llvm_dyn_f8, llvm_dyn_f4 || llvm_dyn_f5 || llvm_dyn_f6 || llvm_dyn_f7 || llvm_dyn_f8, llvm_dyn_f5 || llvm_dyn_f6 || llvm_dyn_f7 || llvm_dyn_f8, llvm_dyn_f6 || llvm_dyn_f7 || llvm_dyn_f8, llvm_dyn_f7 || llvm_dyn_f8, llvm_dyn_f8).unwrap_or_else(|e| {
             eprintln!("error: LLVM Dyn {}: {}", dyn_slice, e);
@@ -9404,6 +9421,12 @@ fn real_main() {
     if llvm_closed_static_eval && !LLVM_CLOSED_STATIC_EVAL_USED.with(|v|v.get()) {
         eprintln!("error: LLVM closed STATIC Eval requires a proven closed module block");
         process::exit(1);
+    }
+    if llvm_closed_text {
+        if let Err(msg) = llvm_closed_text::lower(&mut prog) {
+            eprintln!("error: {}", msg);
+            process::exit(1);
+        }
     }
     if AIDX_USED.with(|c| c.get()) {
         src.push_str(&format!("\nFUNCTION {}(a, i)\nRETURN a[i]\n", aidx_name));
