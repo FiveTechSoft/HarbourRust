@@ -8995,6 +8995,7 @@ mod llvm_closed_init;
 mod llvm_closed_digest;
 mod llvm_closed_sequences;
 mod llvm_closed_text;
+mod llvm_closed_pvalue;
 
 // Persistent root values may not escape. Explicit @root calls use the
 // distinct stable-root reference category discovered above; owned Dyn
@@ -9118,6 +9119,7 @@ fn real_main() {
     let mut llvm_closed_sequences = false;
     let mut llvm_closed_text = false;
     let mut llvm_print_curdir = false;
+    let mut llvm_closed_pvalue = false;
     let mut llvm_dyn_f1 = false;
     let mut llvm_dyn_f2 = false;
     let mut llvm_dyn_f3 = false;
@@ -9168,6 +9170,7 @@ fn real_main() {
             "--experimental-llvm-closed-sequences" => llvm_closed_sequences = true,
             "--experimental-llvm-closed-text" => llvm_closed_text = true,
             "--experimental-llvm-print-curdir" => llvm_print_curdir = true,
+            "--experimental-llvm-closed-pvalue" => llvm_closed_pvalue = true,
             "--experimental-llvm-dyn-f1" => llvm_dyn_f1 = true,
             "--experimental-llvm-dyn-f2" => llvm_dyn_f2 = true,
             "--experimental-llvm-dyn-f3" => llvm_dyn_f3 = true,
@@ -9232,6 +9235,13 @@ fn real_main() {
             process::exit(2);
         }
         pos.push(&default_output);
+    }
+    if llvm_closed_pvalue && (!llvm || target != Target::Linux || macho || macho_arm64
+        || !cfg!(all(target_os="linux", target_arch="x86_64")) || external_as || !with_files.is_empty()
+        || llvm_dyn_borrow || llvm_closed_matrix || llvm_closed_static_eval || llvm_closed_init || llvm_closed_digest || llvm_closed_sequences || llvm_closed_text || llvm_print_curdir
+        || [llvm_dyn_f1, llvm_dyn_f2, llvm_dyn_f3, llvm_dyn_f4, llvm_dyn_f5, llvm_dyn_f6, llvm_dyn_f7, llvm_dyn_f8].into_iter().any(|f| f)) {
+        eprintln!("error: --experimental-llvm-closed-pvalue requires its own LLVM profile, one input, Linux x86-64");
+        process::exit(1);
     }
     if llvm_print_curdir {
         if !llvm || target != Target::Linux || macho || macho_arm64 || external_as || !with_files.is_empty()
@@ -9411,6 +9421,12 @@ fn real_main() {
             process::exit(1);
         }
     }
+    if llvm_closed_pvalue {
+        if let Err(msg) = llvm_closed_pvalue::check_source(&src) {
+            eprintln!("error: {}", msg);
+            process::exit(1);
+        }
+    }
 
     // S16: Memory(n) is the pinned build's constant table (oracle probes m1/m2).
     // Appended as an ordinary user FUNCTION only when the program calls
@@ -9441,6 +9457,12 @@ fn real_main() {
     }
     if llvm_closed_text {
         if let Err(msg) = llvm_closed_text::lower(&mut prog) {
+            eprintln!("error: {}", msg);
+            process::exit(1);
+        }
+    }
+    if llvm_closed_pvalue {
+        if let Err(msg) = llvm_closed_pvalue::lower(&mut prog) {
             eprintln!("error: {}", msg);
             process::exit(1);
         }
