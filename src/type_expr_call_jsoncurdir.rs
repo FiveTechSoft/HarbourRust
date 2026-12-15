@@ -302,7 +302,7 @@ pub(crate) fn type_expr_call_jsoncurdir(id: &str, args: &Vec<Expr>, env: &mut [L
         return Ok(if id=="file" {Ty::Bool}else{Ty::Dyn});
     }
     if is_builtin(id,"curdir") {
-        if !CURDIR_LINUX_NATIVE.with(|v| v.get()) && !MACHO_MODE.with(|v| v.get()) {
+        if !CURDIR_LINUX_NATIVE.with(|v| v.get()) && !MACHO_MODE.with(|v| v.get()) && !super::LLVM_PRINT_CURDIR.with(|v|v.get()) {
             return Err(format!("line {}: CurDir is measured only on the ordinary Linux backend in this increment", n));
         }
         if args.len() > 1 || args.iter().any(|a| !matches!(a, Expr::Str(_) | Expr::Nil)) {

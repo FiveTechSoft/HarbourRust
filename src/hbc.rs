@@ -509,6 +509,7 @@ thread_local! {
     static LLVM_CONSOLE_SIDECAR: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     // Direct string-local copies currently have a Linux x86-64 AOT helper.
     static LLVM_CLOSED_SEQUENCES: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    static LLVM_PRINT_CURDIR: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     static LLVM_STRING_COPY: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     static LLVM_NIL_STRING_LOCALS: std::cell::RefCell<std::collections::BTreeMap<String,std::collections::BTreeSet<String>>> = const { std::cell::RefCell::new(std::collections::BTreeMap::new()) };
     static CURDIR_LINUX_NATIVE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
@@ -9087,6 +9088,10 @@ fn main() {
     process::exit(out.status.code().unwrap_or(1));
 }
 
+fn llvm_print_curdir_item(e: &Expr) -> bool {
+    matches!(e, Expr::Call(n, args) if n == "curdir" && matches!(args.as_slice(), [] | [Expr::Str(_) | Expr::Nil]))
+}
+
 fn real_main() {
     let mut args: Vec<String> = env::args().collect();
     let force_hbc = args.get(1).map(|s| s.as_str()) == Some("--hbc-compile");
@@ -9112,6 +9117,7 @@ fn real_main() {
     let mut llvm_closed_digest = false;
     let mut llvm_closed_sequences = false;
     let mut llvm_closed_text = false;
+    let mut llvm_print_curdir = false;
     let mut llvm_dyn_f1 = false;
     let mut llvm_dyn_f2 = false;
     let mut llvm_dyn_f3 = false;
@@ -9161,6 +9167,7 @@ fn real_main() {
             "--experimental-llvm-closed-digest" => llvm_closed_digest = true,
             "--experimental-llvm-closed-sequences" => llvm_closed_sequences = true,
             "--experimental-llvm-closed-text" => llvm_closed_text = true,
+            "--experimental-llvm-print-curdir" => llvm_print_curdir = true,
             "--experimental-llvm-dyn-f1" => llvm_dyn_f1 = true,
             "--experimental-llvm-dyn-f2" => llvm_dyn_f2 = true,
             "--experimental-llvm-dyn-f3" => llvm_dyn_f3 = true,
@@ -9225,6 +9232,16 @@ fn real_main() {
             process::exit(2);
         }
         pos.push(&default_output);
+    }
+    if llvm_print_curdir {
+        if !llvm || target != Target::Linux || macho || macho_arm64 || external_as || !with_files.is_empty()
+            || !cfg!(all(target_os="linux", target_arch="x86_64"))
+            || llvm_dyn_borrow || llvm_closed_matrix || llvm_closed_static_eval || llvm_closed_init || llvm_closed_digest || llvm_closed_sequences || llvm_closed_text
+            || [llvm_dyn_f1, llvm_dyn_f2, llvm_dyn_f3, llvm_dyn_f4, llvm_dyn_f5, llvm_dyn_f6, llvm_dyn_f7, llvm_dyn_f8].into_iter().any(|f| f) {
+            eprintln!("error: print CurDir requires its own LLVM profile, one input, Linux x86-64");
+            process::exit(1);
+        }
+        LLVM_PRINT_CURDIR.with(|f|f.set(true));
     }
     if llvm_closed_text && (!llvm || target != Target::Linux || macho || macho_arm64
         || !cfg!(all(target_os="linux", target_arch="x86_64")) || external_as || !with_files.is_empty()
@@ -9425,6 +9442,17 @@ fn real_main() {
     if llvm_closed_text {
         if let Err(msg) = llvm_closed_text::lower(&mut prog) {
             eprintln!("error: {}", msg);
+            process::exit(1);
+        }
+    }
+    if llvm_print_curdir {
+        let admissible = matches!(prog.funcs.as_slice(), [f] if f.name == "main" && !f.init && f.params.is_empty()
+            && matches!(f.stmts.split_last(), Some((Stmt::Ret(_, None), body)) if body.iter().all(|s| matches!(s,
+                Stmt::Print(_, items, _) if items.iter().all(|e| matches!(e, Expr::Str(_)) || llvm_print_curdir_item(e)))))
+            && f.stmts.iter().any(|s| matches!(s, Stmt::Print(_, items, _) if items.iter().any(llvm_print_curdir_item))));
+        if !admissible || !prog.classes.is_empty() || !prog.methods.is_empty() || !prog.externs.is_empty()
+            || SYNTH_MAIN.with(|v|v.get()) || !VARIADIC_HEADERS.with(|m|m.borrow().is_empty()) {
+            eprintln!("error: LLVM print CurDir requires a literal-output Main and direct CurDir items");
             process::exit(1);
         }
     }
