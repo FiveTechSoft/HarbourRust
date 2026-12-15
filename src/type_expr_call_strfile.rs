@@ -413,7 +413,7 @@ pub(crate) fn type_expr_call_strfile(id: &str, args: &[Expr], env: &mut [Local],
         return Ok(Ty::StrOwn);
     }
     if is_builtin(id, "os") {
-        if !CURDIR_LINUX_NATIVE.with(|v|v.get()) {
+        if !CURDIR_LINUX_NATIVE.with(|v|v.get()) && !super::LLVM_PRINT_OS.with(|v|v.get()) {
             return Err(format!("line {}: OS is measured only on the ordinary Linux backend in this increment", n));
         }
         if !args.is_empty() { return Err(format!("line {}: OS takes no arguments in this increment", n)); }

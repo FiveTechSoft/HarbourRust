@@ -500,6 +500,7 @@ thread_local! {
     static DBF_NATIVE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     static DBF_WINDOWS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     static DBF_USED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    static LLVM_PRINT_OS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     static SET_CONSOLE_LINE: std::cell::Cell<Option<usize>> = const { std::cell::Cell::new(None) };
     static DIRMAKE_WIN: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     static DYN_SEND_LINUX: std::cell::Cell<bool> = const { std::cell::Cell::new(true) };
@@ -9093,6 +9094,10 @@ fn llvm_print_curdir_item(e: &Expr) -> bool {
     matches!(e, Expr::Call(n, args) if n == "curdir" && matches!(args.as_slice(), [] | [Expr::Str(_) | Expr::Nil]))
 }
 
+fn llvm_print_os_item(e: &Expr) -> bool {
+    matches!(e, Expr::Call(name, args) if name == "os" && args.is_empty())
+}
+
 fn real_main() {
     let mut args: Vec<String> = env::args().collect();
     let force_hbc = args.get(1).map(|s| s.as_str()) == Some("--hbc-compile");
@@ -9120,6 +9125,7 @@ fn real_main() {
     let mut llvm_closed_text = false;
     let mut llvm_print_curdir = false;
     let mut llvm_closed_pvalue = false;
+    let mut llvm_print_os = false;
     let mut llvm_dyn_f1 = false;
     let mut llvm_dyn_f2 = false;
     let mut llvm_dyn_f3 = false;
@@ -9171,6 +9177,7 @@ fn real_main() {
             "--experimental-llvm-closed-text" => llvm_closed_text = true,
             "--experimental-llvm-print-curdir" => llvm_print_curdir = true,
             "--experimental-llvm-closed-pvalue" => llvm_closed_pvalue = true,
+            "--experimental-llvm-print-os" => llvm_print_os = true,
             "--experimental-llvm-dyn-f1" => llvm_dyn_f1 = true,
             "--experimental-llvm-dyn-f2" => llvm_dyn_f2 = true,
             "--experimental-llvm-dyn-f3" => llvm_dyn_f3 = true,
@@ -9235,6 +9242,16 @@ fn real_main() {
             process::exit(2);
         }
         pos.push(&default_output);
+    }
+    if llvm_print_os {
+        if !llvm || target != Target::Linux || macho || macho_arm64 || external_as || !with_files.is_empty()
+            || !cfg!(all(target_os="linux", target_arch="x86_64"))
+            || llvm_dyn_borrow || llvm_closed_matrix || llvm_closed_static_eval || llvm_closed_init || llvm_closed_digest || llvm_closed_sequences || llvm_closed_text || llvm_print_curdir || llvm_closed_pvalue
+            || [llvm_dyn_f1, llvm_dyn_f2, llvm_dyn_f3, llvm_dyn_f4, llvm_dyn_f5, llvm_dyn_f6, llvm_dyn_f7, llvm_dyn_f8].into_iter().any(|f| f) {
+            eprintln!("error: --experimental-llvm-print-os requires its own LLVM profile, one input, Linux x86-64");
+            process::exit(1);
+        }
+        LLVM_PRINT_OS.with(|flag| flag.set(true));
     }
     if llvm_closed_pvalue && (!llvm || target != Target::Linux || macho || macho_arm64
         || !cfg!(all(target_os="linux", target_arch="x86_64")) || external_as || !with_files.is_empty()
@@ -9477,6 +9494,15 @@ fn real_main() {
             eprintln!("error: LLVM print CurDir requires a literal-output Main and direct CurDir items");
             process::exit(1);
         }
+    }
+    if llvm_print_os && (!matches!(prog.funcs.as_slice(), [f] if f.name == "main" && !f.init && f.params.is_empty()
+        && matches!(f.stmts.split_last(), Some((Stmt::Ret(_, None), body)) if body.iter().all(|s| matches!(s,
+            Stmt::Print(_, items, _) if items.iter().all(|e| matches!(e, Expr::Str(_)) || llvm_print_os_item(e)))
+            && body.iter().any(|s| matches!(s, Stmt::Print(_, items, _) if items.iter().any(llvm_print_os_item)))))
+        || !prog.classes.is_empty() || !prog.methods.is_empty() || !prog.externs.is_empty()
+        || SYNTH_MAIN.with(|flag|flag.get()) || !VARIADIC_HEADERS.with(|headers|headers.borrow().is_empty()))) {
+        eprintln!("error: LLVM print OS requires a closed literal-output Main with direct OS() items");
+        process::exit(1);
     }
     if AIDX_USED.with(|c| c.get()) {
         src.push_str(&format!("\nFUNCTION {}(a, i)\nRETURN a[i]\n", aidx_name));

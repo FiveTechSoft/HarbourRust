@@ -116,6 +116,10 @@ if llvm {
                 rt.push_str("\n.globl hbc_curdir_linux\n");
                 rt.push_str(super::CURDIR_LINUX_HELPER);
             }
+            if ir.contains("declare {ptr, i64} @hbc_os_uname_linux()") {
+                rt.push_str("\n.globl hbc_os_uname_linux\n");
+                rt.push_str(super::OS_UNAME_LINUX_HELPER);
+            }
             // Linux x86-64 hbc_strcpy already takes ptr/len in rdi/rsi and
             // returns the independent allocation in rax.
             // SysV passes the double in xmm0 and the independent display

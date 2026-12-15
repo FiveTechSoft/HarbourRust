@@ -700,6 +700,12 @@ impl Ir {
     let len=self.tmp();self.line(format!("{len} = extractvalue {{ptr, i64}} {pair}, 1"));
     print_temps.push((vals.len(),data.clone()));vals.push((data,Some(len),false));continue
    }
+   if statement && !raw && self.linux_console() && LLVM_PRINT_OS.with(|flag| flag.get()) && llvm_print_os_item(e) {
+    let pair=self.tmp();self.line(format!("{pair} = call {{ptr, i64}} @hbc_os_uname_linux()"));
+    let data=self.tmp();self.line(format!("{data} = extractvalue {{ptr, i64}} {pair}, 0"));
+    let len=self.tmp();self.line(format!("{len} = extractvalue {{ptr, i64}} {pair}, 1"));
+    print_temps.push((vals.len(),data.clone()));vals.push((data,Some(len),false));continue
+   }
    if statement && LLVM_STRING_COPY.with(|v|v.get()) && self.linux_console() && !uses_macro_runtime()
       && EXTERNS.with(|v|v.borrow().is_empty()) {
     let decimal=match e {Expr::Var(n)=>self.print_decimals.get(n).copied(), _=>print_decimal(e)};
@@ -1145,10 +1151,11 @@ ir.fname=f.name.clone();ir.void_return=ir.voids.contains(&f.name);let begin=ir.o
  // The experimental AOT linker includes the trace global in this executable; no DSO runtime.
  let copy_decl=if ir.out.contains("call ptr @rt_strcpy(") {"declare ptr @rt_strcpy(ptr, i64)\n"} else {""};
  let curdir_decl=if ir.out.contains("@hbc_curdir_linux()") {"declare {ptr, i64} @hbc_curdir_linux()\n"} else {""};
+ let os_decl=if ir.out.contains("@hbc_os_uname_linux()") {"declare {ptr, i64} @hbc_os_uname_linux()\n"} else {""};
  let decimal_decl=if ir.out.contains("call void @rt_print_decimal(") {"declare void @rt_print_decimal(double, i64)\n"} else {""};
  let err_decl=[("estr","ptr, i64"),("esep",""),("eint","i64"),("ecomputed","i64")].iter()
   .filter(|(name,_)|ir.out.contains(&format!("call void @rt_{}(",name)))
   .map(|(name,args)|format!("declare void @rt_{}({})\n",name,args)).collect::<String>();
  let proc_ir=if proc_stack {include_str!("llvm_scalar_proc.ll")}else{""};
- Ok(format!("{proc_ir}{}\n{}\n{copy_decl}{decimal_decl}{curdir_decl}{err_decl}@hbc_trace_top = external dso_local global ptr\ndeclare void @rt_inc_error() noreturn\ndeclare void @rt_bound_error() noreturn\ndeclare void @rt_console_begin()\ndeclare void @rt_console_end()\ndeclare void @rt_nl()\ndeclare void @rt_sep()\ndeclare void @rt_str(ptr, i64)\ndeclare void @rt_pstrt(ptr, i64)\ndeclare void @rt_pflush()\ndeclare void @rt_pdrop()\ndeclare void @rt_psep()\ndeclare void @rt_int(i64)\ndeclare void @rt_computed(i64)\ndeclare ptr @rt_strcat(ptr, i64, ptr, i64)\ndeclare void @rt_freestr(ptr)\ndeclare {{i64,i1}} @llvm.sadd.with.overflow.i64(i64,i64)\n",ir.globals.join("\n"),ir.out))
+ Ok(format!("{proc_ir}{}\n{}\n{copy_decl}{decimal_decl}{curdir_decl}{os_decl}{err_decl}@hbc_trace_top = external dso_local global ptr\ndeclare void @rt_inc_error() noreturn\ndeclare void @rt_bound_error() noreturn\ndeclare void @rt_console_begin()\ndeclare void @rt_console_end()\ndeclare void @rt_nl()\ndeclare void @rt_sep()\ndeclare void @rt_str(ptr, i64)\ndeclare void @rt_pstrt(ptr, i64)\ndeclare void @rt_pflush()\ndeclare void @rt_pdrop()\ndeclare void @rt_psep()\ndeclare void @rt_int(i64)\ndeclare void @rt_computed(i64)\ndeclare ptr @rt_strcat(ptr, i64, ptr, i64)\ndeclare void @rt_freestr(ptr)\ndeclare {{i64,i1}} @llvm.sadd.with.overflow.i64(i64,i64)\n",ir.globals.join("\n"),ir.out))
 }
