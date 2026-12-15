@@ -268,6 +268,16 @@ mod fd2_scan_float_assigns_dispatch;
 mod eval_hints_fn_dispatch;
 mod mark_stod_argv_dispatch;
 mod proc_metadata_needed_dispatch;
+mod bare_block_locals_dispatch;
+mod cg_data_value_dispatch;
+mod lift_thread_blocks_dispatch;
+mod discard_unobserved_forward_blocks_dispatch;
+mod fold_int_dispatch;
+mod ty_name_dispatch;
+mod finalize_tag_kind_accessors_dispatch;
+mod scope_check_dispatch;
+mod foreach_lv_int_ok_dispatch;
+mod borrow_expr_ok_dispatch;
 mod check_stmt_ret_for;
 mod check_stmt_foreach_multi_loop;
 mod check_stmt_aaddsub_asizesub3;
@@ -1138,35 +1148,7 @@ fn expr_names(e: &Expr, out: &mut Vec<String>) -> bool {
 // Blocks that read or write enclosing locals stay a named rejection
 // (sharing an activation's locals across threads needs its own design).
 fn lift_thread_blocks(funcs: &mut Vec<Func>) {
-    let names: Vec<String> = funcs.iter().map(|f| f.name.clone()).collect();
-    let mut lifted: Vec<Func> = Vec::new();
-    for f in funcs.iter_mut() {
-        let mut visit = |e: &mut Expr, ln: usize| {
-            let Expr::Call(id, args) = e else { return };
-            if !id.eq_ignore_ascii_case("hb_threadstart") || args.is_empty() { return; }
-            match &args[0] {
-                Expr::Str(n) => {
-                    let n = n.to_ascii_lowercase();
-                    if names.contains(&n) { args[0] = Expr::FuncRef(n); }
-                }
-                Expr::BlockLit(_, params, body) => {
-                    let line = &ln;
-                    let mut used = Vec::new();
-                    if body.is_empty() || !body.iter().all(|x| expr_names(x, &mut used)) { return; }
-                    if used.iter().any(|u| !params.iter().any(|p| p.eq_ignore_ascii_case(u))) { return; }
-                    if !body[..body.len() - 1].iter().all(|x| matches!(x, Expr::Call(..))) { return; }
-                    let name = format!("hbthreadblock__{}", names.len() + lifted.len());
-                    let mut stmts: Vec<Stmt> = body[..body.len() - 1].iter().map(|x| Stmt::CallStmt(*line, x.clone())).collect();
-                    stmts.push(Stmt::Ret(*line, Some(body[body.len() - 1].clone())));
-                    lifted.push(Func { init: false, name: name.clone(), params: params.clone(), ret: None, stmts, dyn_names: std::collections::HashSet::new() });
-                    args[0] = Expr::FuncRef(name);
-                }
-                _ => {}
-            }
-        };
-        visit_stmts_mut(&mut f.stmts, &mut visit);
-    }
-    funcs.extend(lifted);
+    lift_thread_blocks_dispatch::lift_thread_blocks_dispatch(funcs)
 }
 
 // Output calls share NIL result and existing value/ownership checks.
@@ -1555,36 +1537,7 @@ fn str_array_locals(funcs: &mut Vec<Func>) {
     }
 }
 fn bare_block_locals(funcs: &mut Vec<Func>) {
-    let returns_block: std::collections::HashSet<String> = funcs.iter().filter(|f| matches!(f.stmts.last(), Some(Stmt::Ret(_, Some(Expr::BlockLit(..)))))).map(|f| f.name.to_ascii_lowercase()).collect();
-    for f in funcs.iter_mut() {
-        let mut k = 0;
-        while k < f.stmts.len() {
-            if let Stmt::Local(n, v, Expr::Nil) = &f.stmts[k] {
-                let (n, v) = (*n, v.clone());
-                let mut j = k + 1;
-                while j < f.stmts.len() && !stmt_mentions(&f.stmts[j], &v) { j += 1; }
-                if j < f.stmts.len() {
-                    if let Stmt::Assign(_, av, rhs) = &f.stmts[j] {
-                        if *av == v && !expr_mentions(rhs, &v) {
-                            match rhs {
-                                Expr::BlockLit(..) => {
-                                    let rhs = rhs.clone();
-                                    f.stmts[k] = Stmt::Local(n, v.clone(), rhs);
-                                    f.stmts.remove(j);
-                                }
-                                Expr::Call(cn, _) if returns_block.contains(&cn.to_ascii_lowercase()) && !is_builtin(cn, "eval") => {
-                                    let proto = rhs.clone();
-                                    f.stmts[k] = Stmt::Local(n, v.clone(), Expr::Call("hbc_blocknil".to_string(), vec![proto]));
-                                }
-                                _ => {}
-                            }
-                        }
-                    }
-                }
-            }
-            k += 1;
-        }
-    }
+    bare_block_locals_dispatch::bare_block_locals_dispatch(funcs)
 }
 #[cfg(test)]
 fn parse(src: &str) -> Result<Prog, String> {
@@ -1818,33 +1771,7 @@ thread_local! { static SETGET_SEND: std::cell::Cell<bool> = std::cell::Cell::new
 // A legal access compiles unchanged. An access Harbour would reject at run
 // time (error BASE/41) is a named compile error, never a silent success.
 fn scope_check(recv: u32, member: &str, write: bool, n: usize) -> Result<(), String> {
-    // `::Super:name()` dispatches from the lexical owner's parent (oracle: a HIDDEN parent method is BASE/41 there too)
-    let (recv, member) = if let Some(rest) = member.strip_prefix("@super/") {
-        let m = CUR_METHOD_CLASS.with(|c| c.get());
-        if m < 0 { return Ok(()); }
-        match CLASSES.with(|v| v.borrow()[m as usize].parent) { Some(p) => (p, rest), None => return Ok(()) }
-    } else if let Some(rest) = member.strip_prefix("@cls/") { (recv, rest.split_once('/').map(|x| x.1).unwrap_or(rest)) } else { (recv, member) };
-    let (owner, code) = {
-        let mut c = Some(recv);
-        let mut found = None;
-        while let Some(ci) = c {
-            let (nm, par) = CLASSES.with(|v| { let v = v.borrow(); (v[ci as usize].name.to_lowercase(), v[ci as usize].parent) });
-            if let Some(code) = SCOPES.with(|m| m.borrow().get(&(nm, member.to_string())).copied()) { found = Some((ci, code)); break; }
-            c = par;
-        }
-        match found { Some(x) => x, None => return Ok(()) }
-    };
-    let m = CUR_METHOD_CLASS.with(|c| c.get());
-    let is_desc = |mut c: i64| -> bool { while c >= 0 { if c as u32 == owner { return true; } c = CLASSES.with(|v| v.borrow()[c as usize].parent.map(|p| p as i64).unwrap_or(-1)); } false };
-    let scope = code & 3;
-    let bad = if scope == 2 { m != owner as i64 } else if scope == 1 { !is_desc(m) } else { false };
-    if bad {
-        return Err(format!("line {}: access to {} member `{}` of class `{}` from here raises a Harbour scope violation at run time (BASE/41, oracle tests/scopes); not compiled", n, if scope == 2 { "HIDDEN" } else { "PROTECTED" }, member, class_name(owner)));
-    }
-    if write && code & 4 != 0 && !is_desc(m) {
-        return Err(format!("line {}: assignment to READONLY member `{}` of class `{}` from here raises a Harbour scope violation at run time (BASE/41, oracle tests/scopes); not compiled", n, member, class_name(owner)));
-    }
-    Ok(())
+    scope_check_dispatch::scope_check_dispatch(recv, member, write, n)
 }
 #[derive(Clone)]
 struct ClassInfo {
@@ -2415,32 +2342,7 @@ fn rewrite_field_stmts(stmts: &mut [Stmt], declared: &std::collections::HashSet<
 // shape (same allowed operations); this pass rejects the rest by
 // whitelist.
 fn borrow_expr_ok(e: &Expr, pname: &str) -> bool {
-    match e {
-        Expr::Seq(es) => es.iter().all(|e| borrow_expr_ok(e, pname)),
-        // a[i] op= e on a local fixed array: no borrow escapes through an
-        // i64 cell; the index and right side must still be borrow-clean.
-        Expr::IdxCompound(_, ie, _, re) => borrow_expr_ok(ie, pname) && borrow_expr_ok(re, pname),
-        // Writing the borrowed parameter itself through an inline
-        // assignment would reseat the borrow: not borrow-clean.
-        Expr::Set(v, r) => *v != pname && borrow_expr_ok(r, pname),
-        Expr::Var(v) => v != pname,
-        Expr::Bin(_, a, b) | Expr::Cmp(_, a, b) => borrow_expr_ok(a, pname) && borrow_expr_ok(b, pname),
-        Expr::Call(id, args) => {
-            if is_builtin(id, "len") && args.len() == 1 && matches!(&args[0], Expr::Var(v) if v == pname) {
-                return true; // len(p) borrows for the length only
-            }
-            if is_builtin(id, "valtype") && args.len() == 1 && matches!(&args[0], Expr::Var(v) if v == pname) {
-                return true; // ValType(p) reads the tag only (hk88)
-            }
-            args.iter().all(|a| borrow_expr_ok(a, pname))
-        }
-        Expr::Index(_, ie) => borrow_expr_ok(ie, pname), // p[i] read: the base is the borrow itself
-        Expr::Index2(_, a, b) => borrow_expr_ok(a, pname) && borrow_expr_ok(b, pname),
-        Expr::Index3(_, a, b, c) => borrow_expr_ok(a, pname) && borrow_expr_ok(b, pname) && borrow_expr_ok(c, pname),
-        Expr::Index4(_, a, b, c, d) => borrow_expr_ok(a, pname) && borrow_expr_ok(b, pname) && borrow_expr_ok(c, pname) && borrow_expr_ok(d, pname),
-        Expr::ArrLit(es) => es.iter().all(|e| borrow_expr_ok(e, pname)),
-        _ => true,
-    }
+    borrow_expr_ok_dispatch::borrow_expr_ok_dispatch(e, pname)
 }
 
 fn borrow_stmts_ok(stmts: &[Stmt], pname: &str) -> Option<usize> {
@@ -2687,33 +2589,7 @@ fn check_block_body_inner(id: usize, params: &[String], body: &[Expr], env: &[Lo
 }
 
 fn ty_name(t: Ty) -> &'static str {
-    match t {
-        Ty::NumLocal => "a runtime I64/F64 LOCAL",
-        Ty::F64 => "a float",
-        Ty::I64 => "an integer",
-        Ty::RefI64 => "a by-reference integer",
-        Ty::RefDyn => "a persistent tagged slot",
-        Ty::AView => "an array view",
-        Ty::RefStrOwn => "a by-reference string",
-        Ty::Str => "a string",
-        Ty::Bool => "a boolean",
-        Ty::Date => "a date",
-        Ty::DArr3 => "an array of arrays of arrays",
-        Ty::DArr4 => "an array of arrays of arrays of arrays",
-        Ty::DArrS => "an array of strings",
-        Ty::StrOwn => "a string",
-        Ty::DArrU => "a dynamic array",
-        Ty::DArr2 => "an array of arrays",
-        Ty::Arr(_) => "an array",
-        Ty::Block(..) => "a codeblock",
-        Ty::DArr => "a dynamic array",
-        Ty::DArrDyn => "a dynamic array",
-        Ty::DArrRef => "a borrowed array",
-        Ty::DArrRef2 => "a borrowed array",
-        Ty::Dyn => "a dynamic value",
-        Ty::Hash => "a hash",
-        Ty::Obj(_) => "an object",
-    }
+    ty_name_dispatch::ty_name_dispatch(t)
 }
 
 fn free_vars(e: &Expr, out: &mut Vec<String>) {
@@ -2904,32 +2780,7 @@ fn foreach_string_body_safe_m(stmts: &[Stmt], lv: &str, asg: bool) -> bool {
 // forbidden forms are stores THROUGH the variable name (assignment
 // targets; reads anywhere are fine - a copy cannot alias the collection).
 fn foreach_lv_int_ok(stmts: &[Stmt], name: &str) -> bool {
-    fn targets(e: &Expr, name: &str) -> bool {
-        match e {
-            Expr::Set(v, _) => v == name,
-            Expr::Inc(v, _, _) => v == name,
-            Expr::IdxCompound(v, _, _, _) => v == name,
-            Expr::Seq(es) => es.iter().any(|e| targets(e, name)),
-            _ => false,
-        }
-    }
-    stmts.iter().all(|s| match s {
-        Stmt::Assign(_, id, _) | Stmt::Local(_, id, _) | Stmt::Static(_, id, _) => id != name,
-        Stmt::ArrSet(_, id, _, _) | Stmt::AAdd(_, id, _) | Stmt::ASize(_, id, _) => id != name,
-        Stmt::AIns(_, id, _) | Stmt::ADel(_, id, _) => id != name,
-        Stmt::AAddSub(_, id, _, _) | Stmt::ASizeSub(_, id, _, _) => id != name,
-        Stmt::AAddSub2(_, id, _, _, _) | Stmt::ASizeSub2(_, id, _, _, _) => id != name,
-        Stmt::AAddSub3(_, id, _, _, _, _) | Stmt::ASizeSub3(_, id, _, _, _, _) => id != name,
-        Stmt::If(_, c, a, b) => !targets(c, name) && foreach_lv_int_ok(a, name) && foreach_lv_int_ok(b, name),
-        Stmt::While(_, c, b) => !targets(c, name) && foreach_lv_int_ok(b, name),
-        Stmt::For(_, lv, a, bnd, c, b) => lv != name && !targets(a, name) && !targets(bnd, name) && !targets(c,name) && foreach_lv_int_ok(b, name),
-        Stmt::ForEach(_, lv, _, b, _) => lv != name && foreach_lv_int_ok(b, name),
-        Stmt::ForEachMulti(_, vs, _, b, _) => vs.iter().all(|lv| lv != name) && foreach_lv_int_ok(b, name),
-        Stmt::Print(_, es, _) => es.iter().all(|e| !targets(e, name)),
-        Stmt::Ret(_, Some(e)) => !targets(e, name),
-        Stmt::CallStmt(_, e) => !targets(e, name),
-        _ => true,
-    })
+    foreach_lv_int_ok_dispatch::foreach_lv_int_ok_dispatch(stmts, name)
 }
 
 // Lexically active Dyn iterators only. Never infer an enum proxy from ro:
@@ -3215,34 +3066,7 @@ fn counter_prefix_pure(e:&Expr)->bool{match e{
 // deferred expression. Keep the declaration (and its name checks), but
 // avoid emitting a capture for an arithmetic reference declared later.
 fn discard_unobserved_forward_blocks(body: &mut [Stmt]) {
-    fn arithmetic(e: &Expr) -> bool {
-        match e {
-            Expr::Var(_) => true,
-            Expr::Int(n) => n.parse::<i64>().is_ok(),
-            Expr::Bin('+' | '-' | '*', x, y) => arithmetic(x) && arithmetic(y),
-            _ => false,
-        }
-    }
-    for i in 0..body.len() {
-        let (before, rest) = body.split_at_mut(i);
-        let Some((Stmt::Local(_, name, value), after)) = rest.split_first_mut() else { continue };
-        let Expr::BlockLit(_, params, expressions) = value else { continue };
-        let [expression @ Expr::Bin(..)] = expressions.as_slice() else { continue };
-        if !arithmetic(expression) { continue; }
-        let scalar_statement = |s: &Stmt| match s {
-            Stmt::Local(_, id, Expr::Int(_) | Expr::Nil) => id != name,
-            Stmt::Print(_, items, _) => items.iter().all(|e| matches!(e, Expr::Int(_)) || matches!(e, Expr::Var(v) if v != name)),
-            Stmt::Ret(_, None) => true,
-            _ => false,
-        };
-        if !before.iter().chain(after.iter()).all(scalar_statement) { continue; }
-        let mut reads = Vec::new();
-        free_vars(expression, &mut reads);
-        reads.retain(|v| !params.contains(v));
-        if !reads.is_empty() && reads.iter().all(|v| after.iter().any(|s| matches!(s, Stmt::Local(_, id, Expr::Int(_)) if id == v))) {
-            *value = Expr::Nil;
-        }
-    }
+    discard_unobserved_forward_blocks_dispatch::discard_unobserved_forward_blocks_dispatch(body)
 }
 
 fn propagate_switch_local(body: &mut Vec<Stmt>) {
@@ -5116,34 +4940,7 @@ fn arena_eligibility(
 // Harbour's compiler folds these (hk326), and the folded value prints
 // with literal provenance (digits+1), unlike a runtime-computed value.
 fn fold_int(e: &Expr) -> Option<i64> {
-    match e {
-        Expr::Call(id,args) if is_bitindex(id) && !is_builtin(id,"hb_bittest") => {
-            let v = fold_int(&args[0])?;
-            let bit = fold_int(&args[1])?;
-            if !(0..64).contains(&bit) { return None; }
-            let mask = 1i64 << bit;
-            Some(if is_builtin(id,"hb_bitset") {v | mask} else {v & !mask})
-        }
-        Expr::Call(id, args) if is_bitop(id) => {
-            let mut v = fold_int(&args[0])?;
-            if is_builtin(id,"hb_bitnot") { return Some(!v); }
-            for a in &args[1..] {
-                let b = fold_int(a)?;
-                v = if is_builtin(id,"hb_bitand") {v & b} else if is_builtin(id,"hb_bitor") {v | b} else {v ^ b};
-            }
-            Some(v)
-        }
-        Expr::Call(id, args) if (is_builtin(id, "min") || is_builtin(id, "max")) && args.len() == 2 => {
-            let a = fold_int(&args[0])?; let b = fold_int(&args[1])?;
-            Some(if is_builtin(id, "min") { a.min(b) } else { a.max(b) })
-        }
-        Expr::Seq(es) => fold_int(es.last().expect("nonempty")), // provenance only; NEVER skip prefix effects
-        Expr::Int(t) => t.parse().ok(),
-        Expr::Bin('+', a, b) => fold_int(a)?.checked_add(fold_int(b)?),
-        Expr::Bin('-', a, b) => fold_int(a)?.checked_sub(fold_int(b)?),
-        Expr::Bin('*', a, b) => fold_int(a)?.checked_mul(fold_int(b)?),
-        _ => None,
-    }
+    fold_int_dispatch::fold_int_dispatch(e)
 }
 fn size_of(t: Ty) -> usize {
     match t { Ty::NumLocal | Ty::F64 | Ty::I64 => 16, Ty::Str | Ty::StrOwn => 16, Ty::Arr(n) => 8 * n, Ty::Block(..) => 8, Ty::DArr | Ty::DArrU | Ty::DArr2 | Ty::DArr3 | Ty::DArr4 | Ty::DArrS | Ty::Dyn | Ty::Hash | Ty::DArrRef | Ty::DArrRef2 | Ty::DArrDyn => 16, Ty::Bool | Ty::Date => 8, Ty::RefI64 | Ty::RefDyn | Ty::RefStrOwn | Ty::AView | Ty::Obj(_) => 8 }
@@ -5305,36 +5102,7 @@ fn cg_memvar_put(id:&str,e:&Expr,env:&[CgLocal],sigs:&[Sig],strs:&mut Vec<String
     cg_dyn_stack_release::cg_dyn_stack_release(out,0,false);out.push_str("    add $16, %rsp\n");
 }
 fn cg_data_value(e: &Expr, env: &[CgLocal], sigs: &[Sig], strs: &mut Vec<String>, out: &mut String, target: Target) {
-    match expr_ty::expr_ty(e, env, sigs) {
-        Ty::I64 => { cg_value::cg_value(e, env, sigs, strs, out, target); cg_i64_tagged(out); }
-        Ty::F64 => {
-            cg_f64_load(e, env, sigs, strs, out, target);
-            out.push_str("    mov %rdi, %rsi\n    movq %xmm0, %rdi\n    call hbc_float_new\n");
-        }
-        Ty::Str | Ty::StrOwn => {
-            cg_value::cg_value(e, env, sigs, strs, out, target);
-            let fresh_owned = expr_ty::expr_ty(e,env,sigs)==Ty::StrOwn && !matches!(e,Expr::Var(_));
-            // DATA owns its independent copy. A computed owned source has
-            // no source slot to clean it up later; dispose of that temporary
-            // after copying, preserving the new DATA payload across free.
-            if fresh_owned {out.push_str("    sub $32, %rsp\n    mov %rax, (%rsp)\n");}
-            out.push_str("    mov %rax, %rdi\n    mov %rdx, %rsi\n    call hbc_strcpy\n");
-            if fresh_owned {out.push_str("    mov %rax, 8(%rsp)\n    mov (%rsp), %rdi\n    call hbc_freestr\n    mov 8(%rsp), %rax\n    add $32, %rsp\n");}
-            out.push_str("    mov %rax, %rdx\n    mov $4, %eax\n");
-        }
-        Ty::Bool => { cg_value::cg_value(e, env, sigs, strs, out, target); out.push_str("    mov %rax, %rdx\n    mov $3, %eax\n"); }
-        Ty::Date => { cg_value::cg_value(e, env, sigs, strs, out, target); out.push_str("    mov %rax, %rdx\n    mov $11, %eax\n"); }
-        Ty::Dyn => { cg_expr(e, env, sigs, strs, out, target); if !dyn_expr_owned::dyn_expr_owned(e) { cg_dyn_clone_if_str::cg_dyn_clone_if_str(out); } if method_arrays::active(){method_arrays::screen_data(out);} }
-        Ty::Obj(_) => {
-            cg_value::cg_value(e, env, sigs, strs, out, target);
-            // An empty object slot reads as payload 0: it stays NIL (tag 1) and is
-            // never retained, so `::b := ::a` with `a` empty writes a NIL slot.
-            let k = fresh_lbl();
-            if !obj_fresh::obj_fresh(e, env, sigs) { out.push_str(&format!("    test %rax, %rax\n    je .Lobjnp{k}\n    sub $16, %rsp\n    mov %rax, (%rsp)\n    mov %rax, %rdi\n    call hrobj_retain\n    mov (%rsp), %rax\n    add $16, %rsp\n.Lobjnp{k}:\n")); }
-            out.push_str(&format!("    mov %rax, %rdx\n    mov $13, %eax\n    test %rdx, %rdx\n    jne .Lobjnt{k}\n    mov $1, %eax\n.Lobjnt{k}:\n"));
-        }
-        _ => unreachable!("checked: scalar DATA only"),
-    }
+    cg_data_value_dispatch::cg_data_value_dispatch(e, env, sigs, strs, out, target)
 }
 
 // Class runtime: per-class INIT-own functions, descriptors (.data),
@@ -5688,33 +5456,7 @@ fn hash_helpers() -> String {
 // Keep non-DBF assembly byte-identical; DBF kind tests read low8 bits only.
 // Do not apply this to indices, array-layout kinds, bytes or NumLocal metadata.
 fn finalize_tag_kind_accessors(out: String, dbf: bool) -> String {
-    let mut result = String::with_capacity(out.len());
-    let mut rest = out.as_str();
-    while let Some(at) = rest.find("@HBC_TAG_KIND@") {
-        result.push_str(&rest[..at]);
-        rest = &rest[at + "@HBC_TAG_KIND@".len()..];
-        let end = rest.find("@HBC_TAG_END@").expect("closed kind accessor");
-        let op = &rest[..end];
-        if !dbf { result.push_str(op); }
-        else {
-            let mut low = op.to_string();
-            for (old,new) in [("%rax","%al"),("%rcx","%cl"),("%rdx","%dl"),("%rsi","%sil"),("%rdi","%dil"),("%r8","%r8b"),("%r9","%r9b"),("%r10","%r10b"),("%r11","%r11b")] {
-                // Memory address registers stay64-bit. Only standalone operands
-                // are renamed, never registers within (...) addressing.
-                let parts:Vec<&str> = low.split(", ").collect();
-                low = parts.iter().map(|p| if *p==old {new.to_string()} else if p.ends_with(old) && !p.contains('(') {p.replace(old,new)} else {p.to_string()}).collect::<Vec<_>>().join(", ");
-            }
-            if low.starts_with("cmpq ") {low.replace_range(..5,"cmpb ");}
-            else if low.starts_with("cmp ") {low.replace_range(..4,"cmpb ");}
-            else if low.starts_with("test ") {low.replace_range(..5,"testb ");}
-            else {panic!("unrecognized scalar kind accessor");}
-            result.push_str(&low);
-        }
-        rest = &rest[end + "@HBC_TAG_END@".len()..];
-    }
-    result.push_str(rest);
-    assert!(!result.contains("@HBC_TAG_"));
-    result
+    finalize_tag_kind_accessors_dispatch::finalize_tag_kind_accessors_dispatch(out, dbf)
 }
 
 // Emit one descriptor tree per module array literal. String cells point at

@@ -176,3 +176,37 @@ below or claiming that their independent work has been completed.
 Use the [documentation index](README.md), [diagnostic baseline](BASELINE-2026-11-13.md)
 and individual increment records. Keep dated measurements dated; the original
 ERP issue remains its historical report until a fresh repeat is recorded.
+
+## Possible improvement sources noted 2026-12-15: Blood language ideas
+
+Noted at Antonio's request (2026-12-15) from the Blood language
+(Anomaly/OpenCode, Kit Langton) as a possible source of improvements for
+HarbourRust. No language change is implied. These are candidates only:
+each enters, if the round chain chooses it, as a concrete experiment with
+a falsifiable gate declared before measuring, and is retired if the gate
+is not met. Nothing here is started or scheduled by this note.
+
+1. **Incremental verification by content hash.** Hash each body and its
+   dependencies; re-verify only what a change affects and reuse
+   deterministic test results whose dependencies did not change, instead
+   of repeating the whole assembler-identity gate every round.
+   Gate: identical verdicts to the full gate across a batch, with the
+   time saved measured; retired if any reused result ever disagrees with
+   a full re-run.
+2. **Declared effects in the checker.** Each function declares whether
+   it touches disk, network, clock or global state, and the compiler
+   verifies the declaration. Directly useful when moving bodies into
+   dispatch modules, where shared thread-local/static access is audited
+   by hand today.
+   Gate: catches a seeded undeclared effect at compile time with no
+   false positives on the manifest corpus.
+3. **Contracts as refinement types.** Preconditions and invariants live
+   in the signature and are checked at compile time, instead of only in
+   tests and dated notes.
+   Gate: a violated contract is a named compile-time rejection and the
+   manifest stays green.
+4. **Compiler as oracle by definition.** Formalize the current compiler
+   as the oracle per definition rather than per archived output file, in
+   line with the byte-exact output discipline already in use.
+   Gate: oracle identity stated and checked per definition, not per
+   stored output file.
