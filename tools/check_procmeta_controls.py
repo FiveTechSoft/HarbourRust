@@ -36,13 +36,17 @@ if linux_x86_64 and not env.get('HARBOUR_LLVM_LIB'):
     env['HARBOUR_LLVM_LIB'] = str(libraries[0])
 
 
-def run(*cmd):
+TOOL_TIMEOUT = 30
+ELF_TIMEOUT = 5
+
+
+def run(*cmd, timeout=TOOL_TIMEOUT):
     return subprocess.run(cmd, cwd=repo, env=env, stdin=subprocess.DEVNULL,
-                          capture_output=True, timeout=5)
+                          capture_output=True, timeout=timeout)
 
 
-def checked(*cmd):
-    p = run(*cmd)
+def checked(*cmd, timeout=TOOL_TIMEOUT):
+    p = run(*cmd, timeout=timeout)
     assert p.returncode == 0, (cmd, p.returncode, p.stderr)
     return p
 
@@ -74,7 +78,7 @@ with tempfile.TemporaryDirectory(prefix='procmeta-llvm-', dir=out) as temp:
             checked('as', '-o', runtime, sidecar)
             checked('ld', '-o', exe, obj, runtime)
             assert not checked('nm', '-u', exe).stdout, exe
-            p = checked(exe)
+            p = checked(exe, timeout=ELF_TIMEOUT)
             assert (p.stdout, p.stderr) == (want, b''), (src, mode, p.stdout, p.stderr)
             rows.append(dict(control='LLVM GTSTD parity', source=src, flag=mode,
                              target='--target=linux', pass_=True, rc=p.returncode,
