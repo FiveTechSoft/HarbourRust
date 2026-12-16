@@ -278,6 +278,16 @@ mod finalize_tag_kind_accessors_dispatch;
 mod scope_check_dispatch;
 mod foreach_lv_int_ok_dispatch;
 mod borrow_expr_ok_dispatch;
+mod mark_settime_argv_dispatch;
+mod operr_helper_dispatch;
+mod fold_case_chr_dispatch;
+mod val_quiet_arg_dispatch;
+mod win_thread_helpers_dispatch;
+mod operr_rewrite_dispatch;
+mod cg_default_value_dispatch;
+mod prescan_numeric_dispatch;
+mod memory_builtin_source_dispatch;
+mod find_set_into_dispatch;
 mod check_stmt_ret_for;
 mod check_stmt_foreach_multi_loop;
 mod check_stmt_aaddsub_asizesub3;
@@ -1244,31 +1254,7 @@ fn fold_case_array(tokens: &[Tok], line: usize) -> Result<Option<String>, String
 // Use ASCII bytes only: this subset fits the existing UTF-8 string
 // label representation byte-for-byte, including embedded NUL.
 fn fold_case_chr(tokens: &[Tok]) -> Option<String> {
-    let mut text = String::new();
-    let mut saw_chr = false;
-    let mut rest = tokens;
-    loop {
-        rest = match rest {
-            [Tok::Str(s), tail @ ..] if !s.contains('&') => {
-                text.push_str(s);
-                tail
-            }
-            [Tok::Ident(id), Tok::LParen, Tok::Int(value), Tok::RParen, tail @ ..]
-                if id.eq_ignore_ascii_case("chr") => {
-                let byte = value.parse::<u8>().ok()?;
-                if !byte.is_ascii() || byte == b'&' { return None; }
-                saw_chr = true;
-                text.push(char::from(byte));
-                tail
-            }
-            _ => return None,
-        };
-        match rest {
-            [] => return saw_chr.then_some(text),
-            [Tok::Plus, tail @ ..] => rest = tail,
-            _ => return None,
-        }
-    }
+    fold_case_chr_dispatch::fold_case_chr_dispatch(tokens)
 }
 
 const MAX_DEPTH: usize = 64;
@@ -1660,30 +1646,7 @@ thread_local! {
 }
 fn mixed_local(id: &str) -> bool { NUM_LOCALS.with(|s| s.borrow().contains(id)) }
 fn prescan_numeric(f: &Func) -> std::collections::HashSet<String> {
-    use std::collections::{HashMap,HashSet};
-    fn collect<'a>(ss: &'a [Stmt], out: &mut Vec<(&'a String,&'a Expr)>, decl: &mut HashSet<String>) {
-        for s in ss { match s {
-            Stmt::Local(_,id,e) => {decl.insert(id.clone());out.push((id,e));},
-            Stmt::Assign(_,id,e) => out.push((id,e)),
-            Stmt::If(_,_,a,b) => {collect(a,out,decl);collect(b,out,decl);},
-            Stmt::While(_,_,b) | Stmt::For(_,_,_,_,_,b) => collect(b,out,decl),
-            _ => {}
-        }}
-    }
-    fn bits(e: &Expr,m: &HashMap<String,u8>) -> u8 {match e {
-        Expr::Int(_) => 1, Expr::Float(..)|Expr::FloatV(..) => 2,
-        Expr::Var(v) => *m.get(v).unwrap_or(&0),
-        Expr::Bin(op,a,b) => {let a=bits(a,m);let b=bits(b,m);if a==0||b==0{0}else if (a|b)&4!=0{4}else if matches!(op,'/'|'%'|'^'){2}else{a|b}},
-        Expr::Call(id,_) if is_builtin(id,"round") => 2,
-        _ => 4,
-    }}
-    let mut stores=Vec::new();let mut declared=HashSet::new();collect(&f.stmts,&mut stores,&mut declared);
-    let counters:HashSet<String>=f.stmts.iter().enumerate().filter_map(|(si,s)|match s {Stmt::Local(_,id,Expr::Nil) if bare_local_is_for_counter(&f.stmts,si,id)=>Some(id.clone()),_=>None}).collect();
-    let mut m=HashMap::<String,u8>::new();
-    loop {let old=m.clone();for (id,e) in &stores {let b=if counters.contains(*id)&&matches!(e,Expr::Nil){1}else{bits(e,&m)};*m.entry((*id).clone()).or_default()|=b;}if old==m{break}}
-    let mut mixed:HashSet<String>=m.iter().filter(|(id,b)|**b==3 && declared.contains(*id)).map(|(id,_)|id.clone()).collect();
-    loop {let old=mixed.clone();for (id,e) in &stores {if mixed.contains(*id){if let Expr::Var(v)=e {if declared.contains(v)&&!counters.contains(v)&&matches!(m.get(v),Some(1|2|3)){mixed.insert(v.clone());}}}}if old==mixed{break}}
-    mixed
+    prescan_numeric_dispatch::prescan_numeric_dispatch(f)
 }
 thread_local! {
     static ROOT_PARAMS: std::cell::RefCell<std::collections::HashMap<String,std::collections::HashSet<String>>> = std::cell::RefCell::new(std::collections::HashMap::new());
@@ -2175,28 +2138,7 @@ fn collect_dyn_index_roots(e: &Expr, env: &[Local], out: &mut Vec<String>) {
     }
 }
 fn find_set_into(e: &Expr, roots: &[String]) -> Option<String> {
-    match e {
-        Expr::Set(v, r) => {
-            if roots.iter().any(|x| x == v) { return Some(v.clone()); }
-            find_set_into(r, roots)
-        }
-        Expr::Inc(v, ..) => {
-            if roots.iter().any(|x| x == v) { return Some(v.clone()); }
-            None
-        }
-        Expr::Seq(es) | Expr::ArrLit(es) => es.iter().find_map(|x| find_set_into(x, roots)),
-        Expr::Bin(_, a, b) | Expr::Cmp(_, a, b) | Expr::LAnd(a, b) | Expr::LOr(a, b) => {
-            find_set_into(a, roots).or_else(|| find_set_into(b, roots))
-        }
-        Expr::LNot(a) => find_set_into(a, roots),
-        Expr::Call(_, args) => args.iter().find_map(|a| find_set_into(a, roots)),
-        Expr::Index(_, i) => find_set_into(i, roots),
-        Expr::IdxCompound(_, i, _, r) => find_set_into(i, roots).or_else(|| find_set_into(r, roots)),
-        Expr::Index2(_, a, b) => find_set_into(a, roots).or_else(|| find_set_into(b, roots)),
-        Expr::Index3(_, a, b, c) => find_set_into(a, roots).or_else(|| find_set_into(b, roots)).or_else(|| find_set_into(c, roots)),
-        Expr::Index4(_, a, b, c, d) => find_set_into(a, roots).or_else(|| find_set_into(b, roots)).or_else(|| find_set_into(c, roots)).or_else(|| find_set_into(d, roots)),
-        _ => None,
-    }
+    find_set_into_dispatch::find_set_into_dispatch(e, roots)
 }
 
 // Literal integer hash keys carry a separate kind bit, never user string
@@ -2460,31 +2402,7 @@ fn round_lowering_gap(e: &Expr, is_static_arr: &dyn Fn(&str) -> bool, call_arg: 
 // earlier argument is still live (no unwind cleanup in this
 // increment).
 fn val_quiet_arg(e: &Expr, env: &[Local]) -> bool {
-    match e {
-        Expr::Str(_) | Expr::Int(_) | Expr::Float(..) | Expr::FloatV(..) | Expr::Log(_) | Expr::Nil => true,
-        // A variable read cannot raise, but a DYNAMIC variable is not
-        // quiet: the checker already rejects non-NIL Dyn/NumLocal
-        // arguments, and a Dyn slot can hold a value whose discard
-        // path (or later coercion) raises.
-        Expr::Var(_) => val_operand_concrete(e, env),
-        // Aggregate DISCARD evaluates each element without coercing
-        // it, so elements need only be quiet - but an element that is
-        // itself a coercion (e.g. {"x" + NIL}) must pass the operand
-        // rule, which is what the recursive quiet check enforces.
-        Expr::ArrLit(es) => es.iter().all(|x| val_quiet_arg(x, env)),
-        Expr::HashLit(kvs) => kvs.iter().all(|(k, v)| val_quiet_arg(k, env) && val_quiet_arg(v, env)),
-        // chr() is total ONCE ITS ARGUMENT IS AN INTEGER: every
-        // integer maps to a one-byte string and the helper has no
-        // error path. Its operands are coercions, so they must be
-        // coercion-safe: chr(NIL + 1) is statically I64 yet the
-        // NIL -> i64 conversion raises before chr runs.
-        Expr::Call(id, xs) if is_builtin(id, "chr") => xs.iter().all(|x| val_operand_concrete(x, env)),
-        // `+` is total over string and numeric operands (type errors
-        // are static), so its evaluation cannot raise PROVIDED both
-        // operands coerce without raising.
-        Expr::Bin('+', a, b) => val_operand_concrete(a, env) && val_operand_concrete(b, env),
-        _ => false,
-    }
+    val_quiet_arg_dispatch::val_quiet_arg_dispatch(e, env)
 }
 
 // val_operand_concrete: a value whose coercion (as a `+` or chr()
@@ -2881,32 +2799,7 @@ fn retain_readonly_argv(f: &Func, argv: &mut std::collections::HashSet<String>, 
 
 // Prove the entry text without granting arbitrary Dyn arguments to ft_SetTime.
 fn mark_settime_argv(prog: &mut Prog) {
-    const NAMES: &[&str] = &["ft_settime", "iif", "time"];
-    if prog.funcs.iter().any(|f| NAMES.contains(&f.name.as_str()))
-        || prog.externs.iter().any(|(_, n)| NAMES.contains(&n.as_str())) { return; }
-    let mut calls_main = false;
-    for f in prog.funcs.iter().chain(prog.methods.iter().map(|m| &m.f)) {
-        visit_stmts_ref(&f.stmts, &mut |_| {}, &mut |e| {
-            calls_main |= matches!(e, Expr::Call(id, _) | Expr::FuncRef(id) if id == "main");
-        });
-    }
-    if calls_main { return; }
-    let Some(f) = prog.funcs.iter_mut().find(|f| f.name == "main" && !f.init) else { return; };
-    let Some(default) = f.stmts.first() else { return; };
-    let Stmt::Assign(_, name, Expr::Call(id, args)) = default else { return; };
-    if id != "iif" || !f.params.contains(name) || !matches!(args.as_slice(),
-        [Expr::Cmp(CmpOp::EqEq, left, right), Expr::Call(clock, empty), Expr::Var(other)]
-            if matches!(left.as_ref(), Expr::Var(v) if v == name) && matches!(right.as_ref(), Expr::Nil)
-            && other == name && clock == "time" && empty.is_empty()) { return; }
-    let mut argv = std::collections::HashSet::from([name.clone()]);
-    retain_readonly_argv(f, &mut argv, Some(default));
-    visit_stmts_mut(&mut f.stmts, &mut |e, _| {
-        if let Expr::Call(id, args) = e {
-            if id == "ft_settime" && matches!(args.as_slice(), [Expr::Var(name)] if argv.contains(name)) {
-                *id = builtin_names::INTERNAL_SETTIME_ARGV.into();
-            }
-        }
-    });
+    mark_settime_argv_dispatch::mark_settime_argv_dispatch(prog)
 }
 
 // main's parameters receive the command-line arguments in Harbour 3.2
@@ -5055,31 +4948,7 @@ const WTHR_TLS_BASE: usize = 0x1600;
 // allocations are zero-filled, and the worker writes its held console
 // spaces before it reports done.
 fn win_thread_helpers(linux: &str) -> String {
-    let mut out = String::new();
-    let mut nr: Option<u32> = None;
-    for line in linux.lines() {
-        let t = line.trim();
-        if t.ends_with(':') && !t.starts_with('.') { nr = None; }
-        if let Some(v) = t.strip_prefix("mov $").and_then(|r| r.strip_suffix(", %eax")) {
-            nr = v.parse().ok();
-        }
-        if t == "syscall" {
-            let n = nr.expect("win threads: syscall without a number");
-            assert!([1, 9, 11, 56, 60, 158, 186, 202].contains(&n), "win threads: syscall {}", n);
-            out.push_str(&format!("    call hbc_wsys_{}\n", n));
-            continue;
-        }
-        if t == "call hbc_alloc" { out.push_str("    call hbc_wthr_zalloc\n"); continue; }
-        if t == ".section .rodata" { out.push_str("    .section .rdata,\"r\"\n"); continue; }
-        out.push_str(line);
-        out.push('\n');
-    }
-    let boot = "    call *32(%rbx)\n    mov %rax, 8(%rbx)\n    mov %rdx, 16(%rbx)\n";
-    if out.contains(boot) {
-        assert_eq!(out.matches(boot).count(), 1);
-        out = out.replace(boot, &format!("{}    call hbc_pflush\n", boot));
-    }
-    out
+    win_thread_helpers_dispatch::win_thread_helpers_dispatch(linux)
 }
 
 fn win_thread_emu() -> String {
@@ -5255,31 +5124,7 @@ fn operr_enabled(target: Target) -> bool {
     target == Target::Linux && !MACHO_MODE.with(|c| c.get()) && !MACHO_ARM64.with(|c| c.get())
 }
 fn operr_rewrite(target: Target, out: &mut String, start: usize, code: u32) {
-    if !operr_enabled(target) { return; }
-    if start > out.len() { return; }
-    let tail = out.split_off(start);
-    let mut res = String::with_capacity(tail.len() + 64);
-    for line in tail.split_inclusive('\n') {
-        let t = line.trim_end_matches('\n');
-        let tgt = ["hbc_type_error", "hbc_len_error", "hbc_val_arg_error", "hbc_strarg_error"].iter().find(|g| t.ends_with(&format!(" {}", g))).copied();
-        let t2 = match tgt { Some(g) => t.replace(g, "hbc_type_error"), None => t.to_string() };
-        let t_orig = t;
-        let t = if t_orig.trim_start().starts_with("call") { t_orig } else { t2.as_str() };
-        let inv = match t {
-            "    jne hbc_type_error" => Some("je"),
-            "    je hbc_type_error" => Some("jne"),
-            "    jnz hbc_type_error" => Some("jz"),
-            "    jmp hbc_type_error" => Some(""),
-            "    call hbc_divarg_error" | "    call hbc_val_arg_error" => { res.push_str(&format!("    movq ${}, hbc_err_op(%rip)\n", code)); res.push_str(line); continue; }
-            _ => None,
-        };
-        match inv {
-            Some("") => res.push_str(&format!("    movq ${}, hbc_err_op(%rip)\n    jmp {}\n", code, tgt.unwrap_or("hbc_type_error"))),
-            Some(i) => { let l = fresh_lbl(); res.push_str(&format!("    {} .Lopok{}\n    movq ${}, hbc_err_op(%rip)\n    jmp {}\n.Lopok{}:\n", i, l, code, tgt.unwrap_or("hbc_type_error"), l)); }
-            None => res.push_str(line),
-        }
-    }
-    out.push_str(&res);
+    operr_rewrite_dispatch::operr_rewrite_dispatch(target, out, start, code)
 }
 fn operr_builtin_code(id: &str, nargs: usize) -> Option<u32> {
     for (name, code, n) in [("abs",1089u32,1usize),("int",1090,1),("max",1093,2),("round",1094,2),("val",1098,1),("len",1111,1),("upper",1102,1)] {
@@ -5295,32 +5140,7 @@ fn operr_simple(e: &Expr) -> bool {
     }
 }
 fn operr_helper(target: Target) -> String {
-    let (fail,tail)=match target {
-        Target::Windows => (MACRO_FAIL_WINDOWS,"    call hbc_print_trace\n    call hbc_pflush\n    mov $1, %ecx\n    call ExitProcess\n"),
-        _ => (MACRO_FAIL_LINUX,"    call hbc_print_trace\n    mov $60, %eax\n    mov $1, %edi\n    syscall\n"),
-    };
-    let a=fail.find("hrm_contract_exit:\n").expect("hrm_contract_exit");
-    let b=fail[a..].find("\n\n").expect("exit end")+a+1;
-    let body=format!("{}hrm_contract_exit:\n    movq $0, hbc_trace_top(%rip)\n{}{}",&fail[..a],tail,&fail[b..]);
-    let body=body.replace("    .globl hrm_fail\n","").replace("hrm_fail","hbc_opf_fail")
-        .replace(".Lhrmf_",".Lopf_").replace("hrm_contract_","hbc_opf_")
-        .replace("    mov 24(%rax), %rax\n",OPERR_LINE_PARSE)
-        .replace(".Lopf_frame:\n    mov 80(%rsp), %rax\n    test %rax, %rax\n    jz hbc_opf_exit\n",".Lopf_frame:\n    mov 80(%rsp), %rax\n    test %rax, %rax\n    jz hbc_opf_exit\n    cmpq $0, (%rax)\n    jne .Lopf_notouter\n    cmpq $0, hbc_synth_main(%rip)\n    jne hbc_opf_exit\n.Lopf_notouter:\n");
-    let rodata = if target == Target::Windows { ".section .rdata,\"r\"" } else { ".section .rodata" };
-    let mut disp=String::from("\n    .text\nhbc_opf_dispatch:\n");
-    let mut data=String::new();
-    for (i,(c,t)) in OPERR_TABLE.iter().enumerate() {
-        let msg=format!("Error BASE/{}  Argument error: {}",c,t);
-        let frame = if t.chars().all(|ch| ch.is_ascii_uppercase()) && !t.is_empty() {
-            format!("    and $-16, %rsp\n    sub $64, %rsp\n    mov hbc_trace_top(%rip), %r10\n    mov %r10, (%rsp)\n    movq $0, 8(%rsp)\n    movq $0, 16(%rsp)\n    movq $0, 24(%rsp)\n    lea .Lopfn{}(%rip), %r10\n    mov %r10, 32(%rsp)\n    movq ${}, 40(%rsp)\n    mov %rsp, %r10\n    mov %r10, hbc_trace_top(%rip)\n", i, t.len())
-        } else { String::new() };
-        if !frame.is_empty() { data.push_str(&format!(".Lopfn{}:\n    .ascii \"{}\"\n", i, t)); }
-        disp.push_str(&format!("    cmp ${}, %r11\n    jne .Lopfd{}\n{}    lea .Lopfm{}(%rip), %rdi\n    mov ${}, %esi\n    jmp hbc_opf_fail\n.Lopfd{}:\n",c,i,frame,i,msg.len(),i));
-        data.push_str(&format!(".Lopfm{}:\n    .ascii \"{}\"\n",i,msg));
-    }
-    disp.push_str("    jmp hbc_type_error_plain\n");
-    let synth = if SYNTH_MAIN.with(|c| c.get()) { 1 } else { 0 };
-    format!("{}{}\n{}\n    .data\n    .align 8\nhbc_synth_main: .quad {}\n    .text\n{}",disp,rodata,data,synth,body)
+    operr_helper_dispatch::operr_helper_dispatch(target)
 }
 // Str(Dyn) argument error in a threaded program (no macro context):
 // Harbour's terminal BASE/1099 text on stderr, "Called from STR(0)" then
@@ -9016,29 +8836,7 @@ fn validate_persistent(f:&Func)->Result<(),String> {
 // n in -2..2100 plus edge types: non-numeric -> 0; numbers truncate toward
 // zero; 0..4 and 101..104 = 9999; 1003 = 200; 1004 = 6400; 1005 = 10; else 0.
 fn memory_builtin_source(src: &str) -> Option<String> {
-    let mut called = false;
-    for (idx, raw) in src.lines().enumerate() {
-        let low = raw.to_ascii_lowercase();
-        if !low.contains("memory") { continue; }
-        // a definition line: [STATIC|INIT|EXIT] FUNCTION|PROCEDURE Memory
-        let words: Vec<&str> = low.split(|c: char| !(c.is_ascii_alphanumeric() || c == '_')).filter(|w| !w.is_empty()).collect();
-        // METHOD Memory(...) declares/defines a class member, not a call (S16b).
-        if words.iter().take(2).any(|w| *w == "method") { continue; }
-        let kw = words.iter().position(|w| *w == "function" || *w == "procedure");
-        if let Some(k) = kw {
-            if k <= 1 && words.get(k + 1) == Some(&"memory") { return None; }
-        }
-        let toks = match tokenizer::tokenize(raw, idx + 1) { Ok(t) => t, Err(_) => continue };
-        for (i, t) in toks.iter().enumerate() {
-            if let Tok::Ident(id) = t {
-                // `o:Memory(` is a message send, not the function (S16b).
-                if id.eq_ignore_ascii_case("memory") && matches!(toks.get(i + 1), Some(Tok::LParen))
-                    && !(i > 0 && toks[i - 1] == Tok::Colon) { called = true; }
-            }
-        }
-    }
-    if !called { return None; }
-    Some("\nFUNCTION Memory(n, a2, a3, a4, a5)\n   LOCAL m := 0\n   IF ValType(n) == \"N\"\n      m := Int(n)\n   ENDIF\n   IF m >= 0 .AND. m <= 4\n      RETURN 9999\n   ENDIF\n   IF m >= 101 .AND. m <= 104\n      RETURN 9999\n   ENDIF\n   IF m == 1003\n      RETURN 200\n   ENDIF\n   IF m == 1004\n      RETURN 6400\n   ENDIF\n   IF m == 1005\n      RETURN 10\n   ENDIF\nRETURN 0\n".to_string())
+    memory_builtin_source_dispatch::memory_builtin_source_dispatch(src)
 }
 
 // BORROW-1: names a statement writes, for the read-only parameter test.
@@ -9982,30 +9780,7 @@ mod seq_owned_tests {
 // borrowed variables or this function's own scalar result, never an arbitrary
 // owning container producer. Only scalar payloads enter snapshot cleanup.
 fn cg_default_value(a:&Expr,b:&Expr,env:&[CgLocal],sigs:&[Sig],strs:&mut Vec<String>,out:&mut String,target:Target) {
-    let k=fresh_lbl();
-    cg_data_value(a,env,sigs,strs,out,target);
-    out.push_str(&format!("    sub $64, %rsp\n    mov %rax, (%rsp)\n    mov %rdx, 8(%rsp)\n    movq $1, 16(%rsp)\n    movq $0, 24(%rsp)\n    movq $0, 48(%rsp)\n    cmpq $0, hbc_seq_edepth(%rip)\n    je .Ldf_eval{k}\n    lea .Ldf_catch{k}(%rip), %rdi\n    call hbc_seq_push\n    movq $1, 48(%rsp)\n.Ldf_eval{k}:\n"));
-    cg_data_value(b,env,sigs,strs,out,target);
-    out.push_str(&format!("    mov %rax, 16(%rsp)\n    mov %rdx, 24(%rsp)\n    cmpq $0, 48(%rsp)\n    je .Ldf_check{k}\n    call hbc_seq_pop\n.Ldf_check{k}:\n"));
-    for off in [0,16] {
-        out.push_str(&format!("    mov {off}(%rsp), %rax\n    and $255, %eax\n    cmp $5, %eax\n    jbe .Ldf_valid{off}_{k}\n    cmp $9, %eax\n    jne .Ldf_limit{k}\n.Ldf_valid{off}_{k}:\n"));
-    }
-    // Normalize display-provenance integer tag9 to number, float kind5 to
-    // number, and borrowed/owned string tags2/4 to character for comparison.
-    for (off,reg) in [(0,"%ecx"),(16,"%r8d")] {
-        out.push_str(&format!("    mov {off}(%rsp), %rax\n    and $255, %eax\n    cmp $9, %eax\n    je .Ldf_num{off}_{k}\n    cmp $5, %eax\n    je .Ldf_num{off}_{k}\n    cmp $4, %eax\n    jne .Ldf_kind{off}_{k}\n    mov $2, %eax\n    jmp .Ldf_kind{off}_{k}\n.Ldf_num{off}_{k}:\n    xor %eax, %eax\n.Ldf_kind{off}_{k}:\n    mov %eax, {reg}\n"));
-    }
-    out.push_str(&format!("    cmp %ecx, %r8d\n    je .Ldf_first{k}\n    mov 16(%rsp), %rax\n    mov 24(%rsp), %rdx\n    mov %rax, 32(%rsp)\n    mov %rdx, 40(%rsp)\n"));
-    cg_dyn_stack_release::cg_dyn_stack_release(out,0,false);
-    out.push_str(&format!("    jmp .Ldf_done{k}\n.Ldf_first{k}:\n    mov (%rsp), %rax\n    mov 8(%rsp), %rdx\n    mov %rax, 32(%rsp)\n    mov %rdx, 40(%rsp)\n"));
-    cg_dyn_stack_release::cg_dyn_stack_release(out,16,false);
-    out.push_str(&format!(".Ldf_done{k}:\n    mov 32(%rsp), %rax\n    mov 40(%rsp), %rdx\n    add $64, %rsp\n    jmp .Ldf_end{k}\n.Ldf_catch{k}:\n"));
-    cg_dyn_stack_release::cg_dyn_stack_release(out,0,false);cg_dyn_stack_release::cg_dyn_stack_release(out,16,false);
-    out.push_str(&format!("    add $64, %rsp\n    jmp hbc_seq_unwind\n.Ldf_limit{k}:\n"));
-    cg_dyn_stack_release::cg_dyn_stack_release(out,0,false);cg_dyn_stack_release::cg_dyn_stack_release(out,16,false);
-    let message="Limit: hb_defaultValue supports scalar values only in this increment\n";
-    let si=strs.len();strs.push(message.to_string());
-    out.push_str(&format!("    add $64, %rsp\n    lea .Lstr{si}(%rip), %rax\n    mov ${}, %edx\n    call hbc_write_bytes\n    jmp hbc_panic_exit\n.Ldf_end{k}:\n",message.len()));
+    cg_default_value_dispatch::cg_default_value_dispatch(a,b,env,sigs,strs,out,target)
 }
 
 // Scalar default setters: evaluate and own the fallback first, then inspect
