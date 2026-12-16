@@ -288,6 +288,16 @@ mod cg_default_value_dispatch;
 mod prescan_numeric_dispatch;
 mod memory_builtin_source_dispatch;
 mod find_set_into_dispatch;
+mod stmts_use_dbf_dispatch;
+mod alias_hazard_dispatch;
+mod cg_strformat_dispatch;
+mod cg_default_setter_dispatch;
+mod retain_readonly_argv_dispatch;
+mod collect_dyn_index_roots_dispatch;
+mod collect_blocks_expr_dispatch;
+mod collect_declared_dispatch;
+mod str_array_locals_dispatch;
+mod dyn_for_reads_only_dispatch;
 mod check_stmt_ret_for;
 mod check_stmt_foreach_multi_loop;
 mod check_stmt_aaddsub_asizesub3;
@@ -1508,24 +1518,7 @@ fn fd1_floaty(src: &str) -> bool {
 // (all slots start NIL, as in Harbour). Such stores were rejected before,
 // so no previously accepted program changes.
 fn str_array_locals(funcs: &mut Vec<Func>) {
-    fn stringish(e: &Expr) -> bool {
-        match e {
-            Expr::Str(_) => true,
-            Expr::Bin('+', a, b) => stringish(a) || stringish(b),
-            Expr::Call(id, _) => ["replicate", "hb_ntos", "space", "chr", "upper", "lower", "left", "right", "substr", "padl", "padr", "padc", "alltrim", "trim", "ltrim", "rtrim", "str"].iter().any(|n| is_builtin(id, n)),
-            _ => false,
-        }
-    }
-    for f in funcs.iter_mut() {
-        let mut names: std::collections::HashSet<String> = std::collections::HashSet::new();
-        visit_stmts_ref(&f.stmts, &mut |st| { if let Stmt::ArrSet(_, id, _, v) = st { if stringish(v) { names.insert(id.clone()); } } }, &mut |_| {});
-        if names.is_empty() { continue; }
-        for st in f.stmts.iter_mut() {
-            if let Stmt::Local(_, v, Expr::Call(cn, args)) = st {
-                if names.contains(v.as_str()) && args.len() == 1 && is_builtin(cn, "array") && cn != INTERNAL_DECL_ARRAY { *cn = INTERNAL_STR_ARRAY.to_string(); }
-            }
-        }
-    }
+    str_array_locals_dispatch::str_array_locals_dispatch(funcs)
 }
 fn bare_block_locals(funcs: &mut Vec<Func>) {
     bare_block_locals_dispatch::bare_block_locals_dispatch(funcs)
@@ -2116,26 +2109,7 @@ fn collect_concat_operands(e: &Expr, out: &mut Vec<String>) {
 // items before rendering, so a Set frees the owner under the borrowed
 // pair regardless of item order - static rejection, both ends visible.
 fn collect_dyn_index_roots(e: &Expr, env: &[Local], out: &mut Vec<String>) {
-    match e {
-        Expr::Index(id, ie) => {
-            if env.iter().any(|v| v.name == *id && v.ty == Ty::Dyn) && !out.contains(id) {
-                out.push(id.clone());
-            }
-            collect_dyn_index_roots(ie, env, out);
-        }
-        Expr::Seq(es) | Expr::ArrLit(es) => { for x in es { collect_dyn_index_roots(x, env, out); } }
-        Expr::Bin(_, a, b) | Expr::Cmp(_, a, b) | Expr::LAnd(a, b) | Expr::LOr(a, b) => {
-            collect_dyn_index_roots(a, env, out); collect_dyn_index_roots(b, env, out);
-        }
-        Expr::LNot(a) => collect_dyn_index_roots(a, env, out),
-        Expr::Call(_, args) => { for a in args { collect_dyn_index_roots(a, env, out); } }
-        Expr::IdxCompound(_, i, _, r) => { collect_dyn_index_roots(i, env, out); collect_dyn_index_roots(r, env, out); }
-        Expr::Set(_, r) => collect_dyn_index_roots(r, env, out),
-        Expr::Index2(_, a, b) => { collect_dyn_index_roots(a, env, out); collect_dyn_index_roots(b, env, out); }
-        Expr::Index3(_, a, b, c) => { collect_dyn_index_roots(a, env, out); collect_dyn_index_roots(b, env, out); collect_dyn_index_roots(c, env, out); }
-        Expr::Index4(_, a, b, c, d) => { collect_dyn_index_roots(a, env, out); collect_dyn_index_roots(b, env, out); collect_dyn_index_roots(c, env, out); collect_dyn_index_roots(d, env, out); }
-        _ => {}
-    }
+    collect_dyn_index_roots_dispatch::collect_dyn_index_roots_dispatch(e, env, out)
 }
 fn find_set_into(e: &Expr, roots: &[String]) -> Option<String> {
     find_set_into_dispatch::find_set_into_dispatch(e, roots)
@@ -2226,49 +2200,10 @@ fn expr_uses_dbf(e: &Expr) -> bool {
     }
 }
 fn stmts_use_dbf(stmts: &[Stmt]) -> bool {
-    stmts.iter().any(|s| match s {
-        Stmt::Local(_, _, e) | Stmt::Static(_, _, e) | Stmt::Assign(_, _, e) | Stmt::MemvarSet(_, _, _, e)
-        | Stmt::CallStmt(_, e) | Stmt::SendStmt(_, e) | Stmt::Break(_, e) | Stmt::HDel(_, _, e) | Stmt::HDelAt(_, _, e)
-        | Stmt::HFill(_, _, e) | Stmt::HSetCaseMatch(_, _, e) | Stmt::SelfSet(_, _, e) | Stmt::AIns(_, _, e)
-        | Stmt::ADel(_, _, e) | Stmt::AAdd(_, _, e) | Stmt::ASize(_, _, e) => expr_uses_dbf(e),
-        Stmt::Ret(_, e) => e.as_ref().is_some_and(expr_uses_dbf),
-        Stmt::Print(_, es, _) => es.iter().any(expr_uses_dbf),
-        Stmt::HCopy(_, _, _, a, b) | Stmt::AFill(_, _, _, a, b) => [a, b].into_iter().flatten().any(expr_uses_dbf),
-        Stmt::HSet(_, _, a, b) | Stmt::ArrSet(_, _, a, b) | Stmt::AAddSub(_, _, a, b) | Stmt::ASizeSub(_, _, a, b)
-        | Stmt::SendSet(_, a, _, b) => expr_uses_dbf(a) || expr_uses_dbf(b),
-        Stmt::ArrSet2(_, _, a, b, e) | Stmt::AAddSub2(_, _, a, b, e) | Stmt::ASizeSub2(_, _, a, b, e) => expr_uses_dbf(a) || expr_uses_dbf(b) || expr_uses_dbf(e),
-        Stmt::ArrSet3(_, _, a, b, c, e) | Stmt::AAddSub3(_, _, a, b, c, e) | Stmt::ASizeSub3(_, _, a, b, c, e) => expr_uses_dbf(a) || expr_uses_dbf(b) || expr_uses_dbf(c) || expr_uses_dbf(e),
-        Stmt::ArrSet4(_, _, a, b, c, d, e) => expr_uses_dbf(a) || expr_uses_dbf(b) || expr_uses_dbf(c) || expr_uses_dbf(d) || expr_uses_dbf(e),
-        Stmt::If(_, c, t, el) => expr_uses_dbf(c) || stmts_use_dbf(t) || stmts_use_dbf(el),
-        Stmt::While(_, c, b) => expr_uses_dbf(c) || stmts_use_dbf(b),
-        Stmt::For(_, _, a, b, c, body) => expr_uses_dbf(a) || expr_uses_dbf(b) || expr_uses_dbf(c) || stmts_use_dbf(body),
-        Stmt::ForEach(_, _, c, body, _) => expr_uses_dbf(c) || stmts_use_dbf(body),
-        Stmt::ForEachMulti(_, _, cs, body, _) => cs.iter().any(|c| expr_uses_dbf(c)) || stmts_use_dbf(body),
-        Stmt::Switch(_, sel, arms, otherwise) => expr_uses_dbf(sel) || arms.iter().any(|(_, _, b)| stmts_use_dbf(b)) || otherwise.as_ref().is_some_and(|(_, b)| stmts_use_dbf(b)),
-        Stmt::Try(_, body, catch, finally) => stmts_use_dbf(body) || catch.as_ref().is_some_and(|(_, b)| stmts_use_dbf(b)) || finally.as_ref().is_some_and(|b| stmts_use_dbf(b)),
-        Stmt::HMerge(..) | Stmt::HClear(..) | Stmt::MemvarDecl(..) | Stmt::MemvarUse(..) | Stmt::Exit(_) | Stmt::Loop(_) | Stmt::CatchBind(..) => false,
-    })
+    stmts_use_dbf_dispatch::stmts_use_dbf_dispatch(stmts)
 }
 fn collect_declared(stmts: &[Stmt], out: &mut std::collections::HashSet<String>) {
-    for s in stmts {
-        match s {
-            Stmt::Local(_, id, _) | Stmt::Static(_, id, _) | Stmt::MemvarSet(_, _, id, _) | Stmt::MemvarDecl(_, _, id) | Stmt::MemvarUse(_, id)
-            | Stmt::For(_, id, ..) | Stmt::ForEach(_, id, _, _, _) | Stmt::CatchBind(_, id) => { out.insert(id.clone()); }
-            Stmt::ForEachMulti(_, vs, _, _, _) => { for id in vs { out.insert(id.clone()); } }
-            _ => {}
-        }
-        match s {
-            Stmt::If(_, _, t, el) => { collect_declared(t, out); collect_declared(el, out); }
-            Stmt::While(_, _, b) | Stmt::For(_, _, _, _, _, b) | Stmt::ForEach(_, _, _, b, _) | Stmt::ForEachMulti(_, _, _, b, _) => collect_declared(b, out),
-            Stmt::Switch(_, _, arms, otherwise) => { for (_, _, b) in arms { collect_declared(b, out); } if let Some((_, b)) = otherwise { collect_declared(b, out); } }
-            Stmt::Try(_, body, catch, finally) => {
-                collect_declared(body, out);
-                if let Some((var, b)) = catch { if let Some(id) = var { out.insert(id.clone()); } collect_declared(b, out); }
-                if let Some(b) = finally { collect_declared(b, out); }
-            }
-            _ => {}
-        }
-    }
+    collect_declared_dispatch::collect_declared_dispatch(stmts, out)
 }
 fn rewrite_field_expr(e: &mut Expr, declared: &std::collections::HashSet<String>, shadows: &mut Vec<String>) {
     rewrite_field_expr_dispatch::rewrite_field_expr_dispatch(e, declared, shadows)
@@ -2775,26 +2710,7 @@ fn mark_stod_argv(prog: &mut Prog) {
 }
 
 fn retain_readonly_argv(f: &Func, argv: &mut std::collections::HashSet<String>, initial_default: Option<&Stmt>) {
-    let blocked = std::cell::RefCell::new(std::collections::HashSet::<String>::new());
-    visit_stmts_ref(&f.stmts, &mut |st| {
-        if !initial_default.is_some_and(|first| std::ptr::eq(first, st)) {
-            blocked.borrow_mut().extend(stmt_write_targets(st).into_iter().map(str::to_string));
-        }
-    }, &mut |e| match e {
-        Expr::Set(name, _) | Expr::Inc(name, ..) | Expr::ByRef(name) => {
-            blocked.borrow_mut().insert(name.clone());
-        }
-        Expr::BlockLit(..) | Expr::Send(..) | Expr::Call(..) => {
-            let dynamic_address = matches!(e, Expr::BlockLit(..) | Expr::Send(..))
-                || matches!(e, Expr::Call(id, _) if id.starts_with("@byref"));
-            if dynamic_address {
-                blocked.borrow_mut().extend(argv.iter().filter(|name| expr_mentions(e, name)).cloned());
-            }
-        }
-        _ => {}
-    });
-    let blocked = blocked.into_inner();
-    argv.retain(|name| !blocked.contains(name));
+    retain_readonly_argv_dispatch::retain_readonly_argv_dispatch(f, argv, initial_default)
 }
 
 // Prove the entry text without granting arbitrary Dyn arguments to ft_SetTime.
@@ -2904,24 +2820,7 @@ fn bare_local_stores_only(stmts:&[Stmt],idx:usize,name:&str,builtin:&str)->bool 
 // Preserve a reused Dyn slot, including the observable NIL before FOR.
 // Only the loop itself may reseat it. Unknown statement forms fail closed.
 fn dyn_for_reads_only(body:&[Stmt],end:&Expr,name:&str)->bool {
-    let mut ok=true;
-    let mut expr=|e:&Expr| {match e {
-        Expr::Set(v,_)|Expr::Inc(v,_,_)|Expr::ByRef(v) if v==name=>ok=false,
-        Expr::BlockLit(..) if expr_mentions(e,name)=>ok=false,
-        _=>{}
-    }};
-    visit_expr_ref(end,&mut expr);
-    visit_stmts_ref(body,&mut |_|{},&mut expr);
-    let mut targets=true;
-    visit_stmts_ref(body,&mut |st| {match st {
-        Stmt::Assign(_,v,_)|Stmt::Local(_,v,_)|Stmt::Static(_,v,_)=>if v==name{targets=false;},
-        Stmt::For(_,v,_,_,_,_)|Stmt::ForEach(_,v,_,_, _)=>if v==name{targets=false;},
-        Stmt::ForEachMulti(_,vs,_,_, _)=>if vs.iter().any(|v| v==name){targets=false;},
-        Stmt::Print(..)|Stmt::Ret(..)|Stmt::If(..)|Stmt::While(..)|Stmt::Exit(..)|Stmt::Loop(..)|Stmt::CallStmt(..)=>{},
-        Stmt::ArrSet(_,v,_,_)=>if v==name{targets=false;},
-        _=>if stmt_mentions(st,name){targets=false;},
-    }},&mut |_|{});
-    ok&&targets
+    dyn_for_reads_only_dispatch::dyn_for_reads_only_dispatch(body, end, name)
 }
 fn bare_local_is_for_counter(stmts: &[Stmt], idx: usize, name: &str) -> bool {
     for s in &stmts[idx + 1..] {
@@ -3020,28 +2919,7 @@ fn alias_clear() { ALIAS_INFO.with(|a| *a.borrow_mut() = None); }
 // Some(message) when the whole-array copy `dst := src` at `line` is followed by an element write to
 // either name or to anything copied from or to them.
 fn alias_hazard(line: usize, dst: &str, src: &str) -> Option<String> {
-    ALIAS_INFO.with(|a| {
-        let a = a.borrow();
-        let info = a.as_ref()?;
-        let mut names: Vec<String> = vec![dst.to_ascii_lowercase(), src.to_ascii_lowercase()];
-        loop {
-            let before = names.len();
-            for (d, r) in &info.copies {
-                if names.contains(d) && !names.contains(r) { names.push(r.clone()); }
-                if names.contains(r) && !names.contains(d) { names.push(d.clone()); }
-            }
-            if names.len() == before { break; }
-        }
-        let spans: Vec<&(usize, usize)> = info.loops.iter().filter(|(lo, hi)| *lo <= line && line <= *hi).collect();
-        for (wl, wn) in &info.writes {
-            if !names.contains(wn) { continue; }
-            let after = *wl > line || spans.iter().any(|(lo, hi)| *lo <= *wl && *wl <= *hi);
-            if after {
-                return Some(format!("line {}: `{} := {}` copies a fixed-size array, but Harbour shares the array and a later element write to `{}` is visible through the other name; this increment copies, so the result would differ (arrays that are copied and then written are not in this increment; read-only use of the copy compiles)", line, dst, src, wn));
-            }
-        }
-        None
-    })
+    alias_hazard_dispatch::alias_hazard_dispatch(line, dst, src)
 }
 
 // A guard whose truth is fixed by a STATICALLY date-typed variable:
@@ -5222,26 +5100,7 @@ fn cg_stmts(stmts: &[Stmt], env: &mut Vec<CgLocal>, frame: &mut usize, sigs: &[S
 
 // Collect every block literal in a statement tree (deterministic order).
 fn collect_blocks_expr(e: &Expr, out: &mut Vec<(usize, Vec<String>, Vec<Expr>)>) {
-    if let Expr::Send(o, _, args) = e {
-        collect_blocks_expr(o, out);
-        for a in args { collect_blocks_expr(a, out); }
-        return;
-    }
-    if matches!(e, Expr::SelfObj | Expr::SelfGet(_)) { return; }
-    match e {
-        Expr::Seq(es) => { for x in es { collect_blocks_expr(x, out); } }
-        Expr::BlockLit(id, ps, body) => {
-            out.push((*id, ps.clone(), body.clone()));
-            for e in body { collect_blocks_expr(e, out); }
-        }
-        Expr::Bin(_, a, b) | Expr::Cmp(_, a, b) => { collect_blocks_expr(a, out); collect_blocks_expr(b, out); }
-        Expr::Call(_, args) => { for a in args { collect_blocks_expr(a, out); } }
-        Expr::ArrLit(es) => { for e in es { collect_blocks_expr(e, out); } }
-        Expr::Index(_, ie) => collect_blocks_expr(ie, out),
-        Expr::Index2(_, ie, ie2) => { collect_blocks_expr(ie, out); collect_blocks_expr(ie2, out); }
-        Expr::Set(_, r) => collect_blocks_expr(r, out),
-        _ => {}
-    }
+    collect_blocks_expr_dispatch::collect_blocks_expr_dispatch(e, out)
 }
 fn collect_blocks_stmts(stmts: &[Stmt], out: &mut Vec<(usize, Vec<String>, Vec<Expr>)>) {
     collect_blocks_stmts_dispatch::collect_blocks_stmts_dispatch(stmts, out)
@@ -9786,54 +9645,13 @@ fn cg_default_value(a:&Expr,b:&Expr,env:&[CgLocal],sigs:&[Sig],strs:&mut Vec<Str
 // Scalar default setters: evaluate and own the fallback first, then inspect
 // the current local slot. The expression result is NIL, not the selected value.
 fn cg_default_setter(id:&str,a:&Expr,b:&Expr,env:&[CgLocal],sigs:&[Sig],strs:&mut Vec<String>,out:&mut String,target:Target) {
-    let name=if let Expr::ByRef(name)=a {name}else{unreachable!("checked")};
-    let v=env.iter().rev().find(|v|v.name==*name).expect("checked");let off=v.off;let k=fresh_lbl();
-    cg_data_value(b,env,sigs,strs,out,target);
-    out.push_str("    sub $48, %rsp\n    mov %rax, (%rsp)\n    mov %rdx, 8(%rsp)\n");
-    out.push_str(&format!("    lea -{}(%rbp), %r11\n",off));
-    out.push_str("    mov %r11, 32(%rsp)\n    mov (%r11), %rax\n    mov 8(%r11), %rdx\n    mov %rax, 16(%rsp)\n    mov %rdx, 24(%rsp)\n");
-    for o in [0,16] {out.push_str(&format!("    mov {o}(%rsp), %rax\n    and $255, %eax\n    cmp $5, %eax\n    jbe .Lds_valid{o}_{k}\n    cmp $9, %eax\n    jne .Lds_limit{k}\n.Lds_valid{o}_{k}:\n"));}
-    if is_builtin(id,"__defaultnil") {out.push_str(&format!("    cmpb $1, 16(%rsp)\n    je .Lds_store{k}\n    jmp .Lds_keep{k}\n"));}
-    else {
-        for (o,reg) in [(0,"%ecx"),(16,"%r8d")] {
-            out.push_str(&format!("    mov {o}(%rsp), %rax\n    and $255, %eax\n    cmp $9, %eax\n    je .Lds_num{o}_{k}\n    cmp $5, %eax\n    je .Lds_num{o}_{k}\n    cmp $4, %eax\n    jne .Lds_kind{o}_{k}\n    mov $2, %eax\n    jmp .Lds_kind{o}_{k}\n.Lds_num{o}_{k}:\n    xor %eax, %eax\n.Lds_kind{o}_{k}:\n    mov %eax, {reg}\n"));
-        }
-        out.push_str(&format!("    cmp %ecx, %r8d\n    je .Lds_keep{k}\n"));
-    }
-    out.push_str(&format!(".Lds_store{k}:\n"));cg_dyn_stack_release::cg_dyn_stack_release(out,16,false);
-    out.push_str(&format!("    mov (%rsp), %rax\n    mov 8(%rsp), %rdx\n    mov 32(%rsp), %r11\n    mov %rax, (%r11)\n    mov %rdx, 8(%r11)\n    jmp .Lds_done{k}\n.Lds_keep{k}:\n",));
-    cg_dyn_stack_release::cg_dyn_stack_release(out,0,false);
-    out.push_str(&format!(".Lds_done{k}:\n    add $48, %rsp\n    mov $1, %eax\n    xor %edx, %edx\n    jmp .Lds_end{k}\n.Lds_limit{k}:\n"));
-    cg_dyn_stack_release::cg_dyn_stack_release(out,0,false);
-    let msg="Limit: default setter supports scalar values only in this increment\n";let si=strs.len();strs.push(msg.to_string());
-    out.push_str(&format!("    add $48, %rsp\n    lea .Lstr{si}(%rip), %rax\n    mov ${}, %edx\n    call hbc_write_bytes\n    jmp hbc_panic_exit\n.Lds_end{k}:\n",msg.len()));
+    cg_default_setter_dispatch::cg_default_setter_dispatch(id,a,b,env,sigs,strs,out,target)
 }
 
 // Literal formatter owns its accumulator and each enumKey temporary.
 // Variable inputs are read-only and borrowed only across a non-mutating copy.
 fn cg_strformat(args:&[Expr],env:&[CgLocal],sigs:&[Sig],strs:&mut Vec<String>,out:&mut String,target:Target) {
-    let parts=expr_shape::strformat_parts(&args[0]).expect("checked literal format");
-    let k=fresh_lbl();
-    cg_value::cg_value(&Expr::Str(parts[0].clone()),env,sigs,strs,out,target);
-    out.push_str("    mov %rax, %rdi\n    mov %rdx, %rsi\n    call hbc_strcpy\n    sub $80, %rsp\n    mov %rax, (%rsp)\n    mov %rdx, 8(%rsp)\n");
-    out.push_str(&format!("    movq $0, 64(%rsp)\n    cmpq $0, hbc_seq_edepth(%rip)\n    je .Lsf_eval{k}\n    lea .Lsf_catch{k}(%rip), %rdi\n    call hbc_seq_push\n    movq $1, 64(%rsp)\n.Lsf_eval{k}:\n"));
-    // Inputs are checked leaves: no language call, mutation or capture.
-    // An internal landing pad also covers resolver errors if present.
-    // An enumKey getter owns its independent copy.
-    for (i,a) in args[1..].iter().enumerate() {
-        let t=expr_ty::expr_ty(a,env,sigs);
-        if matches!(t,Ty::Str|Ty::StrOwn|Ty::Dyn) {
-            cg_value::cg_value(a,env,sigs,strs,out,target);
-            if t==Ty::Dyn {out.push_str(&format!("    mov %rax, 48(%rsp)\n    mov %rdx, 56(%rsp)\n    cmp $2, %al\n    je .Lsf_string{k}_{i}\n    cmp $4, %al\n    jne .Lsf_skip{k}_{i}\n.Lsf_string{k}_{i}:\n    mov %rdx, %rax\n    mov -8(%rdx), %rdx\n"));}
-            out.push_str("    mov %rax, 16(%rsp)\n    mov %rdx, 24(%rsp)\n    mov %rax, %rdx\n    mov 24(%rsp), %rcx\n    mov (%rsp), %rdi\n    mov 8(%rsp), %rsi\n    call hbc_strcat\n    mov %rax, 32(%rsp)\n    mov %rdx, 40(%rsp)\n    mov (%rsp), %rdi\n    call hbc_freestr\n");
-            if t==Ty::StrOwn && !matches!(a,Expr::Var(_)) {out.push_str("    mov 16(%rsp), %rdi\n    call hbc_freestr\n");}
-            out.push_str("    mov 32(%rsp), %rax\n    mov 40(%rsp), %rdx\n    mov %rax, (%rsp)\n    mov %rdx, 8(%rsp)\n");
-            if t==Ty::Dyn {out.push_str(&format!(".Lsf_skip{k}_{i}:\n"));if dyn_expr_owned::dyn_expr_owned(a) {cg_dyn_stack_release::cg_dyn_stack_release(out,48,false);}}
-        }
-        cg_value::cg_value(&Expr::Str(parts[i+1].clone()),env,sigs,strs,out,target);
-        out.push_str("    mov %rdx, %rcx\n    mov %rax, %rdx\n    mov (%rsp), %rdi\n    mov 8(%rsp), %rsi\n    call hbc_strcat\n    mov %rax, 32(%rsp)\n    mov %rdx, 40(%rsp)\n    mov (%rsp), %rdi\n    call hbc_freestr\n    mov 32(%rsp), %rax\n    mov 40(%rsp), %rdx\n    mov %rax, (%rsp)\n    mov %rdx, 8(%rsp)\n");
-    }
-    out.push_str(&format!("    cmpq $0, 64(%rsp)\n    je .Lsf_done{k}\n    call hbc_seq_pop\n.Lsf_done{k}:\n    mov (%rsp), %rax\n    mov 8(%rsp), %rdx\n    add $80, %rsp\n    jmp .Lsf_end{k}\n.Lsf_catch{k}:\n    mov (%rsp), %rdi\n    call hbc_freestr\n    add $80, %rsp\n    jmp hbc_seq_unwind\n.Lsf_end{k}:\n"));
+    cg_strformat_dispatch::cg_strformat_dispatch(args,env,sigs,strs,out,target)
 }
 
 // Convert an admitted Dyn scalar string to an independent input snapshot,
