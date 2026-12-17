@@ -298,6 +298,16 @@ mod collect_blocks_expr_dispatch;
 mod collect_declared_dispatch;
 mod str_array_locals_dispatch;
 mod dyn_for_reads_only_dispatch;
+mod arg_consumes_var_dispatch;
+mod foreach_string_asc_evidence_dispatch;
+mod bare_local_is_for_counter_dispatch;
+mod expr_uses_dbf_dispatch;
+mod aview_array_evidence_dispatch;
+mod expr_mentions_dispatch;
+mod free_vars_dispatch;
+mod expr_has_call_dispatch;
+mod expr_names_dispatch;
+mod fold_case_array_dispatch;
 mod check_stmt_ret_for;
 mod check_stmt_foreach_multi_loop;
 mod check_stmt_aaddsub_asizesub3;
@@ -1150,21 +1160,7 @@ fn param_mutated(callee: &str, i: usize) -> bool {
 // by-reference), or None when it needs an enclosing context it cannot
 // carry to another function (Self, nested codeblocks).
 fn expr_names(e: &Expr, out: &mut Vec<String>) -> bool {
-    let push = |n: &String, out: &mut Vec<String>| if !out.contains(n) { out.push(n.clone()); };
-    match e {
-        Expr::Var(n) | Expr::Inc(n, _, _) | Expr::ByRef(n) => { push(n, out); true }
-        Expr::Set(n, a) | Expr::Index(n, a) => { push(n, out); expr_names(a, out) }
-        Expr::Index2(n, a, b) | Expr::IdxCompound(n, a, _, b) => { push(n, out); expr_names(a, out) && expr_names(b, out) }
-        Expr::Index3(n, a, b, c) => { push(n, out); expr_names(a, out) && expr_names(b, out) && expr_names(c, out) }
-        Expr::Index4(n, a, b, c, d) => { push(n, out); expr_names(a, out) && expr_names(b, out) && expr_names(c, out) && expr_names(d, out) }
-        Expr::Seq(v) | Expr::ArrLit(v) | Expr::Call(_, v) => v.iter().all(|x| expr_names(x, out)),
-        Expr::Bin(_, a, b) | Expr::Cmp(_, a, b) | Expr::LAnd(a, b) | Expr::LOr(a, b) => expr_names(a, out) && expr_names(b, out),
-        Expr::LNot(a) => expr_names(a, out),
-        Expr::Send(r, _, args) => expr_names(r, out) && args.iter().all(|x| expr_names(x, out)),
-        Expr::HashLit(kv) => kv.iter().all(|(k, v)| expr_names(k, out) && expr_names(v, out)),
-        Expr::BlockLit(..) | Expr::SelfObj | Expr::SelfGet(_) => false,
-        _ => true,
-    }
+    expr_names_dispatch::expr_names_dispatch(e, out)
 }
 // hb_threadStart( {|p1..pn| e1, .., ek}, args ) and hb_threadStart( "name", args ):
 // a codeblock that captures nothing but its own parameters is the same as
@@ -1245,20 +1241,7 @@ fn fold_case_integer(tokens: &[Tok], line: usize) -> Option<String> {
 // subscript. In particular, never discard unselected expressions with
 // calls, macros, or other constructs outside the measured constant form.
 fn fold_case_array(tokens: &[Tok], line: usize) -> Result<Option<String>, String> {
-    let [Tok::LBrace, cells @ .., Tok::RBrace, Tok::LBracket, Tok::Int(pos), Tok::RBracket] = tokens else {
-        return Ok(None);
-    };
-    let mut values = Vec::new();
-    for cell in cells.split(|t| matches!(t, Tok::Comma)) {
-        let [Tok::Int(text)] = cell else { return Ok(None) };
-        let Ok(value) = text.parse::<i64>() else { return Ok(None) };
-        values.push(value);
-    }
-    let Ok(pos) = pos.parse::<i64>() else { return Ok(None) };
-    let Some(value) = usize::try_from(pos).ok().and_then(|n| n.checked_sub(1)).and_then(|n| values.get(n)) else {
-        return Err(format!("line {}: literal `case` array index out of bounds (Harbour Error E0041)", line));
-    };
-    Ok(Some(value.to_string()))
+    fold_case_array_dispatch::fold_case_array_dispatch(tokens, line)
 }
 
 // Use ASCII bytes only: this subset fits the existing UTF-8 string
@@ -2024,22 +2007,7 @@ fn retyped_val_param(f: &Func, p: &str) -> bool {
 // Does expression `e` mention variable `name` anywhere (including index
 // positions)? Used by the borrowed-argument aliasing check.
 fn expr_has_call(e: &Expr) -> bool {
-    // Any function call in the expression. The move-LHS grow guard excludes
-    // these wholesale: a callee's effects on the destination through shapes
-    // we have not probed (nested @ pass-on chains, future globals) are not
-    // reconciled, so only call-free RHS forms are justified for in-place
-    // growth (main's rule: reject or exclude unjustified forms).
-    match e {
-        Expr::Seq(_) => true, // effectful form excluded from in-place growth
-        Expr::Set(..) => true, // effectful form excluded from in-place growth (like Seq)
-        Expr::Call(_, _) => true,
-        Expr::Bin(_, a, b) | Expr::Cmp(_, a, b) => expr_has_call(a) || expr_has_call(b),
-        Expr::Var(_) | Expr::Str(_) | Expr::Int(_) | Expr::Log(_) => false,
-        Expr::LNot(a) | Expr::Index(_, a) => expr_has_call(a),
-        Expr::IdxCompound(_, a, _, b) => expr_has_call(a) || expr_has_call(b),
-        Expr::LAnd(a, b) | Expr::LOr(a, b) => expr_has_call(a) || expr_has_call(b),
-        _ => true, // any other shape: not justified - exclude
-    }
+    expr_has_call_dispatch::expr_has_call_dispatch(e)
 }
 
 // Nullable method string boundary: arguments must not abandon previously
@@ -2142,30 +2110,7 @@ fn cg_hash_key(e:&Expr, env:&[CgLocal], sigs:&[Sig], strs:&mut Vec<String>, out:
 }
 
 fn expr_mentions(e: &Expr, name: &str) -> bool {
-    match e {
-        Expr::Seq(es) => es.iter().any(|e| expr_mentions(e, name)),
-        Expr::Var(v) | Expr::Inc(v, _, _) => v == name,
-        Expr::ByRef(v) | Expr::RefEval(v) => v == name,
-        Expr::Bin(_, a, b) | Expr::Cmp(_, a, b) | Expr::LAnd(a, b) | Expr::LOr(a, b) => expr_mentions(a, name) || expr_mentions(b, name),
-        Expr::LNot(a) => expr_mentions(a, name),
-        Expr::Call(_, args) => args.iter().any(|a| expr_mentions(a, name)),
-        Expr::Index(id, i) => id == name || expr_mentions(i, name),
-        Expr::IdxCompound(id, i, _, r) => id == name || expr_mentions(i, name) || expr_mentions(r, name),
-        Expr::Set(v, r) => *v == name || expr_mentions(r, name),
-        Expr::Index2(id, i, j) => id == name || expr_mentions(i, name) || expr_mentions(j, name),
-        Expr::Index3(id, i, j, k) => id == name || expr_mentions(i, name) || expr_mentions(j, name) || expr_mentions(k, name),
-        Expr::Index4(id, i, j, k, l) => id == name || expr_mentions(i, name) || expr_mentions(j, name) || expr_mentions(k, name) || expr_mentions(l, name),
-        Expr::ArrLit(es) => es.iter().any(|e| expr_mentions(e, name)),
-        // Hash literals, code blocks and message sends also carry expressions
-        // (and Dyn values). Block parameter shadowing is deliberately ignored:
-        // a spurious mention is conservative, a missed one is unsound.
-        Expr::HashLit(ps) => ps.iter().any(|(k, v)| expr_mentions(k, name) || expr_mentions(v, name)),
-        Expr::BlockLit(_, _, es) => es.iter().any(|e| expr_mentions(e, name)),
-        Expr::Send(o, _, args) => expr_mentions(o, name) || args.iter().any(|a| expr_mentions(a, name)),
-        // Leaf forms: no sub-expression and no variable name.
-        Expr::FloatV(..) | Expr::Float(..) | Expr::Int(_) | Expr::Str(_) | Expr::DArrNew
-        | Expr::SelfObj | Expr::SelfGet(_) | Expr::Nil | Expr::Log(_) | Expr::FuncRef(_) => false,
-    }
+    expr_mentions_dispatch::expr_mentions_dispatch(e, name)
 }
 
 
@@ -2180,24 +2125,7 @@ fn expr_mentions(e: &Expr, name: &str) -> bool {
 // A name that is neither declared nor a field fails explicitly at runtime
 // (Harbour raises BASE/1003; this compiler fails fast naming the field).
 fn expr_uses_dbf(e: &Expr) -> bool {
-    match e {
-        Expr::Call(id, args) => dbf_result(id).is_some() || args.iter().any(expr_uses_dbf),
-        Expr::Seq(es) | Expr::ArrLit(es) => es.iter().any(expr_uses_dbf),
-        Expr::Bin(_, a, b) | Expr::Cmp(_, a, b) | Expr::LAnd(a, b) | Expr::LOr(a, b) => expr_uses_dbf(a) || expr_uses_dbf(b),
-        Expr::LNot(a) => expr_uses_dbf(a),
-        Expr::Index(_, a) => expr_uses_dbf(a),
-        Expr::Index2(_, a, b) => expr_uses_dbf(a) || expr_uses_dbf(b),
-        Expr::Index3(_, a, b, c) => expr_uses_dbf(a) || expr_uses_dbf(b) || expr_uses_dbf(c),
-        Expr::Index4(_, a, b, c, d) => expr_uses_dbf(a) || expr_uses_dbf(b) || expr_uses_dbf(c) || expr_uses_dbf(d),
-        Expr::IdxCompound(_, a, _, r) => expr_uses_dbf(a) || expr_uses_dbf(r),
-        Expr::Set(_, r) => expr_uses_dbf(r),
-        Expr::HashLit(ps) => ps.iter().any(|(k, v)| expr_uses_dbf(k) || expr_uses_dbf(v)),
-        Expr::BlockLit(_, _, es) => es.iter().any(expr_uses_dbf),
-        Expr::Send(o, _, args) => expr_uses_dbf(o) || args.iter().any(expr_uses_dbf),
-        Expr::FloatV(..) | Expr::Float(..) | Expr::Int(_) | Expr::Str(_) | Expr::Var(_) | Expr::Inc(..)
-        | Expr::ByRef(_) | Expr::RefEval(_) | Expr::FuncRef(_) | Expr::DArrNew | Expr::SelfObj | Expr::SelfGet(_)
-        | Expr::Nil | Expr::Log(_) => false,
-    }
+    expr_uses_dbf_dispatch::expr_uses_dbf_dispatch(e)
 }
 fn stmts_use_dbf(stmts: &[Stmt]) -> bool {
     stmts_use_dbf_dispatch::stmts_use_dbf_dispatch(stmts)
@@ -2264,22 +2192,7 @@ fn aview_stmts_safe(ss: &[Stmt], p: &str, sigs: &[Sig], strict: bool) -> bool {
     })
 }
 fn aview_array_evidence(ss: &[Stmt], p: &str) -> bool {
-    fn ex(e: &Expr,p: &str) -> bool { match e {
-        Expr::Index(_,i) => ex(i,p),
-        Expr::Call(id,aa) => cell_len::evidence(id,aa,p) || (["valtype","hb_isnumeric","hb_isarray","hb_ntos"].iter().any(|b|is_builtin(id,b)) && matches!(aa.first(),Some(Expr::Index(v,_)) if v == p)) || aa.iter().any(|a|ex(a,p)),
-        Expr::Seq(aa) | Expr::ArrLit(aa) => aa.iter().any(|a|ex(a,p)),
-        Expr::Bin(_,a,b) | Expr::Cmp(_,a,b) | Expr::LAnd(a,b) | Expr::LOr(a,b) => ex(a,p)||ex(b,p),
-        Expr::LNot(a) | Expr::Set(_,a) => ex(a,p),
-        _ => false,
-    }}
-    ss.iter().any(|st| match st {
-        Stmt::Local(_,_,e) | Stmt::Static(_,_,e)|Stmt::Assign(_,_,e)|Stmt::CallStmt(_,e)|Stmt::Ret(_,Some(e)) => ex(e,p),
-        Stmt::Print(_,es,_) => es.iter().any(|a|ex(a,p)),
-        Stmt::If(_,c,a,b) => ex(c,p)||aview_array_evidence(a,p)||aview_array_evidence(b,p),
-        Stmt::While(_,c,b) => ex(c,p)||aview_array_evidence(b,p),
-        Stmt::For(_,_,a,b,c,ss) => ex(a,p)||ex(b,p)||ex(c,p)||aview_array_evidence(ss,p),
-        _ => false,
-    })
+    aview_array_evidence_dispatch::aview_array_evidence_dispatch(ss, p)
 }
 fn aview_candidates(funcs: &[Func], base: &[Sig], strict: bool) -> Vec<Vec<bool>> {
     let mut tab = base.to_vec();
@@ -2365,23 +2278,7 @@ fn val_operand_concrete(e: &Expr, env: &[Local]) -> bool {
 // reference. Block bodies are NOT scanned: a block is created, not run,
 // at argument evaluation time.
 fn arg_consumes_var(nm: &str, e: &Expr) -> bool {
-    match e {
-        Expr::Set(v, x) => v == nm || arg_consumes_var(nm, x),
-        Expr::Inc(v, _, _) => v == nm,
-        Expr::ByRef(v) => v == nm,
-        Expr::Call(_, xs) => xs.iter().any(|a| matches!(a, Expr::Var(v) if v == nm) || arg_consumes_var(nm, a)),
-        Expr::Send(o, _, xs) => arg_consumes_var(nm, o) || xs.iter().any(|a| matches!(a, Expr::Var(v) if v == nm) || arg_consumes_var(nm, a)),
-        Expr::Seq(es) | Expr::ArrLit(es) => es.iter().any(|x| arg_consumes_var(nm, x)),
-        Expr::HashLit(kvs) => kvs.iter().any(|(k, v)| arg_consumes_var(nm, k) || arg_consumes_var(nm, v)),
-        Expr::Bin(_, a, b) | Expr::Cmp(_, a, b) | Expr::LAnd(a, b) | Expr::LOr(a, b) => arg_consumes_var(nm, a) || arg_consumes_var(nm, b),
-        Expr::LNot(a) => arg_consumes_var(nm, a),
-        Expr::Index(v, i) => v == nm || arg_consumes_var(nm, i),
-        Expr::Index2(v, a, b) => v == nm || arg_consumes_var(nm, a) || arg_consumes_var(nm, b),
-        Expr::Index3(v, a, b, c) => v == nm || arg_consumes_var(nm, a) || arg_consumes_var(nm, b) || arg_consumes_var(nm, c),
-        Expr::Index4(v, a, b, c, d) => v == nm || arg_consumes_var(nm, a) || arg_consumes_var(nm, b) || arg_consumes_var(nm, c) || arg_consumes_var(nm, d),
-        Expr::IdxCompound(v, i, _, x) => v == nm || arg_consumes_var(nm, i) || arg_consumes_var(nm, x),
-        _ => false,
-    }
+    arg_consumes_var_dispatch::arg_consumes_var_dispatch(nm, e)
 }
 
 // val_lowering_gap: the shared lowering classifier with one difference -
@@ -2451,25 +2348,7 @@ fn ty_name(t: Ty) -> &'static str {
 }
 
 fn free_vars(e: &Expr, out: &mut Vec<String>) {
-    match e {
-        Expr::Seq(es) => { for e in es { free_vars(e, out); } }
-        Expr::Var(id) | Expr::Inc(id, _, _) => { if !out.iter().any(|x| x == id) { out.push(id.clone()); } }
-        Expr::Set(id, r) => { if !out.iter().any(|x| x == id) { out.push(id.clone()); } free_vars(r, out); }
-        Expr::SelfObj | Expr::SelfGet(_) => {}
-        Expr::Send(o, _, args) => { free_vars(o, out); for a in args { free_vars(a, out); } }
-        Expr::Bin(_, a, b) | Expr::Cmp(_, a, b) | Expr::LAnd(a, b) | Expr::LOr(a, b) => { free_vars(a, out); free_vars(b, out); }
-        Expr::LNot(a) => free_vars(a, out),
-        Expr::Call(_, args) => { for a in args { free_vars(a, out); } }
-        Expr::ArrLit(es) => { for e in es { free_vars(e, out); } }
-        Expr::Index(_, ie) => free_vars(ie, out),
-        Expr::IdxCompound(_, ie, _, re) => { free_vars(ie, out); free_vars(re, out); }
-        Expr::Index2(_, ie, ie2) => { free_vars(ie, out); free_vars(ie2, out); }
-        Expr::Index3(_, ie, ie2, ie3) => { free_vars(ie, out); free_vars(ie2, out); free_vars(ie3, out); }
-        Expr::Index4(_, ie, ie2, ie3, ie4) => { free_vars(ie, out); free_vars(ie2, out); free_vars(ie3, out); free_vars(ie4, out); }
-        Expr::HashLit(ps) => { for (k, v) in ps { free_vars(k, out); free_vars(v, out); } }
-        Expr::BlockLit(_, _, _) => {} // nested blocks: rejected by the integer-body rule
-        _ => {}
-    }
+    free_vars_dispatch::free_vars_dispatch(e, out)
 }
 
 // Recursive statement checker: types + ownership/move tracking, including
@@ -2598,23 +2477,7 @@ fn string_iterator_observer(f: &Func, p: &str) -> bool {
 }
 
 fn foreach_string_asc_evidence(stmts: &[Stmt], lv: &str) -> bool {
-    fn ex(e: &Expr, lv: &str) -> bool {
-        match e {
-            Expr::Call(id, args) => (is_builtin(id, "asc")
-                && matches!(args.as_slice(), [Expr::Var(v)] if v == lv))
-                || args.iter().any(|e| ex(e, lv)),
-            Expr::Bin(_, a, b) | Expr::Cmp(_, a, b)
-                | Expr::LAnd(a, b) | Expr::LOr(a, b) => ex(a, lv) || ex(b, lv),
-            Expr::LNot(e) => ex(e, lv),
-            _ => false,
-        }
-    }
-    stmts.iter().any(|s| match s {
-        Stmt::Print(_, es, _) => es.iter().any(|e| ex(e, lv)),
-        Stmt::If(_, c, a, b) => ex(c, lv) || foreach_string_asc_evidence(a, lv)
-            || foreach_string_asc_evidence(b, lv),
-        _ => false,
-    })
+    foreach_string_asc_evidence_dispatch::foreach_string_asc_evidence_dispatch(stmts, lv)
 }
 
 // STRARR-2 only takes over bodies the old rule rejected: those with at
@@ -2823,23 +2686,7 @@ fn dyn_for_reads_only(body:&[Stmt],end:&Expr,name:&str)->bool {
     dyn_for_reads_only_dispatch::dyn_for_reads_only_dispatch(body, end, name)
 }
 fn bare_local_is_for_counter(stmts: &[Stmt], idx: usize, name: &str) -> bool {
-    for s in &stmts[idx + 1..] {
-        match s {
-            Stmt::For(_, lv, start, end, _, _) if lv == name => {
-                return !expr_mentions(start, name) && !expr_mentions(end, name);
-            }
-            Stmt::For(_,outer,Expr::Int(start),Expr::Int(end),step,body)
-                if matches!(step,Expr::Int(_))&&shared_local::active()&&outer!=name&&start.parse::<i64>().ok().zip(end.parse::<i64>().ok()).map_or(false,|(a,b)|if matches!(step,Expr::Int(v)if v.parse::<i64>().map_or(false,|s|s>0)){a<=b}else{a>=b}) => {
-                if stmts_mention(body,name){return first_nested_counter(body,name);}
-            }
-            _ => {
-                if stmt_mentions(s, name) {
-                    return false;
-                }
-            }
-        }
-    }
-    false
+    bare_local_is_for_counter_dispatch::bare_local_is_for_counter_dispatch(stmts, idx, name)
 }
 fn first_nested_counter(ss:&[Stmt],name:&str)->bool{
  for s in ss {if let Stmt::For(_,v,a,b,c,_)=s{if v==name{return !expr_mentions(a,name)&&!expr_mentions(b,name)&&!expr_mentions(c,name);}}
