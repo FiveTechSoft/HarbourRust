@@ -1,8 +1,8 @@
 /* hbhbr.h - HarbourRust Extend-System bridge (Linux and Windows).
  *
  * HarbourRust's OWN implementation (MIT), API-compatible with the C
- * Extend System subset below. No Harbour code is copied or translated;
- * Harbour is only the behavioural reference. See docs/EXTEND-BRIDGE.md.
+ * Extend subset declared below. Compatibility concerns the public names,
+ * types and layouts described in docs/EXTEND-BRIDGE.md.
  *
  * Usage: compile your extension with any standard C compiler
  *   gcc -c -O2 -I<repo>/extend myext.c -o myext.o            (Linux)
@@ -26,8 +26,7 @@ extern "C" {
 
 /* 64-bit value carriers on BOTH targets. Windows is LLP64 (its long
  * is 32-bit), so the value-carrying types widen there; int stays
- * 32-bit everywhere. This matches Harbour, whose HB_LONG is 64-bit on
- * every desktop target. */
+ * 32-bit on both targets. */
 #ifdef _WIN32
 typedef long long          HB_LONG;
 typedef unsigned long long HB_ULONG;
@@ -39,11 +38,10 @@ typedef unsigned long HB_SIZE;
 #endif
 typedef int           HB_BOOL;
 typedef unsigned int  HB_U32;
-typedef HB_U32        HB_TYPE;   /* Harbour hbdefs.h: typedef HB_U32 HB_TYPE */
-typedef unsigned short HB_USHORT;   /* hbdefs.h:460 */
+typedef HB_U32        HB_TYPE;
+typedef unsigned short HB_USHORT;
 
-/* Item types: the same values Harbour's hbapi.h assigns, so code using
- * the HB_IT_* constants behaves identically. */
+/* Public item masks for parameter and item-type queries. */
 #define HB_IT_NIL       0x00000
 #define HB_IT_POINTER   0x00001
 #define HB_IT_INTEGER   0x00002
@@ -96,7 +94,7 @@ typedef void *      PHB_ITEM;
 int           hb_pcount( void );
 HB_ULONG      hb_parinfo( int iParam );          /* hb_parinfo(0) = param count */
 int           hb_extIsNil( int iParam );         /* HarbourRust extension (no Harbour twin) */
-PHB_ITEM      hb_param( int iParam, HB_LONG lMask ); /* non-NULL when the type matches (Harbour hbapi.h:630) */
+PHB_ITEM      hb_param( int iParam, HB_LONG lMask ); /* non-NULL when the type matches */
 int           hb_parni( int iParam );
 HB_LONG       hb_parnl( int iParam );
 double        hb_parnd( int iParam );
@@ -114,27 +112,26 @@ void hb_retnd( double dNumber );
 void hb_retc( const char * szText );                    /* C string, copied */
 void hb_retclen( const char * szText, HB_SIZE nLen );   /* counted bytes, copied */
 
-/* Item API (milestone 2.1), names and signatures aligned with
- * Harbour's hbapiitm.h @694428e (line cited per function).
- * hb_itemGetC's copy is released with hb_xfree, like Harbour. */
-PHB_ITEM      hb_itemNew( PHB_ITEM pNull );      /* :106 - NULL -> NIL item; else deep copy */
-HB_BOOL       hb_itemRelease( PHB_ITEM pItem );  /* :140 */
-HB_TYPE       hb_itemType( PHB_ITEM pItem );     /* :145 */
-int           hb_itemGetNI( PHB_ITEM pItem );    /* :98 */
-HB_LONG       hb_itemGetNL( PHB_ITEM pItem );    /* :99 */
-double        hb_itemGetND( PHB_ITEM pItem );    /* :96 */
-HB_BOOL       hb_itemGetL( PHB_ITEM pItem );     /* :94 */
-char *        hb_itemGetC( PHB_ITEM pItem );     /* :86 - fresh copy: hb_xfree it */
-HB_SIZE       hb_itemGetCLen( PHB_ITEM pItem );  /* :88 - byte length, 0 if not a string */
-HB_SIZE       hb_itemCopyC( PHB_ITEM pItem, char * szBuffer, HB_SIZE nLen ); /* :82 */
-void          hb_xfree( void * pMemory );        /* hbapi.h:490 */
-PHB_ITEM      hb_itemPutNI( PHB_ITEM pItem, int iNumber );        /* :125 */
-PHB_ITEM      hb_itemPutNL( PHB_ITEM pItem, HB_LONG lNumber );     /* :126 */
-PHB_ITEM      hb_itemPutND( PHB_ITEM pItem, double dNumber );     /* :124 */
-PHB_ITEM      hb_itemPutL( PHB_ITEM pItem, HB_BOOL bValue );      /* :123 */
-PHB_ITEM      hb_itemPutC( PHB_ITEM pItem, const char * szText ); /* :110 */
-PHB_ITEM      hb_itemPutCL( PHB_ITEM pItem, const char * szText, HB_SIZE nLen ); /* :111 */
-PHB_ITEM      hb_itemReturn( PHB_ITEM pItem );   /* :141 - COPIES the value: the item keeps it; caller still releases */
+/* Item API (milestone 2.1). Release the copy from hb_itemGetC
+ * with hb_xfree. */
+PHB_ITEM      hb_itemNew( PHB_ITEM pNull );      /* NULL -> NIL item; else deep copy */
+HB_BOOL       hb_itemRelease( PHB_ITEM pItem );
+HB_TYPE       hb_itemType( PHB_ITEM pItem );
+int           hb_itemGetNI( PHB_ITEM pItem );
+HB_LONG       hb_itemGetNL( PHB_ITEM pItem );
+double        hb_itemGetND( PHB_ITEM pItem );
+HB_BOOL       hb_itemGetL( PHB_ITEM pItem );
+char *        hb_itemGetC( PHB_ITEM pItem );     /* fresh copy: hb_xfree it */
+HB_SIZE       hb_itemGetCLen( PHB_ITEM pItem );  /* byte length, 0 if not a string */
+HB_SIZE       hb_itemCopyC( PHB_ITEM pItem, char * szBuffer, HB_SIZE nLen );
+void          hb_xfree( void * pMemory );
+PHB_ITEM      hb_itemPutNI( PHB_ITEM pItem, int iNumber );
+PHB_ITEM      hb_itemPutNL( PHB_ITEM pItem, HB_LONG lNumber );
+PHB_ITEM      hb_itemPutND( PHB_ITEM pItem, double dNumber );
+PHB_ITEM      hb_itemPutL( PHB_ITEM pItem, HB_BOOL bValue );
+PHB_ITEM      hb_itemPutC( PHB_ITEM pItem, const char * szText );
+PHB_ITEM      hb_itemPutCL( PHB_ITEM pItem, const char * szText, HB_SIZE nLen );
+PHB_ITEM      hb_itemReturn( PHB_ITEM pItem );   /* COPIES the value: the item keeps it; caller still releases */
 
 /* Arrays, read-only (milestone 2.4). A Dyn-held array crosses as its
  * borrowed casilla; hb_itemType / hb_parinfo report HB_IT_ARRAY ("A").
@@ -149,59 +146,57 @@ PHB_ITEM      hb_itemReturn( PHB_ITEM pItem );   /* :141 - COPIES the value: the
  * HarbourRust extension over the 2.2 marker contract (hb_param on a
  * BYREF argument itself returns the marker casilla, the 2.2 named
  * limit). */
-HB_SIZE       hb_arrayLen( PHB_ITEM pArray );    /* hbapi.h:795 */
-PHB_ITEM      hb_arrayGetItemPtr( PHB_ITEM pArray, HB_SIZE nIndex ); /* :809 */
-HB_SIZE       hb_parinfa( int iParamNum, HB_SIZE nArrayIndex ); /* :629 - 0: length; n: element type */
-HB_TYPE       hb_arrayGetType( PHB_ITEM pArray, HB_SIZE nIndex );    /* :827 */
-int           hb_arrayGetNI( PHB_ITEM pArray, HB_SIZE nIndex );      /* :818 */
-HB_LONG       hb_arrayGetNL( PHB_ITEM pArray, HB_SIZE nIndex );    /* :819 */
-double        hb_arrayGetND( PHB_ITEM pArray, HB_SIZE nIndex );      /* :822 */
-HB_BOOL       hb_arrayGetL( PHB_ITEM pArray, HB_SIZE nIndex );       /* :817 */
-char *        hb_arrayGetC( PHB_ITEM pArray, HB_SIZE nIndex );       /* :811 - fresh copy: hb_xfree it */
-HB_SIZE       hb_arrayGetCLen( PHB_ITEM pArray, HB_SIZE nIndex );    /* :813 */
+HB_SIZE       hb_arrayLen( PHB_ITEM pArray );
+PHB_ITEM      hb_arrayGetItemPtr( PHB_ITEM pArray, HB_SIZE nIndex );
+HB_SIZE       hb_parinfa( int iParamNum, HB_SIZE nArrayIndex ); /* 0: length; n: element type */
+HB_TYPE       hb_arrayGetType( PHB_ITEM pArray, HB_SIZE nIndex );
+int           hb_arrayGetNI( PHB_ITEM pArray, HB_SIZE nIndex );
+HB_LONG       hb_arrayGetNL( PHB_ITEM pArray, HB_SIZE nIndex );
+double        hb_arrayGetND( PHB_ITEM pArray, HB_SIZE nIndex );
+HB_BOOL       hb_arrayGetL( PHB_ITEM pArray, HB_SIZE nIndex );
+char *        hb_arrayGetC( PHB_ITEM pArray, HB_SIZE nIndex );       /* fresh copy: hb_xfree it */
+HB_SIZE       hb_arrayGetCLen( PHB_ITEM pArray, HB_SIZE nIndex );
 
 /* Codeblocks across the bridge (milestone 2.5). An integer-result
  * codeblock crosses as a tag-7 casilla; hb_itemType / hb_parinfo
- * report HB_IT_BLOCK ("B"). The hb_eval* family mirrors the pinned
- * header exactly: HB_EVALINFO is a CALLER-ALLOCATED struct
- * (hbapiitm.h:57-63), not an opaque pointer. Slice limits
+ * report HB_IT_BLOCK ("B"). The caller allocates HB_EVALINFO.
+ * Slot 0 holds the block; the next nine slots hold arguments. Slice limits
  * (docs/EXTEND-BRIDGE.md): parameters must be INTEGER items
  * (hb_evalPutParam over anything else is a named rejection), a
  * NIL-returning block never crosses (compile-time named rejection on
  * the .prg side), and the 10th parameter fills the frame -
  * hb_evalPutParam returns HB_FALSE there. */
-#define HB_EVAL_PARAM_MAX_ 9                                /* hbapiitm.h:57 */
+#define HB_EVAL_PARAM_MAX_ 9
 typedef struct
 {
-    HB_USHORT paramCount;                                   /* :61 */
-    PHB_ITEM  pItems[ HB_EVAL_PARAM_MAX_ + 1 ];             /* :62 */
-} HB_EVALINFO, * PHB_EVALINFO;                              /* :63 */
-PHB_ITEM      hb_evalLaunch( PHB_EVALINFO pEvalInfo );      /* :65 - integer result as a new owned item */
-HB_BOOL       hb_evalNew( PHB_EVALINFO pEvalInfo, PHB_ITEM pItem );      /* :66 */
-HB_BOOL       hb_evalPutParam( PHB_EVALINFO pEvalInfo, PHB_ITEM pItem ); /* :67 */
-HB_BOOL       hb_evalRelease( PHB_EVALINFO pEvalInfo );     /* :68 */
+    HB_USHORT paramCount;
+    PHB_ITEM  pItems[ HB_EVAL_PARAM_MAX_ + 1 ];
+} HB_EVALINFO, * PHB_EVALINFO;
+PHB_ITEM      hb_evalLaunch( PHB_EVALINFO pEvalInfo );      /* integer result as a new owned item */
+HB_BOOL       hb_evalNew( PHB_EVALINFO pEvalInfo, PHB_ITEM pItem );
+HB_BOOL       hb_evalPutParam( PHB_EVALINFO pEvalInfo, PHB_ITEM pItem );
+HB_BOOL       hb_evalRelease( PHB_EVALINFO pEvalInfo );
 
 /* By reference (milestone 2.2): `@x` on the Harbour side passes the
  * address of x's Dyn casilla. hb_par* read through it; hb_parinfo ORs
  * HB_IT_BYREF over the referred type; the hb_stor* family writes the
  * caller's value through it (a no-op when the argument is not byref). */
-/* Harbour has no hb_parbyref: test byref with HB_ISBYREF (below), as
- * real extension code does. */
-int hb_storc( const char * szText, int iParam );                    /* hbapi.h:755 */
-int hb_storclen( const char * szText, HB_SIZE nLength, int iParam );/* :756 */
-int hb_storl( int iLogical, int iParam );                           /* :762 */
-int hb_storni( int iValue, int iParam );                            /* :763 */
-int hb_stornl( HB_LONG lValue, int iParam );                        /* :764 */
-int hb_stornd( double dValue, int iParam );                         /* :766 */
+/* Test by-reference arguments with HB_ISBYREF below. */
+int hb_storc( const char * szText, int iParam );
+int hb_storclen( const char * szText, HB_SIZE nLength, int iParam );
+int hb_storl( int iLogical, int iParam );
+int hb_storni( int iValue, int iParam );
+int hb_stornl( HB_LONG lValue, int iParam );
+int hb_stornd( double dValue, int iParam );
 
-/* Type-test macros, same spellings as Harbour. */
+/* Public type tests for extension arguments. */
 #define HB_ISNIL( n )  ( hb_extIsNil( n ) )
 #define HB_ISCHAR( n ) ( hb_param( n, HB_IT_STRING ) != 0 )
 #define HB_ISNUM( n )  ( hb_param( n, HB_IT_NUMERIC ) != 0 )
 #define HB_ISLOG( n )  ( hb_param( n, HB_IT_LOGICAL ) != 0 )
-#define HB_ISBYREF( n )  ( ( hb_parinfo( n ) & HB_IT_BYREF ) != 0 )   /* hbapi.h:232 */
-#define HB_ISARRAY( n )  ( hb_param( n, HB_IT_ARRAY ) != 0 )          /* :233 */
-#define HB_ISBLOCK( n )  ( hb_param( n, HB_IT_BLOCK ) != 0 )          /* :235 */
+#define HB_ISBYREF( n )  ( ( hb_parinfo( n ) & HB_IT_BYREF ) != 0 )
+#define HB_ISARRAY( n )  ( hb_param( n, HB_IT_ARRAY ) != 0 )
+#define HB_ISBLOCK( n )  ( hb_param( n, HB_IT_BLOCK ) != 0 )
 
 #ifdef __cplusplus
 }

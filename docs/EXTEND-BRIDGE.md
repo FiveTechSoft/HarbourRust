@@ -24,9 +24,10 @@ function main()
 - Argument types that marshal: integer, logical, string, NIL, scalar
   f64 (since milestone 2.3, as tag-5 Dyn casillas), Dyn values holding
   one of those, `@` by-reference over a Dyn local (since milestone
-  2.2), and Dyn-held arrays READ-ONLY (since milestone 2.4). Statically
-  typed arrays, hashes, codeblocks and dates are compile time named
-  rejections, and Dyn-float arithmetic in .prg code is the pending
+  2.2), Dyn-held arrays READ-ONLY (since milestone 2.4), and integer-result
+  codeblocks (since milestone 2.5). Statically typed arrays, hashes, other
+  codeblocks and dates are rejected at compile time. Dyn-float arithmetic
+  in .prg code remains part of the pending
   numeric-tower unification (milestone 2.3 notes).
 - Strings cross as owned clones made at the boundary; the C side only
   borrows them during the call. Values returned with `hb_retc`/
@@ -44,40 +45,25 @@ HB_FUNC( HBR_ADD )
 }
 ```
 
-API surface (`extend/hbhbr.h`): every public name and signature is
-aligned with the pinned Harbour headers (harbour/core @694428e:
-include/hbapi.h and include/hbapiitm.h; the header line is cited next
-to each declaration in hbhbr.h). Parameters: `hb_pcount` (hbapi.h:683),
-`hb_parinfo` (:628, with `hb_parinfo(0)` = count), `hb_param`
-(:630), `hb_parni` (:648), `hb_parnl` (:650), `hb_parl` (:645),
-`hb_parc` (:636), `hb_parclen` (:638). Returns: `hb_ret` (:684),
-`hb_retl` (:697), `hb_retni` (:699), `hb_retnl` (:700), `hb_retnd`
-(:698), `hb_retc` (:685), `hb_retclen` (:689). Items: `hb_itemNew`
-(hbapiitm.h:106), `hb_itemRelease` (:140, HB_BOOL), `hb_itemType`
-(:145, HB_TYPE), `hb_itemGetNI/NL/ND/L/C` (:98/:99/:96/:94/:86),
-`hb_itemGetCLen` (:88 - length; this is the ONLY hb_itemGetCLen),
-`hb_itemCopyC` (:82 - buffer copy, min(len,max) bytes, NO terminator),
-`hb_itemPutNI/NL/ND/L/C/CL` (:125/:126/:124/:123/:110/:111 - all
-return the same PHB_ITEM), `hb_itemReturn` (:141 - COPIES the value;
-the item keeps it, oracle-pinned), `hb_xfree` (hbapi.h:490). Arrays:
-`hb_arrayLen` (:795), `hb_arrayGetItemPtr` (:809), `hb_parinfa`
-(:629), `hb_arrayGetType/NI/NL/ND/L/C/CLen` (:827/:818/:819/:822/
-:817/:811/:813). Byref stores: `hb_storc` (:755), `hb_storclen`
-(:756), `hb_storl` (:762), `hb_storni` (:763), `hb_stornl` (:764),
-`hb_stornd` (:766) - VALUE FIRST, int return (1 written, 0 not
-byref). Type-test macros `HB_ISNIL`, `HB_ISCHAR`, `HB_ISNUM`,
-`HB_ISLOG`, `HB_ISBYREF` (:232), `HB_ISARRAY` (:233), `HB_ISBLOCK`
-(:235). The `HB_IT_*` constants carry Harbour's own values (hbapi.h
-:70-100: NIL 0x0, POINTER 0x1, INTEGER 0x2, HASH 0x4, LONG 0x8,
-DOUBLE 0x10, DATE 0x20, LOGICAL 0x80, SYMBOL 0x100, STRING 0x400,
-MEMOFLAG 0x800, BLOCK 0x1000, BYREF 0x2000, ARRAY 0x8000, ANY
-0xFFFFFFFF). HarbourRust's own extensions (no Harbour twin, marked in
-hbhbr.h): `hb_extIsNil`, and the one-hop byref read-through inside the
-`hb_array*` readers. Harbour has NO `hb_parna`/`hb_parbyref` - the
-canonical patterns are `hb_param(i, HB_IT_ARRAY)` + `hb_arrayGet*` and
-`HB_ISBYREF(i)`. `hb_parc` returns a NUL-terminated scratch copy valid
-until the C function returns (Harbour-like lifetime); use `hb_parclen`
-for embedded-NUL-safe access.
+`extend/hbhbr.h` declares the bridge's public C interface: argument
+readers and masks, scalar returns, item handles, read-only array access,
+by-reference stores and integer block calls. Use that header when compiling
+an extension for HarbourRust. Shared public names do not imply support for
+the complete Extend API or for linking Harbour objects directly to the bridge.
+
+The bridge retains its public names, item-mask values and caller-owned
+frame layout. On Linux x86-64, a C probe compiled against each toolchain
+matched 17 item masks and the four `hb_eval*` declaration types against
+Harbour `694428e1c12f726675b19324d62167fa77d68185`. It also matched the
+layout of `HB_EVALINFO`: 88 bytes, 8-byte alignment, a 2-byte counter at
+offset 0 and ten pointer slots starting at offset 8. This is not a
+validation of every signature or platform.
+
+Use `hb_param(i, HB_IT_ARRAY)` and the array readers for arrays, and
+`HB_ISBYREF(i)` to check references. `hb_extIsNil` and one-hop read-through
+in the array readers are HarbourRust extensions. `hb_parc` returns a
+NUL-terminated scratch copy valid for the C call; `hb_parclen` gives its
+byte length even if the string contains an embedded NUL.
 
 Milestone 2.1 (PHB_ITEM item API, 2026-11-13):
 
@@ -102,7 +88,7 @@ Milestone 2.1 (PHB_ITEM item API, 2026-11-13):
   leak (peak RSS of a 5M-call loop probe: 68 kB, was ~140 MB before
   this fix).
 - Named limits: item identity is borrowed - a casilla may be retyped
-  by the runtime (Harbour allocates fresh items); no item locking,
+  by the runtime; no item locking,
   timestamps or serialization; `hb_itemCopyC`/`hb_itemGetCLen` on a
   non-string are 0; no `hb_itemNew` of an array (needs recursive cell
   alloc) until milestone 2.4's write side lands.
@@ -116,12 +102,10 @@ Milestone 2.2 (@ by reference, 2026-11-13):
   `@` on a statically-typed local or a non-local stays a named
   compile-time rejection.
 - hb_par* read through the reference; hb_parinfo ORs HB_IT_BYREF over
-  the referred type; test byref with HB_ISBYREF(i) (Harbour's own
-  macro, hbapi.h:232 - Harbour has no hb_parbyref). ORACLE-PINNED
+  the referred type; use `HB_ISBYREF(i)` to test it. ORACLE-PINNED
   (694428e): parinfo(@string) = 9216 (HB_IT_BYREF|HB_IT_STRING).
 - hb_storc/clen/l/ni/nl/nd write the caller's value through the
-  reference with Harbour's exact signatures (value first, int
-  return), releasing an old owned string payload first; on a
+  reference (value first, integer status), releasing an old owned string payload first; on a
   non-byref argument they are a no-op. ORACLE-PINNED (694428e):
   hb_storc returns 1 over @s and 0 without byref. Strings stored are
   hbc-owned copies the caller's Dyn discipline releases.
@@ -142,9 +126,10 @@ Milestone 2.3 (f64 at the boundary, 2026-11-13):
 - `hb_parinfo(i)` on a double answers HB_IT_DOUBLE (16); HB_ISNUM
   therefore covers doubles.
 - ValType of a Dyn-held double is "N".
-- Printing a Dyn-held double uses dec 2 (hb_itemPutND's default in
-  Harbour) and the HB_DBL_LENGTH width rule (10, or 20 beyond
-  +/-9999999999). ORACLE-PINNED against real Harbour (pin 694428e,
+- A C-created double uses two decimal places by default. The bridge sets
+  the field width before the decimal point to 20 if the value is greater
+  than `9999999999.0` or less than `-999999999.0`, and to 10 otherwise.
+  ORACLE-PINNED against real Harbour (pin 694428e,
   2026-11-13), byte-exact: `?` of an hb_retnd double pads to the
   10-column field with dec 2 ("         3.14"), keeps the trailing
   zero ("         3.50"), and the 20-width rule yields exactly 23
@@ -175,8 +160,7 @@ Milestone 2.4 (arrays, read-only, 2026-11-13):
   array or NULL), `hb_arrayGetNL/L/ND/NI/C/CLen/Type(a, n)` (1-based)
   or `hb_arrayGetItemPtr(a, n)` plus the milestone-2.1 item API -
   NULL on an out-of-range index. `hb_parinfa(i, 0)` is the length and
-  `hb_parinfa(i, n)` the element's HB_IT_* type. (Harbour has no
-  `hb_parna`; it was dropped from this surface.) The `hb_array*`
+  `hb_parinfa(i, n)` the element's HB_IT_* type. The `hb_array*`
   readers follow ONE byref hop, so the same code works on `@a`.
 - Named limits of 2.4: STATICALLY TYPED arrays (DArr slots keep
   CAPACITY at payload-8, not the count - marshalling them as tag 8
@@ -197,13 +181,13 @@ Milestone 2.5 (callbacks: codeblocks across the bridge, 2026-11-13):
   NIL-returning block is a compile-time named rejection (the C side
   cannot tell a raw i64 from the NIL Dyn pair without compile-time
   knowledge, so the boundary enforces BRet::Int).
-- The hb_eval* family mirrors the pinned header exactly
-  (hbapiitm.h:57-68): HB_EVALINFO is a CALLER-ALLOCATED struct
-  { HB_USHORT paramCount; PHB_ITEM pItems[10]; } (HB_EVAL_PARAM_MAX_
-  9), not an opaque pointer. hb_evalNew(&info, pBlock) -> HB_BOOL
+- The C caller allocates an `HB_EVALINFO` frame. It holds an argument
+  count and ten item-pointer slots: one for the block and up to nine
+  for arguments (`HB_EVAL_PARAM_MAX_`). `hb_evalNew(&info, pBlock)`
+  returns `HB_BOOL`
   (0 on a non-block item), hb_evalPutParam(&info, pItem) appends one
   INTEGER parameter (anything else is a named rejection with exit 1;
-  the 10th parameter returns HB_FALSE - Harbour's own frame limit),
+  the tenth parameter returns `HB_FALSE`),
   hb_evalLaunch(&info) runs the block and returns the integer result
   as a NEW OWNED item, hb_evalRelease(&info) clears the frame.
 - The block runs through hbc_blk_launch, a standalone asm trampoline
@@ -291,7 +275,7 @@ x86_64-w64-mingw32-ld -o app.exe app.o myext.o hbhbr.o \
 
 Porting notes an extension author must know: `HB_LONG`/`HB_ULONG`/
 `HB_SIZE` are 64-bit on BOTH targets (Windows `long` is 32-bit - LLP64,
-so the bridge widens its own types there, like Harbour does); a block
+so the bridge uses its wider types there); a block
 call from C crosses through the Win64 variant of the hbc_blk_launch
 trampoline (the C caller's rdi/rsi are saved across the block - hbc
 code uses them internally); and the per-symbol thunk keeps the Win64
