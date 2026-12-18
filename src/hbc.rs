@@ -308,6 +308,16 @@ mod free_vars_dispatch;
 mod expr_has_call_dispatch;
 mod expr_names_dispatch;
 mod fold_case_array_dispatch;
+mod max_line_dispatch;
+mod macro_helpers_dispatch;
+mod cg_div_operand_dispatch;
+mod cg_dyn_string_slice_dispatch;
+mod check_iif_out_rawdyn_dispatch;
+mod aview_candidates_dispatch;
+mod cg_val_discard_arg_dispatch;
+mod main_params_as_nil_locals_dispatch;
+mod unify_ret_dispatch;
+mod cg_dyn_minmax_dispatch;
 mod check_stmt_ret_for;
 mod check_stmt_foreach_multi_loop;
 mod check_stmt_aaddsub_asizesub3;
@@ -737,20 +747,7 @@ fn cg_loaded_count_or_zero(owned:bool,out:&mut String) {
     out.push_str("    mov 24(%rsp), %rcx\n    mov 16(%rsp), %rax\n    xor %edx, %edx\n    add $32, %rsp\n");
 }
 fn cg_div_operand(e: &Expr, env: &[CgLocal], sigs: &[Sig], strs: &mut Vec<String>, out: &mut String, target: Target) {
-    if expr_ty::expr_ty(e, env, sigs) != Ty::Dyn {
-        cg_f64_operand(e, env, sigs, strs, out, target);
-        out.push_str("    xor %eax, %eax\n");
-        return;
-    }
-    cg_expr(e, env, sigs, strs, out, target);
-    let k=fresh_lbl();
-    let owned=dyn_expr_owned::dyn_expr_owned(e);
-    out.push_str("    sub $32, %rsp\n    mov %rax, (%rsp)\n    mov %rdx, 8(%rsp)\n    movq $0, 24(%rsp)\n");
-    out.push_str(&format!("    cmp $5, %al\n    je .Ldivfloat{k}\n    test %rax, %rax\n    je .Ldivint{k}\n    cmp $9, %rax\n    je .Ldivint{k}\n    movq $1, 24(%rsp)\n    xorpd %xmm0, %xmm0\n    jmp .Ldivsave{k}\n.Ldivfloat{k}:\n    call hbc_float_unpack\n    jmp .Ldivsave{k}\n.Ldivint{k}:\n    cvtsi2sd %rdx, %xmm0\n.Ldivsave{k}:\n    movsd %xmm0, 16(%rsp)\n"));
-    cg_dyn_owned_release32(owned, k, out);
-    // Return invalid-kind flag in RAX, not an early throw: the caller
-    // must evaluate BOTH operands before reporting the argument error.
-    out.push_str("    mov 24(%rsp), %rax\n    movsd 16(%rsp), %xmm0\n    add $32, %rsp\n    mov $2, %ecx\n");
+    cg_div_operand_dispatch::cg_div_operand_dispatch(e, env, sigs, strs, out, target)
 }
 
 // Discard a completed prefix immediately. Nothing remains pending when the
@@ -1185,21 +1182,7 @@ fn lift_thread_blocks(funcs: &mut Vec<Func>) {
 // reserved. Store/return/argument positions keep the generic iif
 // rejection.
 fn check_iif_out_rawdyn(a: &Expr, env: &mut Vec<Local>, sigs: &mut Vec<Sig>, n: usize) -> Result<bool, String> {
-    let Expr::Call(id, args) = a else { return Ok(false) };
-    if !is_builtin(id, "iif") || args.len() != 3 { return Ok(false); }
-    let cell_arm = |e: &Expr| matches!(e, Expr::Index(v, _) if env.iter().any(|x| x.name == *v && matches!(x.ty, Ty::AView | Ty::DArrDyn)));
-    let (owned, cell) = if cell_arm(&args[2]) && !cell_arm(&args[1]) { (&args[1], &args[2]) }
-        else if cell_arm(&args[1]) && !cell_arm(&args[2]) { (&args[2], &args[1]) }
-        else { return Ok(false) };
-    if matches!(owned, Expr::Var(_)) { return Ok(false); }
-    let tc = type_expr(cell, env, sigs, n)?;
-    if tc != Ty::Dyn { return Ok(false); }
-    let to = type_expr(owned, env, sigs, n)?;
-    if to != Ty::StrOwn { return Ok(false); }
-    if type_expr(&args[0], env, sigs, n)? != Ty::Bool {
-        return Err(format!("line {}: `iif` condition must be logical", n));
-    }
-    Ok(true)
+    check_iif_out_rawdyn_dispatch::check_iif_out_rawdyn_dispatch(a, env, sigs, n)
 }
 // `return (nil)` is the same NIL return as bare `return nil` (original
 // parexpr.prg's `Return( NIL )`): a parenthesized literal NIL carries no
@@ -2195,22 +2178,7 @@ fn aview_array_evidence(ss: &[Stmt], p: &str) -> bool {
     aview_array_evidence_dispatch::aview_array_evidence_dispatch(ss, p)
 }
 fn aview_candidates(funcs: &[Func], base: &[Sig], strict: bool) -> Vec<Vec<bool>> {
-    let mut tab = base.to_vec();
-    // Greatest fixed point for safety of read-only forwarding, including
-    // mutually recursive SCCs. Only body array evidence activates a view
-    // below; these provisional bits are not execution flags.
-    for s in &mut tab { s.aview.fill(true); }
-    loop {
-        let old: Vec<Vec<bool>> = tab.iter().map(|s| s.aview.clone()).collect();
-        for (fi,f) in funcs.iter().enumerate() {
-            for (pi,p) in f.params.iter().enumerate() {
-                if cell_len::parameter(&f.name,pi){continue;}
-                if old[fi][pi] && !aview_stmts_safe(&f.stmts,p,&tab,strict) { tab[fi].aview[pi] = false; }
-            }
-        }
-        if tab.iter().zip(&old).all(|(s,b)| s.aview == *b) { break; }
-    }
-    tab.into_iter().map(|s| s.aview).collect()
+    aview_candidates_dispatch::aview_candidates_dispatch(funcs, base, strict)
 }
 
 fn dbf_windows_literal_path(s: &str) -> bool {
@@ -2410,24 +2378,7 @@ fn catch_finally_return(stmts: &[Stmt]) -> Option<usize> {
 }
 
 fn unify_ret(ret: Option<Ty>, t: Ty, n: usize, mixed_finally_line: Option<usize>) -> Result<Ty, String> {
-    if method_results::active() && CUR_METHOD_CLASS.with(|v|v.get()>=0) {
-        let scalar=|t|matches!(t,Ty::I64|Ty::Bool|Ty::Date|Ty::Str|Ty::StrOwn|Ty::F64|Ty::Dyn|Ty::Obj(_));
-        if let Some(p)=ret {if p!=t&&scalar(p)&&scalar(t){if let Some(line)=mixed_finally_line{return Err(format!("line {}: B1 mixed return in CATCH with FINALLY is outside scope",line));}return Ok(Ty::Dyn);}}
-    }
-    match (ret, t) {
-        (None, t) => Ok(t),
-        (Some(p), t) if p == t => Ok(t),
-        (Some(Ty::I64|Ty::F64), Ty::Dyn) | (Some(Ty::Dyn), Ty::I64|Ty::F64) => Ok(Ty::Dyn),
-        (Some(Ty::Str|Ty::StrOwn|Ty::Bool),Ty::Dyn) | (Some(Ty::Dyn),Ty::Str|Ty::StrOwn|Ty::Bool) => {
-            if !DECIMAL_LOCAL_PROFILE.with(|v|v.get()) || MACRO_CONTEXT.with(|v|v.get()) {return Err(format!("line {}: mixed string/logical Dyn returns require ordinary Linux without threads or PRIVATE/PUBLIC/macro context",n));}
-            if let Some(line)=mixed_finally_line {return Err(format!("line {}: mixed string/logical Dyn return from CATCH with FINALLY is not in this increment (pending FINALLY return unwind)",line));}
-            Ok(Ty::Dyn)
-        },
-        // A rodata string and an owned string unify to owned (the caller
-        // always owns the result; a rodata return point emits a copy).
-        (Some(Ty::Str), Ty::StrOwn) | (Some(Ty::StrOwn), Ty::Str) => Ok(Ty::StrOwn),
-        (Some(p), _) => Err(format!("line {}: return type mismatch (this function already returns {:?} elsewhere; all returns must agree)", n, p)),
-    }
+    unify_ret_dispatch::unify_ret_dispatch(ret, t, n, mixed_finally_line)
 }
 
 // The FOR EACH collection is BORROWED for the whole loop: any body
@@ -2589,23 +2540,7 @@ fn mark_settime_argv(prog: &mut Prog) {
 // starts NIL, the value of a run without arguments. Kept as real
 // parameters when the program itself calls main.
 fn main_params_as_nil_locals(funcs:&mut [Func], deliver:bool) {
-    let mut called=false;
-    for f in funcs.iter() {
-        visit_stmts_ref(&f.stmts,&mut |_|{},&mut |e| {if let Expr::Call(id,_)=e {if id.eq_ignore_ascii_case("main") {called=true;}}});
-    }
-    if called { return; }
-    MAIN_DELIVERS.with(|v|v.set(deliver));
-    for f in funcs.iter_mut().filter(|f|f.name=="main" && !f.params.is_empty()) {
-        let n=f.stmts.first().map_or(1,stmt_line);
-        let params=std::mem::take(&mut f.params);
-        for (i,p) in params.into_iter().enumerate() {
-            let init=if deliver {
-                MAIN_ARGS_USED.with(|v|v.set(true));
-                Expr::Call("hbc_main_arg".to_string(),vec![Expr::Int((i+1).to_string())])
-            } else { Expr::Nil };
-            f.stmts.insert(i,Stmt::Local(n,p,init));
-        }
-    }
+    main_params_as_nil_locals_dispatch::main_params_as_nil_locals_dispatch(funcs, deliver)
 }
 
 // A bare LOCAL whose first mention is an unconditional Date store never
@@ -4527,20 +4462,7 @@ impl<'a> EligW<'a> {
 }
 
 fn max_line(stmts: &[Stmt]) -> usize {
-    let mut m = 0;
-    for s in stmts {
-        m = m.max(stmt_line(s));
-        match s {
-            Stmt::If(_, _, t, el) => { m = m.max(max_line(t)); m = m.max(max_line(el)); }
-            Stmt::While(_, _, b) | Stmt::For(_, _, _, _, _, b) | Stmt::ForEach(_, _, _, b, _) | Stmt::ForEachMulti(_, _, _, b, _) => { m = m.max(max_line(b)); }
-            Stmt::Switch(_, _, arms, oth) => {
-                for (_, _, b) in arms { m = m.max(max_line(b)); }
-                if let Some((_, b)) = oth { m = m.max(max_line(b)); }
-            }
-            _ => {}
-        }
-    }
-    m
+    max_line_dispatch::max_line_dispatch(stmts)
 }
 
 fn arena_eligibility(
@@ -4766,23 +4688,7 @@ fn cg_round_discard_arg(a: &Expr, t: Ty, env: &[CgLocal], sigs: &[Sig], strs: &m
 // falling into cg_round_discard_arg, whose cg_expr has no array-literal
 // lowering.
 fn cg_val_discard_arg(a: &Expr, env: &[CgLocal], sigs: &[Sig], strs: &mut Vec<String>, out: &mut String, target: Target) {
-    match a {
-        Expr::ArrLit(es) => {
-            for e in es {
-                cg_val_discard_arg(e, env, sigs, strs, out, target);
-            }
-        }
-        Expr::HashLit(kvs) => {
-            for (k, v) in kvs {
-                cg_val_discard_arg(k, env, sigs, strs, out, target);
-                cg_val_discard_arg(v, env, sigs, strs, out, target);
-            }
-        }
-        _ => {
-            let t = expr_ty::expr_ty(a, env, sigs);
-            cg_round_discard_arg(a, t, env, sigs, strs, out, target);
-        }
-    }
+    cg_val_discard_arg_dispatch::cg_val_discard_arg_dispatch(a, env, sigs, strs, out, target)
 }
 
 fn cg_expr_inner(e: &Expr, env: &[CgLocal], sigs: &[Sig], strs: &mut Vec<String>, out: &mut String, target: Target) {
@@ -4799,22 +4705,7 @@ fn cg_expr_inner(e: &Expr, env: &[CgLocal], sigs: &[Sig], strs: &mut Vec<String>
 // Every shim preserves the SysV callee-saved registers the C code relies
 // on before entering hbc's hand-written helpers.
 fn macro_helpers(target: Target, dbf_used: bool) -> String {
-    let rodata = if target == Target::Windows { ".section .rdata,\"r\"" } else { ".section .rodata" };
-    let mut h = String::from(MACRO_SHIMS);
-    h.push_str(lf_str!("memvar_shims.s"));
-    if dbf_used {
-        // Field-first bare-name resolution: embedded only in DBF-used programs.
-        // The shim references the DBF runtime symbols, which are only present
-        // when the program uses DBF seams.
-        h.push_str(lf_str!("memvar_field_shims.s"));
-    }
-    h.push_str(lf_str!("macro_call_shims.s"));
-    h.push_str(match target {
-        Target::Windows => MACRO_FAIL_WINDOWS,
-        _ => MACRO_FAIL_LINUX,
-    });
-    h.push_str(&lf_str!("../generated/hrmacro.s").replace("@HRM_RODATA@", rodata));
-    h
+    macro_helpers_dispatch::macro_helpers_dispatch(target, dbf_used)
 }
 
 thread_local! {
@@ -9441,24 +9332,7 @@ fn cg_minmax_snapshot(e:&Expr,env:&[CgLocal],sigs:&[Sig],strs:&mut Vec<String>,o
     } else { cg_mul_snapshot::cg_mul_snapshot(e,env,sigs,strs,out,target); }
 }
 fn cg_dyn_minmax(is_max:bool,a:&Expr,b:&Expr,env:&[CgLocal],sigs:&[Sig],strs:&mut Vec<String>,out:&mut String,target:Target) {
-    let k=fresh_lbl();
-    let (ji,jf)=if is_max {("jge","jae")} else {("jle","jbe")};
-    cg_minmax_snapshot(a,env,sigs,strs,out,target);
-    out.push_str(&format!("    sub $80, %rsp\n    mov %rax, (%rsp)\n    mov %rdx, 8(%rsp)\n    movq $1, 16(%rsp)\n    movq $0, 24(%rsp)\n    movq $0, 48(%rsp)\n    cmpq $0, hbc_seq_edepth(%rip)\n    je .Lmm_eval{k}\n    lea .Lmm_catch{k}(%rip), %rdi\n    call hbc_seq_push\n    movq $1, 48(%rsp)\n.Lmm_eval{k}:\n"));
-    cg_minmax_snapshot(b,env,sigs,strs,out,target);
-    out.push_str(&format!("    mov %rax, 16(%rsp)\n    mov %rdx, 24(%rsp)\n    cmpq $0, 48(%rsp)\n    je .Lmm_chk{k}\n    call hbc_seq_pop\n.Lmm_chk{k}:\n    movq $0, 72(%rsp)\n"));
-    for (tag,pay,dbl,bit,l) in [(0,8,56,1,"a"),(16,24,64,2,"b")] {
-        out.push_str(&format!("    mov {tag}(%rsp), %rax\n    mov {pay}(%rsp), %rdx\n    cmp $5, %al\n    je .Lmm_{l}f{k}\n    @HBC_TAG_KIND@cmpq $0, {tag}(%rsp)@HBC_TAG_END@\n    je .Lmm_{l}i{k}\n    @HBC_TAG_KIND@cmpq $9, {tag}(%rsp)@HBC_TAG_END@\n    jne .Lmm_err{k}\n.Lmm_{l}i{k}:\n    cvtsi2sd %rdx, %xmm0\n    movsd %xmm0, {dbl}(%rsp)\n    orq ${bit}, 72(%rsp)\n    jmp .Lmm_{l}d{k}\n.Lmm_{l}f{k}:\n    call hbc_float_unpack\n    movsd %xmm0, {dbl}(%rsp)\n.Lmm_{l}d{k}:\n"));
-    }
-    out.push_str(&format!("    cmpq $3, 72(%rsp)\n    jne .Lmm_dbl{k}\n    mov 8(%rsp), %r10\n    cmp 24(%rsp), %r10\n    {ji} .Lmm_first{k}\n    jmp .Lmm_second{k}\n.Lmm_dbl{k}:\n    movsd 56(%rsp), %xmm1\n    movsd 64(%rsp), %xmm0\n    ucomisd %xmm0, %xmm1\n    jp .Lmm_second{k}\n    {jf} .Lmm_first{k}\n.Lmm_second{k}:\n    mov 16(%rsp), %rax\n    mov 24(%rsp), %rdx\n    mov %rax, 32(%rsp)\n    mov %rdx, 40(%rsp)\n"));
-    cg_concat_drop::cg_concat_drop(out,0);
-    out.push_str(&format!("    jmp .Lmm_done{k}\n.Lmm_first{k}:\n    mov (%rsp), %rax\n    mov 8(%rsp), %rdx\n    mov %rax, 32(%rsp)\n    mov %rdx, 40(%rsp)\n"));
-    cg_concat_drop::cg_concat_drop(out,16);
-    out.push_str(&format!(".Lmm_done{k}:\n    mov 32(%rsp), %rax\n    mov 40(%rsp), %rdx\n    add $80, %rsp\n    jmp .Lmm_end{k}\n.Lmm_err{k}:\n"));
-    cg_concat_drop::cg_concat_drop(out,0);cg_concat_drop::cg_concat_drop(out,16);
-    out.push_str(&format!("    add $80, %rsp\n    jmp hbc_type_error\n.Lmm_catch{k}:\n"));
-    cg_concat_drop::cg_concat_drop(out,0);cg_concat_drop::cg_concat_drop(out,16);
-    out.push_str(&format!("    add $80, %rsp\n    jmp hbc_seq_unwind\n.Lmm_end{k}:\n"));
+    cg_dyn_minmax_dispatch::cg_dyn_minmax_dispatch(is_max,a,b,env,sigs,strs,out,target)
 }
 
 
@@ -9521,20 +9395,7 @@ fn cg_dyn_string_unary(id:&str,e:&Expr,env:&[CgLocal],sigs:&[Sig],strs:&mut Vec<
 // Own Dyn source snapshot is retained through count evaluation. A local
 // sequence landing pad releases it when count evaluation throws.
 fn cg_dyn_string_slice(id:&str,a:&Expr,b:&Expr,env:&[CgLocal],sigs:&[Sig],strs:&mut Vec<String>,out:&mut String,target:Target) {
-    let k=fresh_lbl();cg_data_value(a,env,sigs,strs,out,target);
-    out.push_str(&format!("    sub $64, %rsp\n    mov %rax, (%rsp)\n    mov %rdx, 8(%rsp)\n    movq $0, 48(%rsp)\n    cmpq $0, hbc_seq_edepth(%rip)\n    je .Ldsl_eval{k}\n    lea .Ldsl_catch{k}(%rip), %rdi\n    call hbc_seq_push\n    movq $1, 48(%rsp)\n.Ldsl_eval{k}:\n"));
-    cg_expr(b,env,sigs,strs,out,target);
-    out.push_str(&format!("    mov %rax, 32(%rsp)\n    cmpq $0, 48(%rsp)\n    je .Ldsl_check{k}\n    call hbc_seq_pop\n.Ldsl_check{k}:\n    cmpb $4, (%rsp)\n    jne .Ldsl_limit{k}\n    mov 8(%rsp), %rdi\n    mov -8(%rdi), %rsi\n    mov 32(%rsp), %rdx\n"));
-    out.push_str(if is_builtin(id,"left") {"    call hbc_left\n"}else{"    call hbc_right\n"});
-    out.push_str("    mov %rax, 16(%rsp)\n    mov %rdx, 24(%rsp)\n");cg_dyn_stack_release::cg_dyn_stack_release(out,0,false);
-    out.push_str(&format!("    mov 16(%rsp), %rax\n    mov 24(%rsp), %rdx\n    add $64, %rsp\n    jmp .Ldsl_end{k}\n.Ldsl_catch{k}:\n"));
-    cg_dyn_stack_release::cg_dyn_stack_release(out,0,false);out.push_str(&format!("    add $64, %rsp\n    jmp hbc_seq_unwind\n.Ldsl_limit{k}:\n"));
-    cg_dyn_stack_release::cg_dyn_stack_release(out,0,false);
-    if is_builtin(id,"left") {let msg="Limit: Dyn string slice requires a string source in this increment\n";let si=strs.len();strs.push(msg.to_string());
-    out.push_str(&format!("    add $64, %rsp\n    cmpq $0, hbc_seq_edepth(%rip)\n    je .Ldsl_pr{k}\n    lea .LseqD_roundarg(%rip), %rsi\n    jmp hbc_seq_throw_error\n.Ldsl_pr{k}:\n    lea .Lstr{si}(%rip), %rax\n    mov ${}, %edx\n    call hbc_write_bytes\n    jmp hbc_panic_exit\n.Ldsl_end{k}:\n",msg.len()));}
-    else {
-    // Oracle parity: Right of a non-string Dyn source is an empty string.
-    out.push_str(&format!("    add $64, %rsp\n    xor %esi, %esi\n    call hbc_stralloc\n    xor %edx, %edx\n.Ldsl_end{k}:\n"));}
+    cg_dyn_string_slice_dispatch::cg_dyn_string_slice_dispatch(id, a, b, env, sigs, strs, out, target)
 }
 
 // Retain an owned Dyn source while numeric operands run once in source order.
