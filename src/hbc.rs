@@ -318,6 +318,16 @@ mod cg_val_discard_arg_dispatch;
 mod main_params_as_nil_locals_dispatch;
 mod unify_ret_dispatch;
 mod cg_dyn_minmax_dispatch;
+mod method_lookup_dispatch;
+mod cg_f64_operand_dispatch;
+mod cg_num_dispatch;
+mod main_dispatch;
+mod receiver_pin_class_dispatch;
+mod finalize_threads_dispatch;
+mod finalize_threads_windows_dispatch;
+mod alias_prepare_dispatch;
+mod data_store_check_dispatch;
+mod stmt_write_targets_dispatch;
 mod check_stmt_ret_for;
 mod check_stmt_foreach_multi_loop;
 mod check_stmt_aaddsub_asizesub3;
@@ -815,25 +825,7 @@ fn cg_f64_load_inner(e: &Expr, env: &[CgLocal], sigs: &[Sig], strs: &mut Vec<Str
 
 // Returns payload in rax and kind/format word in rdx. Pure scalar copies only.
 fn cg_num(e: &Expr, env: &[CgLocal], sigs: &[Sig], strs: &mut Vec<String>, out: &mut String, target: Target) {
-    match expr_ty::expr_ty(e,env,sigs) {
-        Ty::F64 => {cg_f64_load(e,env,sigs,strs,out,target);out.push_str("    movq %xmm0, %rax\n    mov %rdi, %rdx\n");},
-        Ty::NumLocal => match e {
-            Expr::Var(id) => {let v=env.iter().rev().find(|v|v.name==*id).unwrap();out.push_str(&format!("    mov -{}(%rbp), %rax\n    mov -{}(%rbp), %rdx\n",v.off,v.off-8));},
-            Expr::Bin(op,a,b) => {
-                let (aa,bb,ee)=num_temps(a,b,env,sigs,strs,out,target);
-                let l=fresh_lbl();let d=fresh_lbl();
-                out.push_str(&format!("    mov -{}(%rbp), %rdx\n    or -{}(%rbp), %rdx\n    cmp $1, %rdx\n    ja .Lnfloat{}\n    mov -{}(%rbp), %rax\n    mov -{}(%rbp), %rcx\n",aa.off-8,bb.off-8,l,aa.off,bb.off));
-                let ins=match op {'+'=>"add",'-'=>"sub",'*'=>"imul",_=>unreachable!("checked numeric-local op")};
-                out.push_str(&format!("    {} %rcx, %rax\n    jo .Lnfloat{}\n    xor %edx, %edx\n    jmp .Lndone{}\n.Lnfloat{}:\n",ins,l,d,l));
-                let ex=Expr::Bin(*op,Box::new(Expr::Var(aa.name.clone())),Box::new(Expr::Var(bb.name.clone())));
-                cg_f64_load(&ex,&ee,sigs,strs,out,target);
-                out.push_str(&format!("    movq %xmm0, %rax\n    mov %rdi, %rdx\n.Lndone{}:\n",d));
-            },
-            _=>unreachable!("numeric-local expression rejected before lowering"),
-        },
-        Ty::I64 => {cg_expr(e,env,sigs,strs,out,target);},
-        _=>unreachable!("checked numeric local input"),
-    }
+    cg_num_dispatch::cg_num_dispatch(e, env, sigs, strs, out, target)
 }
 fn num_temps(a: &Expr,b: &Expr,env: &[CgLocal],sigs: &[Sig],strs: &mut Vec<String>,out: &mut String,target: Target)->(CgLocal,CgLocal,Vec<CgLocal>){
     let off=AVIEW_FRAME_END.with(|c|{let x=c.get()+32;c.set(x);x});let id=fresh_lbl();
@@ -845,25 +837,7 @@ fn num_temps(a: &Expr,b: &Expr,env: &[CgLocal],sigs: &[Sig],strs: &mut Vec<Strin
 }
 
 fn cg_f64_operand(e: &Expr, env: &[CgLocal], sigs: &[Sig], strs: &mut Vec<String>, out: &mut String, target: Target) {
-    if expr_ty::expr_ty(e,env,sigs)==Ty::NumLocal {
-        cg_num(e,env,sigs,strs,out,target);
-        let l=fresh_lbl();let d=fresh_lbl();
-        out.push_str(&format!("    cmp $1, %rdx\n    ja .Lnopfloat{}\n    cvtsi2sd %rax, %xmm0\n    xor %ecx, %ecx\n    jmp .Lnopdone{}\n.Lnopfloat{}:\n    movq %rax, %xmm0\n    movzwl %dx, %ecx\n.Lnopdone{}:\n",l,d,l,d));
-    } else if expr_ty::expr_ty(e, env, sigs) == Ty::F64 {
-        cg_f64_load(e, env, sigs, strs, out, target);
-        out.push_str("    mov %rdi, %rcx\n    movzwl %cx, %ecx\n");
-    } else if expr_ty::expr_ty(e, env, sigs) == Ty::Dyn {
-        cg_dyn_f64(e, env, sigs, strs, out, target);
-    } else {
-        cg_expr(e, env, sigs, strs, out, target);
-        // D5 fix: a Dyn casilla carries the tag in %rax and the PAYLOAD in
-        // %rdx; without the extraction the conversion read the tag (9 for
-        // an integer casilla) as the value - `local x` / `x := 100` /
-        // `? x ^ 2` printed 81.00 instead of 10000.00 ( Harbour runs the
-        // payload; regression t1675). NIL payload -> clean type error,
-        // Harbour's dialog is the registered difference.
-        out.push_str("    cvtsi2sd %rax, %xmm0\n    xor %ecx, %ecx\n");
-    }
+    cg_f64_operand_dispatch::cg_f64_operand_dispatch(e, env, sigs, strs, out, target)
 }
 thread_local! {
     static TRACE_ORIGINS: std::cell::RefCell<Vec<(String, usize)>> = std::cell::RefCell::new(Vec::new());
@@ -1747,25 +1721,7 @@ fn class_name(ci: u32) -> String {
     CLASSES.with(|c| c.borrow()[ci as usize].name.clone())
 }
 fn method_lookup(ci: u32, lname: &str) -> Option<(u32, String)> {
-    CLASSES.with(|c| {
-        let table = c.borrow();
-        // The parser-only prefix cannot be spelled as a source member name.
-        // Super starts at the lexical owner's parent, not the instance class.
-        let (owner, name) = if let Some(name) = lname.strip_prefix("@super/") {
-            (table[ci as usize].parent?, name)
-        } else if let Some(rest) = lname.strip_prefix("@cls/") {
-            // `::Base:Method()`: start the lookup at the named ancestor.
-            let (cn, name) = rest.split_once('/')?;
-            let key = cn.to_lowercase();
-            let o = table.iter().position(|x| x.name.to_lowercase() == key)? as u32;
-            let mut cur = table[ci as usize].parent;
-            let mut ok = false;
-            while let Some(k) = cur { if k == o { ok = true; break; } cur = table[k as usize].parent; }
-            if !ok { return None; }
-            (o, name)
-        } else { (ci, lname) };
-        table[owner as usize].slots.iter().enumerate().find(|(_, (n, _))| n == name).map(|(i, (_, f))| (i as u32, f.clone()))
-    })
+    method_lookup_dispatch::method_lookup_dispatch(ci, lname)
 }
 // SETGET: flat lookup of a virtual member (ACCESS/ASSIGN); the routes are
 // lowercase method names resolved through the ordinary slot dispatch.
@@ -1833,29 +1789,7 @@ fn nullable_objs() -> bool { module_static::has_objects() || DATA_OBJ.with(|m| !
 // unrelated class is a named rejection); a scalar into an object slot is
 // rejected; literal NIL is always fine.
 fn data_store_check(n: usize, ci: u32, name: &str, t: Ty, e: &Expr) -> Result<(), String> {
-    let lname = name.to_lowercase();
-    let key = data_obj_key(ci, &lname);
-    if let (Ty::Obj(cj), Some(k)) = (t, key) {
-        if method_results::active() || timestamp::object_lifetimes() { return Err(format!("line {}: object DATA `{}` is not supported in the method-results / object-lifetime runtime profile", n, name)); }
-        return DATA_OBJ.with(|m| {
-            let mut m = m.borrow_mut();
-            match m.get(&k).copied() {
-                None => { m.insert(k, cj); Ok(()) }
-                Some(cur) if class_is_a(cj, cur) => Ok(()),
-                Some(cur) if class_is_a(cur, cj) => { m.insert(k, cj); Ok(()) }
-                Some(cur) => Err(format!("line {}: DATA `{}` is assigned objects of unrelated classes `{}` and `{}`; an object DATA holds one static class (or its subclasses) in this increment", n, name, class_name(cur), class_name(cj))),
-            }
-        });
-    }
-    if let Some(k) = key {
-        if DATA_OBJ.with(|m| m.borrow().contains_key(&k)) {
-            if matches!(e, Expr::Nil) { return Ok(()); }
-            return Err(format!("line {}: DATA `{}` holds objects elsewhere in the program; storing a value that is not provably an object of that class (or NIL) is not in this increment", n, name));
-        }
-    }
-    check_data_value(n, name, t)?;
-    fd1_note_store(&lname, t, e);
-    Ok(())
+    data_store_check_dispatch::data_store_check_dispatch(n, ci, name, t, e)
 }
 fn cg_obj_slot_read(out: &mut String, off: u32) {
     let k = fresh_lbl();
@@ -1899,27 +1833,7 @@ fn build_class_table(decls: &[ClassDecl], methods: &[MethodDef]) -> Result<Vec<C
 // so every instance of the hierarchy fits the pin. A member owned by
 // classes of two different hierarchies is ambiguous: named error.
 fn receiver_pin_class(member: &str) -> Result<Option<u32>, String> {
-    let lm = member.to_lowercase();
-    CLASSES.with(|c| {
-        let table = c.borrow();
-        let mut root: Option<u32> = None;
-        for ci in 0..table.len() as u32 {
-            if method_lookup(ci, &lm).is_none() && data_lookup(ci, &lm).is_none() && virtual_lookup(ci, &lm).is_none() { continue; }
-            let mut r = ci;
-            while let Some(p) = table[r as usize].parent { r = p; }
-            match root {
-                None => root = Some(r),
-                Some(x) if x == r => {}
-                Some(x) => {
-                    return Err(format!(
-                        "`:{}` is ambiguous in this increment: the hierarchies rooted at `{}` and `{}` both own it (Harbour resolves the member at runtime; pin the receiver to one hierarchy first)",
-                        member, table[x as usize].name, table[r as usize].name
-                    ));
-                }
-            }
-        }
-        Ok(root)
-    })
+    receiver_pin_class_dispatch::receiver_pin_class_dispatch(member)
 }
 
 // ---------------------------------------------------------------------------
@@ -2673,29 +2587,7 @@ struct ChkCtx { is_loop: bool, is_try: bool, is_fin: bool, pre: Vec<bool>, exits
 struct AliasInfo { writes: Vec<(usize, String)>, loops: Vec<(usize, usize)>, copies: Vec<(String, String)> }
 thread_local! { static ALIAS_INFO: std::cell::RefCell<Option<AliasInfo>> = std::cell::RefCell::new(None); }
 fn alias_prepare(stmts: &[Stmt]) {
-    let mut info = AliasInfo::default();
-    visit_stmts_ref(stmts, &mut |st| {
-        let ln = stmt_line(st);
-        match st {
-            Stmt::ArrSet(_, n, ..) | Stmt::ArrSet2(_, n, ..) | Stmt::ArrSet3(_, n, ..) | Stmt::ArrSet4(_, n, ..)
-            | Stmt::AAdd(_, n, ..) | Stmt::AAddSub(_, n, ..) | Stmt::ASizeSub(_, n, ..) | Stmt::AAddSub2(_, n, ..) | Stmt::ASizeSub2(_, n, ..)
-            | Stmt::AAddSub3(_, n, ..) | Stmt::ASizeSub3(_, n, ..) | Stmt::ASize(_, n, ..) | Stmt::AIns(_, n, ..) | Stmt::ADel(_, n, ..) | Stmt::AFill(_, n, ..) => {
-                info.writes.push((ln, n.to_ascii_lowercase()));
-            }
-            Stmt::Local(_, d, Expr::Var(r)) | Stmt::Assign(_, d, Expr::Var(r)) => info.copies.push((d.to_ascii_lowercase(), r.to_ascii_lowercase())),
-            Stmt::While(_, _, b) | Stmt::For(_, _, _, _, _, b) | Stmt::ForEach(_, _, _, b, _) | Stmt::ForEachMulti(_, _, _, b, _) => {
-                let (mut lo, mut hi) = (usize::MAX, 0usize);
-                visit_stmts_ref(b, &mut |x| { let l = stmt_line(x); lo = lo.min(l); hi = hi.max(l); }, &mut |_| {});
-                if lo <= hi { info.loops.push((lo, hi)); }
-            }
-            _ => {}
-        }
-    }, &mut |_| {});
-    let mut ew: Vec<(usize, String)> = Vec::new();
-    visit_stmts_ref(stmts, &mut |_| {}, &mut |e| { if let Expr::IdxCompound(n, ..) = e { ew.push((0, n.to_ascii_lowercase())); } });
-    // An expression-level write has no own line here: it counts for the whole function (conservative).
-    for (_, n) in ew { info.writes.push((usize::MAX, n)); }
-    ALIAS_INFO.with(|a| *a.borrow_mut() = Some(info));
+    alias_prepare_dispatch::alias_prepare_dispatch(stmts)
 }
 fn alias_clear() { ALIAS_INFO.with(|a| *a.borrow_mut() = None); }
 // Some(message) when the whole-array copy `dst := src` at `line` is followed by an element write to
@@ -8314,28 +8206,7 @@ hbc_dbf_eprint:
 // and render PTR handles (tag 14) as 0x + uppercase hex. Only runs when
 // the program used a thread builtin; every replace is verified present.
 fn finalize_threads(out: String, target: Target) -> String {
-    if target == Target::Windows { return finalize_threads_windows(out); }
-    let mut r = out;
-    for (sym, off) in [("hbc_trace_top", 0), ("hbc_pending", 8), ("hbc_console_mode", 16)] {
-        r = r.replace(&format!("{}(%rip)", sym), &format!("%fs:{}", off));
-    }
-    for reg in ["%r10", "%r11", "%r13"] {
-        r = r.replace(&format!("lea hbc_str_cache(%rip), {}", reg), &format!("mov %fs:48, {}", reg));
-    }
-    assert!(r.contains("    .globl _start\n_start:\n"), "threads: _start shape changed");
-    r = r.replacen("    .globl _start\n_start:\n", "    .globl _start\n_start:\n    call hbc_tls_init\n", 1);
-    // The FIRST exit(60) is Main's; the worker boot's exit stays 60.
-    assert_eq!(r.matches("    mov $60, %eax\n    xor %edi, %edi\n    syscall").count(), 2, "threads: exit sites changed");
-    r = r.replacen("    mov $60, %eax\n    xor %edi, %edi\n    syscall", "    mov $231, %eax\n    xor %edi, %edi\n    syscall", 1);
-    let panic_tail = "    call hbc_print_trace\n    mov $60, %eax\n    mov $1, %edi\n    syscall\n";
-    assert!(r.contains(panic_tail), "threads: panic tail shape changed");
-    r = r.replace(panic_tail, "    call hbc_print_trace\n    mov %fs:120, %rbx\n    lea hbc_thr_main_block(%rip), %rax\n    cmp %rax, %rbx\n    je .Lthr_panic_main\n    movq $1, 8(%rbx)\n    movq $0, 16(%rbx)\n    mov $1, %eax\n    xchg %eax, (%rbx)\n    mov %rbx, %rdi\n    mov $1, %esi\n    call hbc_thr_wake\n    call hbc_str_cache_flush\n    mov 56(%rbx), %rdi\n    mov $256, %esi\n    mov $11, %eax\n    syscall\n    mov 40(%rbx), %rdi\n    mov $1048576, %esi\n    mov $11, %eax\n    syscall\n    mov $60, %eax\n    mov $1, %edi\n    syscall\n.Lthr_panic_main:\n    mov $231, %eax\n    mov $1, %edi\n    syscall\n");
-    assert!(r.contains("hbc_print_dyn:\n"), "threads: print_dyn shape changed");
-    r = r.replace("hbc_print_dyn:\n", "hbc_print_dyn:\n    cmpb $14, %al\n    je hbc_thr_print\n");
-    if r.contains("hbc_eprint_dyn:\n") {
-        r = r.replace("hbc_eprint_dyn:\n", "hbc_eprint_dyn:\n    cmpb $14, %al\n    je hbc_thr_eprint\n");
-    }
-    r
+    finalize_threads_dispatch::finalize_threads_dispatch(out, target)
 }
 
 // Windows leg of finalize_threads: the same TLS retargeting through the
@@ -8343,28 +8214,7 @@ fn finalize_threads(out: String, target: Target) -> String {
 // ends only itself (result NIL for the joiner), PTR handles print as hex.
 // Main's normal exit is ExitProcess already (ends every thread).
 fn finalize_threads_windows(out: String) -> String {
-    let mut r = out;
-    for (sym, off) in [("hbc_trace_top", 0), ("hbc_pending", 8), ("hbc_console_mode", 16)] {
-        r = r.replace(&format!("{}(%rip)", sym), &format!("%fs:{}", off));
-    }
-    for reg in ["%r10", "%r11", "%r13"] {
-        r = r.replace(&format!("lea hbc_str_cache(%rip), {}", reg), &format!("mov %fs:48, {}", reg));
-    }
-    for off in [120usize, 48, 16, 8, 0] {
-        r = r.replace(&format!("%fs:{}", off), &format!("%gs:{}", WTHR_TLS_BASE + off));
-    }
-    assert!(!r.contains("%fs:"), "threads(windows): unmapped %fs offset");
-    assert!(r.contains("    .globl _start\n_start:\n"), "threads: _start shape changed");
-    r = r.replacen("    .globl _start\n_start:\n", "    .globl _start\n_start:\n    call hbc_tls_init\n", 1);
-    let panic_tail = "    call hbc_print_trace\n    call hbc_pflush\n    mov $1, %ecx\n    call ExitProcess\n";
-    assert!(r.contains(panic_tail), "threads(windows): panic tail shape changed");
-    r = r.replace(panic_tail, &format!("    call hbc_print_trace\n    mov %gs:{}, %rbx\n    lea hbc_thr_main_block(%rip), %rax\n    cmp %rax, %rbx\n    je .Lthr_panic_main\n    call hbc_pflush\n    movq $1, 8(%rbx)\n    movq $0, 16(%rbx)\n    mov $1, %eax\n    xchg %eax, (%rbx)\n    mov %rbx, %rdi\n    mov $1, %esi\n    call hbc_thr_wake\n    call hbc_str_cache_flush\n    mov 56(%rbx), %rdi\n    call hbc_wsys_11\n    mov 40(%rbx), %rdi\n    call hbc_wsys_11\n    mov $1, %edi\n    call hbc_wsys_60\n.Lthr_panic_main:\n    call hbc_pflush\n    mov $1, %ecx\n    call ExitProcess\n", WTHR_TLS_BASE + 120));
-    assert!(r.contains("hbc_print_dyn:\n"), "threads: print_dyn shape changed");
-    r = r.replace("hbc_print_dyn:\n", "hbc_print_dyn:\n    cmpb $14, %al\n    je hbc_thr_print\n");
-    if r.contains("hbc_eprint_dyn:\n") {
-        r = r.replace("hbc_eprint_dyn:\n", "hbc_eprint_dyn:\n    cmpb $14, %al\n    je hbc_thr_eprint\n");
-    }
-    r
+    finalize_threads_windows_dispatch::finalize_threads_windows_dispatch(out)
 }
 
 
@@ -8438,19 +8288,7 @@ fn memory_builtin_source(src: &str) -> Option<String> {
 
 // BORROW-1: names a statement writes, for the read-only parameter test.
 fn stmt_write_targets(s: &Stmt) -> Vec<&str> {
-    match s {
-        Stmt::Local(_, n, _) | Stmt::Static(_, n, _) | Stmt::Assign(_, n, _) | Stmt::MemvarSet(_, _, n, _) | Stmt::MemvarDecl(_, _, n)
-        | Stmt::MemvarUse(_, n) | Stmt::HDel(_, n, _) | Stmt::HDelAt(_, n, _) | Stmt::HClear(_, n) | Stmt::HFill(_, n, _)
-        | Stmt::HSet(_, n, _, _) | Stmt::HSetCaseMatch(_, n, _) | Stmt::ArrSet(_, n, _, _) | Stmt::ArrSet2(_, n, _, _, _)
-        | Stmt::ArrSet3(_, n, _, _, _, _) | Stmt::ArrSet4(_, n, _, _, _, _, _) | Stmt::AIns(_, n, _) | Stmt::ADel(_, n, _)
-        | Stmt::AFill(_, n, _, _, _) | Stmt::AAdd(_, n, _) | Stmt::AAddSub(_, n, _, _) | Stmt::ASizeSub(_, n, _, _)
-        | Stmt::AAddSub2(_, n, _, _, _) | Stmt::ASizeSub2(_, n, _, _, _) | Stmt::AAddSub3(_, n, _, _, _, _)
-        | Stmt::ASizeSub3(_, n, _, _, _, _) | Stmt::ASize(_, n, _) | Stmt::For(_, n, _, _, _, _) | Stmt::ForEach(_, n, _, _, _)
-        | Stmt::CatchBind(_, n) => vec![n.as_str()],
-        Stmt::HMerge(_, a, b) | Stmt::HCopy(_, a, b, _, _) => vec![a.as_str(), b.as_str()],
-        Stmt::ForEachMulti(_, vs, _, _, _) => vs.iter().map(|v| v.as_str()).collect(),
-        _ => Vec::new(),
-    }
+    stmt_write_targets_dispatch::stmt_write_targets_dispatch(s)
 }
 
 // BORROW-1 (second compile attempt only): a user-function call argument that
@@ -8464,25 +8302,7 @@ fn borrow_readonly_args(funcs: &mut Vec<Func>) {
 }
 
 fn main() {
-    let a: Vec<String> = env::args().collect();
-    let stem = a.get(0).map(|s| std::path::Path::new(s).file_stem().map(|x| x.to_string_lossy().to_ascii_lowercase()).unwrap_or_default()).unwrap_or_default();
-    let direct = env::var("HBC_BORROW_RETRY").is_ok() || stem == "hbmk2" || a.get(1).map(|s| s.as_str()) == Some("--hbmk2");
-    if direct { real_main(); return; }
-    // BORROW-1: attempt 1 is the unchanged compiler in a child process. Only a
-    // failure whose message is moved gets exactly ONE second
-    // attempt with the read-only argument borrow; if that fails too, the error
-    // of attempt 1 is what the user sees.
-    use std::io::Write;
-    let exe = match env::current_exe() { Ok(e) => e, Err(_) => { real_main(); return; } };
-    let run = |mark: &str| std::process::Command::new(&exe).args(&a[1..]).env("HBC_BORROW_RETRY", mark)
-        .stdin(std::process::Stdio::inherit()).stdout(std::process::Stdio::inherit()).stderr(std::process::Stdio::piped()).output();
-    let first = match run("") { Ok(o) => o, Err(_) => { real_main(); return; } };
-    let mut out = first;
-    if !out.status.success() && String::from_utf8_lossy(&out.stderr).contains("moved") {
-        if let Ok(second) = run("*") { if second.status.success() { out = second; } }
-    }
-    let _ = std::io::stderr().write_all(&out.stderr);
-    process::exit(out.status.code().unwrap_or(1));
+    main_dispatch::main_dispatch()
 }
 
 fn llvm_print_curdir_item(e: &Expr) -> bool {
