@@ -328,6 +328,16 @@ mod finalize_threads_windows_dispatch;
 mod alias_prepare_dispatch;
 mod data_store_check_dispatch;
 mod stmt_write_targets_dispatch;
+mod aview_stmts_safe_dispatch;
+mod cg_aview_whole_dispatch;
+mod cg_sarr_root_dispatch;
+mod dbf_windows_literal_path_dispatch;
+mod operr_code_for_expr_dispatch;
+mod dbf_result_dispatch;
+mod data_lookup_dispatch;
+mod cg_f64_load_inner_dispatch;
+mod hrobj_blob_object_slots_dispatch;
+mod collect_concat_operands_dispatch;
 mod check_stmt_ret_for;
 mod check_stmt_foreach_multi_loop;
 mod check_stmt_aaddsub_asizesub3;
@@ -805,17 +815,7 @@ fn cg_f64_load(e: &Expr, env: &[CgLocal], sigs: &[Sig], strs: &mut Vec<String>, 
     if let Expr::Call(id, args) = e { if args.iter().all(operr_simple) { if let Some(c) = operr_builtin_code(id, args.len()) { operr_rewrite(target, out, op_start, c); } } }
 }
 fn cg_f64_load_inner(e: &Expr, env: &[CgLocal], sigs: &[Sig], strs: &mut Vec<String>, out: &mut String, target: Target) {
-    match e {
-        Expr::Set(..) => unreachable!("inline `:=` is restricted to integer/logical values in this increment (checked)"),
-        Expr::Seq(es) if cg_f64_seq_calls::handles_f64_seq() => { cg_f64_seq_calls::cg_f64_seq_builtin(es, env, sigs, strs, out, target); }
-
-        Expr::Float(txt, dec) if cg_f64_scalars::handles_float() => { cg_f64_scalars::cg_float_builtin(txt, dec, out); }
-        Expr::FloatV(bits, dec) if cg_f64_scalars::handles_floatv() => { cg_f64_scalars::cg_floatv_builtin(bits, dec, out); }
-        Expr::Var(v) if cg_f64_scalars::handles_f64_var() => { cg_f64_scalars::cg_f64_var_builtin(v, env, out); }
-        Expr::Bin(op, a, b) if cg_f64_bin::handles_f64_bin() => { cg_f64_bin::cg_f64_bin_builtin(op, a, b, env, sigs, strs, out, target); }
-        Expr::Call(..) | Expr::Send(..) if cg_f64_seq_calls::handles_f64_call_send() => { cg_f64_seq_calls::cg_f64_call_send_builtin(e, env, sigs, strs, out, target); }
-        _ => unreachable!("float expressions are literals, locals, calls or checked +,-,*,/ arithmetic"),
-    }
+    cg_f64_load_inner_dispatch::cg_f64_load_inner_dispatch(e, env, sigs, strs, out, target)
 }
 
 // Load one operand of float arithmetic: value into %xmm0, its Harbour
@@ -1095,18 +1095,7 @@ impl P {
 }
 
 fn dbf_result(id: &str) -> Option<Ty> {
-    if is_builtin(id,"indexkey") && !EXTERNS.with(|names| names.borrow().contains(id)) {
-        return Some(Ty::StrOwn);
-    }
-    if hb_rdd() {
-        match id {
-            "dbappend" | "dbcommit" | "dbdelete" | "dbrecall" | "dbgoto" | "fieldput" | "ordcreate" | "ordsetfocus" | "dbsetorder" | "dbffieldput" => return Some(Ty::Dyn),
-            _ => {}
-        }
-    }
-    match id { "dbselect" | "dbselectalias" | "dbaliasfn" | "dbcloseall" | "dbaliasexpr" | "dbsetfound" => Some(Ty::Dyn), "dbselectfn" => Some(Ty::I64), "dbusedfn" => Some(Ty::Bool),
-        "fieldget" | "dbclosearea" | "dbgotop" | "dbgobottom" | "ordlistclear" | "dbskip" | "dbffieldref" | "dbappend" | "fieldput" | "dbffieldput" | "dbcommit" | "dbdelete" | "dbrecall" | "dbgoto" | "ordcreate" | "ordsetfocus" | "dbsetorder" => Some(Ty::Dyn),
-        "recno" | "lastrec" | "reccount" | "fcount" => Some(Ty::I64), "bof" | "eof" | "deleted" | "dbusearea" | "ordlistadd" | "dbseek" | "found" | "dbfindexon" | "dbfcreatememo" | "dbfindextag" => Some(Ty::Bool), _ => None }
+    dbf_result_dispatch::dbf_result_dispatch(id)
 }
 
 // Issue #1 (3.1): a fixed-size local array (Ty::Arr) crosses a call as a
@@ -1619,19 +1608,7 @@ fn cg_sarr_store(id: &str, var_off: usize, ies: &[&Expr], e: &Expr, env: &[CgLoc
 // holds its own copy of the reference (Harbour rebind semantics:
 // `b := a` then `a := {..}` keeps b on the old array).
 fn cg_sarr_root(id: &str, off: usize, reg: &str, out: &mut String) {
-    if module_static::is_module_binding(id) {
-        let owner = CUR_FN.with(|c| c.borrow().clone());
-        let label = module_static::storage(&owner, id);
-        out.push_str(&format!("    @HBC_TAG_KIND@cmpq $16, {}(%rip)@HBC_TAG_END@
-    jne hbc_type_error
-    mov {}+8(%rip), {}
-", label, label, reg));
-    } else {
-        out.push_str(&format!("    mov -{}(%rbp), {}
-    @HBC_TAG_KIND@cmpq $16, -{}(%rbp)@HBC_TAG_END@
-    jne hbc_type_error
-", off - 8, reg, off));
-    }
+    cg_sarr_root_dispatch::cg_sarr_root_dispatch(id, off, reg, out)
 }
 
 // S4 shared module array multi-level read: evaluate the indices left to
@@ -1732,17 +1709,7 @@ fn virtual_lookup(ci: u32, lname: &str) -> Option<(Option<String>, Option<String
     })
 }
 fn data_lookup(ci: u32, lname: &str) -> Option<u32> {
-    CLASSES.with(|c| {
-        let t = c.borrow();
-        let mut cur = Some(ci);
-        while let Some(k) = cur {
-            if let Some((_, off)) = t[k as usize].datas.iter().find(|(n, _)| n == lname) {
-                return Some(*off);
-            }
-            cur = t[k as usize].parent;
-        }
-        None
-    })
+    data_lookup_dispatch::data_lookup_dispatch(ci, lname)
 }
 // A class METHOD named __enumStart/__enumSkip (mangled `class____enumstart`),
 // not any free function whose name merely ends the same way.
@@ -1954,17 +1921,7 @@ fn concat_operand_vars(e: &Expr, out: &mut Vec<String>) {
     }
 }
 fn collect_concat_operands(e: &Expr, out: &mut Vec<String>) {
-    match e {
-        Expr::Bin('+', a, b) => { concat_operand_vars(a, out); concat_operand_vars(b, out); }
-        Expr::Bin(_, a, b) | Expr::Cmp(_, a, b) => { collect_concat_operands(a, out); collect_concat_operands(b, out); }
-        Expr::Var(_) | Expr::Str(_) | Expr::Int(_) | Expr::Log(_) => {}
-        Expr::LNot(a) | Expr::Index(_, a) => collect_concat_operands(a, out),
-        Expr::IdxCompound(_, a, _, b) => { collect_concat_operands(a, out); collect_concat_operands(b, out); }
-        Expr::LAnd(a, b) | Expr::LOr(a, b) => { collect_concat_operands(a, out); collect_concat_operands(b, out); }
-        Expr::Call(_, args) => for x in args { collect_concat_operands(x, out); }
-        Expr::Seq(es) => for x in es { collect_concat_operands(x, out); }
-        _ => {}
-    }
+    collect_concat_operands_dispatch::collect_concat_operands_dispatch(e, out)
 }
 
 // ains P2 stage 1 closure (independent-review blocker): collect the
@@ -2074,19 +2031,7 @@ fn aview_mentions(e: &Expr, p: &str) -> bool {
     }
 }
 fn aview_stmts_safe(ss: &[Stmt], p: &str, sigs: &[Sig], strict: bool) -> bool {
-    ss.iter().all(|s| match s {
-        Stmt::Local(_,v,e) | Stmt::Static(_,v,e) | Stmt::Assign(_,v,e) => v != p && aview_expr_safe(e,p,sigs,strict,false,false),
-        Stmt::Print(_,es,_) => es.iter().all(|e| aview_expr_safe(e,p,sigs,strict,false,true)),
-        Stmt::Ret(_,Some(e)) => aview_expr_safe(e,p,sigs,strict,false,false),
-        Stmt::Ret(_,None) | Stmt::Exit(_) | Stmt::Loop(_) => true,
-        Stmt::CallStmt(_,e) => aview_expr_safe(e,p,sigs,strict,false,false),
-        Stmt::If(_,c,a,b) => aview_expr_safe(c,p,sigs,strict,false,false) && aview_stmts_safe(a,p,sigs,strict) && aview_stmts_safe(b,p,sigs,strict),
-        Stmt::While(_,c,b) => aview_expr_safe(c,p,sigs,strict,false,false) && aview_stmts_safe(b,p,sigs,strict),
-        Stmt::For(_,v,a,b,c,ss) => v != p && aview_expr_safe(c,p,sigs,strict,false,false) && aview_expr_safe(a,p,sigs,strict,false,false) && aview_expr_safe(b,p,sigs,strict,false,false) && aview_stmts_safe(ss,p,sigs,strict),
-        // Unhandled operations reject the candidate conservatively. This
-        // whitelist does not modify the existing mutable-borrow contract.
-        _ => false,
-    })
+    aview_stmts_safe_dispatch::aview_stmts_safe_dispatch(ss, p, sigs, strict)
 }
 fn aview_array_evidence(ss: &[Stmt], p: &str) -> bool {
     aview_array_evidence_dispatch::aview_array_evidence_dispatch(ss, p)
@@ -2096,18 +2041,7 @@ fn aview_candidates(funcs: &[Func], base: &[Sig], strict: bool) -> Vec<Vec<bool>
 }
 
 fn dbf_windows_literal_path(s: &str) -> bool {
-    let b=s.as_bytes();
-    if b.is_empty() || b.len()>259 || b.iter().any(|c| !c.is_ascii() || *c<32 || b"*?\"<>|".contains(c)) {return false;}
-    let p=s.replace('/',"\\");
-    if p.starts_with('\\') {return false;}
-    for (i,c) in b.iter().enumerate() {if *c==b':' && (i!=1 || !b[0].is_ascii_alphabetic() || b.get(2).map_or(true,|x| !b"/\\".contains(x))) {return false;}}
-    for part in p.split('\\') {
-        if part=="." || part==".." || part.is_empty() {continue;}
-        if part.ends_with('.') || part.ends_with(' ') {return false;}
-        let base=part.split('.').next().unwrap().trim_end_matches(' ').to_ascii_uppercase();
-        if ["CON","PRN","AUX","NUL","CONIN$","CONOUT$","CLOCK$"].contains(&base.as_str()) || (base.len()==4 && (base.starts_with("COM")||base.starts_with("LPT")) && base.as_bytes()[3].is_ascii_digit()) {return false;}
-    }
-    true
+    dbf_windows_literal_path_dispatch::dbf_windows_literal_path_dispatch(s)
 }
 
 // "Has expression-position lowering" - the SINGLE classifier for Round
@@ -4407,19 +4341,7 @@ fn aview_scratch() -> usize {
     AVIEW_FRAME_END.with(|c| { let end = (c.get() + 15) & !15; c.set(end+32); end+32 })
 }
 fn cg_aview_whole(v: &CgLocal, slot: usize, out: &mut String) {
-    if v.ty == Ty::AView {
-        out.push_str(&format!("    mov -{}(%rbp), %rax\n", v.off));
-        return;
-    }
-    let kind = match v.ty { Ty::Arr(_) => 0, Ty::DArr|Ty::DArrDyn|Ty::DArrS|Ty::DArrU=>1,Ty::DArr2=>2,Ty::DArr3=>3,Ty::DArr4=>4,Ty::Dyn=>1,_=>unreachable!("checked view root") };
-    if let Ty::Arr(n) = v.ty {
-        out.push_str(&format!("    lea -{}(%rbp), %rax\n    mov ${}, %edx\n",v.off,n));
-    } else if v.ty == Ty::Dyn {
-        // ains P2 stage 1: the ONLY Dyn bridge - tag-8 guard BEFORE the
-        // count word at -8(DATA) is read; ptr = DATA, len = count.
-        out.push_str(&format!("    mov -{}(%rbp), %rax\n    @HBC_TAG_KIND@cmpq $8, -{}(%rbp)@HBC_TAG_END@\n    jne hbc_type_error\n    mov -8(%rax), %rdx\n",v.off-8,v.off));
-    } else { out.push_str(&format!("    mov -{}(%rbp), %rax\n    mov -{}(%rbp), %rdx\n",v.off,v.off-8)); }
-    out.push_str(&format!("    movq ${}, -{}(%rbp)\n    mov %rax, -{}(%rbp)\n    mov %rdx, -{}(%rbp)\n    lea -{}(%rbp), %rax\n",kind,slot,slot-8,slot-16,slot));
+    cg_aview_whole_dispatch::cg_aview_whole_dispatch(v, slot, out)
 }
 fn cg_aview_cell(root: &CgLocal, ie: &Expr, env: &[CgLocal], sigs: &[Sig], strs: &mut Vec<String>, out: &mut String, target: Target) {
     // Index evaluates before header materialization, so nested calls cannot
@@ -4529,17 +4451,7 @@ fn emit_class_runtime(sigs: &[Sig], strs: &mut Vec<String>, out: &mut String, ta
 }
 
 fn hrobj_blob_object_slots(blob: &str) -> String {
-    // The blobs are include_str! files: a Windows checkout with core.autocrlf turns their LF into CRLF
-    // (src/*.s had no eol attribute), and the anchors below end in `\n`. Normalise first so the patch
-    // does not depend on the checkout's line endings (R5; root cause of the red Windows CI of e8078658).
-    let blob: &str = &blob.replace("\r\n", "\n");
-    // Author's reading (not a measured guarantee): hrobj_release starts with `testq %rdi,%rdi; je`,
-    // so a null payload is tolerated; the codegen also never retains or releases payload 0.
-    let a = "\tje\t.Lhrobj_payload_free\n";
-    let b = "\n.Lhrobj_44:\n";
-    assert!(blob.matches(a).count() == 1 && blob.matches(b).count() == 1, "object runtime blob anchors changed");
-    let blob = blob.replacen(a, &format!("{}\tcmpq\t$13, 16(%rax)\n\tje\t.Lhrobj_objfree\n", a), 1);
-    blob.replacen(b, "\n.Lhrobj_objfree:\n\tmovq\t24(%rax), %rdi\n\taddl\t$1, %ebx\n\tcall\throbj_release\n\tmovq\t0(%rbp), %rdx\n\tcmpl\t%ebx, 20(%rdx)\n\tja\t.Lhrobj_41\n\tjmp\t.Lhrobj_39\n.Lhrobj_44:\n", 1)
+    hrobj_blob_object_slots_dispatch::hrobj_blob_object_slots_dispatch(blob)
 }
 
 fn cg_i64_tagged(out: &mut String) {
@@ -4606,18 +4518,7 @@ thread_local! {
     static CUR_STMT_LINE: std::cell::Cell<usize> = std::cell::Cell::new(0);
 }
 fn operr_code_for_expr(e: &Expr) -> Option<u32> {
-    if let Expr::Bin(op, a, b) = e {
-        if matches!(&**a, Expr::Var(_)) && matches!(&**b, Expr::Int(t) if t == "1") {
-            let l = CUR_STMT_LINE.with(|c| c.get());
-            if INCDEC_LINES.with(|m| m.borrow().get(&l) == Some(op)) { return Some(if *op == '+' { 1086 } else { 1087 }); }
-        }
-    }
-    match e {
-        // The parser lowers unary minus to 0 - x.
-        Expr::Bin('-', a, _) if matches!(&**a, Expr::Int(t) if t == "0") => Some(1080),
-        Expr::Bin(op, _, _) => operr_code_for_bin(*op),
-        _ => None,
-    }
+    operr_code_for_expr_dispatch::operr_code_for_expr_dispatch(e)
 }
 fn operr_code_for_bin(op: char) -> Option<u32> {
     match op { '+'=>Some(1081),'-'=>Some(1082),'*'=>Some(1083),'/'=>Some(1084),'%'=>Some(1085),'^'=>Some(1088),_=>None }
