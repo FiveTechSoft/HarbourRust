@@ -338,6 +338,16 @@ mod data_lookup_dispatch;
 mod cg_f64_load_inner_dispatch;
 mod hrobj_blob_object_slots_dispatch;
 mod collect_concat_operands_dispatch;
+mod concat_operand_vars_dispatch;
+mod fd1_data_read_dispatch;
+mod fd1_final_check_dispatch;
+mod first_nested_counter_dispatch;
+mod cg_dyn_substr_dispatch;
+mod string_iterator_observer_dispatch;
+mod fd1_collect_stores_dispatch;
+mod bare_local_is_fresh_array_dispatch;
+mod fd1_note_store_dispatch;
+mod emit_f64_consts_dispatch;
 mod check_stmt_ret_for;
 mod check_stmt_foreach_multi_loop;
 mod check_stmt_aaddsub_asizesub3;
@@ -1289,16 +1299,7 @@ fn fd1_int_expr(e: &Expr, ok: &std::collections::HashSet<String>) -> bool {
     }
 }
 fn fd1_collect_stores(ss: &[Stmt], out: &mut Vec<(String, *const Expr)>) {
-    for st in ss {
-        match st {
-            Stmt::SelfSet(_, n, e) | Stmt::SendSet(_, _, n, e) => out.push((n.to_lowercase(), e as *const Expr)),
-            Stmt::If(_, _, a, b) => { fd1_collect_stores(a, out); fd1_collect_stores(b, out); }
-            Stmt::While(_, _, b) | Stmt::For(_, _, _, _, _, b) | Stmt::ForEach(_, _, _, b, _) | Stmt::ForEachMulti(_, _, _, b, _) => fd1_collect_stores(b, out),
-            Stmt::Switch(_, _, arms, other) => { for (_, _, b) in arms { fd1_collect_stores(b, out); } if let Some((_, b)) = other { fd1_collect_stores(b, out); } }
-            Stmt::Try(_, a, c, f) => { fd1_collect_stores(a, out); if let Some((_, b)) = c { fd1_collect_stores(b, out); } if let Some(b) = f { fd1_collect_stores(b, out); } }
-            _ => {}
-        }
-    }
+    fd1_collect_stores_dispatch::fd1_collect_stores_dispatch(ss, out)
 }
 // FD1: a DATA name is "provably integer-only" when every INIT of that name and every
 // store to that name anywhere in the program is an integer by syntax (literal, NIL,
@@ -1374,42 +1375,13 @@ fn fd2_set_deps(e: &Expr, env: &[Local]) {
     FD2_CUR_DEPS.with(|v| *v.borrow_mut() = if r { Some(d) } else { None });
 }
 fn fd1_note_store(lname: &str, t: Ty, e: &Expr) {
-    let deps = FD2_CUR_DEPS.with(|v| v.borrow_mut().take());
-    if INT_ONLY_DATA.with(|v| v.borrow().contains(lname)) { return; }
-    if t == Ty::Dyn {
-        if let Some(d) = deps {
-            // arithmetic over integers and other DATA reads: the member is open only if one of those is (fd1_final_check)
-            FD2_DEPS.with(|v| v.borrow_mut().push((lname.to_string(), d)));
-            return;
-        }
-    }
-    if !matches!(t, Ty::I64 | Ty::Bool) && !matches!(e, Expr::Nil) { FD1_OPEN.with(|v| { v.borrow_mut().insert(lname.to_string()); }); }
+    fd1_note_store_dispatch::fd1_note_store_dispatch(lname, t, e)
 }
 fn fd1_final_check() -> Result<(), String> {
-    let deps = FD2_DEPS.with(|v| v.borrow().clone());
-    FD1_OPEN.with(|o| { let mut o = o.borrow_mut(); loop { let mut ch = false; for (nm, d) in &deps { if !o.contains(nm) && d.iter().any(|x| o.contains(x)) { o.insert(nm.clone()); ch = true; } } if !ch { break; } } });
-    let open = FD1_OPEN.with(|v| v.borrow().clone());
-    let mut pend = FD1_PENDING.with(|v| v.borrow().clone());
-    pend.sort();
-    for (n, op, nm) in pend {
-        if open.contains(&nm) {
-            return Err(format!("line {}: `{}` on the DATA member `{}` outside a Dyn-aware consumer is a covered LIMIT (FD1): the member can hold a float at run time (a non-integer value is stored into it), Harbour computes it by kind and this increment would fail with a type error; assign the result to a LOCAL declared without a value first, or print it directly", n, op, nm));
-        }
-    }
-    Ok(())
+    fd1_final_check_dispatch::fd1_final_check_dispatch()
 }
 fn fd1_data_read(e: &Expr, env: &mut [Local], sigs: &mut Vec<Sig>, n: usize) -> Option<String> {
-    match e {
-        Expr::SelfGet(nm) => Some(nm.to_lowercase()),
-        Expr::Send(r, nm, args) if args.is_empty() && !nm.starts_with('@') => {
-            let lname = nm.to_lowercase();
-            match type_expr(r, env, sigs, n) {
-                Ok(Ty::Obj(ci)) if data_lookup(ci, &lname).is_some() && method_lookup(ci, &lname).is_none() => Some(lname),
-                _ => None,
-            }
-        }
-        _ => None,
-    }
+    fd1_data_read_dispatch::fd1_data_read_dispatch(e, env, sigs, n)
 }
 
 thread_local! {static VARIADIC_HEADERS: std::cell::RefCell<std::collections::HashMap<String,usize>>=std::cell::RefCell::new(std::collections::HashMap::new());}
@@ -1908,17 +1880,7 @@ fn nil_method_arg_nothrow(e: &Expr, env: &[Local]) -> bool {
 // contributes nothing - its result is a fresh temporary, and its
 // arguments are the callee's business (scanned on their own `+` nodes).
 fn concat_operand_vars(e: &Expr, out: &mut Vec<String>) {
-    match e {
-        Expr::Var(v) => out.push(v.clone()),
-        Expr::Call(_, _) => {}
-        Expr::Str(_) | Expr::Int(_) | Expr::Log(_) => {}
-        Expr::Bin(_, a, b) | Expr::Cmp(_, a, b) => { concat_operand_vars(a, out); concat_operand_vars(b, out); }
-        Expr::LNot(a) | Expr::Index(_, a) => concat_operand_vars(a, out),
-        Expr::IdxCompound(_, a, _, b) => { concat_operand_vars(a, out); concat_operand_vars(b, out); }
-        Expr::LAnd(a, b) | Expr::LOr(a, b) => { concat_operand_vars(a, out); concat_operand_vars(b, out); }
-        Expr::Seq(es) => for x in es { concat_operand_vars(x, out); }
-        _ => { let mut fv = Vec::new(); free_vars(e, &mut fv); out.extend(fv); }
-    }
+    concat_operand_vars_dispatch::concat_operand_vars_dispatch(e, out)
 }
 fn collect_concat_operands(e: &Expr, out: &mut Vec<String>) {
     collect_concat_operands_dispatch::collect_concat_operands_dispatch(e, out)
@@ -2263,16 +2225,7 @@ fn foreach_barr_lv_ok(stmts: &[Stmt], name: &str) -> bool {
 // user calls, mutation or nested iteration. Unknown forms fail closed even
 // when dead. The collection is a variable, so no new temporary owner exists.
 fn string_iterator_observer(f: &Func, p: &str) -> bool {
-    let mut seen = false;
-    f.params.len() == 1 && f.stmts.iter().all(|s| match s {
-        Stmt::Local(_, id, Expr::Nil) => id != p,
-        Stmt::ForEach(_, lv, Expr::Var(c), body, _) if c == p && lv != p => {
-            seen = true;
-            foreach_string_asc_evidence(body, lv) && foreach_string_body_safe(body, lv)
-        },
-        Stmt::Ret(_, None) | Stmt::Ret(_, Some(Expr::Nil)) => true,
-        _ => false,
-    }) && seen
+    string_iterator_observer_dispatch::string_iterator_observer_dispatch(f, p)
 }
 
 fn foreach_string_asc_evidence(stmts: &[Stmt], lv: &str) -> bool {
@@ -2433,16 +2386,7 @@ fn bare_local_is_nested_i64_array(stmts:&[Stmt],idx:usize,name:&str)->bool {
     }}false
 }
 fn bare_local_is_fresh_array(stmts:&[Stmt],idx:usize,name:&str)->bool {
-    if !CURDIR_LINUX_NATIVE.with(|v|v.get()) || !DECIMAL_LOCAL_PROFILE.with(|v|v.get()) || MACRO_CONTEXT.with(|v|v.get()) || shared_local::active(){return false;}
-    for s in &stmts[idx+1..] {
-        match s {
-            Stmt::Assign(_,id,e) if id==name=>return constant_afill(e),
-            Stmt::Local(_,id,e)|Stmt::Assign(_,id,e) if id!=name && !expr_mentions(e,name)
-                && (counter_prefix_pure(e)||constant_afill(e))=>{},
-            _=>return false,
-        }
-    }
-    false
+    bare_local_is_fresh_array_dispatch::bare_local_is_fresh_array_dispatch(stmts,idx,name)
 }
 // A typed string-array slot can replace an invisible initial NIL only
 // when every reachable read is dominated by an exact ATokens store.
@@ -2472,17 +2416,7 @@ fn bare_local_is_for_counter(stmts: &[Stmt], idx: usize, name: &str) -> bool {
     bare_local_is_for_counter_dispatch::bare_local_is_for_counter_dispatch(stmts, idx, name)
 }
 fn first_nested_counter(ss:&[Stmt],name:&str)->bool{
- for s in ss {if let Stmt::For(_,v,a,b,c,_)=s{if v==name{return !expr_mentions(a,name)&&!expr_mentions(b,name)&&!expr_mentions(c,name);}}
- // Before the nested FOR, admit only initialized LOCAL/assignment
- // statements with leaf expressions or a fresh empty-array constructor.
- // The constructor cannot transfer control or invoke user code.
- // Any control-flow or transfer statement keeps the local tagged/NIL.
- match s {
-  Stmt::Local(_,_,e)|Stmt::Assign(_,_,e) if !stmt_mentions(s,name)&&counter_prefix_pure(e)=>{},
-  _=>return false,
- }
- }
- false
+    first_nested_counter_dispatch::first_nested_counter_dispatch(ss, name)
 }
 fn counter_prefix_pure(e:&Expr)->bool{match e{
  Expr::Int(_)|Expr::Str(_)|Expr::Log(_)|Expr::Nil|Expr::Var(_)|Expr::DArrNew=>true,
@@ -8131,15 +8065,7 @@ fn gtstd_terminal_boundaries(out: String) -> String {
 }
 
 fn emit_f64_consts(out: &mut String) {
-    F64_CONSTS.with(|c| {
-        let v = c.borrow();
-        if !v.is_empty() {
-            out.push_str("    .balign 8\n");
-            for (i, b) in v.iter().enumerate() {
-                out.push_str(&format!(".Lf64c{}:\n    .quad {}\n", i, b));
-            }
-        }
-    });
+    emit_f64_consts_dispatch::emit_f64_consts_dispatch(out)
 }
 
 fn emit_strings(out: &mut String, strs: &[String]) {
@@ -9122,17 +9048,7 @@ fn cg_dyn_string_slice(id:&str,a:&Expr,b:&Expr,env:&[CgLocal],sigs:&[Sig],strs:&
 // Retain an owned Dyn source while numeric operands run once in source order.
 // A local sequence pad releases that source on either later-operand throw.
 fn cg_dyn_substr(args:&[Expr],env:&[CgLocal],sigs:&[Sig],strs:&mut Vec<String>,out:&mut String,target:Target) {
-    let k=fresh_lbl();
-    cg_data_value(&args[0],env,sigs,strs,out,target);
-    out.push_str(&format!("    sub $64, %rsp\n    mov %rax, (%rsp)\n    mov %rdx, 8(%rsp)\n    movq $0, 48(%rsp)\n    cmpq $0, hbc_seq_edepth(%rip)\n    je .Ldss_eval{k}\n    lea .Ldss_catch{k}(%rip), %rdi\n    call hbc_seq_push\n    movq $1, 48(%rsp)\n.Ldss_eval{k}:\n"));
-    cg_expr(&args[1],env,sigs,strs,out,target);out.push_str("    mov %rax, 32(%rsp)\n");
-    if args.len()==3 {cg_expr(&args[2],env,sigs,strs,out,target);} else {out.push_str("    movabs $9223372036854775807, %rax\n");}
-    out.push_str(&format!("    mov %rax, 40(%rsp)\n    cmpq $0, 48(%rsp)\n    je .Ldss_check{k}\n    call hbc_seq_pop\n.Ldss_check{k}:\n    cmpb $4, (%rsp)\n    jne .Ldss_limit{k}\n    mov 8(%rsp), %rdi\n    mov -8(%rdi), %rsi\n    mov 32(%rsp), %rdx\n    mov 40(%rsp), %rcx\n    call hbc_substr\n    mov %rax, 16(%rsp)\n    mov %rdx, 24(%rsp)\n"));
-    cg_dyn_stack_release::cg_dyn_stack_release(out,0,false);out.push_str(&format!("    mov 16(%rsp), %rax\n    mov 24(%rsp), %rdx\n    add $64, %rsp\n    jmp .Ldss_end{k}\n.Ldss_catch{k}:\n"));
-    cg_dyn_stack_release::cg_dyn_stack_release(out,0,false);out.push_str(&format!("    add $64, %rsp\n    jmp hbc_seq_unwind\n.Ldss_limit{k}:\n"));
-    cg_dyn_stack_release::cg_dyn_stack_release(out,0,false);let msg="Limit: Dyn SubStr requires a string source in this increment\n";let si=strs.len();strs.push(msg.to_string());
-    if operr_enabled(target) {out.push_str(&format!("    cmpq $0, hbc_seq_edepth(%rip)\n    jne .Ldss_orig{k}\n    add $64, %rsp\n    movq $1110, hbc_err_op(%rip)\n    jmp hbc_type_error\n.Ldss_orig{k}:\n"));}
-    out.push_str(&format!("    add $64, %rsp\n    cmpq $0, hbc_seq_edepth(%rip)\n    je .Ldss_pr{k}\n    lea .LseqD_roundarg(%rip), %rsi\n    jmp hbc_seq_throw_error\n.Ldss_pr{k}:\n    lea .Lstr{si}(%rip), %rax\n    mov ${}, %edx\n    call hbc_write_bytes\n    jmp hbc_panic_exit\n.Ldss_end{k}:\n",msg.len()));
+    cg_dyn_substr_dispatch::cg_dyn_substr_dispatch(args, env, sigs, strs, out, target)
 }
 
 #[cfg(test)]
