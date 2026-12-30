@@ -1,409 +1,216 @@
 {
- "schema": "bench/sweep-originals/1",
- "session_utc": "2026-12-30T13:46:15Z",
  "reps": 21,
  "order": "alternated per pass (even: harbour first)",
- "hbmk2": "/workspace/hr-abi-dec18/oracle/bin/linux/gcc/hbmk2",
- "core": "/tmp/core",
- "programs": [
+ "rows": [
   {
    "name": "arreval",
    "bytes": 122,
-   "harbour": {
-    "median_ms": 0.987,
-    "min_ms": 0.948
-   },
-   "candidates": [
-    {
-     "label": "hbc",
-     "path": "/tmp/perf1/hbc-main",
-     "output": "exact",
-     "median_ms": 0.145,
-     "min_ms": 0.122,
-     "speed": 6.795
-    }
-   ],
-   "output": "exact"
+   "output": "exact",
+   "harbour_ms": 1.036,
+   "hbc_ms": 0.151,
+   "speed": 6.859,
+   "harbour_min_ms": 0.975,
+   "hbc_min_ms": 0.127
   },
   {
    "name": "calling",
    "bytes": 418,
-   "harbour": {
-    "median_ms": 1.002,
-    "min_ms": 0.977
-   },
-   "candidates": [
-    {
-     "label": "hbc",
-     "path": "/tmp/perf1/hbc-main",
-     "output": "exact",
-     "median_ms": 0.153,
-     "min_ms": 0.134,
-     "speed": 6.531
-    }
-   ],
-   "output": "exact"
+   "output": "exact",
+   "harbour_ms": 0.987,
+   "hbc_ms": 0.15,
+   "speed": 6.572,
+   "harbour_min_ms": 0.951,
+   "hbc_min_ms": 0.129
   },
   {
    "name": "comments",
    "bytes": 211,
-   "harbour": {
-    "median_ms": 1.083,
-    "min_ms": 0.988
-   },
-   "candidates": [
-    {
-     "label": "hbc",
-     "path": "/tmp/perf1/hbc-main",
-     "output": "exact",
-     "median_ms": 0.194,
-     "min_ms": 0.122,
-     "speed": 5.596
-    }
-   ],
-   "output": "exact"
+   "output": "exact",
+   "harbour_ms": 0.973,
+   "hbc_ms": 0.143,
+   "speed": 6.804,
+   "harbour_min_ms": 0.939,
+   "hbc_min_ms": 0.122
   },
   {
    "name": "define",
    "bytes": 787,
-   "harbour": {
-    "median_ms": 0.999,
-    "min_ms": 0.971
-   },
-   "candidates": [
-    {
-     "label": "hbc",
-     "path": "/tmp/perf1/hbc-main",
-     "output": "exact",
-     "median_ms": 0.154,
-     "min_ms": 0.128,
-     "speed": 6.484
-    }
-   ],
-   "output": "exact"
+   "output": "exact",
+   "harbour_ms": 0.976,
+   "hbc_ms": 0.147,
+   "speed": 6.655,
+   "harbour_min_ms": 0.951,
+   "hbc_min_ms": 0.122
   },
   {
    "name": "docase",
    "bytes": 380,
-   "harbour": {
-    "median_ms": 0.995,
-    "min_ms": 0.961
-   },
-   "candidates": [
-    {
-     "label": "hbc",
-     "path": "/tmp/perf1/hbc-main",
-     "output": "exact",
-     "median_ms": 0.142,
-     "min_ms": 0.122,
-     "speed": 6.991
-    }
-   ],
-   "output": "exact"
+   "output": "exact",
+   "harbour_ms": 0.986,
+   "hbc_ms": 0.144,
+   "speed": 6.85,
+   "harbour_min_ms": 0.944,
+   "hbc_min_ms": 0.126
   },
   {
    "name": "exit",
    "bytes": 326,
-   "harbour": {
-    "median_ms": 0.989,
-    "min_ms": 0.963
-   },
-   "candidates": [
-    {
-     "label": "hbc",
-     "path": "/tmp/perf1/hbc-main",
-     "output": "exact",
-     "median_ms": 0.145,
-     "min_ms": 0.125,
-     "speed": 6.837
-    }
-   ],
-   "output": "exact"
+   "output": "exact",
+   "harbour_ms": 0.976,
+   "hbc_ms": 0.139,
+   "speed": 7.045,
+   "harbour_min_ms": 0.956,
+   "hbc_min_ms": 0.121
   },
   {
    "name": "fornext",
    "bytes": 462,
-   "harbour": {
-    "median_ms": 1.017,
-    "min_ms": 0.986
-   },
-   "candidates": [
-    {
-     "label": "hbc",
-     "path": "/tmp/perf1/hbc-main",
-     "output": "exact",
-     "median_ms": 0.154,
-     "min_ms": 0.135,
-     "speed": 6.6
-    }
-   ],
-   "output": "exact"
+   "output": "exact",
+   "harbour_ms": 0.996,
+   "hbc_ms": 0.152,
+   "speed": 6.568,
+   "harbour_min_ms": 0.973,
+   "hbc_min_ms": 0.131
   },
   {
    "name": "hello",
    "bytes": 78,
-   "harbour": {
-    "median_ms": 1.01,
-    "min_ms": 0.972
-   },
-   "candidates": [
-    {
-     "label": "hbc",
-     "path": "/tmp/perf1/hbc-main",
-     "output": "exact",
-     "median_ms": 0.15,
-     "min_ms": 0.121,
-     "speed": 6.718
-    }
-   ],
-   "output": "exact"
+   "output": "exact",
+   "harbour_ms": 0.97,
+   "hbc_ms": 0.141,
+   "speed": 6.862,
+   "harbour_min_ms": 0.949,
+   "hbc_min_ms": 0.122
   },
   {
    "name": "ifelse",
    "bytes": 413,
-   "harbour": {
-    "median_ms": 1.0,
-    "min_ms": 0.953
-   },
-   "candidates": [
-    {
-     "label": "hbc",
-     "path": "/tmp/perf1/hbc-main",
-     "output": "exact",
-     "median_ms": 0.147,
-     "min_ms": 0.125,
-     "speed": 6.807
-    }
-   ],
-   "output": "exact"
+   "output": "exact",
+   "harbour_ms": 0.984,
+   "hbc_ms": 0.141,
+   "speed": 6.983,
+   "harbour_min_ms": 0.964,
+   "hbc_min_ms": 0.123
   },
   {
    "name": "ifinline",
    "bytes": 338,
-   "harbour": {
-    "median_ms": 1.05,
-    "min_ms": 0.965
-   },
-   "candidates": [
-    {
-     "label": "hbc",
-     "path": "/tmp/perf1/hbc-main",
-     "output": "exact",
-     "median_ms": 0.173,
-     "min_ms": 0.133,
-     "speed": 6.079
-    }
-   ],
-   "output": "exact"
+   "output": "exact",
+   "harbour_ms": 0.982,
+   "hbc_ms": 0.145,
+   "speed": 6.756,
+   "harbour_min_ms": 0.963,
+   "hbc_min_ms": 0.124
   },
   {
    "name": "longstr2",
    "bytes": 696,
-   "harbour": {
-    "median_ms": 1.952,
-    "min_ms": 1.866
-   },
-   "candidates": [
-    {
-     "label": "hbc",
-     "path": "/tmp/perf1/hbc-main",
-     "output": "exact",
-     "median_ms": 1.024,
-     "min_ms": 0.955,
-     "speed": 1.905
-    }
-   ],
-   "output": "exact"
+   "output": "exact",
+   "harbour_ms": 1.854,
+   "hbc_ms": 0.97,
+   "speed": 1.912,
+   "harbour_min_ms": 1.796,
+   "hbc_min_ms": 0.931
   },
   {
    "name": "mem",
    "bytes": 148,
-   "harbour": {
-    "median_ms": 0.954,
-    "min_ms": 0.929
-   },
-   "candidates": [
-    {
-     "label": "hbc",
-     "path": "/tmp/perf1/hbc-main",
-     "output": "exact",
-     "median_ms": 0.144,
-     "min_ms": 0.123,
-     "speed": 6.609
-    }
-   ],
-   "output": "exact"
+   "output": "exact",
+   "harbour_ms": 0.945,
+   "hbc_ms": 0.142,
+   "speed": 6.641,
+   "harbour_min_ms": 0.924,
+   "hbc_min_ms": 0.126
   },
   {
    "name": "nums",
    "bytes": 502,
-   "harbour": {
-    "median_ms": 0.998,
-    "min_ms": 0.969
-   },
-   "candidates": [
-    {
-     "label": "hbc",
-     "path": "/tmp/perf1/hbc-main",
-     "output": "exact",
-     "median_ms": 0.147,
-     "min_ms": 0.125,
-     "speed": 6.815
-    }
-   ],
-   "output": "exact"
+   "output": "exact",
+   "harbour_ms": 0.974,
+   "hbc_ms": 0.145,
+   "speed": 6.726,
+   "harbour_min_ms": 0.955,
+   "hbc_min_ms": 0.125
   },
   {
    "name": "procline",
    "bytes": 165,
-   "harbour": {
-    "median_ms": 1.0,
-    "min_ms": 0.968
-   },
-   "candidates": [
-    {
-     "label": "hbc",
-     "path": "/tmp/perf1/hbc-main",
-     "output": "exact",
-     "median_ms": 0.151,
-     "min_ms": 0.128,
-     "speed": 6.637
-    }
-   ],
-   "output": "exact"
+   "output": "exact",
+   "harbour_ms": 0.983,
+   "hbc_ms": 0.153,
+   "speed": 6.413,
+   "harbour_min_ms": 0.956,
+   "hbc_min_ms": 0.128
   },
   {
    "name": "procname",
    "bytes": 374,
-   "harbour": {
-    "median_ms": 1.006,
-    "min_ms": 0.972
-   },
-   "candidates": [
-    {
-     "label": "hbc",
-     "path": "/tmp/perf1/hbc-main",
-     "output": "exact",
-     "median_ms": 0.148,
-     "min_ms": 0.125,
-     "speed": 6.817
-    }
-   ],
-   "output": "exact"
+   "output": "exact",
+   "harbour_ms": 0.982,
+   "hbc_ms": 0.147,
+   "speed": 6.663,
+   "harbour_min_ms": 0.962,
+   "hbc_min_ms": 0.127
   },
   {
    "name": "recursiv",
    "bytes": 212,
-   "harbour": {
-    "median_ms": 1.148,
-    "min_ms": 0.97
-   },
-   "candidates": [
-    {
-     "label": "hbc",
-     "path": "/tmp/perf1/hbc-main",
-     "output": "exact",
-     "median_ms": 0.16,
-     "min_ms": 0.133,
-     "speed": 7.185
-    }
-   ],
-   "output": "exact"
+   "output": "exact",
+   "harbour_ms": 0.976,
+   "hbc_ms": 0.141,
+   "speed": 6.915,
+   "harbour_min_ms": 0.954,
+   "hbc_min_ms": 0.126
   },
   {
    "name": "returns",
    "bytes": 352,
-   "harbour": {
-    "median_ms": 0.999,
-    "min_ms": 0.951
-   },
-   "candidates": [
-    {
-     "label": "hbc",
-     "path": "/tmp/perf1/hbc-main",
-     "output": "exact",
-     "median_ms": 0.15,
-     "min_ms": 0.125,
-     "speed": 6.678
-    }
-   ],
-   "output": "exact"
+   "output": "exact",
+   "harbour_ms": 0.977,
+   "hbc_ms": 0.145,
+   "speed": 6.754,
+   "harbour_min_ms": 0.954,
+   "hbc_min_ms": 0.124
   },
   {
    "name": "statfun",
    "bytes": 191,
-   "harbour": {
-    "median_ms": 0.988,
-    "min_ms": 0.959
-   },
-   "candidates": [
-    {
-     "label": "hbc",
-     "path": "/tmp/perf1/hbc-main",
-     "output": "exact",
-     "median_ms": 0.147,
-     "min_ms": 0.121,
-     "speed": 6.738
-    }
-   ],
-   "output": "exact"
+   "output": "exact",
+   "harbour_ms": 0.977,
+   "hbc_ms": 0.143,
+   "speed": 6.829,
+   "harbour_min_ms": 0.957,
+   "hbc_min_ms": 0.129
   },
   {
    "name": "t1",
    "bytes": 166,
-   "harbour": {
-    "median_ms": 5.714,
-    "min_ms": 5.65
-   },
-   "candidates": [
-    {
-     "label": "hbc",
-     "path": "/tmp/perf1/hbc-main",
-     "output": "exact",
-     "median_ms": 0.827,
-     "min_ms": 0.792,
-     "speed": 6.911
-    }
-   ],
-   "output": "exact"
+   "output": "exact",
+   "harbour_ms": 5.707,
+   "hbc_ms": 0.833,
+   "speed": 6.852,
+   "harbour_min_ms": 5.654,
+   "hbc_min_ms": 0.798
   },
   {
    "name": "while",
    "bytes": 108,
-   "harbour": {
-    "median_ms": 3.405,
-    "min_ms": 3.303
-   },
-   "candidates": [
-    {
-     "label": "hbc",
-     "path": "/tmp/perf1/hbc-main",
-     "output": "exact",
-     "median_ms": 0.529,
-     "min_ms": 0.461,
-     "speed": 6.433
-    }
-   ],
-   "output": "exact"
+   "output": "exact",
+   "harbour_ms": 3.357,
+   "hbc_ms": 0.492,
+   "speed": 6.82,
+   "harbour_min_ms": 3.286,
+   "hbc_min_ms": 0.462
   },
   {
    "name": "lnlenli2",
    "bytes": 8441,
-   "harbour": {
-    "median_ms": 0.955,
-    "min_ms": 0.936
-   },
-   "candidates": [
-    {
-     "label": "hbc",
-     "path": "/tmp/perf1/hbc-main",
-     "output": "exact",
-     "median_ms": 0.159,
-     "min_ms": 0.134,
-     "speed": 6.008
-    }
-   ],
-   "output": "exact"
+   "output": "exact",
+   "harbour_ms": 0.95,
+   "hbc_ms": 0.156,
+   "speed": 6.091,
+   "harbour_min_ms": 0.932,
+   "hbc_min_ms": 0.137
   }
  ]
 }

@@ -1,0 +1,45 @@
+{
+ "schema": "bench/sweep-originals/1",
+ "session_utc": "2026-12-30T13:56:03Z",
+ "reps": 21,
+ "order": "harbour alternates first/last per pass; candidates rotate per pass",
+ "hbmk2": "/workspace/hr-abi-dec18/oracle/bin/linux/gcc/hbmk2",
+ "core": "/tmp/core",
+ "programs": [
+  {
+   "name": "longstr2",
+   "bytes": 696,
+   "harbour": {
+    "median_ms": 1.794,
+    "min_ms": 1.755
+   },
+   "candidates": [
+    {
+     "label": "b67ea550",
+     "path": "/tmp/buildtest/hbc-nil2",
+     "output": "exact",
+     "median_ms": 2.217,
+     "min_ms": 2.092,
+     "speed": 0.809
+    },
+    {
+     "label": "954a443d",
+     "path": "/tmp/perf1/hbc-final",
+     "output": "exact",
+     "median_ms": 1.766,
+     "min_ms": 1.675,
+     "speed": 1.016
+    },
+    {
+     "label": "679adb81",
+     "path": "/tmp/perf1/hbc-main",
+     "output": "exact",
+     "median_ms": 0.956,
+     "min_ms": 0.903,
+     "speed": 1.876
+    }
+   ],
+   "output": "exact"
+  }
+ ]
+}

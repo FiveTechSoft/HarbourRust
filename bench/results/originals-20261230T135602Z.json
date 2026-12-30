@@ -1,0 +1,409 @@
+{
+ "schema": "bench/sweep-originals/1",
+ "session_utc": "2026-12-30T13:56:02Z",
+ "reps": 21,
+ "order": "harbour alternates first/last per pass; candidates rotate per pass",
+ "hbmk2": "/workspace/hr-abi-dec18/oracle/bin/linux/gcc/hbmk2",
+ "core": "/tmp/core",
+ "programs": [
+  {
+   "name": "arreval",
+   "bytes": 122,
+   "harbour": {
+    "median_ms": 0.974,
+    "min_ms": 0.952
+   },
+   "candidates": [
+    {
+     "label": "hbc",
+     "path": "/tmp/perf1/hbc-main",
+     "output": "exact",
+     "median_ms": 0.133,
+     "min_ms": 0.117,
+     "speed": 7.325
+    }
+   ],
+   "output": "exact"
+  },
+  {
+   "name": "calling",
+   "bytes": 418,
+   "harbour": {
+    "median_ms": 1.403,
+    "min_ms": 1.343
+   },
+   "candidates": [
+    {
+     "label": "hbc",
+     "path": "/tmp/perf1/hbc-main",
+     "output": "exact",
+     "median_ms": 0.212,
+     "min_ms": 0.159,
+     "speed": 6.607
+    }
+   ],
+   "output": "exact"
+  },
+  {
+   "name": "comments",
+   "bytes": 211,
+   "harbour": {
+    "median_ms": 0.996,
+    "min_ms": 0.935
+   },
+   "candidates": [
+    {
+     "label": "hbc",
+     "path": "/tmp/perf1/hbc-main",
+     "output": "exact",
+     "median_ms": 0.139,
+     "min_ms": 0.113,
+     "speed": 7.181
+    }
+   ],
+   "output": "exact"
+  },
+  {
+   "name": "define",
+   "bytes": 787,
+   "harbour": {
+    "median_ms": 0.975,
+    "min_ms": 0.953
+   },
+   "candidates": [
+    {
+     "label": "hbc",
+     "path": "/tmp/perf1/hbc-main",
+     "output": "exact",
+     "median_ms": 0.139,
+     "min_ms": 0.119,
+     "speed": 7.008
+    }
+   ],
+   "output": "exact"
+  },
+  {
+   "name": "docase",
+   "bytes": 380,
+   "harbour": {
+    "median_ms": 0.955,
+    "min_ms": 0.924
+   },
+   "candidates": [
+    {
+     "label": "hbc",
+     "path": "/tmp/perf1/hbc-main",
+     "output": "exact",
+     "median_ms": 0.136,
+     "min_ms": 0.119,
+     "speed": 7.023
+    }
+   ],
+   "output": "exact"
+  },
+  {
+   "name": "exit",
+   "bytes": 326,
+   "harbour": {
+    "median_ms": 0.965,
+    "min_ms": 0.934
+   },
+   "candidates": [
+    {
+     "label": "hbc",
+     "path": "/tmp/perf1/hbc-main",
+     "output": "exact",
+     "median_ms": 0.136,
+     "min_ms": 0.116,
+     "speed": 7.106
+    }
+   ],
+   "output": "exact"
+  },
+  {
+   "name": "fornext",
+   "bytes": 462,
+   "harbour": {
+    "median_ms": 0.98,
+    "min_ms": 0.967
+   },
+   "candidates": [
+    {
+     "label": "hbc",
+     "path": "/tmp/perf1/hbc-main",
+     "output": "exact",
+     "median_ms": 0.141,
+     "min_ms": 0.124,
+     "speed": 6.974
+    }
+   ],
+   "output": "exact"
+  },
+  {
+   "name": "hello",
+   "bytes": 78,
+   "harbour": {
+    "median_ms": 0.952,
+    "min_ms": 0.922
+   },
+   "candidates": [
+    {
+     "label": "hbc",
+     "path": "/tmp/perf1/hbc-main",
+     "output": "exact",
+     "median_ms": 0.128,
+     "min_ms": 0.114,
+     "speed": 7.44
+    }
+   ],
+   "output": "exact"
+  },
+  {
+   "name": "ifelse",
+   "bytes": 413,
+   "harbour": {
+    "median_ms": 0.96,
+    "min_ms": 0.936
+   },
+   "candidates": [
+    {
+     "label": "hbc",
+     "path": "/tmp/perf1/hbc-main",
+     "output": "exact",
+     "median_ms": 0.141,
+     "min_ms": 0.119,
+     "speed": 6.796
+    }
+   ],
+   "output": "exact"
+  },
+  {
+   "name": "ifinline",
+   "bytes": 338,
+   "harbour": {
+    "median_ms": 1.005,
+    "min_ms": 0.949
+   },
+   "candidates": [
+    {
+     "label": "hbc",
+     "path": "/tmp/perf1/hbc-main",
+     "output": "exact",
+     "median_ms": 0.148,
+     "min_ms": 0.121,
+     "speed": 6.8
+    }
+   ],
+   "output": "exact"
+  },
+  {
+   "name": "longstr2",
+   "bytes": 696,
+   "harbour": {
+    "median_ms": 1.923,
+    "min_ms": 1.769
+   },
+   "candidates": [
+    {
+     "label": "hbc",
+     "path": "/tmp/perf1/hbc-main",
+     "output": "exact",
+     "median_ms": 1.015,
+     "min_ms": 0.916,
+     "speed": 1.895
+    }
+   ],
+   "output": "exact"
+  },
+  {
+   "name": "mem",
+   "bytes": 148,
+   "harbour": {
+    "median_ms": 0.942,
+    "min_ms": 0.906
+   },
+   "candidates": [
+    {
+     "label": "hbc",
+     "path": "/tmp/perf1/hbc-main",
+     "output": "exact",
+     "median_ms": 0.141,
+     "min_ms": 0.119,
+     "speed": 6.688
+    }
+   ],
+   "output": "exact"
+  },
+  {
+   "name": "nums",
+   "bytes": 502,
+   "harbour": {
+    "median_ms": 0.961,
+    "min_ms": 0.932
+   },
+   "candidates": [
+    {
+     "label": "hbc",
+     "path": "/tmp/perf1/hbc-main",
+     "output": "exact",
+     "median_ms": 0.14,
+     "min_ms": 0.118,
+     "speed": 6.866
+    }
+   ],
+   "output": "exact"
+  },
+  {
+   "name": "procline",
+   "bytes": 165,
+   "harbour": {
+    "median_ms": 0.966,
+    "min_ms": 0.949
+   },
+   "candidates": [
+    {
+     "label": "hbc",
+     "path": "/tmp/perf1/hbc-main",
+     "output": "exact",
+     "median_ms": 0.14,
+     "min_ms": 0.116,
+     "speed": 6.884
+    }
+   ],
+   "output": "exact"
+  },
+  {
+   "name": "procname",
+   "bytes": 374,
+   "harbour": {
+    "median_ms": 0.964,
+    "min_ms": 0.93
+   },
+   "candidates": [
+    {
+     "label": "hbc",
+     "path": "/tmp/perf1/hbc-main",
+     "output": "exact",
+     "median_ms": 0.134,
+     "min_ms": 0.121,
+     "speed": 7.18
+    }
+   ],
+   "output": "exact"
+  },
+  {
+   "name": "recursiv",
+   "bytes": 212,
+   "harbour": {
+    "median_ms": 0.952,
+    "min_ms": 0.935
+   },
+   "candidates": [
+    {
+     "label": "hbc",
+     "path": "/tmp/perf1/hbc-main",
+     "output": "exact",
+     "median_ms": 0.133,
+     "min_ms": 0.117,
+     "speed": 7.176
+    }
+   ],
+   "output": "exact"
+  },
+  {
+   "name": "returns",
+   "bytes": 352,
+   "harbour": {
+    "median_ms": 0.952,
+    "min_ms": 0.932
+   },
+   "candidates": [
+    {
+     "label": "hbc",
+     "path": "/tmp/perf1/hbc-main",
+     "output": "exact",
+     "median_ms": 0.134,
+     "min_ms": 0.116,
+     "speed": 7.115
+    }
+   ],
+   "output": "exact"
+  },
+  {
+   "name": "statfun",
+   "bytes": 191,
+   "harbour": {
+    "median_ms": 0.949,
+    "min_ms": 0.921
+   },
+   "candidates": [
+    {
+     "label": "hbc",
+     "path": "/tmp/perf1/hbc-main",
+     "output": "exact",
+     "median_ms": 0.132,
+     "min_ms": 0.115,
+     "speed": 7.211
+    }
+   ],
+   "output": "exact"
+  },
+  {
+   "name": "t1",
+   "bytes": 166,
+   "harbour": {
+    "median_ms": 5.696,
+    "min_ms": 5.612
+   },
+   "candidates": [
+    {
+     "label": "hbc",
+     "path": "/tmp/perf1/hbc-main",
+     "output": "exact",
+     "median_ms": 0.824,
+     "min_ms": 0.794,
+     "speed": 6.911
+    }
+   ],
+   "output": "exact"
+  },
+  {
+   "name": "while",
+   "bytes": 108,
+   "harbour": {
+    "median_ms": 3.345,
+    "min_ms": 3.278
+   },
+   "candidates": [
+    {
+     "label": "hbc",
+     "path": "/tmp/perf1/hbc-main",
+     "output": "exact",
+     "median_ms": 0.478,
+     "min_ms": 0.455,
+     "speed": 6.997
+    }
+   ],
+   "output": "exact"
+  },
+  {
+   "name": "lnlenli2",
+   "bytes": 8441,
+   "harbour": {
+    "median_ms": 0.923,
+    "min_ms": 0.902
+   },
+   "candidates": [
+    {
+     "label": "hbc",
+     "path": "/tmp/perf1/hbc-main",
+     "output": "exact",
+     "median_ms": 0.149,
+     "min_ms": 0.131,
+     "speed": 6.208
+    }
+   ],
+   "output": "exact"
+  }
+ ]
+}

@@ -155,9 +155,14 @@ def main():
             cand_times = {label: [] for label, _, _ in binaries}
             targets = [(label, target) for label, _, target in binaries]
             for rep in range(a.reps):
-                # Even passes: Harbour first. Odd passes: the candidates first.
-                order = [("harbour", "oracle")] + targets if rep % 2 == 0 \
-                    else targets + [("harbour", "oracle")]
+                # Both biases have to go: Harbour alternates between first and
+                # last, AND the candidates rotate among themselves, so no
+                # candidate is systematically earlier or later than another
+                # (the evolution table compares candidates against each other,
+                # not only against Harbour).
+                rotated = targets[rep % len(targets):] + targets[:rep % len(targets)]
+                order = [("harbour", "oracle")] + rotated if rep % 2 == 0 \
+                    else rotated + [("harbour", "oracle")]
                 for label, binary in order:
                     elapsed = run_once(binary, work, oracle_run.returncode)
                     (harbour_times if label == "harbour" else cand_times[label]).append(elapsed)
@@ -211,7 +216,8 @@ def main():
     record = {"schema": SCHEMA,
               "session_utc": datetime.datetime.now(datetime.timezone.utc)
                              .isoformat(timespec="seconds").replace("+00:00", "Z"),
-              "reps": a.reps, "order": "alternated per pass (even: harbour first)",
+              "reps": a.reps,
+              "order": "harbour alternates first/last per pass; candidates rotate per pass",
               "hbmk2": str(pathlib.Path(a.hbmk2).resolve()), "core": str(core),
               "programs": programs}
     (out / "sweep.json").write_text(json.dumps(record, indent=1) + "\n")
