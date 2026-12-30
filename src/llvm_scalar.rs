@@ -45,8 +45,11 @@ pub(crate) fn dominated_nil_strings(f:&Func)->std::collections::BTreeSet<String>
  proved
 }
 // A bare local whose sole store is an unconditional literal can omit its
-// unobservable NIL prefix. The only supported reads of this narrow shape
-// are bare discarded reads (including expanded HB_SYMBOL_UNUSED).
+// unobservable NIL prefix. The first mention of the local must be an
+// unconditional assignment to it, with no control flow in between, so the
+// NIL value is never observed; reads after that assignment are ordinary
+// reads of an initialized slot (a bare discarded read included, which is how
+// expanded HB_SYMBOL_UNUSED reaches here).
 fn discarded_literal_slots(f:&Func)->std::collections::BTreeMap<String,bool>{
  let mut slots=std::collections::BTreeMap::new();
  if !LLVM_STRING_COPY.with(|v|v.get()) || uses_macro_runtime() {return slots;}
@@ -54,14 +57,19 @@ fn discarded_literal_slots(f:&Func)->std::collections::BTreeMap<String,bool>{
   let Stmt::Local(_,name,Expr::Nil)=decl else{continue;};
   if f.params.contains(name) || stmts_mention(&f.stmts[..i],name){continue;}
   let rest=&f.stmts[i+1..];
-  let Some(j)=rest.iter().position(|st|stmt_mentions(st,name)) else{continue;};
-  let Stmt::Assign(_,dst,value)=&rest[j] else{continue;};
-  if dst!=name || !matches!(value,Expr::Int(_)|Expr::Str(_)){continue;}
-  let mut read=false;
-  if rest[j+1..].iter().all(|st|match st {
-   Stmt::CallStmt(_,Expr::Var(v)) if v==name=>{read=true;true},
-   _=>!stmt_mentions(st,name),
-  }) && read {slots.insert(name.clone(),matches!(value,Expr::Str(_)));}
+  let mut proved=None;
+  for st in rest {
+   if stmt_mentions(st,name) {
+    if let Stmt::Assign(_,dst,value)=st {
+     if dst==name && matches!(value,Expr::Int(_)|Expr::Str(_)) { proved=Some(matches!(value,Expr::Str(_))); }
+    }
+    break;
+   }
+   // A branch, loop or return between the declaration and the first mention
+   // leaves a path on which the NIL value is read.
+   if matches!(st,Stmt::If(..)|Stmt::While(..)|Stmt::For(..)|Stmt::ForEachMulti(..)|Stmt::Switch(..)|Stmt::Try(..)|Stmt::CatchBind(..)|Stmt::Break(..)|Stmt::Exit(..)|Stmt::Loop(..)|Stmt::Ret(..)) { break; }
+  }
+  if let Some(is_string)=proved { slots.insert(name.clone(),is_string); }
  }
  slots
 }
