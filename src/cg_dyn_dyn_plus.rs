@@ -85,6 +85,12 @@ pub(crate) fn cg_dyn_dyn_plus(a:&Expr,b:&Expr,env:&[CgLocal],sigs:&[Sig],strs:&m
     // keep). A rodata slot (tag 2) is retagged to the owned-string tag 4
     // WITHOUT copying, purely for the dispatch test: strcat copies the
     // bytes and nothing frees the rodata.
+    // CALLER PRECONDITION: cg_bin_expr.rs reaches this arm only when both
+    // operands are statically Ty::Dyn, and it is the fn's only call site.
+    // The borrow below is sound for that shape; a future second call site
+    // that admits another type (a typed Str slot, say) must re-check it,
+    // because a non-Dyn slot's payload can carry provenance this arm does
+    // not expect.
     // BOTH operands or neither: borrowing only one side would leave an
     // earlier-captured pointer exposed to the other side's side effects
     // (`x + Mut()`, where Mut frees and replaces x's string - Harbour
