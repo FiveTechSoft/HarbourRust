@@ -70,28 +70,58 @@
 // The parenthesised comma form does NOT reach this fn (the
 // Bin inside a Seq is not dynplus-marked; it takes the
 // numeric-conversion path) -- documented, not probed.
-use super::{cg_concat_drop, cg_concat_snapshot_ex, fresh_lbl, CG_ARENA_ROOT, CHECKED_I64, CgLocal, Expr, Sig, Target};
+use super::{cg_concat_drop, cg_concat_snapshot_ex, cg_value, dyn_expr_owned, fresh_lbl, CG_ARENA_ROOT, CHECKED_I64, CgLocal, Expr, Sig, Target};
 
 pub(crate) fn cg_dyn_dyn_plus(a:&Expr,b:&Expr,env:&[CgLocal],sigs:&[Sig],strs:&mut Vec<String>,out:&mut String,target:Target) {
     let k=fresh_lbl();
     let arena_root=CG_ARENA_ROOT.with(|c|c.replace(false));
+    // PERF6 (measured, longstr2): a bare VARIABLE operand is read straight
+    // from its slot instead of being copied into an exclusively owned
+    // snapshot. Reading a variable has no side effects, so the other
+    // operand's evaluation cannot invalidate these bytes; hbc_strcat and
+    // hbc_dyn_addf both COPY their operands and never release them; and
+    // the drop below is skipped for this side, so no borrowed payload
+    // reaches the release path (the invariant the snapshot exists to
+    // keep). A rodata slot (tag 2) is retagged to the owned-string tag 4
+    // WITHOUT copying, purely for the dispatch test: strcat copies the
+    // bytes and nothing frees the rodata.
+    // BOTH operands or neither: borrowing only one side would leave an
+    // earlier-captured pointer exposed to the other side's side effects
+    // (`x + Mut()`, where Mut frees and replaces x's string - Harbour
+    // prints the value x had when it was read, oracle probe c6). Two bare
+    // variable reads have no side effects at all, which is what makes the
+    // pair safe to hold borrowed across the whole concat.
+    let both_vars = matches!(a, Expr::Var(_)) && matches!(b, Expr::Var(_))
+        && !dyn_expr_owned::dyn_expr_owned(a) && !dyn_expr_owned::dyn_expr_owned(b);
+    let (borrow_a, borrow_b) = (both_vars, both_vars);
+    let (la, lb) = (fresh_lbl(), fresh_lbl());
     // Same two-snapshot frame and TRY landing pad as the Dyn+Str concat.
     // Result is a Dyn cell: rax=tag (4 owned string / 0 integer), rdx=payload.
-    cg_concat_snapshot_ex::cg_concat_snapshot_ex(a,env,sigs,strs,out,target,true);
+    if borrow_a {
+        cg_value::cg_value(a,env,sigs,strs,out,target);
+        out.push_str(&format!("    @HBC_TAG_KIND@cmp $2, %rax@HBC_TAG_END@\n    jne .LcborA{la}\n    mov $4, %eax\n.LcborA{la}:\n"));
+    } else {
+        cg_concat_snapshot_ex::cg_concat_snapshot_ex(a,env,sigs,strs,out,target,true);
+    }
     out.push_str(&format!("    sub $64, %rsp\n    mov %rax, (%rsp)\n    mov %rdx, 8(%rsp)\n    movq $1, 16(%rsp)\n    movq $0, 24(%rsp)\n    movq $0, 48(%rsp)\n    cmpq $0, hbc_seq_edepth(%rip)\n    je .Lcseval{k}\n    lea .Lcscatch{k}(%rip), %rdi\n    call hbc_seq_push\n    movq $1, 48(%rsp)\n.Lcseval{k}:\n"));
-    cg_concat_snapshot_ex::cg_concat_snapshot_ex(b,env,sigs,strs,out,target,true);
+    if borrow_b {
+        cg_value::cg_value(b,env,sigs,strs,out,target);
+        out.push_str(&format!("    @HBC_TAG_KIND@cmp $2, %rax@HBC_TAG_END@\n    jne .LcborB{lb}\n    mov $4, %eax\n.LcborB{lb}:\n"));
+    } else {
+        cg_concat_snapshot_ex::cg_concat_snapshot_ex(b,env,sigs,strs,out,target,true);
+    }
     out.push_str(&format!("    mov %rax, 16(%rsp)\n    mov %rdx, 24(%rsp)\n    cmpq $0, 48(%rsp)\n    je .Lcscheck{k}\n    call hbc_seq_pop\n.Lcscheck{k}:\n    @HBC_TAG_KIND@cmpq $4, (%rsp)@HBC_TAG_END@\n    jne .Lcsint{k}\n    @HBC_TAG_KIND@cmpq $4, 16(%rsp)@HBC_TAG_END@\n    jne .Lcserror{k}\n    mov 8(%rsp), %rdi\n    mov -8(%rdi), %rsi\n    mov 24(%rsp), %rdx\n    mov -8(%rdx), %rcx\n"));
     if arena_root {out.push_str("    movb $1, hbc_arena_ok(%rip)\n");}
     out.push_str("    call hbc_strcat\n");
     if arena_root {out.push_str("    movb $0, hbc_arena_ok(%rip)\n");}
     out.push_str("    mov %rax, 32(%rsp)\n    mov %rdx, 40(%rsp)\n");
-    cg_concat_drop::cg_concat_drop(out,0);cg_concat_drop::cg_concat_drop(out,16);
+    if !borrow_a {cg_concat_drop::cg_concat_drop(out,0);}if !borrow_b {cg_concat_drop::cg_concat_drop(out,16);}
     let (ovf, ovfl) = if CHECKED_I64.with(|c| c.get()) { (format!("    jo .Lcsovf{}\n", k), format!(".Lcsovf{}:\n    add $64, %rsp\n    jmp hbc_static_overflow\n", k)) } else { (String::new(), String::new()) };
     out.push_str(&format!("    mov 32(%rsp), %rdx\n    mov $4, %eax\n    add $64, %rsp\n    jmp .Lcsend{k}\n.Lcsint{k}:\n    @HBC_TAG_KIND@cmpq $0, (%rsp)@HBC_TAG_END@\n    je .Lcsia{k}\n    @HBC_TAG_KIND@cmpq $9, (%rsp)@HBC_TAG_END@\n    jne .Lcsmix{k}\n.Lcsia{k}:\n    @HBC_TAG_KIND@cmpq $0, 16(%rsp)@HBC_TAG_END@\n    je .Lcsib{k}\n    @HBC_TAG_KIND@cmpq $9, 16(%rsp)@HBC_TAG_END@\n    jne .Lcsmix{k}\n.Lcsib{k}:\n    mov 8(%rsp), %rdx\n    add 24(%rsp), %rdx\n{ovf}    xor %eax, %eax\n    add $64, %rsp\n    jmp .Lcsend{k}\n{ovfl}.Lcsmix{k}:\n    mov (%rsp), %rdi\n    mov 8(%rsp), %rsi\n    mov 16(%rsp), %rdx\n    mov 24(%rsp), %rcx\n    call hbc_dyn_addf\n    cmp $-1, %rax\n    je .Lcserror{k}\n    mov %rax, 32(%rsp)\n    mov %rdx, 40(%rsp)\n"));
-    cg_concat_drop::cg_concat_drop(out,0);cg_concat_drop::cg_concat_drop(out,16);
+    if !borrow_a {cg_concat_drop::cg_concat_drop(out,0);}if !borrow_b {cg_concat_drop::cg_concat_drop(out,16);}
     out.push_str(&format!("    mov 32(%rsp), %rax\n    mov 40(%rsp), %rdx\n    add $64, %rsp\n    jmp .Lcsend{k}\n.Lcserror{k}:\n"));
-    cg_concat_drop::cg_concat_drop(out,0);cg_concat_drop::cg_concat_drop(out,16);
+    if !borrow_a {cg_concat_drop::cg_concat_drop(out,0);}if !borrow_b {cg_concat_drop::cg_concat_drop(out,16);}
     out.push_str(&format!("    add $64, %rsp\n    jmp hbc_strarg_error\n.Lcscatch{k}:\n"));
-    cg_concat_drop::cg_concat_drop(out,0);cg_concat_drop::cg_concat_drop(out,16);
+    if !borrow_a {cg_concat_drop::cg_concat_drop(out,0);}if !borrow_b {cg_concat_drop::cg_concat_drop(out,16);}
     out.push_str(&format!("    add $64, %rsp\n    jmp hbc_seq_unwind\n.Lcsend{k}:\n"));
 }
