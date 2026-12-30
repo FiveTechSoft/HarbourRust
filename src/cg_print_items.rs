@@ -92,6 +92,9 @@ pub(crate) fn cg_print_items(es: &[Expr], inline: bool, raw: bool, stderr: bool,
                 // time (the slot keeps ownership, as for any borrowed
                 // read). Same bytes printed; a large string is no longer
                 // copied in full to print it.
+                // The predicate MUST stay PURE (no emission, no state, no
+                // label allocation): the push phase and the render phase
+                // call it independently and have to agree item by item.
                 let slot_borrow_last = |e: &Expr, i: usize| i + 1 == es.len()
                     && matches!(e, Expr::Var(_))
                     && expr_ty::expr_ty(e, env, sigs) == Ty::Dyn
