@@ -127,7 +127,12 @@ TARGET = '--target=macho-arm64'  # --target=macho runs the same battery on Intel
 # DATE-BATTERY-FIX-1 counts the six Date battery positives (t1087-t1091,
 # t1093, added without a bump in 17063e76) and the t1096 reclassification
 # from negative to positive (date+number compiles, oracle-measured): +7.
-EXPECTED_MANIFEST_ROWS = 1384
+# One pinned number: the full inventory total. The executable-row count
+# is derived from it and the fixed fixture groups, so a new manifest row
+# moves this constant only (the 2026-12-30 red came from the same total
+# being written a second time in the unit test).
+EXPECTED_INVENTORY_TOTAL = 1441
+EXPECTED_MANIFEST_ROWS = EXPECTED_INVENTORY_TOTAL - (FILE_POSITIVES + DBF_TESTS + THREAD_PROGRAMS + EXT_DEMOS)
 # Post-run m_clie.dbf SHA-256 per DBF acceptance test (generated on Linux,
 # stdout checked against the committed expectations). t4 appends records:
 # dbAppend rewrites the header last-update date (bytes 1-3, YY MM DD of the
