@@ -87,6 +87,15 @@ jobs:
           command -v as
           command -v ld
           python tests/file-compat/check.py --compiler ./hbc --output work/ci-file
+      - name: Manifest in both compiler modes (instrumented and untraced)
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p work
+          rustup run 1.100.0 rustc -O tools/run_native_manifest.rs -o work/manifest-runner
+          python tools/check_manifest_modes.py --self-test
+          python tools/check_manifest_modes.py --compiler ./hbc --runner work/manifest-runner --output work/ci-manifest
       - name: Object separators on native Windows (versioned GTSTD fixtures)
         if: runner.os == 'Windows'
         shell: bash
