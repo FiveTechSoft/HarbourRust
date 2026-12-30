@@ -49,7 +49,9 @@ pub(crate) fn dominated_nil_strings(f:&Func)->std::collections::BTreeSet<String>
 // unconditional assignment to it, with no control flow in between, so the
 // NIL value is never observed; reads after that assignment are ordinary
 // reads of an initialized slot (a bare discarded read included, which is how
-// expanded HB_SYMBOL_UNUSED reaches here).
+// expanded HB_SYMBOL_UNUSED reaches here). An integer literal leaves the
+// slot reserved without an initializer; a string literal presets it to an
+// empty owned string through owned_preset, and both keep the NIL unobserved.
 fn discarded_literal_slots(f:&Func)->std::collections::BTreeMap<String,bool>{
  let mut slots=std::collections::BTreeMap::new();
  if !LLVM_STRING_COPY.with(|v|v.get()) || uses_macro_runtime() {return slots;}
@@ -67,7 +69,7 @@ fn discarded_literal_slots(f:&Func)->std::collections::BTreeMap<String,bool>{
    }
    // A branch, loop or return between the declaration and the first mention
    // leaves a path on which the NIL value is read.
-   if matches!(st,Stmt::If(..)|Stmt::While(..)|Stmt::For(..)|Stmt::ForEachMulti(..)|Stmt::Switch(..)|Stmt::Try(..)|Stmt::CatchBind(..)|Stmt::Break(..)|Stmt::Exit(..)|Stmt::Loop(..)|Stmt::Ret(..)) { break; }
+   if matches!(st,Stmt::If(..)|Stmt::While(..)|Stmt::For(..)|Stmt::ForEach(..)|Stmt::ForEachMulti(..)|Stmt::Switch(..)|Stmt::Try(..)|Stmt::CatchBind(..)|Stmt::Break(..)|Stmt::Exit(..)|Stmt::Loop(..)|Stmt::Ret(..)) { break; }
   }
   if let Some(is_string)=proved { slots.insert(name.clone(),is_string); }
  }
