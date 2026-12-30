@@ -1,0 +1,37 @@
+{
+ "session_utc": "2026-12-30T12:17:06Z",
+ "program": "tests/longstr2.prg",
+ "reps": 21,
+ "order": "alternated per pass",
+ "harbour_base_ms": 2.214,
+ "rows": [
+  {
+   "binary": "oracle",
+   "label": "Harbour 694428e1",
+   "median_ms": 2.214,
+   "min_ms": 1.932,
+   "speed_vs_harbour": 1.0
+  },
+  {
+   "binary": "hbc_default",
+   "label": "hbc b67ea550 (pre-PERF5)",
+   "median_ms": 2.659,
+   "min_ms": 2.292,
+   "speed_vs_harbour": 0.833
+  },
+  {
+   "binary": "final_long",
+   "label": "hbc 954a443d (PERF5)",
+   "median_ms": 2.094,
+   "min_ms": 1.772,
+   "speed_vs_harbour": 1.057
+  },
+  {
+   "binary": "p6b_long",
+   "label": "hbc 679adb81 (PERF6)",
+   "median_ms": 1.069,
+   "min_ms": 0.99,
+   "speed_vs_harbour": 2.071
+  }
+ ]
+}
