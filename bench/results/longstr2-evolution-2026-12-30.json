@@ -1,37 +1,45 @@
 {
- "session_utc": "2026-12-30T12:17:06Z",
- "program": "tests/longstr2.prg",
+ "schema": "bench/sweep-originals/1",
+ "session_utc": "2026-12-30T13:46:22Z",
  "reps": 21,
- "order": "alternated per pass",
- "harbour_base_ms": 2.214,
- "rows": [
+ "order": "alternated per pass (even: harbour first)",
+ "hbmk2": "/workspace/hr-abi-dec18/oracle/bin/linux/gcc/hbmk2",
+ "core": "/tmp/core",
+ "programs": [
   {
-   "binary": "oracle",
-   "label": "Harbour 694428e1",
-   "median_ms": 2.214,
-   "min_ms": 1.932,
-   "speed_vs_harbour": 1.0
-  },
-  {
-   "binary": "hbc_default",
-   "label": "hbc b67ea550 (pre-PERF5)",
-   "median_ms": 2.659,
-   "min_ms": 2.292,
-   "speed_vs_harbour": 0.833
-  },
-  {
-   "binary": "final_long",
-   "label": "hbc 954a443d (PERF5)",
-   "median_ms": 2.094,
-   "min_ms": 1.772,
-   "speed_vs_harbour": 1.057
-  },
-  {
-   "binary": "p6b_long",
-   "label": "hbc 679adb81 (PERF6)",
-   "median_ms": 1.069,
-   "min_ms": 0.99,
-   "speed_vs_harbour": 2.071
+   "name": "longstr2",
+   "bytes": 696,
+   "harbour": {
+    "median_ms": 1.962,
+    "min_ms": 1.83
+   },
+   "candidates": [
+    {
+     "label": "b67ea550",
+     "path": "/tmp/buildtest/hbc-nil2",
+     "output": "exact",
+     "median_ms": 2.411,
+     "min_ms": 2.135,
+     "speed": 0.814
+    },
+    {
+     "label": "954a443d",
+     "path": "/tmp/perf1/hbc-final",
+     "output": "exact",
+     "median_ms": 1.875,
+     "min_ms": 1.773,
+     "speed": 1.046
+    },
+    {
+     "label": "679adb81",
+     "path": "/tmp/perf1/hbc-main",
+     "output": "exact",
+     "median_ms": 1.079,
+     "min_ms": 0.947,
+     "speed": 1.818
+    }
+   ],
+   "output": "exact"
   }
  ]
 }

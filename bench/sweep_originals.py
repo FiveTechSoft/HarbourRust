@@ -1,19 +1,25 @@
 #!/usr/bin/env python3
-"""Process-level timing of the Harbour originals that compile, hbc vs Harbour.
+"""Process-level timing of the Harbour originals that compile, Harbour vs hbc.
 
 For each original: build the same unchanged .prg with the pinned Harbour
-(hbmk2 -gtstd) and with hbc, then run both alternately N times with stdout to
-/dev/null and stdin closed, and take the median of each.
+(hbmk2 -gtstd) and with every candidate compiler, then run them alternately N
+times with stdout to /dev/null and stdin closed, and take the median of each.
+
+Several candidate compilers can be measured in ONE session with --candidate
+LABEL=PATH (repeatable). That is how the longstr2 evolution table is produced:
+the historical compilers are rebuilt from their commits and measured side by
+side with the current one, so every row shares one Harbour baseline and one
+machine state.
 
 Order is alternated too, not just the pairing: on even passes Harbour runs
-first and hbc second, on odd passes the other way round. Pairing alone cancels
-monotone drift but leaves a constant "the second run is faster" bias (CPU
-frequency, fork/exec cache warmth), which is a large fraction of a 0.15 ms row.
+first, on odd passes the candidates run first. Pairing alone cancels monotone
+drift but leaves a constant "the second run is faster" bias (CPU frequency,
+fork/exec cache warmth), which is a large fraction of a 0.15 ms row.
 
 Correctness is checked in the same run: stdout, stderr and the exit code must
-match the Harbour capture byte for byte. A row that does not match is reported
-as DIFF, is NOT timed (a program that prints something else is not a data
-point), and makes the run exit non-zero.
+match the Harbour capture byte for byte. A program that does not match is
+reported as DIFF, is NOT timed (a program that prints something else is not a
+data point), and makes the run exit non-zero.
 
 This measures the WHOLE PROCESS, which is the right question for "does the
 generated program start and finish faster" and the wrong one for "is the code
@@ -23,22 +29,28 @@ actually compute-bound.
 
 Both binaries run in the original's own directory (they are built there), and
 that directory is per original. None of the 21 originals creates files, so the
-two binaries never share a mutable artifact; a future original that writes one
-would need its own directory per binary.
+binaries never share a mutable artifact; a future original that writes one would
+need its own directory per binary.
 
 Usage:
-  bench/sweep_originals.py --hbc ./hbc --hbmk2 /path/core/bin/linux/gcc/hbmk2 \
-      --core /path/harbour-core --output work/sweep --reps 21
+  bench/sweep_originals.py --hbmk2 /path/core/bin/linux/gcc/hbmk2 \
+      --core /path/harbour-core --output work/sweep --reps 21 --hbc ./hbc
+  bench/sweep_originals.py --hbmk2 ... --core ... --output work/evolution \
+      --only longstr2 --reps 21 \
+      --candidate "b67ea550=/tmp/hbc-b67ea550" --candidate "954a443d=/tmp/hbc-954a443d" \
+      --candidate "679adb81=/tmp/hbc-679adb81"
 """
 import argparse
+import datetime
 import json
-import os
 import pathlib
 import shutil
 import statistics
 import subprocess
 import sys
 import time
+
+SCHEMA = "bench/sweep-originals/1"
 
 # The originals that compile today with the default backend. Keep this list in
 # step with the census in docs/; the script fails loudly on a missing source
@@ -48,21 +60,40 @@ ORIGINALS = ("arreval calling comments define docase exit fornext hello ifelse "
              "statfun t1 while lnlenli2").split()
 
 
-def run_once(binary, work, reps_rc):
+def run_once(binary, work, expected_rc):
     """One timed run; the exit code must match the comparison run's code."""
     start = time.perf_counter()
     proc = subprocess.run(["./" + binary], cwd=str(work), stdin=subprocess.DEVNULL,
                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     elapsed = (time.perf_counter() - start) * 1000.0
-    if proc.returncode != reps_rc:
+    if proc.returncode != expected_rc:
         raise SystemExit("%s changed exit code mid-measurement (%d, expected %d) in %s"
-                         % (binary, proc.returncode, reps_rc, work))
+                         % (binary, proc.returncode, expected_rc, work))
     return elapsed
+
+
+def parse_candidates(args):
+    candidates = []
+    for spec in args.candidate:
+        label, _, path = spec.partition("=")
+        if not label or not path:
+            raise SystemExit("--candidate needs LABEL=PATH, got %r" % spec)
+        candidates.append((label, path))
+    if args.hbc:
+        candidates.append(("hbc", args.hbc))
+    if not candidates:
+        raise SystemExit("give --hbc PATH or at least one --candidate LABEL=PATH")
+    for label, path in candidates:
+        if not pathlib.Path(path).resolve().is_file():
+            raise SystemExit("candidate %s: no such compiler: %s" % (label, path))
+    return candidates
 
 
 def main():
     p = argparse.ArgumentParser()
-    p.add_argument("--hbc", required=True)
+    p.add_argument("--hbc", default="", help="single candidate compiler (label 'hbc')")
+    p.add_argument("--candidate", action="append", default=[], metavar="LABEL=PATH",
+                   help="extra candidate compiler with a label; repeatable")
     p.add_argument("--hbmk2", required=True)
     p.add_argument("--core", required=True, help="Harbour source tree (contains tests/<name>.prg)")
     p.add_argument("--output", required=True)
@@ -74,9 +105,9 @@ def main():
     out = pathlib.Path(a.output).resolve()
     out.mkdir(parents=True, exist_ok=True)
     names = a.only.split(",") if a.only else ORIGINALS
-    hbc = str(pathlib.Path(a.hbc).resolve())
+    candidates = [(label, str(pathlib.Path(path).resolve())) for label, path in parse_candidates(a)]
 
-    rows = []
+    programs = []
     for name in names:
         source = core / "tests" / (name + ".prg")
         if not source.is_file():
@@ -87,63 +118,106 @@ def main():
         work.mkdir(parents=True)
         (work / (name + ".prg")).write_bytes(source.read_bytes())
 
-        for cmd in ([a.hbmk2, "-q0", "-gtstd", name + ".prg", "-ooracle"],
-                    [hbc, name + ".prg", "candidate"]):
-            built = subprocess.run([str(c) for c in cmd], cwd=str(work),
+        built = subprocess.run([a.hbmk2, "-q0", "-gtstd", name + ".prg", "-ooracle"],
+                               cwd=str(work), stdin=subprocess.DEVNULL, capture_output=True)
+        if built.returncode != 0:
+            raise SystemExit("oracle build failed for %s: %s"
+                             % (name, built.stderr.decode(errors="replace")[:200]))
+
+        binaries = []
+        for index, (label, path) in enumerate(candidates):
+            target = "cand%d" % index
+            built = subprocess.run([path, name + ".prg", target], cwd=str(work),
                                    stdin=subprocess.DEVNULL, capture_output=True)
             if built.returncode != 0:
-                raise SystemExit("%s build failed: %s"
-                                 % (cmd[0], built.stderr.decode(errors="replace")[:200]))
+                raise SystemExit("candidate %s build failed for %s: %s"
+                                 % (label, name, built.stderr.decode(errors="replace")[:200]))
+            binaries.append((label, path, target))
 
         oracle_run = subprocess.run(["./oracle"], cwd=str(work), stdin=subprocess.DEVNULL,
                                     capture_output=True)
-        cand_run = subprocess.run(["./candidate"], cwd=str(work), stdin=subprocess.DEVNULL,
-                                  capture_output=True)
-        exact = (oracle_run.stdout == cand_run.stdout
-                 and oracle_run.stderr == cand_run.stderr
-                 and oracle_run.returncode == cand_run.returncode)
+        entry = {"name": name, "bytes": source.stat().st_size,
+                 "harbour": {"median_ms": None, "min_ms": None},
+                 "candidates": []}
+        candidate_runs = {}
+        for label, path, target in binaries:
+            run = subprocess.run(["./" + target], cwd=str(work), stdin=subprocess.DEVNULL,
+                                 capture_output=True)
+            exact = (oracle_run.stdout == run.stdout and oracle_run.stderr == run.stderr
+                     and oracle_run.returncode == run.returncode)
+            candidate_runs[label] = (path, target, run, exact)
+        entry["output"] = "exact" if all(c[3] for c in candidate_runs.values()) else "DIFF"
 
-        row = {"name": name, "bytes": source.stat().st_size,
-               "output": "exact" if exact else "DIFF"}
-        if exact:
+        if entry["output"] == "exact":
             # Alternate the order as well as the pairing: even passes Harbour
-            # first, odd passes hbc first.
-            harbour_times, hbc_times = [], []
+            # first, odd passes the candidates first.
+            harbour_times = []
+            cand_times = {label: [] for label, _, _ in binaries}
+            targets = [(label, target) for label, _, target in binaries]
             for rep in range(a.reps):
-                order = ("oracle", "candidate") if rep % 2 == 0 else ("candidate", "oracle")
-                for binary in order:
+                # Even passes: Harbour first. Odd passes: the candidates first.
+                order = [("harbour", "oracle")] + targets if rep % 2 == 0 \
+                    else targets + [("harbour", "oracle")]
+                for label, binary in order:
                     elapsed = run_once(binary, work, oracle_run.returncode)
-                    (harbour_times if binary == "oracle" else hbc_times).append(elapsed)
+                    (harbour_times if label == "harbour" else cand_times[label]).append(elapsed)
             harbour = statistics.median(harbour_times)
-            candidate = statistics.median(hbc_times)
-            row.update({"harbour_ms": round(harbour, 3), "hbc_ms": round(candidate, 3),
-                        "speed": round(harbour / candidate, 3),
-                        "harbour_min_ms": round(min(harbour_times), 3),
-                        "hbc_min_ms": round(min(hbc_times), 3)})
-            print("%-10s %7.3f ms  %7.3f ms  %5.2fx  exact"
-                  % (name, harbour, candidate, harbour / candidate), flush=True)
+            entry["harbour"] = {"median_ms": round(harbour, 3),
+                                "min_ms": round(min(harbour_times), 3)}
+            for label, path, target in binaries:
+                median = statistics.median(cand_times[label])
+                entry["candidates"].append({"label": label, "path": path, "output": "exact",
+                                            "median_ms": round(median, 3),
+                                            "min_ms": round(min(cand_times[label]), 3),
+                                            "speed": round(harbour / median, 3)})
+            for row in entry["candidates"]:
+                print("%-10s %-26s %7.3f ms  %7.3f ms  %5.2fx  exact"
+                      % (name, row["label"], harbour, row["median_ms"], row["speed"]), flush=True)
         else:
-            row.update({"harbour_ms": None, "hbc_ms": None, "speed": None,
-                        "harbour_min_ms": None, "hbc_min_ms": None,
-                        "detail": "stdout/stderr/exit differ from the Harbour capture; not timed"})
-            print("%-10s DIFF, not timed (stdout %d/%d B, stderr %d/%d B, rc %d/%d)"
-                  % (name, len(oracle_run.stdout), len(cand_run.stdout),
-                     len(oracle_run.stderr), len(cand_run.stderr),
-                     oracle_run.returncode, cand_run.returncode), flush=True)
-        rows.append(row)
+            for label, (path, target, run, exact) in candidate_runs.items():
+                entry["candidates"].append({"label": label, "path": path,
+                                            "output": "exact" if exact else "DIFF",
+                                            "median_ms": None, "min_ms": None, "speed": None})
+                print("%-10s %-26s DIFF, not timed (stdout %d/%d B, stderr %d/%d B, rc %d/%d)"
+                      % (name, label, len(oracle_run.stdout), len(run.stdout),
+                         len(oracle_run.stderr), len(run.stderr),
+                         oracle_run.returncode, run.returncode), flush=True)
+        programs.append(entry)
 
-    timed = sorted([r for r in rows if r["speed"] is not None], key=lambda r: r["speed"])
-    print("\n| original | bytes | Harbour (ms) | hbc (ms) | hbc faster | output |")
-    print("|---|---|---|---|---|---|")
-    for r in timed:
-        print("| %s | %d | %.2f | %.2f | %.2fx | %s |"
-              % (r["name"], r["bytes"], r["harbour_ms"], r["hbc_ms"], r["speed"], r["output"]))
-    record = {"reps": a.reps, "order": "alternated per pass (even: harbour first)",
-              "rows": rows}
+    timed = [row for program in programs for row in program["candidates"]
+             if row["speed"] is not None]
+    timed.sort(key=lambda row: row["speed"])
+    if len(candidates) == 1:
+        print("\n| original | bytes | Harbour (ms) | hbc (ms) | hbc faster | output |")
+        print("|---|---|---|---|---|---|")
+        for program in sorted([p for p in programs if p["candidates"][0]["speed"] is not None],
+                              key=lambda p: p["candidates"][0]["speed"]):
+            row = program["candidates"][0]
+            print("| %s | %d | %.2f | %.2f | %.2fx | %s |"
+                  % (program["name"], program["bytes"], program["harbour"]["median_ms"],
+                     row["median_ms"], row["speed"], program["output"]))
+    else:
+        print("\n| program | bytes | candidate | Harbour (ms) | candidate (ms) | faster | output |")
+        print("|---|---|---|---|---|---|---|")
+        for program in programs:
+            for row in program["candidates"]:
+                if row["speed"] is None:
+                    continue
+                print("| %s | %d | %s | %.2f | %.2f | %.2fx | %s |"
+                      % (program["name"], program["bytes"], row["label"],
+                         program["harbour"]["median_ms"], row["median_ms"], row["speed"],
+                         row["output"]))
+
+    record = {"schema": SCHEMA,
+              "session_utc": datetime.datetime.now(datetime.timezone.utc)
+                             .isoformat(timespec="seconds").replace("+00:00", "Z"),
+              "reps": a.reps, "order": "alternated per pass (even: harbour first)",
+              "hbmk2": str(pathlib.Path(a.hbmk2).resolve()), "core": str(core),
+              "programs": programs}
     (out / "sweep.json").write_text(json.dumps(record, indent=1) + "\n")
-    print("\nreps=%d, median per binary, order alternated per pass, stdout to /dev/null; records: %s"
-          % (a.reps, out / "sweep.json"))
-    return 0 if all(r["output"] == "exact" for r in rows) else 1
+    print("\nreps=%d, median per binary, order alternated per pass, stdout to /dev/null;"
+          " records: %s" % (a.reps, out / "sweep.json"))
+    return 0 if all(program["output"] == "exact" for program in programs) else 1
 
 
 if __name__ == "__main__":
