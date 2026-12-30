@@ -85,6 +85,17 @@ pub(crate) fn cg_print_items(es: &[Expr], inline: bool, raw: bool, stderr: bool,
                 // tag-2/4 payload) and the clone is freed after printing;
                 // owned temporaries keep their existing release path.
                 let dyn_cell_borrow = |e: &Expr, env: &[CgLocal]| hash_cell_borrow::hash_cell_borrow(e,env) || matches!(e, Expr::Index(v, _) if env.iter().any(|x| x.name == *v && matches!(x.ty, Ty::DArrDyn | Ty::Dyn | Ty::RefDyn)));
+                // PERF5 (measured, longstr2): the LAST item of a list has no
+                // later item that could overwrite a borrowed payload, so a
+                // bare Dyn VARIABLE is pushed as the slot's own {tag,
+                // payload} pair: no snapshot copy and no release at render
+                // time (the slot keeps ownership, as for any borrowed
+                // read). Same bytes printed; a large string is no longer
+                // copied in full to print it.
+                let slot_borrow_last = |e: &Expr, i: usize| i + 1 == es.len()
+                    && matches!(e, Expr::Var(_))
+                    && expr_ty::expr_ty(e, env, sigs) == Ty::Dyn
+                    && !dyn_expr_owned::dyn_expr_owned(e);
                 // Pending pairs vs a throw in a LATER item. Every owned pair already pushed
                 // (Dyn float/string cells, owned string temporaries) is released by a landing
                 // pad before the same error keeps unwinding; evaluation and output order are
@@ -205,7 +216,7 @@ pub(crate) fn cg_print_items(es: &[Expr], inline: bool, raw: bool, stderr: bool,
                         // string so a later item cannot overwrite the bytes
                         // this one prints (oracle pR5: `? a[1], Change()`).
                         cg_value::cg_value(e, env, sigs, strs, out, target);
-                        cg_dyn_clone_if_str::cg_dyn_clone_if_str(out);
+                        if !slot_borrow_last(e, item_idx) { cg_dyn_clone_if_str::cg_dyn_clone_if_str(out); }
                         out.push_str("    push %rdx\n    push %rax\n");
                         continue;
                     }
@@ -498,6 +509,10 @@ pub(crate) fn cg_print_items(es: &[Expr], inline: bool, raw: bool, stderr: bool,
                             let cell_borrow = dyn_cell_borrow(e, env);
                             if dyn_expr_owned::dyn_expr_owned(e) && !cell_borrow {
                                 if method_results::active(){cg_concat_drop::cg_concat_drop(out,off);}else{cg_dyn_stack_release::cg_dyn_stack_release(out,off,false);}
+                            } else if slot_borrow_last(e, i) {
+                                // PERF5: the pair is the slot's own borrowed
+                                // {tag, payload}; nothing was cloned at push
+                                // time, so nothing is released here.
                             } else {
                                 if method_results::active(){
                                     let k=fresh_lbl();out.push_str(&format!("    cmpq $13, {}(%rsp)\n    jne .Lprintobj{k}\n    mov {}(%rsp), %rdi\n    call hrobj_release\n.Lprintobj{k}:\n",off,off+8));
