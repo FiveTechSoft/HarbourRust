@@ -53,6 +53,8 @@ CONVERTED_LINUX_REJ = {p:d for p,d in [
 # named diagnostic (pkgMac1; Intel since D8, ARM64 used to fail with an
 # untranslated-instruction error). Native DBF on macOS is a separate feature.
 DBF_REJ = {'dbf/test%d' % t: 'DBF programs are not supported on this target (the DBF runtime is Linux-only)' for t in (4, 5, 6, 7)}
+# t1994 is executable on Linux. Mach-O stops at dbCreate before INDEX ON.
+DBF_REJ['tests/t1994_indexon_computed_expr.prg'] = 'typed file I/O is measured only on ordinary Linux'
 EXPECTED_REJ = dict(DYN_INC_REJ, **DYNAMIC_STEP_REJ, **MODULE_NIL_REJ, **SCALAR_EMPTY_REJ, **CONVERTED_LINUX_REJ, **DBF_REJ)
 # The idlesleep rows print identical bytes whether nanosleep really
 # slept or the lowering silently no-ops (wrong number, ENOSYS), so each
@@ -131,7 +133,8 @@ TARGET = '--target=macho-arm64'  # --target=macho runs the same battery on Intel
 # is derived from it and the fixed fixture groups, so a new manifest row
 # moves this constant only (the 2026-12-30 red came from the same total
 # being written a second time in the unit test).
-EXPECTED_INVENTORY_TOTAL = 1441
+# V0068: t1994_indexon_computed_expr moved from neg to pos (+1).
+EXPECTED_INVENTORY_TOTAL = 1442
 EXPECTED_MANIFEST_ROWS = EXPECTED_INVENTORY_TOTAL - (FILE_POSITIVES + DBF_TESTS + THREAD_PROGRAMS + EXT_DEMOS)
 # Post-run m_clie.dbf SHA-256 per DBF acceptance test (generated on Linux,
 # stdout checked against the committed expectations). t4 appends records:
