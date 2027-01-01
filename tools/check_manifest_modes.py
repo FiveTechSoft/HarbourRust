@@ -47,7 +47,7 @@ RUNNER_RC_CASES_FAILED = 1
 RUNNER_RC_ERROR = 2
 
 
-def parse_run(mode, stdout, rc):
+def parse_run(mode, stdout, rc, stderr=""):
     """Turn one runner run into the facts the gate reasons about."""
     fails = []
     passed = total = None
@@ -60,19 +60,18 @@ def parse_run(mode, stdout, rc):
         if match:
             passed, total = int(match.group(1)), int(match.group(2))
     return {"mode": mode, "fail_lines": fails, "fails": set(fails),
-            "passed": passed, "total": total, "rc": rc}
+            "passed": passed, "total": total, "rc": rc, "stderr": stderr}
 
 
 def problems_with(results, declared):
     """Every reason the two runs do not add up. Pure: takes the parsed facts."""
     problems = []
     for mode in ("instrumented", "normal"):
-        run = results.get(mode)
-        if run is None:
-            problems.append("%s: no run" % mode)
-            continue
+        run = results[mode]
         if run["passed"] is None or run["total"] is None:
-            problems.append("%s: no summary line (rc %d)" % (mode, run["rc"]))
+            detail = run.get("stderr", "").strip().replace("\n", " ")
+            problems.append("%s: no summary line (rc %d)%s"
+                            % (mode, run["rc"], (": " + detail[:200]) if detail else ""))
             continue
         # The summary has to close. The runner prints the totals and the
         # per-case lines separately, so this is the check that a dropped or
@@ -85,8 +84,9 @@ def problems_with(results, declared):
                             % (mode, len(run["fail_lines"]), len(run["fails"])))
         # Exit code contract.
         if run["rc"] not in (RUNNER_RC_OK, RUNNER_RC_CASES_FAILED):
-            problems.append("%s: runner exited %d, which is its error path, not a result"
-                            % (mode, run["rc"]))
+            problems.append("%s: runner exited %d, outside the runner's contract "
+                            "(0 all passed, 1 some case failed; %d is its error path)"
+                            % (mode, run["rc"], RUNNER_RC_ERROR))
         else:
             expected_rc = RUNNER_RC_OK if run["total"] == run["passed"] else RUNNER_RC_CASES_FAILED
             if run["rc"] != expected_rc:
@@ -195,6 +195,12 @@ def self_test():
         ("declared row now passes",
          {"instrumented": run("instrumented", clean_inst, 0),
           "normal": run("normal", "PASS a\n5 / 5 passed; records: x\n", 0)}, ["update the declaration"]),
+        # The instrumented run is the one mode that must be COMPLETELY clean.
+        # Without this case that rule could break silently: the arithmetic
+        # closes and rc 1 is coherent with "one case failed".
+        ("instrumented failure",
+         {"instrumented": run("instrumented", "FAIL tests/other.prg x\n4 / 5 passed; records: x\n", 1),
+          "normal": run("normal", clean_norm, 1)}, ["instrumented failures"]),
         ("different row counts",
          {"instrumented": run("instrumented", clean_inst, 0),
           "normal": run("normal", "FAIL tests/t230_registry_guard.prg x\n3 / 4 passed; records: x\n", 1)},

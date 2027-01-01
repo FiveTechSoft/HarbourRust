@@ -1,6 +1,9 @@
 # Manifest in both compiler modes
 
-30 de diciembre de 2026. `main` = `679adb81`.
+30 de diciembre de 2026. Este documento entró con la puerta en `679adb81` y se
+actualizó con el endurecimiento en la rama `tools/manifest-modes-hardening`,
+sobre `6a99582c`; el SHA exacto está en el mensaje de su commit. Los resultados
+de la sección final son de esa revisión.
 
 `tests/manifest.txt` se ejecuta con `tools/run_native_manifest.rs`. Hasta hoy la
 puerta se corría en un solo modo (el runner instrumenta por defecto con
@@ -28,19 +31,21 @@ se quedó vieja y hay que actualizarla. No hay lista de exclusiones silenciosa.
 
 ## Las reglas de la puerta se prueban
 
-`python3 tools/check_manifest_modes.py --self-test` corre diez casos sintéticos
+`python3 tools/check_manifest_modes.py --self-test` corre once casos sintéticos
 contra la lógica de la puerta, sin compilador ni manifiesto: un resumen que no
 cierra, una línea FAIL perdida, una línea FAIL duplicada, un código de salida de
 error del runner, un "pasó todo" con código de fallo, un run sin resumen, un
-fallo no declarado en `--normal`, una fila declarada que ya pasa y dos modos con
-distinto número de filas. Los diez tienen que fallar la puerta; el caso limpio
-tiene que pasarla.
+fallo no declarado en `--normal`, una fila declarada que ya pasa, un fallo en el
+modo instrumentado (el único que tiene que estar completamente limpio) y dos
+modos con distinto número de filas. Los once rotos tienen que fallar la puerta;
+el caso limpio tiene que pasarla. Comprobado que el caso del instrumentado tiene
+dientes: quitando esa regla del código, el self-test falla.
 
 ## Limitación declarada
 
 | fila | por qué |
 |---|---|
-| `tests/t230_registry_guard.prg` | fila `posx` que espera la guarda de memoria agotada **con traza**: rc 1, `Out of memory` y su callstack. Sin `--instrument` el programa sale con rc 0 e imprime 11 bytes, igual en el compilador anterior a este cambio (`b67ea550`) y en el actual. Es una limitación de la fila, no del compilador. |
+| `tests/t230_registry_guard.prg` | fila `posx` que espera la guarda de memoria agotada **con traza**: rc 1, `Out of memory` y su callstack. Sin `--instrument` el programa sale con rc 0 e imprime **11 bytes**: el salto de línea de `?` más `17000` alineado a la derecha en el campo de 10 columnas (5 espacios + 5 dígitos), medido con `od -c` sobre la salida real. Igual en el compilador anterior a este cambio (`b67ea550`) y en el actual. Es una limitación de la fila, no del compilador. |
 
 La fila **no se toca**: se declara. Arreglarla (o reescribirla para los dos
 modos) es un incremento aparte, con su propia evidencia.
@@ -56,6 +61,9 @@ python tools/check_manifest_modes.py --compiler ./hbc --runner work/manifest-run
 Los dos modos se lanzan en paralelo: la puerta completa cuesta lo que un
 manifiesto, no dos. En una máquina de dos núcleos eso son unos dos minutos.
 
+Cuando se enganche al pipeline, el paso debe correr también `--self-test`: son
+milisegundos y cubren las reglas de la propia puerta.
+
 Esta herramienta la corremos nosotros. Engancharla al pipeline es un cambio de
 `.github/workflows/native-ci.yml`, que es del dueño del repo: vive en una rama
 aparte (`ci/manifest-modes-step`) y no entra hasta que él lo autorice. Cuando
@@ -67,4 +75,12 @@ están capturadas todavía.
 - instrumentado: **2012 / 2012**, 0 fallos, rc 0.
 - `--normal`: **2011 / 2012**, con `t230_registry_guard` como único fallo
   declarado, rc 1.
-- `--self-test`: los 10 casos en su sitio.
+- `--self-test`: los 11 casos en su sitio.
+
+## Hueco conocido (incremento aparte)
+
+Ni esta puerta ni `tools/run_native_manifest.rs` fijan **cuántas filas** debe
+tener el manifiesto: un `tests/manifest.txt` truncado pasaría, porque la
+aritmética cierra contra el total que el propio runner imprime. El arreglo es un
+número esperado de filas (el que ya vive en `tests/run_macho_arm64.py`) que las
+dos partes comparen. Es un incremento propio, no de este paquete.
