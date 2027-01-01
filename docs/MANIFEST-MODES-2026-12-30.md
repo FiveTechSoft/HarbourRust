@@ -8,16 +8,33 @@ puerta se corría en un solo modo (el runner instrumenta por defecto con
 completa: la cobertura de ese modo venía de los originales y de sondas sueltas.
 
 `tools/check_manifest_modes.py` lo cierra: corre el manifiesto **dos veces**,
-instrumentado y con `--normal`, y exige
+instrumentado y con `--normal`, y exige, en cada modo
 
-- instrumentado: **0 fallos**;
-- `--normal`: fallos exactamente en el conjunto declarado más abajo, y en
-  ninguno más;
-- el mismo número de filas en los dos modos.
+- que exista la línea de resumen y que su **aritmética cierre**:
+  `passed + líneas FAIL == total`. El runner imprime los totales y las líneas
+  por caso por separado, así que una línea FAIL perdida daría un resumen
+  incompleto que cuadra a simple vista; esta comprobación es la que lo detecta;
+- que no haya **dos líneas FAIL para la misma fila** (colapsarían en un conjunto
+  y esconderían un fallo duplicado);
+- que el **código de salida** cumpla el contrato del runner: `0` si pasó todo,
+  `1` si falló algún caso, y cualquier otro (`2` es la ruta de error del propio
+  runner) es un fallo de la puerta, no un resultado;
+- que el conjunto de fallos sea **exactamente** el declarado en `--normal`, y
+  vacío en instrumentado;
+- y, entre modos, el mismo número de filas.
 
-La segunda condición es la importante. Si una fila declarada empieza a pasar, la
-puerta también falla: la declaración se quedó vieja y hay que actualizarla. No
-hay lista de exclusiones silenciosa.
+Si una fila declarada empieza a pasar, la puerta también falla: la declaración
+se quedó vieja y hay que actualizarla. No hay lista de exclusiones silenciosa.
+
+## Las reglas de la puerta se prueban
+
+`python3 tools/check_manifest_modes.py --self-test` corre diez casos sintéticos
+contra la lógica de la puerta, sin compilador ni manifiesto: un resumen que no
+cierra, una línea FAIL perdida, una línea FAIL duplicada, un código de salida de
+error del runner, un "pasó todo" con código de fallo, un run sin resumen, un
+fallo no declarado en `--normal`, una fila declarada que ya pasa y dos modos con
+distinto número de filas. Los diez tienen que fallar la puerta; el caso limpio
+tiene que pasarla.
 
 ## Limitación declarada
 
@@ -32,6 +49,7 @@ modos) es un incremento aparte, con su propia evidencia.
 
 ```
 rustc -O tools/run_native_manifest.rs -o work/manifest-runner
+python tools/check_manifest_modes.py --self-test
 python tools/check_manifest_modes.py --compiler ./hbc --runner work/manifest-runner --output work/ci-manifest
 ```
 
@@ -46,6 +64,7 @@ están capturadas todavía.
 
 ## Resultado con este compilador
 
-- instrumentado: **2012 / 2012**, 0 fallos.
+- instrumentado: **2012 / 2012**, 0 fallos, rc 0.
 - `--normal`: **2011 / 2012**, con `t230_registry_guard` como único fallo
-  declarado.
+  declarado, rc 1.
+- `--self-test`: los 10 casos en su sitio.
