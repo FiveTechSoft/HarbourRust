@@ -84,24 +84,49 @@ pub(crate) fn type_expr_call_strfile(id: &str, args: &[Expr], env: &mut [Local],
         return Ok(Ty::Dyn);
     }
     if is_builtin(id,"hb_memoread") {
-        if !CURDIR_LINUX_NATIVE.with(|v|v.get()) || !DECIMAL_LOCAL_PROFILE.with(|v|v.get()) || MACRO_CONTEXT.with(|v|v.get()) {return Err(format!("line {}: hb_MemoRead requires ordinary Linux native",n));}
+        if (!CURDIR_LINUX_NATIVE.with(|v|v.get()) && !super::DIRMAKE_WIN.with(|v|v.get())) || super::THREADS.with(|v|v.get()) || MACRO_CONTEXT.with(|v|v.get()) {return Err(format!("line {}: MemoRead requires native Linux or Windows without threads or macros",n));}
         if args.len()!=1 {return Err(format!("line {}: hb_MemoRead requires one typed string path in this increment",n));}
         if !matches!(type_expr(&args[0],env,sigs,n)?,Ty::Str|Ty::StrOwn) {return Err(format!("line {}: hb_MemoRead requires one typed string path in this increment",n));}
         return Ok(Ty::StrOwn);
     }
+    if is_builtin(id,"ferase") || is_builtin(id,"frename") || is_builtin(id,"dirremove") || is_builtin(id,"dirchange") {
+        if (!CURDIR_LINUX_NATIVE.with(|v|v.get()) && !super::DIRMAKE_WIN.with(|v|v.get())) || super::THREADS.with(|v|v.get()) {return Err(format!("line {}: file administration requires native Linux or Windows without threads",n));}
+        if args.len()!=if is_builtin(id,"frename"){2}else{1} {return Err(format!("line {}: invalid file administration arity",n));}
+        for a in args {if !matches!(type_expr(a,env,sigs,n)?,Ty::Str|Ty::StrOwn){return Err(format!("line {}: typed path required",n));} apply_moves(a,env,sigs,false);}
+        return Ok(Ty::I64);
+    }
+    if is_builtin(id,"hb_flock") || is_builtin(id,"hb_funlock") {
+        if (!super::DIRMAKE_WIN.with(|v|v.get()) && !CURDIR_LINUX_NATIVE.with(|v|v.get())) || super::THREADS.with(|v|v.get()) {return Err(format!("line {}: region locks require native Linux or Windows without threads",n));}
+        if args.len()!=3 {return Err(format!("line {}: region locks require handle, offset, length",n));}
+        for (i,a) in args.iter().enumerate() {let t=type_expr(a,env,sigs,n)?; if t!=Ty::I64 && !(i==0 && t==Ty::Dyn && matches!(a,Expr::Var(_))) {return Err(format!("line {}: integer lock arguments required",n));} apply_moves(a,env,sigs,false);}
+        return Ok(Ty::Bool);
+    }
+    if is_builtin(id,"fseek") || is_builtin(id,"fcommit") {
+        if !CURDIR_LINUX_NATIVE.with(|v|v.get()) && !super::DIRMAKE_WIN.with(|v|v.get()) {return Err(format!("line {}: FSeek/FCommit require native Linux or Windows",n));}
+        let seek=is_builtin(id,"fseek");
+        if (seek && !(args.len()==2 || args.len()==3)) || (!seek && args.len()!=1) {return Err(format!("line {}: invalid file positioning argument count",n));}
+        for (i,a) in args.iter().enumerate() {
+            let t=type_expr(a,env,sigs,n)?;
+            if t!=Ty::I64 && !(i==0 && t==Ty::Dyn && matches!(a,Expr::Var(_))) {return Err(format!("line {}: integer file positioning arguments required",n));}
+            apply_moves(a,env,sigs,false);
+        }
+        return Ok(if seek {Ty::I64} else {Ty::Dyn});
+    }
     if ["fcreate","fopen","fwrite","fclose","freadstr"].iter().any(|b|is_builtin(id,b)) {
-        if !CURDIR_LINUX_NATIVE.with(|v|v.get()) { return Err(format!("line {}: typed file I/O is measured only on ordinary Linux",n)); }
+        let win = super::DIRMAKE_WIN.with(|v|v.get());
+        let win_basic = win && ["fcreate","fopen","fclose","fwrite","freadstr"].iter().any(|b|is_builtin(id,b));
+        if !CURDIR_LINUX_NATIVE.with(|v|v.get()) && !win_basic { return Err(format!("line {}: typed file I/O is measured only on ordinary Linux",n)); }
         let two=is_builtin(id,"fwrite")||is_builtin(id,"freadstr");
-        let readwrite = is_builtin(id,"fopen") && matches!(args, [_, Expr::Int(text)] if text.parse::<i64>() == Ok(2));
+        let readwrite = is_builtin(id,"fopen") && matches!(args, [_, Expr::Int(text)] if (text.parse::<i64>() == Ok(2) || (win && text.parse::<i64>().is_ok_and(|m| matches!(m,0|1|16|17|18|32|33|34|48|49|50|64|65|66)))));
         let normal_attr = is_builtin(id,"fcreate") && matches!(args, [_, Expr::Int(text)] if text.parse::<i64>() == Ok(0));
-        if !readwrite && !normal_attr && args.len()!=if two {2} else {1} { return Err(format!("line {}: `{}` supports {} argument(s) in typed file I/O",n,id,if two {2} else {1})); }
+        if !(is_builtin(id,"fopen") && args.len()==2) && !readwrite && !normal_attr && args.len()!=if two {2} else {1} { return Err(format!("line {}: `{}` supports {} argument(s) in typed file I/O",n,id,if two {2} else {1})); }
         for (i,a) in args.iter().enumerate() {
             let t=type_expr(a,env,sigs,n)?;
             let string=(i==0&&(is_builtin(id,"fcreate")||is_builtin(id,"fopen"))) || (i==1&&is_builtin(id,"fwrite"));
             let profile = DECIMAL_LOCAL_PROFILE.with(|v| v.get()) && !MACRO_CONTEXT.with(|v| v.get())
                 && !super::method_results::active() && !shared_local::active() && !IN_BLOCK.with(|v| v.get());
             let method = super::CUR_METHOD_CLASS.with(|v| v.get());
-            let dyn_text = string && t == Ty::Dyn && profile && method >= 0 &&
+            let dyn_text = !win && string && t == Ty::Dyn && profile && method >= 0 &&
                 ((is_builtin(id,"fcreate") && args.len() == 1 && matches!(a, Expr::Var(v)
                     if super::CUR_PARAMS.with(|p| p.borrow().contains(v)) && !static_dyn(v)
                     && env.iter().rev().find(|l| l.name == *v).is_some_and(|l| !l.byref)))

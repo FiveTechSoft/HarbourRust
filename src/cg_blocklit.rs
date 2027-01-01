@@ -123,6 +123,14 @@ pub(crate) fn handles() -> bool {
 /// block's value is its code pointer (8 bytes, Copy). The moved
 /// arm, verbatim.
 pub(crate) fn cg_blocklit_builtin(id: &usize, out: &mut String) {
+    // A scoped event descriptor is stored in its owner's frame.
+    // Its only consumer is the native event registry, which detaches it
+    // before the owner returns. Bit 0 distinguishes it from plain code.
+    if super::gui_native::scoped_event(*id) {
+        let off = super::aview_scratch();
+        out.push_str(&format!("    lea -{}(%rbp), %rax\n    lea hbc_blk_{}(%rip), %r11\n    mov %r11, (%rax)\n    mov %rbp, 8(%rax)\n    or $1, %rax\n", off, id));
+        return;
+    }
     // The block's value is its code pointer (8 bytes, Copy).
     out.push_str(&format!("    lea hbc_blk_{}(%rip), %rax\n", id));
 }

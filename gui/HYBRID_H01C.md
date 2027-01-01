@@ -1,0 +1,1 @@
+H01C: recovery modal UI only. Requires H01B_fix03. No tokens, account lookup or password changes. All channels report unavailable. Windows compilation and modal regression pending. Use a 410x310 login when recovery is enabled. Existing remember file retained.

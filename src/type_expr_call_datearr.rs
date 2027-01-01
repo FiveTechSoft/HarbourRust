@@ -97,7 +97,9 @@ pub(crate) fn type_expr_call_datearr(id: &str, args: &Vec<Expr>, env: &mut [Loca
         // empty date renders 8 spaces (Harbour DToS(CToD(""))).
         if args.len()!=1 { return Err(format!("line {}: `DToS` takes exactly one argument in this increment",n)); }
         let t=type_expr(&args[0],env,sigs,n)?;
-        if t!=Ty::Date && !(shared_local::active()&&t==Ty::Dyn) {
+        // DBF date cells carry the same guarded tag-11 payload used by the
+        // existing dynamic DToS codegen. Preserve full year when editing.
+        if t!=Ty::Date && !((shared_local::active() || super::DBF_USED.with(|v|v.get()))&&t==Ty::Dyn) {
             return Err(format!("line {}: `DToS` expects a date",n));
         }
         return Ok(Ty::StrOwn);

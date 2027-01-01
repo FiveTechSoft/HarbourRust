@@ -1,0 +1,16 @@
+<!doctype html><html lang="es"><meta charset="utf-8"><title>Escena 3D</title>
+<style>body{margin:0;background:#111b29;color:#f4f7fa;font:14px Segoe UI,sans-serif}header{display:flex;gap:12px;align-items:center;padding:12px;flex-wrap:wrap}button,select{border:1px solid #7297ad;border-radius:4px;background:#233a4c;color:#fff;padding:6px}canvas{display:block;width:100%;height:calc(100vh - 90px);min-height:160px;touch-action:none}footer{padding:8px 12px;color:#bfd2df;font-size:12px}</style>
+<header><strong>Escena 3D</strong><button id="rotate">Pausar</button><label>Objeto <select id="shape"><option value="cube">Cubo</option><option value="pyramid">Pirámide</option></select></label><label>Zoom <input id="zoom" type="range" min="1" max="3" step=".05" value="1.6"></label></header><canvas id="c"></canvas><footer>Geometría procedural, proyección en perspectiva y caras ordenadas por profundidad. Arrastra para orbitar.</footer>
+<script>
+const c=document.querySelector('#c'),g=c.getContext('2d'),sel=document.querySelector('#shape'),zoom=document.querySelector('#zoom'),button=document.querySelector('#rotate');
+let ax=.4,ay=.6,auto=true,drag=null,last=0;
+const objects={cube:{v:[[-1,-1,-1],[1,-1,-1],[1,1,-1],[-1,1,-1],[-1,-1,1],[1,-1,1],[1,1,1],[-1,1,1]],f:[[0,1,2,3],[4,7,6,5],[0,4,5,1],[3,2,6,7],[0,3,7,4],[1,5,6,2]]},pyramid:{v:[[-1,-1,-1],[1,-1,-1],[1,-1,1],[-1,-1,1],[0,1.35,0]],f:[[0,3,2,1],[0,1,4],[1,2,4],[2,3,4],[3,0,4]]}};
+const colors=['#5475af','#54b6c6','#327691','#b4d5db','#40949b','#d9a85b'];
+function render(){let r=c.getBoundingClientRect(),d=devicePixelRatio||1,w=r.width,h=r.height;if(c.width!==Math.round(w*d)||c.height!==Math.round(h*d)){c.width=Math.round(w*d);c.height=Math.round(h*d)}g.setTransform(d,0,0,d,0,0);g.clearRect(0,0,w,h);let a=Math.cos(ax),b=Math.sin(ax),u=Math.cos(ay),v=Math.sin(ay),scale=Math.min(w,h)*Number(zoom.value)*.34,o=objects[sel.value];
+let p=o.v.map(([x,y,z])=>{let X=x*u+z*v,Z=z*u-x*v,Y=y*a-Z*b,D=Z*a+y*b,q=scale/(4-D);return [w/2+X*q,h/2-Y*q,D]});
+let faces=o.f.map((f,i)=>({f,i,z:f.reduce((s,j)=>s+p[j][2],0)/f.length})).sort((x,y)=>x.z-y.z);
+for(let {f,i} of faces){g.beginPath();f.forEach((j,k)=>k?g.lineTo(p[j][0],p[j][1]):g.moveTo(p[j][0],p[j][1]));g.closePath();g.fillStyle=colors[i];g.fill();g.strokeStyle='#e9f2f8';g.lineWidth=1.3;g.stroke()}}
+function tick(t){if(last&&auto&&!drag)ay+=Math.min(t-last,50)*.0008;last=t;render();requestAnimationFrame(tick)}requestAnimationFrame(tick);
+window.hrSceneSetObject=(n)=>{if(!Object.prototype.hasOwnProperty.call(objects,n))return false;sel.value=n;return true};window.hrSceneOrbit=(x,y)=>{if(![x,y].every(Number.isFinite))return false;ax=x;ay=y;auto=false;button.textContent='Girar';return true};
+button.onclick=()=>{auto=!auto;button.textContent=auto?'Pausar':'Girar'};c.addEventListener('pointerdown',e=>{drag=[e.clientX,e.clientY,ax,ay];c.setPointerCapture(e.pointerId)});c.addEventListener('pointermove',e=>{if(!drag)return;ay=drag[3]+(e.clientX-drag[0])*.01;ax=drag[2]+(e.clientY-drag[1])*.01});c.addEventListener('pointerup',()=>drag=null);c.addEventListener('pointercancel',()=>drag=null)
+</script></html>

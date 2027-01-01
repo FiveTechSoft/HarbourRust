@@ -173,7 +173,7 @@ pub(crate) fn type_expr_call_jsoncurdir(id: &str, args: &Vec<Expr>, env: &mut [L
         return Ok(Ty::Date);
     }
     if ["hb_flink","hb_flinksym","hb_flinkread","hb_memowrit","hb_dircreate","ferror"].iter().any(|b|is_builtin(id,b)) {
-        if !CURDIR_LINUX_NATIVE.with(|v|v.get()) || THREADS.with(|v|v.get()) {return Err(format!("line {}: Linux filesystem links/FError are measured only on ordinary Linux",n));}
+        if (!CURDIR_LINUX_NATIVE.with(|v|v.get()) && !((is_builtin(id,"ferror") || is_builtin(id,"hb_memowrit")) && super::DIRMAKE_WIN.with(|v|v.get()))) || THREADS.with(|v|v.get()) {return Err(format!("line {}: Linux filesystem links/FError are measured only on ordinary Linux",n));}
         let valid=if is_builtin(id,"ferror"){args.is_empty()}else if is_builtin(id,"hb_flinkread")||is_builtin(id,"hb_dircreate"){args.len()<=1}else if is_builtin(id,"hb_memowrit"){args.len()==2}else{args.is_empty()||args.len()==2};
         if !valid {return Err(format!("line {}: filesystem link builtin arity is outside the measured subset",n));}
         for a in args {if !matches!(type_expr(a,env,sigs,n)?,Ty::Str|Ty::StrOwn){return Err(format!("line {}: filesystem link builtin requires typed strings",n));}apply_moves(a,env,sigs,false);}
@@ -243,8 +243,8 @@ pub(crate) fn type_expr_call_jsoncurdir(id: &str, args: &Vec<Expr>, env: &mut [L
         return Ok(Ty::Bool);
     }
     if id=="hbc_set_deleted" || is_builtin(id,"set") && matches!(args.first(),Some(Expr::Int(v))if v=="11") {
-        // MEMO-2: SET DELETED (selector 11) over the DBF runtime; Linux only (the Windows blob has no such entry).
-        if !DBF_USED.with(|v|v.get()) || DBF_WINDOWS.with(|v|v.get()) || MACRO_CONTEXT.with(|v|v.get()) || args.len()>2 || args.is_empty() {return Err(format!("line {}: SET DELETED is supported after a DBF open, on the Linux target, without macros only",n));}
+        // Selector 11 is exported by both native DBF blobs.
+        if !DBF_USED.with(|v|v.get()) || super::hb_rdd() || MACRO_CONTEXT.with(|v|v.get()) || args.len()>2 || args.is_empty() {return Err(format!("line {}: SET DELETED is supported after a native DBF operation without macros only",n));}
         let value=if id=="hbc_set_deleted" {args.first()}else{args.get(1)};
         if value.map_or(false,|a|!matches!(a,Expr::Log(_)|Expr::Nil)){return Err(format!("line {}: Set DELETED accepts literal logical or NIL only",n));}
         return Ok(Ty::Bool);
@@ -302,7 +302,7 @@ pub(crate) fn type_expr_call_jsoncurdir(id: &str, args: &Vec<Expr>, env: &mut [L
         return Ok(if id=="file" {Ty::Bool}else{Ty::Dyn});
     }
     if is_builtin(id,"curdir") {
-        if !CURDIR_LINUX_NATIVE.with(|v| v.get()) && !MACHO_MODE.with(|v| v.get()) && !super::LLVM_PRINT_CURDIR.with(|v|v.get()) {
+        if !CURDIR_LINUX_NATIVE.with(|v| v.get()) && !MACHO_MODE.with(|v| v.get()) && !super::LLVM_PRINT_CURDIR.with(|v|v.get()) && !DIRMAKE_WIN.with(|v|v.get()) {
             return Err(format!("line {}: CurDir is measured only on the ordinary Linux backend in this increment", n));
         }
         if args.len() > 1 || args.iter().any(|a| !matches!(a, Expr::Str(_) | Expr::Nil)) {

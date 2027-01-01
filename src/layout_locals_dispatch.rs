@@ -157,8 +157,8 @@ for (si, s) in stmts.iter().enumerate() {
             *frame += size_of(t);
             env.push(CgLocal { name: id.clone(), ty: t, off: *frame });
             if t==Ty::AView && optional_empty::selected_local(&CUR_FN.with(|c|c.borrow().clone()),id,stmts){darr_slots.push((*frame,10));}
-            if matches!(t, Ty::DArr | Ty::DArrU | Ty::DArr2 | Ty::DArr3 | Ty::DArr4 | Ty::DArrS | Ty::StrOwn | Ty::Hash | Ty::Dyn | Ty::DArrDyn | Ty::Obj(_)) {
-                darr_slots.push((*frame, if t == Ty::Dyn { 7 } else if t == Ty::Hash { 2 } else if t == Ty::DArr3 { 3 } else if t == Ty::DArr4 { 6 } else if t == Ty::DArrS { 4 } else if t == Ty::StrOwn { 5 } else if t == Ty::DArrDyn { 8 } else if matches!(t, Ty::Obj(_)) { 9 } else { (t == Ty::DArr2) as u8 }));
+            if matches!(t, Ty::DArr | Ty::DArrU | Ty::DArr2 | Ty::DArr3 | Ty::DArr4 | Ty::DArrS | Ty::StrOwn | Ty::Hash | Ty::Dyn | Ty::DArrDyn | Ty::DArrObj(_) | Ty::Obj(_)) {
+                darr_slots.push((*frame, if t == Ty::Dyn { 7 } else if t == Ty::Hash { 2 } else if t == Ty::DArr3 { 3 } else if t == Ty::DArr4 { 6 } else if t == Ty::DArrS { 4 } else if t == Ty::StrOwn { 5 } else if t == Ty::DArrDyn { 8 } else if matches!(t, Ty::DArrObj(_)) { 11 } else if matches!(t, Ty::Obj(_)) { 9 } else { (t == Ty::DArr2) as u8 }));
                 slot_names.insert(*frame, id.clone());
             }
         }
@@ -166,11 +166,12 @@ for (si, s) in stmts.iter().enumerate() {
             // Replicate the checker's element-type pinning so later
             // expr_ty lookups and the epilogue agree with it.
             let vt = expr_ty::expr_ty(e, env, sigs);
+            let descriptor=super::mixed_row_cg(e,env,sigs);
             let mut flip = None;
             if let Some(v) = env.iter_mut().find(|v| v.name == *id) {
                 if v.ty == Ty::DArrU {
-                    v.ty = if matches!(vt, Ty::DArr | Ty::DArrU) { Ty::DArr2 } else if matches!(vt, Ty::Str | Ty::StrOwn) { Ty::DArrS } else { Ty::DArr };
-                    flip = Some((v.off, if v.ty == Ty::DArr2 { 1 } else if v.ty == Ty::DArrS { 4 } else { 0 }));
+                    v.ty = if let Ty::Obj(ci) = vt { Ty::DArrObj(ci) } else if descriptor || matches!(vt, Ty::DArr | Ty::DArrU) { Ty::DArr2 } else if matches!(vt, Ty::Str | Ty::StrOwn) { Ty::DArrS } else { Ty::DArr };
+                    flip = Some((v.off, if matches!(v.ty, Ty::DArrObj(_)) { 11 } else if v.ty == Ty::DArr2 { 1 } else if v.ty == Ty::DArrS { 4 } else { 0 }));
                 }
             }
             if let Some((off, deep)) = flip {

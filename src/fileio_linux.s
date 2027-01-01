@@ -223,3 +223,163 @@ hbc_fileio_read:
     pop %rbx
     pop %rbp
     ret
+
+# Linux x86-64 lseek and fsync.
+hbc_fileio_seek:
+    mov $8, %eax
+    syscall
+    call hbc_ferror_set_result
+    test %rax, %rax
+    jns .Lfil_seek_done
+    mov $-1, %rax
+.Lfil_seek_done:
+    xor %edx, %edx
+    ret
+hbc_fileio_commit:
+    mov $74, %eax
+    syscall
+    call hbc_ferror_set_result
+    xor %eax, %eax
+    xor %edx, %edx
+    ret
+
+# Typed paths copied into owned C strings by existing helper.
+hbc_fileio_erase:
+    push %rbp
+    mov %rsp,%rbp
+    sub $16,%rsp
+    call hbc_flink_cstr
+    mov %rax,(%rsp)
+    mov %rax,%rsi
+    mov $-100,%edi
+    xor %edx,%edx
+    mov $263,%eax
+    syscall
+    call hbc_ferror_set_result
+    mov %rax,8(%rsp)
+    mov (%rsp),%rdi
+    call hbc_freestr
+    mov 8(%rsp),%rax
+    jmp .Lfil_admin_done
+hbc_fileio_rename:
+    push %rbp
+    mov %rsp,%rbp
+    sub $48,%rsp
+    mov %rdx,16(%rsp)
+    mov %rcx,24(%rsp)
+    call hbc_flink_cstr
+    mov %rax,(%rsp)
+    mov 16(%rsp),%rdi
+    mov 24(%rsp),%rsi
+    call hbc_flink_cstr
+    mov %rax,8(%rsp)
+    mov %rax,%r10
+    mov (%rsp),%rsi
+    mov $-100,%edi
+    mov $-100,%edx
+    mov $1,%r8d
+    mov $316,%eax
+    syscall
+    call hbc_ferror_set_result
+    mov %rax,32(%rsp)
+    mov (%rsp),%rdi
+    call hbc_freestr
+    mov 8(%rsp),%rdi
+    call hbc_freestr
+    mov 32(%rsp),%rax
+.Lfil_admin_done:
+    test %rax,%rax
+    jns .Lfil_admin_ok
+    mov $-1,%rax
+.Lfil_admin_ok:
+    xor %edx,%edx
+    leave
+    ret
+
+hbc_fileio_dirremove:
+    push %rbp
+    mov %rsp,%rbp
+    sub $16,%rsp
+    call hbc_flink_cstr
+    mov %rax,(%rsp)
+    mov %rax,%rdi
+    mov $84,%eax
+    syscall
+    call hbc_ferror_set_result
+    mov %rax,8(%rsp)
+    mov (%rsp),%rdi
+    call hbc_freestr
+    mov 8(%rsp),%rax
+    jmp .Lfil_admin_done
+
+hbc_fileio_dirchange:
+    push %rbp
+    mov %rsp,%rbp
+    sub $16,%rsp
+    call hbc_flink_cstr
+    mov %rax,(%rsp)
+    mov %rax,%rdi
+    mov $80,%eax
+    syscall
+    call hbc_ferror_set_result
+    mov %rax,8(%rsp)
+    mov (%rsp),%rdi
+    call hbc_freestr
+    mov 8(%rsp),%rax
+    jmp .Lfil_admin_done
+
+# Harbour access modes, Linux x86-64. Deny-sharing modes are not emulated.
+hbc_fileio_open_mode:
+    cmp $2,%rdx
+    jbe .Lfil_mode_ok
+    cmp $64,%rdx
+    jb .Lfil_mode_bad
+    cmp $66,%rdx
+    ja .Lfil_mode_bad
+    sub $64,%edx
+.Lfil_mode_ok:
+    jmp hbc_fileio_open
+.Lfil_mode_bad:
+    mov $-22,%rax
+    call hbc_ferror_set_result
+    mov $-1,%rax
+    xor %edx,%edx
+    ret
+
+# Linux OFD locks: independent open descriptions, nonblocking, 64-bit.
+hbc_fileio_lock:
+    mov $1,%eax
+    jmp .Lfil_region
+hbc_fileio_unlock:
+    mov $2,%eax
+.Lfil_region:
+    test %rdi,%rdi
+    js .Lfil_region_bad
+    test %rsi,%rsi
+    js .Lfil_region_bad
+    test %rdx,%rdx
+    jle .Lfil_region_bad
+    mov %rsi,%r10
+    add %rdx,%r10
+    jo .Lfil_region_bad
+    sub $40,%rsp
+    movq $0,(%rsp)
+    mov %ax,(%rsp)
+    mov %rsi,8(%rsp)
+    mov %rdx,16(%rsp)
+    movq $0,24(%rsp)
+    mov %rsp,%rdx
+    mov $37,%esi
+    mov $72,%eax
+    syscall
+    add $40,%rsp
+    jmp .Lfil_region_result
+.Lfil_region_bad:
+    mov $-22,%rax
+.Lfil_region_result:
+    call hbc_ferror_set_result
+    test %rax,%rax
+    sete %al
+    movzbl %al,%eax
+    xor %edx,%edx
+    ret

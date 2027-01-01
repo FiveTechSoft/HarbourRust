@@ -33,6 +33,7 @@ def main():
     ap.add_argument('--harbour', required=True, help='Harbour 3.2 mingw64 install dir')
     ap.add_argument('--mingw-bin', required=True, help='MinGW-w64 bin dir (gcc.exe)')
     ap.add_argument('--output', help='evidence directory (default: temporary)')
+    ap.add_argument('--fixture-only', action='store_true', help='build the pristine Harbour DBF/NTX/CDX fixture without running differential programs')
     a = ap.parse_args()
     hb = Path(a.harbour)
     gcc = Path(a.mingw_bin) / 'gcc.exe'
@@ -72,6 +73,9 @@ def main():
     assert (out / 'ixwrite.ntx').exists(), 'fixture builder must leave the NTX'
     assert (out / 'ixw_tag.cdx').exists(), 'fixture builder must leave the CDX bag'
     pristine = {n: (out / n).read_bytes() for n in ('ixwrite.dbf', 'ixwrite.ntx', 'ixw_cdx.dbf', 'ixw_tag.cdx')}
+    if a.fixture_only:
+        print(f'PASS Harbour index fixture; evidence in {out}')
+        return 0
     def restore():
         for n, b in pristine.items(): (out / n).write_bytes(b)
     alert = re.compile(rb'Error [^\n]*\(Quit[^)]*\) $')
@@ -101,7 +105,9 @@ def main():
     # and D7b CDX rows (c01-c02, ixw_cdx.dbf + ixw_tag.cdx); hb_build picks the
     # correct REQUEST per source. Aliases in CDX rows are unrelated to the file
     # stem (the oracle's autoopen reserves the stem alias).
-    print(f'differential progs: {len(progs)} (4 NTX + 2 CDX); evidence in {out}')
+    ntx_count = sum(p.stem.startswith('i') for p in progs)
+    cdx_count = sum(p.stem.startswith('c') for p in progs)
+    print(f'differential progs: {len(progs)} ({ntx_count} NTX + {cdx_count} CDX); evidence in {out}')
     return 1 if bad else 0
 
 

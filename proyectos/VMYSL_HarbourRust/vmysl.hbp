@@ -1,0 +1,9 @@
+vmysl
+menu
+conexion
+visor
+[modules]
+login
+../../gui/classes
+../../gui/adoconnection
+../../gui/adoclasses

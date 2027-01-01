@@ -5,7 +5,7 @@ All generation happens during development, never when hbc compiles a program.
 from pathlib import Path
 import subprocess,re,json,hashlib
 root=Path(__file__).resolve().parents[1]
-flags=['-std=c99','-O2','-S','-ffreestanding','-fno-builtin','-fno-stack-protector','-fno-pic','-fno-pie','-fno-asynchronous-unwind-tables','-fno-unwind-tables','-fno-ident','-mno-red-zone','-fno-jump-tables','-Wall','-Wextra','-Werror','-Wno-misleading-indentation']
+flags=['-std=c99','-O2','-S','-ffreestanding','-fno-builtin','-fno-merge-constants','-fno-stack-protector','-fno-pic','-fno-pie','-fno-asynchronous-unwind-tables','-fno-unwind-tables','-fno-ident','-mno-red-zone','-fno-jump-tables','-Wall','-Wextra','-Werror','-Wno-misleading-indentation']
 # Additional flags: no builtin helpers, no synchronous unwind tables/ident,
 # no red-zone reliance while sharing a runtime, strict warnings. We deliberately
 # keep ordinary integer/floating ABI conventions, with no architecture tuning.
@@ -24,6 +24,27 @@ def _resolve_set8(s):
     def repl(m):
         return m.group(3)+m.group(4)+m.group(1)+':\n'+m.group(5)
     s2=pat.sub(repl,s)
+    # GCC can give identical constants two labels. Resolve exact aliases.
+    alias=re.compile(r'^\s*\.set\s+(\.[\w.$]+),(\.[\w.$]+)\s*$',re.M)
+    while (m:=alias.search(s2)):
+        a,b=m.groups();s2=s2[:m.start()]+s2[m.end():]
+        s2=re.sub(r'(?<![\w.$])'+re.escape(a)+r'(?![\w.$])',b,s2)
+    # Materialize offset aliases at exact directive boundaries (GCC
+    # can merge 4-byte values into a byte pool). No arithmetic .set in hbc.
+    offset_alias=re.compile(r'^\s*\.set\s+(\.[\w.$]+),(\.[\w.$]+)\+(\d+)[ \t]*$',re.M)
+    while (m:=offset_alias.search(s2)):
+        a,b,offset=m.groups();offset=int(offset)
+        s2=s2[:m.start()]+s2[m.end():]
+        anchor=re.search(r'^'+re.escape(b)+r':\n',s2,re.M)
+        assert anchor, b
+        pos=anchor.end();remaining=offset
+        while remaining:
+            line=re.match(r'\s*\.(byte|word|short|long|quad)\s+([^\n]+)\n',s2[pos:])
+            assert line, (a,b,remaining)
+            size={'byte':1,'word':2,'short':2,'long':4,'quad':8}[line[1]]*len(line[2].split(','))
+            assert remaining>=size,(a,b,remaining,size)
+            remaining-=size;pos+=line.end()
+        s2=s2[:pos]+a+':\n'+s2[pos:]
     leftover=re.findall(r'^\t\.set\t(\.[A-Za-z0-9_.$]+),(.+)$',s2,re.M)
     bad=[(a,b) for a,b in leftover if not re.fullmatch(r'-?\d+',b.strip())]
     assert not bad,f"unresolved .set expressions: {bad}"

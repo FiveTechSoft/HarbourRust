@@ -90,6 +90,18 @@ pub(crate) fn handles(id: &str) -> bool {
 /// Codegen for `HB_FLINK` and family: the moved arm, verbatim.
 pub(crate) fn cg_hb_flink_builtin(id: &str, args: &Vec<Expr>, env: &[CgLocal], sigs: &[Sig], strs: &mut Vec<String>, out: &mut String, target: Target) {
     if THREADS.with(|v|v.get()){eprintln!("error: Linux filesystem links/FError do not support threads in this increment");process::exit(1);}
+    if is_builtin(id,"ferror") && matches!(target,Target::Windows) {out.push_str("    call hbc_fileio_error\n");return;}
+    if is_builtin(id,"hb_memowrit") && matches!(target,Target::Windows) {
+        out.push_str("    sub $64, %rsp\n");
+        for (i,a) in args.iter().enumerate() {
+            cg_value::cg_value(a,env,sigs,strs,out,target);
+            out.push_str(&format!("    mov %rax, {}(%rsp)\n    mov %rdx, {}(%rsp)\n",i*16,i*16+8));
+        }
+        out.push_str("    mov (%rsp), %rdi\n    mov 8(%rsp), %rsi\n    mov 16(%rsp), %rdx\n    mov 24(%rsp), %rcx\n    call hbc_fileio_memowrite\n    mov %rax, 48(%rsp)\n");
+        for (i,a) in args.iter().enumerate() {if expr_ty::expr_ty(a,env,sigs)==Ty::StrOwn&&!matches!(a,Expr::Var(_)){out.push_str(&format!("    mov {}(%rsp), %rdi\n    call hbc_freestr\n",i*16));}}
+        out.push_str("    mov 48(%rsp), %rax\n    xor %edx, %edx\n    add $64, %rsp\n");
+        return;
+    }
     out.push_str("    .globl _start\n");
     if is_builtin(id,"ferror") {out.push_str("    mov hbc_ferror_value(%rip), %rax\n    xor %edx, %edx\n");}
     else if args.is_empty() {

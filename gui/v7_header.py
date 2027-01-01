@@ -1,0 +1,27 @@
+"""Native list-view header subclass, preserving the original notification path."""
+def emit_header(g):
+    emit,pro,call=g['emit'],g['pro'],g['call']
+    names=('SetWindowSubclass','DefSubclassProc','RemoveWindowSubclass')
+    emit('.data\n.align 8\nhrgui_header_ready: .quad 0')
+    for n in names: emit(f'hrgui_header_{n}: .quad 0')
+    emit('.section .rdata,"r"')
+    for n in names: emit(f'hrgui_header_name_{n}: .asciz "{n}"')
+    emit('.text')
+    pro('hrgui_header_install',64)
+    emit('mov %rcx,40(%rsp)\nmov %rdx,48(%rsp)\ncmpq $1,hrgui_header_ready(%rip)\nje .Lheader_install\nlea hrgui_comctl(%rip),%rcx\ncall LoadLibraryA\ntest %rax,%rax\njz .Lheader_install_end\nmov %rax,56(%rsp)')
+    for n in names: emit(f'mov 56(%rsp),%rcx\nlea hrgui_header_name_{n}(%rip),%rdx\ncall GetProcAddress\ntest %rax,%rax\njz .Lheader_install_end\nmov %rax,hrgui_header_{n}(%rip)')
+    emit('movq $1,hrgui_header_ready(%rip)\n.Lheader_install:\nmov 40(%rsp),%rcx\nlea hrgui_header_proc(%rip),%rdx\nmov $7,%r8d\nmov 48(%rsp),%r9\ncall *hrgui_header_SetWindowSubclass(%rip)\n.Lheader_install_end:\nleave\nret')
+    pro('hrgui_header_proc',768)
+    emit('mov %rcx,64(%rsp)\nmov %rdx,72(%rsp)\nmov %r8,80(%rsp)\nmov %r9,88(%rsp)\nmov 48(%rbp),%rax\nmov %rax,96(%rsp)\nmov 56(%rbp),%rax\nmov %rax,104(%rsp)\ncmp $130,%edx\njne .Lheader_notify\nlea hrgui_header_proc(%rip),%rdx\nmov 96(%rsp),%r8\ncall *hrgui_header_RemoveWindowSubclass(%rip)\njmp .Lheader_default\n.Lheader_notify:\ncmp $78,%edx\njne .Lheader_default\ntest %r9,%r9\njz .Lheader_default\ncmpl $-12,16(%r9)\njne .Lheader_default\nmov $4127,%edx\nxor %r8d,%r8d\nxor %r9d,%r9d')
+    call('SendMessageW')
+    emit('mov 88(%rsp),%r9\ncmp (%r9),%rax\njne .Lheader_default\nmov %rax,112(%rsp)\nmov 104(%rsp),%rcx\ncall hrgui_theme_effective\ncmp $1,%rax\njb .Lheader_default\ncmp $5,%rax\nje .Lheader_theme_ok\ncmp $3,%rax\nja .Lheader_default\n.Lheader_theme_ok:\nmov %rax,120(%rsp)\nmov 88(%rsp),%r9\ncmpl $1,24(%r9)\nje .Lheader_pre\ncmpl $0x10001,24(%r9)\njne .Lheader_default\ncall hrgui_paint_init\ntest %eax,%eax\njz .Lheader_default')
+    # HDITEMW: mask, cxy, pszText, hbm, cchTextMax, fmt. Retrieve live caption and alignment.
+    emit('lea 128(%rsp),%r10\nmovq $6,(%r10)\nlea 224(%rsp),%rax\nmov %rax,8(%r10)\nmovq $0,16(%r10)\nmovq $256,24(%r10)\nmovw $0,224(%rsp)\nmov 88(%rsp),%rax\nmov 56(%rax),%r8\nmov 112(%rsp),%rcx\nmov $4619,%edx\nmov %r10,%r9')
+    call('SendMessageW')
+    emit('test %eax,%eax\njz .Lheader_default\nmovw $0,734(%rsp)\nmov 88(%rsp),%rax\nmov 32(%rax),%rcx\nmov %rcx,160(%rsp)\ncall *hrgui_paint_SaveDC(%rip)\ntest %eax,%eax\njz .Lheader_default\nmov %eax,168(%rsp)')
+    for stock in (18,19): emit(f'mov ${stock},%ecx\ncall *hrgui_paint_GetStockObject(%rip)\nmov %rax,%rdx\nmov 160(%rsp),%rcx\ncall *hrgui_paint_SelectObject(%rip)')
+    emit('mov 64(%rsp),%rcx\nmov $49,%edx\nxor %r8d,%r8d\nxor %r9d,%r9d');call('SendMessageW')
+    emit('test %rax,%rax\njz .Lheader_font_done\nmov %rax,%rdx\nmov 160(%rsp),%rcx\ncall *hrgui_paint_SelectObject(%rip)\n.Lheader_font_done:')
+    emit('mov $0xe5464f,%edx\ncmpq $5,120(%rsp)\nje .Lheader_color\nmov $0x8a5228,%edx\ncmpq $3,120(%rsp)\njne .Lheader_color\nmov $0x504038,%edx\n.Lheader_color:\nmov %edx,176(%rsp)\nmov 160(%rsp),%rcx\ncall *hrgui_paint_SetDCBrushColor(%rip)\nmov 160(%rsp),%rcx\nmov 176(%rsp),%edx\ncall *hrgui_paint_SetDCPenColor(%rip)\nmov 88(%rsp),%rax\nmov 160(%rsp),%rcx\nmov 40(%rax),%edx\nmov 44(%rax),%r8d\nmov 48(%rax),%r9d\nmovslq 52(%rax),%rax\nmov %rax,32(%rsp)\nmovq $1,40(%rsp)\nmovq $1,48(%rsp)\ncall *hrgui_paint_RoundRect(%rip)\nmov 160(%rsp),%rcx\nmov $1,%edx\ncall *hrgui_paint_SetBkMode(%rip)\nmov 160(%rsp),%rcx\nmov $0xffffff,%edx\ncall *hrgui_paint_SetTextColor(%rip)\nmov 88(%rsp),%rax\nmov 40(%rax),%r10\nmov %r10,184(%rsp)\nmov 48(%rax),%r10\nmov %r10,192(%rsp)\naddl $5,184(%rsp)\nsubl $5,192(%rsp)\nmov 156(%rsp),%eax\nand $3,%eax\ncmp $1,%eax\njne .Lheader_align_center\nmov $2,%eax\njmp .Lheader_align_done\n.Lheader_align_center:\ncmp $2,%eax\njne .Lheader_align_done\nmov $1,%eax\n.Lheader_align_done:\nor $0x8824,%eax\nmov %rax,32(%rsp)\nmov 160(%rsp),%rcx\nlea 224(%rsp),%rdx\nmov $-1,%r8d\nlea 184(%rsp),%r9')
+    call('DrawTextW')
+    emit('mov 160(%rsp),%rcx\nmov 168(%rsp),%edx\ncall *hrgui_paint_RestoreDC(%rip)\nmov $4,%eax\nleave\nret\n.Lheader_pre:\nmov $32,%eax\nleave\nret\n.Lheader_default:\nmov 64(%rsp),%rcx\nmov 72(%rsp),%rdx\nmov 80(%rsp),%r8\nmov 88(%rsp),%r9\ncall *hrgui_header_DefSubclassProc(%rip)\nleave\nret')

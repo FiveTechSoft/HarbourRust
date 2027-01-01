@@ -202,7 +202,10 @@ def main():
     check('holder-X: hbc aborts at the open (win32 error 32)', g[0] != 0 and not g[1].strip() and b'win32 error 32' in g[2], g)
     g = res['hbc', 'r2']
     check('r2: Harbour reads the structural bag', res['harbour', 'r2'][0] == 0, res['harbour', 'r2'])
-    check('r2: hbc refuses an index on a shared open', g[0] != 0 and b'structural CDX on a shared=.T. open' in g[2], g)
+    if pristine['shc.dbf'][28] & 1:
+        same('r2: marked structural bag opens read-only (V0013)', res['harbour', 'r2'], g)
+    else:
+        check('r2: unmarked shared bag remains rejected', g[0] != 0 and b'structural CDX on a shared=.T. open' in g[2], g)
     for k, v in sorted(res.items()):
         (out / ('%s.%s.txt' % k)).write_text(repr(v) + '\n')
     print(('%d failure(s)' % bad) if bad else 'ALL PASS', '; evidence in', out)

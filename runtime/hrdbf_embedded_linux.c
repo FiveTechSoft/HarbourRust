@@ -21,3 +21,9 @@
 #include "hrcdx.c"
 #include "hrntx_file_linux.c"
 #include "hrdbf_app.c"
+
+// Internal SysV pair return matches metadata code generation (RAX/RDX).
+// The actual C layout, rather than a stale workarea stride, selects the field.
+hrdbf_metadata_pair hrdbf_app_metadata(uint64_t ordinal,unsigned operation){
+ return hrdbf_app_fieldmeta(ordinal,operation);
+}

@@ -124,6 +124,8 @@ static SET: &[(&str, &str, V)] = &[
 ];
 
 static DBINFO: &[(&str, &str, V)] = &[
+    ("RDDI_ISDBF", "", V::N(1)), ("RDDI_TABLEEXT", "", V::N(5)), ("RDDI_ORDBAGEXT", "", V::N(7)),
+    ("RDDI_LOCAL", "", V::N(10)), ("RDDI_REMOTE", "", V::N(11)), ("RDDI_LARGEFILE", "", V::N(15)),
     ("DBI_ISDBF", "", V::N(1)), ("DBI_", "CANPUTREC", V::N(2)), ("DBI_", "GETHEADERSIZE", V::N(3)), ("DBI_", "LASTUPDATE", V::N(4)),
     ("DBI_", "GETDELIMITER", V::N(5)), ("DBI_", "SETDELIMITER", V::N(6)), ("DBI_", "GETRECSIZE", V::N(7)), ("DBI_", "GETLOCKARRAY", V::N(8)),
     ("DBI_TABLEEXT", "", V::N(9)), ("DBI_FULLPATH", "", V::N(10)), ("DBI_ISFLOCK", "", V::N(20)), ("DBI_", "CHILDCOUNT", V::N(22)),
@@ -134,7 +136,7 @@ static DBINFO: &[(&str, &str, V)] = &[
     ("DBI_RDD_", "VERSION", V::N(102)), ("DBI_CODEPAGE", "", V::N(147)), ("DBI_TRANSREC", "", V::N(148)), ("DBI_", "SETHEADER", V::N(149)),
     ("DBI_USER", "", V::N(1000)), ("DBI_ROLLBACK", "", V::N(130)), ("DBI_TRIGGER", "", V::N(138)), ("DBI_ENCRYPT", "", V::N(140)),
     ("DBI_DECRYPT", "", V::N(141)), ("DBI_MEMOTYPE", "", V::N(133)), ("DBI_", "TABLETYPE", V::N(136)), ("DBI_PASSWORD", "", V::N(131)),
-    ("DBI_", "ISENCRYPTED", V::N(132)), ("DBI_", "LOCKSCHEME", V::N(128)), ("DBOI_", "CONDITION", V::N(1)), ("DBOI_", "EXPRESSION", V::N(2)),
+    ("DBI_", "ISENCRYPTED", V::N(132)), ("DBI_", "LOCKSCHEME", V::N(128)), ("DBI_ISREADONLY", "", V::N(129)), ("DBOI_", "CONDITION", V::N(1)), ("DBOI_", "EXPRESSION", V::N(2)),
     ("DBOI_", "POSITION", V::N(3)), ("DBOI_RECNO", "", V::N(4)), ("DBOI_NAME", "", V::N(5)), ("DBOI_NUMBER", "", V::N(6)),
     ("DBOI_BAGNAME", "", V::N(7)), ("DBOI_BAGEXT", "", V::N(8)), ("DBOI_", "ORDERCOUNT", V::N(9)), ("DBOI_", "FILEHANDLE", V::N(10)),
     ("DBOI_ISCOND", "", V::N(11)), ("DBOI_ISDESC", "", V::N(12)), ("DBOI_UNIQUE", "", V::N(13)), ("DBOI_", "FULLPATH", V::N(20)),
@@ -215,6 +217,7 @@ fn compose(rows: &[(&str, &str, V)]) -> String {
 pub fn builtin_header(name: &str) -> Option<String> {
     let base = name.rsplit('/').next().unwrap_or(name).to_ascii_lowercase();
     let rows: &[(&str, &str, V)] = match base.as_str() {
+        "hrgui.ch" => return Some(include_str!("../../gui/hrgui.ch").to_owned()),
         "fileio.ch" => FILEIO,
         "directry.ch" => DIRECTRY,
         "error.ch" => ERROR,
@@ -227,6 +230,7 @@ pub fn builtin_header(name: &str) -> Option<String> {
         "dbinfo.ch" => DBINFO,
         "hbgtinfo.ch" => HBGTINFO,
         "dbstruct.ch" => DBSTRUCT,
+        "rddsys.ch" => &[("RDT_FULL", "", V::N(1)), ("RDT_TRANSFER", "", V::N(2))],
         "hbver.ch" => HBVER,
         "hbusrrdd.ch" => HBUSRRDD,
         _ => return None,

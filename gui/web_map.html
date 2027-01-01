@@ -1,0 +1,19 @@
+<!doctype html><html lang="es"><meta charset="utf-8"><title>Mapa de coordenadas</title>
+<style>*{box-sizing:border-box}body{margin:0;background:#f4f7fa;color:#18334a;font:14px Segoe UI,sans-serif}header{padding:12px 16px;display:flex;gap:8px;align-items:center;flex-wrap:wrap}button{border:1px solid #a9bbc9;background:white;color:#18334a;border-radius:5px;padding:6px 10px}canvas{display:block;width:100%;height:calc(100vh - 92px);min-height:180px;background:#e5eef4;touch-action:none}footer{padding:8px 16px;font-size:12px}</style>
+<header><strong>Mapa de coordenadas</strong><button id="zin">+</button><button id="zout">−</button><button id="reset">Restablecer</button><span id="info"></span></header><canvas id="c"></canvas><footer>Cuadrícula geográfica sin cartografía vial. Arrastra para mover; rueda para ampliar. Coordenadas ilustrativas.</footer>
+<script>
+const c=document.querySelector('#c'),g=c.getContext('2d'),info=document.querySelector('#info');
+const pins=[[-109.93,27.49,'Ciudad Obregón'],[-99.13,19.43,'Ciudad de México'],[-110.95,29.07,'Hermosillo'],[-3.70,40.42,'Madrid']];
+let lon=-80,lat=27,z=1,drag=null,w=1,h=1,s=1;
+function render(){let r=c.getBoundingClientRect(),d=devicePixelRatio||1;w=r.width;h=r.height;c.width=Math.round(w*d);c.height=Math.round(h*d);g.setTransform(d,0,0,d,0,0);s=Math.min(w/360,h/180)*z;g.clearRect(0,0,w,h);let x=a=>w/2+(a-lon)*s,y=a=>h/2-(a-lat)*s;
+let step=z>=8?5:z>=3?15:30;g.lineWidth=1;g.strokeStyle='#b4c8d6';g.fillStyle='#557286';g.font='11px Segoe UI';
+for(let a=-180;a<=180;a+=step){g.beginPath();g.moveTo(x(a),y(-90));g.lineTo(x(a),y(90));g.stroke();if(x(a)>4&&x(a)<w-30)g.fillText(a+'°',x(a)+3,15)}
+for(let a=-90;a<=90;a+=step){g.beginPath();g.moveTo(x(-180),y(a));g.lineTo(x(180),y(a));g.stroke();if(y(a)>20&&y(a)<h-6)g.fillText(a+'°',5,y(a)-3)}
+for(let [a,b,name] of pins){let px=x(a),py=y(b);if(px<0||px>w||py<0||py>h)continue;g.beginPath();g.arc(px,py,5,0,Math.PI*2);g.fillStyle='#ce4f35';g.fill();g.fillStyle='#19384e';g.fillText(name,px+8,py-6)}info.textContent='Centro '+lat.toFixed(2)+'°, '+lon.toFixed(2)+'° · '+z.toFixed(1)+'x'}
+function zoom(k){z=Math.max(.6,Math.min(25,z*k));render()}
+document.querySelector('#zin').onclick=()=>zoom(1.3);document.querySelector('#zout').onclick=()=>zoom(1/1.3);document.querySelector('#reset').onclick=()=>{lon=-80;lat=27;z=1;render()};
+c.addEventListener('pointerdown',e=>{drag=[e.clientX,e.clientY,lon,lat];c.setPointerCapture(e.pointerId)});c.addEventListener('pointermove',e=>{if(!drag)return;lon=Math.max(-180,Math.min(180,drag[2]-(e.clientX-drag[0])/s));lat=Math.max(-90,Math.min(90,drag[3]+(e.clientY-drag[1])/s));render()});c.addEventListener('pointerup',()=>drag=null);c.addEventListener('pointercancel',()=>drag=null);c.addEventListener('wheel',e=>{e.preventDefault();zoom(e.deltaY<0?1.15:1/1.15)},{passive:false});window.hrMapSetRegion=(a,b,k)=>{if(![a,b,k].every(Number.isFinite)||Math.abs(a)>180||Math.abs(b)>90||k<.6||k>25)return false;lon=a;lat=b;z=k;render();return true};
+window.hrMapAddPin=(a,b,name)=>{if(![a,b].every(Number.isFinite)||Math.abs(a)>180||Math.abs(b)>90||typeof name!=='string'||name.length>120||pins.length>=500)return false;pins.push([a,b,name]);render();return true};
+window.hrMapClearPins=()=>{pins.length=0;render();return true};
+addEventListener('resize',render);render();
+</script></html>

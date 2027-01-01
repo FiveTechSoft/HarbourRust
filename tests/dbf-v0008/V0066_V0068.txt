@@ -1,0 +1,54 @@
+HarbourRust | V0066 a V0068 | Base V0056 con V0063 a V0065 aplicadas
+
+Usar copias desechables hasta validar archivos reales con Visual FoxPro.
+Las pruebas incluidas generan los datos en carpetas temporales.
+
+V0066. Actualización limitada, experimental
+El modo habitual DBFCDX conserva la apertura de Visual FoxPro en solo lectura.
+Para actualizar una tabla libre VFP 0x30 sin índices ni memos, usar el literal
+HRVFP, exclusivo y con escritura explícita. Ejemplo sobre una copia de prueba
+que tenga NAME de tipo C y NUM de tipo I en los dos primeros campos
+
+   dbUseArea(.T.,"HRVFP","copia.dbf","PRUEBA",.F.,.F.)
+   dbGoTo(1)
+   FieldPut(1,"BETA")
+   FieldPut(2,-17)
+   dbCommit()
+   dbCloseAll()
+
+HRVFP es una opción propia de HarbourRust para dbUseArea. No se registra
+como RDD predeterminado. Los cambios con FieldPut se escriben por registro,
+sin transacción entre llamadas. Se conserva la cabecera, incluida su fecha.
+Se admiten campos C, I, N, L y D. No se habilitan altas, bajas, PACK, ZAP,
+archivos vinculados a DBC ni índices. Se rechazan los indicadores de tabla
+y archivos hermanos CDX, IDX y NTX del mismo nombre. No se detectan índices
+independientes con otros nombres. Usar exclusivamente tablas sin índices.
+
+V0067. Lectura de campos adicionales
+Y de 8 bytes y 4 decimales se decodifica como entero escalado con signo.
+Se lee el valor de un campo I autoincremental en versiones 0x31 y 0x32
+con marca 0x0C y paso distinto de cero. No se generan nuevos valores.
+Double e Integer normales ya existían. Varchar, Varbinary y Nullable
+siguen fuera del alcance. La escritura de Y y autoincrementales queda pendiente.
+
+V0068. Conversión de memos de texto con FieldGet y FieldPut
+HRDbCodepage(1252) selecciona CP1252 para la aplicación en el área actual.
+El LDID del DBF determina CP437, CP850 o CP1252 en disco. El valor 0
+restablece bytes sin convertir. La marca binaria 0x04 evita la conversión.
+Se conserva la ruta original de lectura de predicados. Las conversiones
+no representables producen un error antes de añadir bloques al memo.
+No cambia la codificación física de tablas existentes ni sus índices.
+
+Windows desde la raíz del proyecto
+  powershell.exe -NoProfile -File .\tests\dbf-v0008\run_v0066_68.ps1
+
+Linux x86-64 desde la raíz
+  python3 tests/generate_linux_asm.py
+  cargo build --release
+  python3 tests/dbf-v0008/check_v0066_68.py --compiler target/release/hbc
+  python3 tests/dbf-v0008/check_v0064_regression.py
+  python3 tests/dbf-v0008/check_v0065_interop.py
+
+El ejemplo preexistente dynamic_structure.prg comprueba AAdd y dbCreate.
+La captura CDX de Harbour 3.0 y los casos sintéticos VFP no sustituyen
+la comparación con Harbour en vivo ni las tablas creadas por Visual FoxPro.

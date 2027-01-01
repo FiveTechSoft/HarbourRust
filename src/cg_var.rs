@@ -161,6 +161,7 @@ pub(crate) fn cg_var_builtin(id: &String, env: &[CgLocal], out: &mut String) {
             let label=module_static::storage(&CUR_FN.with(|c|c.borrow().clone()),id);
             out.push_str(&format!("    mov {}(%rip), %rax\n",label));
         }
+        Ty::DArrObj(_) => unreachable!("A1 whole object-array values are rejected in analysis"),
         Ty::Obj(_) => out.push_str(&format!("    mov -{}(%rbp), %rax\n", v.off)),
     }
 }

@@ -52,7 +52,7 @@ for fixture in keys shadow noarea closed cdx witharg threads threads-late thread
     built=$(build "$fixture")
     case "$fixture" in
         witharg)
-            reject "$fixture" "$built" $'error: line 2: IndexKey() supports no arguments in this increment\n'
+            reject "$fixture" "$built" $'error: line 2: invalid indexkey selector type\n'
             ;;
         threads|threads-late)
             reject "$fixture" "$built" $'error: IndexKey() does not support programs that start threads: the DBF adapter state is unlocked\n'
@@ -67,9 +67,9 @@ for fixture in keys shadow noarea closed cdx witharg threads threads-late thread
                     diff -u "$here/expected/$fixture.txt" actual.out
                     ;;
                 cdx)
-                    expect_rc 1 "$ran" "$fixture run"
-                    expect_file $'natural:[]\n' actual.out "$fixture stdout"
-                    expect_file $'hbc: IndexKey() requires an active NTX order, not CDX\n' actual.err "$fixture stderr"
+                    expect_rc 0 "$ran" "$fixture run"
+                    expect_file $'natural:[]\nLaSt' actual.out "$fixture stdout"
+                    expect_empty actual.err "$fixture stderr"
                     ;;
                 *)
                     expect_rc 1 "$ran" "$fixture run"
@@ -82,12 +82,12 @@ for fixture in keys shadow noarea closed cdx witharg threads threads-late thread
     echo "PASS IndexKey $fixture"
 done
 cd "$work/noarea"
-for target in windows macho macho-arm64; do
+for target in macho macho-arm64; do
     compiled=0
     "$hbc" noarea.prg "$target.s" "--target=$target" > "$target.out" 2> "$target.err" || compiled=$?
     expect_rc 1 "$compiled" "$target rejection"
     expect_empty "$target.out" "$target rejection stdout"
-    expect_file $'error: line 2: IndexKey() requires the native Linux DBF adapter\n' "$target.err" "$target rejection stderr"
+    expect_file $'error: line 2: IndexKey() requires Linux/Windows x86-64 DBF adapter\n' "$target.err" "$target rejection stderr"
     if [[ -e "$target.s" ]]; then echo "FAIL $target: artifact exists" >&2; exit 1; fi
     echo "PASS IndexKey rejected on $target"
 done

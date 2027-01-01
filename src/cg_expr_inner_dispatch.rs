@@ -110,7 +110,7 @@ use super::{
     cg_str_transform_builtins, cg_strtran_space_builtins,
     cg_substr, cg_thread_builtins, cg_threadstart_builtins,
     cg_transform, cg_valtype, cg_var, shared_local, fresh_lbl,
-    CgLocal, Expr, Sig, Target,
+    CgLocal, Expr, Sig, Target, is_builtin,
 };
 
 pub(crate) fn cg_expr_inner_dispatch(e: &Expr, env: &[CgLocal], sigs: &[Sig], strs: &mut Vec<String>, out: &mut String, target: Target) {
@@ -201,6 +201,9 @@ match e {
     Expr::Call(id,args) if cg_dispbox::handles(id) => { cg_dispbox::cg_dispbox_builtin(id,args,env,sigs,strs,out,target); }
     Expr::Call(id,args) if cg_fcreate_fopen::handles(id) => { cg_fcreate_fopen::cg_fcreate_fopen_builtin(id,args,env,sigs,strs,out,target); }
     Expr::Call(id,args) if cg_fwrite::handles(id) => { cg_fwrite::cg_fwrite_builtin(args,env,sigs,strs,out,target); }
+    Expr::Call(id,args) if is_builtin(id,"ferase") || is_builtin(id,"frename") || is_builtin(id,"dirremove") || is_builtin(id,"dirchange") => { cg_fclose::cg_admin_builtin(id,args,env,sigs,strs,out,target); }
+    Expr::Call(id,args) if is_builtin(id,"hb_flock") || is_builtin(id,"hb_funlock") => { cg_fclose::cg_lock_builtin(id,args,env,sigs,strs,out,target); }
+    Expr::Call(id,args) if is_builtin(id,"fseek") || is_builtin(id,"fcommit") => { cg_fclose::cg_position_builtin(id,args,env,sigs,strs,out,target); }
     Expr::Call(id,args) if cg_fclose::handles(id) => { cg_fclose::cg_fclose_builtin(args,env,sigs,strs,out,target); }
     Expr::Call(id,args) if cg_hb_memoread::handles(id) => { cg_hb_memoread::cg_hb_memoread_builtin(args,env,sigs,strs,out,target); }
     Expr::Call(id,args) if cg_freadstr::handles(id) => { cg_freadstr::cg_freadstr_builtin(args,env,sigs,strs,out,target); }

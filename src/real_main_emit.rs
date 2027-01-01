@@ -248,6 +248,18 @@ if funcs.iter().any(|f|f.name.ends_with("$exit")) {
     checked.push_str("    pop %r11\n    pop %rcx\n    pop %rdx\n    pop %rsi\n    pop %rdi\n    pop %rax\n.Lexitnotice_done:\n    .byte 157 # popfq\n    ret\n.section .rodata\n.Lexitnotice_msg:\n    .byte ");
     checked.push_str(&msg.iter().map(|b|b.to_string()).collect::<Vec<_>>().join(","));checked.push_str("\n.text\n");out=checked;
 }
+if super::com_native::active(externs) {
+    if THREADS.with(|c| c.get()) || uses_macro {
+        eprintln!("error: native COM requires the single-threaded non-macro runtime"); process::exit(1);
+    }
+    out.push_str(super::com_native::runtime());
+}
+if super::gui_native::active() {
+    if THREADS.with(|c| c.get()) || uses_macro {
+        eprintln!("error: native GUI requires the single-threaded non-macro runtime"); process::exit(1);
+    }
+    out.push_str(super::gui_native::runtime());
+}
 // Drop runtime helpers the program never reaches (src/prune.rs).
 let out = if no_prune { out } else { prune::prune(&out) };
 // Local rewrites of the stack-machine output (src/peep.rs).

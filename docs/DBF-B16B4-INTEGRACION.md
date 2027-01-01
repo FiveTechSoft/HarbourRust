@@ -1,0 +1,2 @@
+# B16B4 (sobre B16C)
+Se integró el parche de creación de tags sobre el respaldo real y B16C; los marcadores Win64 de ambas partes se mantuvieron. Se regenera el blob Linux; Windows debe regenerarse antes de build. La prueba aislada B16B4, regresiones B16B1/B2/B3 y compilación Linux release pasaron (logs adjuntos). No se certifica Windows real ni Harbour. El gate acumulado al final es el criterio para instalar.

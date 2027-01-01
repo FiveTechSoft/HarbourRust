@@ -453,7 +453,7 @@ pub(crate) fn cg_print_items(es: &[Expr], inline: bool, raw: bool, stderr: bool,
                     out.push_str(&format!("    mov {}(%rsp), %rax\n    mov {}(%rsp), %rdx\n", off, off + 8));
                     match t {
                         Ty::RefI64 | Ty::RefDyn | Ty::RefStrOwn => unreachable!("expr_ty maps by-reference params to their pointee"),
-                        Ty::AView => unreachable!("whole-array-view printing rejected in analysis"),
+                        Ty::AView | Ty::DArrObj(_) => unreachable!("whole array printing rejected in analysis"),
                         Ty::Obj(_) => unreachable!("class codegen pending (stage B)"),
                         Ty::NumLocal | Ty::F64 => unreachable!("handled above"),
                         // Literal (or compile-time foldable, hk326) keeps

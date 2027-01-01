@@ -58,7 +58,7 @@ pub(crate) fn type_expr_seq_var(e: &Expr, env: &mut [Local], sigs: &mut Vec<Sig>
         Expr::Seq(es) => {
             let mut local = env.to_vec();
             let mut last = Ty::I64;
-            for e in es {
+            for (i, e) in es.iter().enumerate() {
                 let t = type_expr(e, &mut local, sigs, n)?;
                 // Only direct output calls and calls to functions whose
                 // every return is bare/`nil` (ret None) add a payload-free
@@ -73,7 +73,8 @@ pub(crate) fn type_expr_seq_var(e: &Expr, env: &mut [Local], sigs: &mut Vec<Sig>
                 // consumer already handles Dyn values (parexpr's
                 // `( y := 10, y )`). Owned Dyn temporaries keep the limit.
                 let dyn_var = t == Ty::Dyn && matches!(e, Expr::Var(_));
-                if !matches!(t, Ty::I64 | Ty::Bool | Ty::F64 | Ty::Str | Ty::StrOwn) && !nil_output && !dyn_var {
+                let gui_effect = i + 1 < es.len() && super::gui_native::action_effect(e, t);
+                if !matches!(t, Ty::I64 | Ty::Bool | Ty::F64 | Ty::Str | Ty::StrOwn) && !nil_output && !dyn_var && !gui_effect {
                     return Err(format!("line {}: parenthesized comma expressions support numeric/logical/borrowed-string results only in the portable subset; ordinary Linux additionally accepts typed owned strings; owned Dyn, array and block results remain a named limit", n));
                 }
                 if t == Ty::StrOwn && (!CURDIR_LINUX_NATIVE.with(|v|v.get()) || THREADS.with(|v|v.get())) {
@@ -167,6 +168,7 @@ pub(crate) fn type_expr_seq_var(e: &Expr, env: &mut [Local], sigs: &mut Vec<Sig>
                 "line {}: `{}` may hold a date or an integer here (live paths disagreed at a join); store a value into it before using it", n, id)),
             Some(v) if v.moved => Err(format!(
                 "line {}: use of moved value `{}` (heap values - strings and dynamic arrays - move on assignment, call or return; they do not copy)", n, id)),
+            Some(v) if matches!(v.ty, Ty::DArrObj(_)) => Err(format!("line {}: object array {} A1 is a local owner; use AAdd, Len or an indexed object (no escape, alias or whole-array value)",n,id)),
             Some(v) => Ok(v.ty),
         },
         _ => unreachable!("type_expr_seq_var: only Seq..Var arms reach here"),

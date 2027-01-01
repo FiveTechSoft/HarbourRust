@@ -1,0 +1,1050 @@
+﻿tipo,nombre,archivo_origen,estado_en_incremento
+clase,TControl,source/core/classes.prg,adaptador PRG parcial candidato sin validar
+clase,TForm,source/core/classes.prg,adaptador PRG parcial candidato sin validar
+clase,TLabel,source/core/classes.prg,adaptador PRG parcial candidato sin validar
+clase,TEdit,source/core/classes.prg,adaptador PRG parcial candidato sin validar
+clase,TMemo,source/core/classes.prg,adaptador PRG parcial candidato sin validar
+clase,TButton,source/core/classes.prg,adaptador PRG parcial candidato sin validar
+clase,TBitBtn,source/core/classes.prg,adaptador PRG parcial candidato sin validar
+clase,TSpeedButton,source/core/classes.prg,adaptador PRG parcial candidato sin validar
+clase,TImage,source/core/classes.prg,adaptador PRG parcial candidato sin validar
+clase,TShape,source/core/classes.prg,adaptador PRG parcial candidato sin validar
+clase,TBevel,source/core/classes.prg,adaptador PRG parcial candidato sin validar
+clase,TScene3D,source/core/classes.prg,V6 demo escena por WebView; motor nativo pendiente
+clase,TEarthView,source/core/classes.prg,V6 demo globo por WebView; motor nativo pendiente
+clase,TMap,source/core/classes.prg,V6 demo coordenadas por WebView; mapa nativo pendiente
+clase,TStringGrid,source/core/classes.prg,V0003: API Win64 parcial; adaptador PRG experimental sin validar
+clase,TMaskEdit,source/core/classes.prg,V0003: API Win64 parcial; adaptador PRG experimental sin validar
+clase,TCheckBox,source/core/classes.prg,adaptador PRG parcial candidato sin validar
+clase,TComboBox,source/core/classes.prg,adaptador PRG parcial candidato sin validar
+clase,TGroupBox,source/core/classes.prg,adaptador PRG parcial candidato sin validar
+clase,TRadioButton,source/core/classes.prg,adaptador PRG parcial candidato sin validar
+clase,TListBox,source/core/classes.prg,adaptador PRG parcial candidato sin validar
+clase,TListView,source/core/classes.prg,adaptador PRG parcial candidato sin validar
+clase,TBrwColumn,source/core/classes.prg,"V0005: API Win64 seleccion, estilo, colores, encabezados, carga DBF C/L y reporte; clase completa pendiente"
+clase,TFolderPage,source/core/classes.prg,pendiente
+clase,TFolder,source/core/classes.prg,V0003: API Win64 parcial; adaptador PRG experimental sin validar
+clase,TTreeView,source/core/classes.prg,adaptador PRG parcial candidato sin validar
+clase,TWebView,source/core/classes.prg,V6 adaptador experimental Win64; mock ABI; Windows pendiente
+clase,TDateTimePicker,source/core/classes.prg,adaptador PRG parcial candidato sin validar
+clase,TMonthCalendar,source/core/classes.prg,adaptador PRG parcial candidato sin validar
+clase,TBrowse,source/core/classes.prg,"V0005: API Win64 seleccion, estilo, colores, encabezados, carga DBF C/L y reporte; clase completa pendiente"
+clase,TDBGrid,source/core/classes.prg,"V0005: API Win64 seleccion, estilo, colores, encabezados, carga DBF C/L y reporte; clase completa pendiente"
+clase,TMenuItem,source/core/classes.prg,pendiente
+clase,TMainMenu,source/core/classes.prg,pendiente
+clase,TPopupMenu,source/core/classes.prg,V0004: API Win64 parcial; mock ABI aprobado; clase completa pendiente
+clase,TTimer,source/core/classes.prg,pendiente
+clase,TCompArray,source/core/classes.prg,pendiente
+clase,TComponentPalette,source/core/classes.prg,pendiente
+clase,TToolBar,source/core/classes.prg,pendiente
+clase,TMenuPopup,source/core/classes.prg,pendiente
+clase,TApplication,source/core/classes.prg,pendiente
+clase,TDataSource,source/core/classes.prg,V0004: carga inicial DBF C/L verificada Windows; escritura/navegacion y clase completa pendientes
+clase,TDBControl,source/core/classes.prg,V0004: carga inicial DBF C/L verificada Windows; escritura/navegacion y clase completa pendientes
+clase,TDBText,source/core/classes.prg,V0004: carga inicial DBF C/L verificada Windows; escritura/navegacion y clase completa pendientes
+clase,TDBEdit,source/core/classes.prg,V0004: carga inicial DBF C/L verificada Windows; escritura/navegacion y clase completa pendientes
+clase,TDBComboBox,source/core/classes.prg,V0004: carga inicial DBF C/L verificada Windows; escritura/navegacion y clase completa pendientes
+clase,TDBCheckBox,source/core/classes.prg,V0004: carga inicial DBF C/L verificada Windows; escritura/navegacion y clase completa pendientes
+clase,TDBNavigator,source/core/classes.prg,V0004: carga inicial DBF C/L verificada Windows; escritura/navegacion y clase completa pendientes
+clase,TDatabase,source/core/classes.prg,pendiente
+clase,TDBFTable,source/core/classes.prg,pendiente
+clase,TSQLite,source/core/classes.prg,pendiente
+clase,TMySQL,source/core/classes.prg,pendiente
+clase,TMariaDB,source/core/classes.prg,pendiente
+clase,TPostgreSQL,source/core/classes.prg,pendiente
+clase,TFirebird,source/core/classes.prg,pendiente
+clase,TSQLServer,source/core/classes.prg,pendiente
+clase,TOracle,source/core/classes.prg,pendiente
+clase,TMongoDB,source/core/classes.prg,pendiente
+clase,TPrinter,source/core/classes.prg,V0005: GDI multipagina texto/Browse; adaptador PRG de clase experimental; diseno bandas/PDF directo pendiente
+clase,TReport,source/core/classes.prg,V0005: GDI multipagina texto/Browse; adaptador PRG de clase experimental; diseno bandas/PDF directo pendiente
+clase,TWebServer,source/core/classes.prg,pendiente
+clase,THttpClient,source/core/classes.prg,pendiente
+clase,TThread,source/core/classes.prg,pendiente
+clase,TMutex,source/core/classes.prg,pendiente
+clase,TChannel,source/core/classes.prg,pendiente
+clase,TReportBand,source/core/classes.prg,pendiente
+clase,TBand,source/core/classes.prg,pendiente
+clase,TReportField,source/core/classes.prg,pendiente
+clase,TOpenDialog,source/core/classes.prg,pendiente
+clase,TSaveDialog,source/core/classes.prg,pendiente
+clase,TFontDialog,source/core/classes.prg,V0004: API Win64 parcial; mock ABI aprobado; clase completa pendiente
+clase,TColorDialog,source/core/classes.prg,pendiente
+clase,TFindDialog,source/core/classes.prg,V0004: busqueda y reemplazo en editor; dialogo/clase completos pendientes
+clase,TReplaceDialog,source/core/classes.prg,V0004: busqueda y reemplazo en editor; dialogo/clase completos pendientes
+clase,TInteropRuntime,source/core/classes.prg,pendiente
+clase,TPython,source/core/classes.prg,pendiente
+clase,TNode,source/core/classes.prg,pendiente
+clase,TLua,source/core/classes.prg,pendiente
+clase,TRuby,source/core/classes.prg,pendiente
+clase,TGo,source/core/classes.prg,pendiente
+clase,TRust,source/core/classes.prg,pendiente
+clase,TSwift,source/core/classes.prg,pendiente
+clase,TJava,source/core/classes.prg,pendiente
+clase,TDotNet,source/core/classes.prg,pendiente
+HB_FUNC,UI_FORMNEW,source/backends/android/android_core.c,pendiente
+HB_FUNC,UI_FORMSHOW,source/backends/android/android_core.c,pendiente
+HB_FUNC,UI_FORMHIDE,source/backends/android/android_core.c,pendiente
+HB_FUNC,UI_FORMCLOSE,source/backends/android/android_core.c,pendiente
+HB_FUNC,UI_FORMDESTROY,source/backends/android/android_core.c,pendiente
+HB_FUNC,UI_FORMRUN,source/backends/android/android_core.c,pendiente
+HB_FUNC,UI_LABELNEW,source/backends/android/android_core.c,pendiente
+HB_FUNC,UI_BUTTONNEW,source/backends/android/android_core.c,pendiente
+HB_FUNC,UI_EDITNEW,source/backends/android/android_core.c,pendiente
+HB_FUNC,UI_SETTEXT,source/backends/android/android_core.c,pendiente
+HB_FUNC,UI_GETTEXT,source/backends/android/android_core.c,pendiente
+HB_FUNC,UI_SETFORMCOLOR,source/backends/android/android_core.c,pendiente
+HB_FUNC,UI_SETCTRLCOLOR,source/backends/android/android_core.c,pendiente
+HB_FUNC,UI_SETCTRLFONT,source/backends/android/android_core.c,pendiente
+HB_FUNC,UI_ONCLICK,source/backends/android/android_core.c,pendiente
+HB_FUNC,UI_SETCTRLOWNER,source/backends/android/android_core.c,"V0003: API equivalente Win64 parcial, mock ABI; backend de origen no portado"
+HB_FUNC,UI_GETCTRLOWNER,source/backends/android/android_core.c,"V0003: API equivalente Win64 parcial, mock ABI; backend de origen no portado"
+HB_FUNC,UI_GETCTRLPAGE,source/backends/android/android_core.c,"V0003: API equivalente Win64 parcial, mock ABI; backend de origen no portado"
+HB_FUNC,UI_SETPENDINGPAGEOWNER,source/backends/android/android_core.c,"V0003: API equivalente Win64 parcial, mock ABI; backend de origen no portado"
+HB_FUNC,UI_TABCONTROLNEW,source/backends/android/android_core.c,pendiente
+HB_FUNC,UI_FORMNEW,source/backends/cocoa/cocoa_core.m,pendiente
+HB_FUNC,UI_ONSELCHANGE,source/backends/cocoa/cocoa_core.m,pendiente
+HB_FUNC,UI_GETSELECTED,source/backends/cocoa/cocoa_core.m,pendiente
+HB_FUNC,UI_FORMSETDESIGN,source/backends/cocoa/cocoa_core.m,pendiente
+HB_FUNC,UI_FORMSETDARKMODE,source/backends/cocoa/cocoa_core.m,pendiente
+HB_FUNC,UI_FORMRUN,source/backends/cocoa/cocoa_core.m,pendiente
+HB_FUNC,UI_FORMSHOW,source/backends/cocoa/cocoa_core.m,pendiente
+HB_FUNC,UI_FORMSHOWMODAL,source/backends/cocoa/cocoa_core.m,pendiente
+HB_FUNC,UI_FORMCLOSE,source/backends/cocoa/cocoa_core.m,pendiente
+HB_FUNC,UI_FORMHIDE,source/backends/cocoa/cocoa_core.m,pendiente
+HB_FUNC,UI_FORMISVISIBLE,source/backends/cocoa/cocoa_core.m,pendiente
+HB_FUNC,UI_FORMISKEYWINDOW,source/backends/cocoa/cocoa_core.m,pendiente
+HB_FUNC,UI_FORMDESTROY,source/backends/cocoa/cocoa_core.m,pendiente
+HB_FUNC,UI_FORMRESULT,source/backends/cocoa/cocoa_core.m,pendiente
+HB_FUNC,UI_FORMREALIZECHILDREN,source/backends/cocoa/cocoa_core.m,pendiente
+HB_FUNC,UI_LABELNEW,source/backends/cocoa/cocoa_core.m,pendiente
+HB_FUNC,UI_MEMONEW,source/backends/cocoa/cocoa_core.m,pendiente
+HB_FUNC,UI_SETCTRLOWNER,source/backends/cocoa/cocoa_core.m,"V0003: API equivalente Win64 parcial, mock ABI; backend de origen no portado"
+HB_FUNC,UI_GETCTRLOWNER,source/backends/cocoa/cocoa_core.m,"V0003: API equivalente Win64 parcial, mock ABI; backend de origen no portado"
+HB_FUNC,UI_GETCTRLPAGE,source/backends/cocoa/cocoa_core.m,"V0003: API equivalente Win64 parcial, mock ABI; backend de origen no portado"
+HB_FUNC,UI_ISAUTOPAGE,source/backends/cocoa/cocoa_core.m,pendiente
+HB_FUNC,UI_SETPENDINGPAGEOWNER,source/backends/cocoa/cocoa_core.m,"V0003: API equivalente Win64 parcial, mock ABI; backend de origen no portado"
+HB_FUNC,UI_TABCONTROLSETSEL,source/backends/cocoa/cocoa_core.m,pendiente
+HB_FUNC,UI_TABCONTROLNEW,source/backends/cocoa/cocoa_core.m,pendiente
+HB_FUNC,UI_EDITNEW,source/backends/cocoa/cocoa_core.m,pendiente
+HB_FUNC,UI_BUTTONNEW,source/backends/cocoa/cocoa_core.m,pendiente
+HB_FUNC,UI_CHECKBOXNEW,source/backends/cocoa/cocoa_core.m,pendiente
+HB_FUNC,UI_COMBOBOXNEW,source/backends/cocoa/cocoa_core.m,pendiente
+HB_FUNC,UI_GROUPBOXNEW,source/backends/cocoa/cocoa_core.m,pendiente
+HB_FUNC,UI_IMAGENEW,source/backends/cocoa/cocoa_core.m,pendiente
+HB_FUNC,UI_SCENE3DNEW,source/backends/cocoa/cocoa_core.m,pendiente
+HB_FUNC,UI_EARTHVIEWNEW,source/backends/cocoa/cocoa_core.m,pendiente
+HB_FUNC,UI_MAPNEW,source/backends/cocoa/cocoa_core.m,pendiente
+HB_FUNC,UI_MAPSETREGION,source/backends/cocoa/cocoa_core.m,pendiente
+HB_FUNC,UI_MAPADDPIN,source/backends/cocoa/cocoa_core.m,pendiente
+HB_FUNC,UI_MAPCLEARPINS,source/backends/cocoa/cocoa_core.m,pendiente
+HB_FUNC,UI_STRINGGRIDNEW,source/backends/cocoa/cocoa_core.m,"V0003: API equivalente Win64 parcial, mock ABI; backend de origen no portado"
+HB_FUNC,UI_GRIDSETCELL,source/backends/cocoa/cocoa_core.m,"V0003: API equivalente Win64 parcial, mock ABI; backend de origen no portado"
+HB_FUNC,UI_GRIDGETCELL,source/backends/cocoa/cocoa_core.m,"V0003: API equivalente Win64 parcial, mock ABI; backend de origen no portado"
+HB_FUNC,UI_MASKEDITNEW,source/backends/cocoa/cocoa_core.m,"V0003: API equivalente Win64 parcial, mock ABI; backend de origen no portado"
+HB_FUNC,UI_SHAPENEW,source/backends/cocoa/cocoa_core.m,pendiente
+HB_FUNC,UI_BEVELNEW,source/backends/cocoa/cocoa_core.m,pendiente
+HB_FUNC,UI_LISTBOXNEW,source/backends/cocoa/cocoa_core.m,pendiente
+HB_FUNC,UI_RADIOBUTTONNEW,source/backends/cocoa/cocoa_core.m,pendiente
+HB_FUNC,UI_PROGRESSBARNEW,source/backends/cocoa/cocoa_core.m,pendiente
+HB_FUNC,UI_TREEVIEWNEW,source/backends/cocoa/cocoa_core.m,pendiente
+HB_FUNC,UI_LISTVIEWNEW,source/backends/cocoa/cocoa_core.m,pendiente
+HB_FUNC,UI_BITBTNNEW,source/backends/cocoa/cocoa_core.m,pendiente
+HB_FUNC,UI_SPEEDBTNNEW,source/backends/cocoa/cocoa_core.m,pendiente
+HB_FUNC,UI_STATICTEXTNEW,source/backends/cocoa/cocoa_core.m,pendiente
+HB_FUNC,UI_SCROLLBOXNEW,source/backends/cocoa/cocoa_core.m,pendiente
+HB_FUNC,UI_LABELEDEDITNEW,source/backends/cocoa/cocoa_core.m,pendiente
+HB_FUNC,UI_RICHEDITNEW,source/backends/cocoa/cocoa_core.m,pendiente
+HB_FUNC,UI_BROWSENEW,source/backends/cocoa/cocoa_core.m,pendiente
+HB_FUNC,UI_DBGRIDNEW,source/backends/cocoa/cocoa_core.m,pendiente
+HB_FUNC,UI_DATETIMEPICKERNEW,source/backends/cocoa/cocoa_core.m,pendiente
+HB_FUNC,UI_MONTHCALENDARNEW,source/backends/cocoa/cocoa_core.m,pendiente
+HB_FUNC,UI_WEBVIEWNEW,source/backends/cocoa/cocoa_core.m,pendiente
+HB_FUNC,UI_WEBVIEWLOAD,source/backends/cocoa/cocoa_core.m,pendiente
+HB_FUNC,UI_WEBVIEWLOADHTML,source/backends/cocoa/cocoa_core.m,pendiente
+HB_FUNC,UI_WEBVIEWGOBACK,source/backends/cocoa/cocoa_core.m,pendiente
+HB_FUNC,UI_WEBVIEWGOFORWARD,source/backends/cocoa/cocoa_core.m,pendiente
+HB_FUNC,UI_WEBVIEWRELOAD,source/backends/cocoa/cocoa_core.m,pendiente
+HB_FUNC,UI_WEBVIEWSTOP,source/backends/cocoa/cocoa_core.m,pendiente
+HB_FUNC,UI_WEBVIEWEVALUATEJS,source/backends/cocoa/cocoa_core.m,pendiente
+HB_FUNC,UI_WEBVIEWGETURL,source/backends/cocoa/cocoa_core.m,pendiente
+HB_FUNC,UI_WEBVIEWCANGOBACK,source/backends/cocoa/cocoa_core.m,pendiente
+HB_FUNC,UI_WEBVIEWCANGOFORWARD,source/backends/cocoa/cocoa_core.m,pendiente
+HB_FUNC,UI_BANDNEW,source/backends/cocoa/cocoa_core.m,pendiente
+HB_FUNC,UI_REPORTCTRLNEW,source/backends/cocoa/cocoa_core.m,pendiente
+HB_FUNC,UI_BANDGETTYPE,source/backends/cocoa/cocoa_core.m,pendiente
+HB_FUNC,UI_BANDSETTYPE,source/backends/cocoa/cocoa_core.m,pendiente
+HB_FUNC,UI_BANDSETLAYOUT,source/backends/cocoa/cocoa_core.m,pendiente
+HB_FUNC,UI_BROWSEADDCOL,source/backends/cocoa/cocoa_core.m,pendiente
+HB_FUNC,UI_BROWSECOLCOUNT,source/backends/cocoa/cocoa_core.m,pendiente
+HB_FUNC,UI_BROWSEGETCOLPROPS,source/backends/cocoa/cocoa_core.m,pendiente
+HB_FUNC,UI_BROWSESETCOLPROP,source/backends/cocoa/cocoa_core.m,pendiente
+HB_FUNC,UI_BROWSESETCELL,source/backends/cocoa/cocoa_core.m,pendiente
+HB_FUNC,UI_BROWSEGETCELL,source/backends/cocoa/cocoa_core.m,pendiente
+HB_FUNC,UI_BROWSESETFOOTER,source/backends/cocoa/cocoa_core.m,pendiente
+HB_FUNC,UI_BROWSEREFRESH,source/backends/cocoa/cocoa_core.m,pendiente
+HB_FUNC,UI_DBGRIDSETCACHE,source/backends/cocoa/cocoa_core.m,pendiente
+HB_FUNC,UI_DBGRIDFETCH,source/backends/cocoa/cocoa_core.m,pendiente
+HB_FUNC,UI_BROWSEONEVENT,source/backends/cocoa/cocoa_core.m,pendiente
+HB_FUNC,UI_DROPNONVISUAL,source/backends/cocoa/cocoa_core.m,pendiente
+HB_FUNC,UI_TIMERNEW,source/backends/cocoa/cocoa_core.m,pendiente
+HB_FUNC,UI_MAINMENUNEW,source/backends/cocoa/cocoa_core.m,pendiente
+HB_FUNC,UI_POPUPMENUNEW,source/backends/cocoa/cocoa_core.m,pendiente
+HB_FUNC,UI_POPUPMENUSHOW,source/backends/cocoa/cocoa_core.m,pendiente
+HB_FUNC,UI_SETPROP,source/backends/cocoa/cocoa_core.m,pendiente
+HB_FUNC,UI_GETPROP,source/backends/cocoa/cocoa_core.m,pendiente
+HB_FUNC,UI_ONEVENT,source/backends/cocoa/cocoa_core.m,pendiente
+HB_FUNC,UI_COMBOADDITEM,source/backends/cocoa/cocoa_core.m,pendiente
+HB_FUNC,UI_COMBOSETINDEX,source/backends/cocoa/cocoa_core.m,pendiente
+HB_FUNC,UI_COMBOGETITEM,source/backends/cocoa/cocoa_core.m,pendiente
+HB_FUNC,UI_COMBOGETCOUNT,source/backends/cocoa/cocoa_core.m,pendiente
+HB_FUNC,UI_GETCHILDCOUNT,source/backends/cocoa/cocoa_core.m,pendiente
+HB_FUNC,UI_GETCHILD,source/backends/cocoa/cocoa_core.m,pendiente
+HB_FUNC,UI_GETTYPE,source/backends/cocoa/cocoa_core.m,pendiente
+HB_FUNC,UI_GETPROPCOUNT,source/backends/cocoa/cocoa_core.m,pendiente
+HB_FUNC,UI_GETALLPROPS,source/backends/cocoa/cocoa_core.m,pendiente
+HB_FUNC,UI_GETALLEVENTS,source/backends/cocoa/cocoa_core.m,pendiente
+HB_FUNC,UI_FORMTOJSON,source/backends/cocoa/cocoa_core.m,pendiente
+HB_FUNC,UI_TOOLBARNEW,source/backends/cocoa/cocoa_core.m,pendiente
+HB_FUNC,UI_TOOLBTNADD,source/backends/cocoa/cocoa_core.m,pendiente
+HB_FUNC,UI_TOOLBTNADDSEP,source/backends/cocoa/cocoa_core.m,pendiente
+HB_FUNC,UI_TOOLBTNONCLICK,source/backends/cocoa/cocoa_core.m,pendiente
+HB_FUNC,UI_TOOLBTNHIGHLIGHT,source/backends/cocoa/cocoa_core.m,pendiente
+HB_FUNC,UI_TOOLBARLOADIMAGES,source/backends/cocoa/cocoa_core.m,pendiente
+HB_FUNC,UI_MENUBARCREATE,source/backends/cocoa/cocoa_core.m,pendiente
+HB_FUNC,UI_MENUPOPUPADD,source/backends/cocoa/cocoa_core.m,pendiente
+HB_FUNC,UI_MENUITEMADD,source/backends/cocoa/cocoa_core.m,pendiente
+HB_FUNC,UI_MENUITEMADDEX,source/backends/cocoa/cocoa_core.m,pendiente
+HB_FUNC,UI_MENUSEPADD,source/backends/cocoa/cocoa_core.m,pendiente
+HB_FUNC,UI_FORMSETSIZABLE,source/backends/cocoa/cocoa_core.m,pendiente
+HB_FUNC,UI_FORMSETAPPBAR,source/backends/cocoa/cocoa_core.m,pendiente
+HB_FUNC,UI_FORMGETHWND,source/backends/cocoa/cocoa_core.m,pendiente
+HB_FUNC,UI_PALETTENEW,source/backends/cocoa/cocoa_core.m,pendiente
+HB_FUNC,UI_PALETTEADDTAB,source/backends/cocoa/cocoa_core.m,pendiente
+HB_FUNC,UI_PALETTEADDCOMP,source/backends/cocoa/cocoa_core.m,pendiente
+HB_FUNC,UI_PALETTEONSELECT,source/backends/cocoa/cocoa_core.m,pendiente
+HB_FUNC,UI_PALETTELOADIMAGES,source/backends/cocoa/cocoa_core.m,pendiente
+HB_FUNC,UI_PALETTESETCOMPICON,source/backends/cocoa/cocoa_core.m,pendiente
+HB_FUNC,UI_TOOLBARGETWIDTH,source/backends/cocoa/cocoa_core.m,pendiente
+HB_FUNC,UI_STATUSBARCREATE,source/backends/cocoa/cocoa_core.m,pendiente
+HB_FUNC,UI_STATUSBARSETTEXT,source/backends/cocoa/cocoa_core.m,pendiente
+HB_FUNC,UI_FORMSELECTCTRL,source/backends/cocoa/cocoa_core.m,pendiente
+HB_FUNC,UI_FORMBRINGTOFRONT,source/backends/cocoa/cocoa_core.m,pendiente
+HB_FUNC,UI_SETDESIGNFORM,source/backends/cocoa/cocoa_core.m,pendiente
+HB_FUNC,UI_FORMSETPENDING,source/backends/cocoa/cocoa_core.m,pendiente
+HB_FUNC,UI_FORMONCOMPONENTDROP,source/backends/cocoa/cocoa_core.m,pendiente
+HB_FUNC,UI_FORMSETPOS,source/backends/cocoa/cocoa_core.m,pendiente
+HB_FUNC,MAC_GETWINDOWBOTTOM,source/backends/cocoa/cocoa_core.m,pendiente
+HB_FUNC,MAC_GETSCREENWIDTH,source/backends/cocoa/cocoa_core.m,pendiente
+HB_FUNC,MAC_GETSCREENHEIGHT,source/backends/cocoa/cocoa_core.m,pendiente
+HB_FUNC,MAC_MSGBOX,source/backends/cocoa/cocoa_core.m,pendiente
+HB_FUNC,UI_MSGBOX,source/backends/cocoa/cocoa_core.m,pendiente
+HB_FUNC,MAC_RUNTIMEERRORDIALOG,source/backends/cocoa/cocoa_core.m,pendiente
+HB_FUNC,MAC_APPTERMINATE,source/backends/cocoa/cocoa_core.m,pendiente
+HB_FUNC,MSGYESNOCANCEL,source/backends/cocoa/cocoa_core.m,pendiente
+HB_FUNC,UI_MSGYESNO,source/backends/cocoa/cocoa_core.m,pendiente
+HB_FUNC,MAC_SHELLEXEC,source/backends/cocoa/cocoa_core.m,pendiente
+HB_FUNC,UI_GETPRINTERS,source/backends/cocoa/cocoa_core.m,pendiente
+HB_FUNC,UI_SHOWPRINTPANEL,source/backends/cocoa/cocoa_core.m,pendiente
+HB_FUNC,MAC_ABOUTDIALOG,source/backends/cocoa/cocoa_core.m,pendiente
+HB_FUNC,MAC_OPENFILEDIALOG,source/backends/cocoa/cocoa_core.m,pendiente
+HB_FUNC,MAC_SAVEFILEDIALOG,source/backends/cocoa/cocoa_core.m,pendiente
+HB_FUNC,MAC_SELECTFROMLIST,source/backends/cocoa/cocoa_core.m,pendiente
+HB_FUNC,UI_FORMREBUILDCHILDREN,source/backends/cocoa/cocoa_core.m,pendiente
+HB_FUNC,UI_FORMCLEARCHILDREN,source/backends/cocoa/cocoa_core.m,pendiente
+HB_FUNC,UI_FORMCOPYSELECTED,source/backends/cocoa/cocoa_core.m,pendiente
+HB_FUNC,UI_FORMPASTECONTROLS,source/backends/cocoa/cocoa_core.m,pendiente
+HB_FUNC,UI_FORMGETCLIPCOUNT,source/backends/cocoa/cocoa_core.m,pendiente
+HB_FUNC,UI_FORMSELCOUNT,source/backends/cocoa/cocoa_core.m,pendiente
+HB_FUNC,UI_FORMDELETESELECTED,source/backends/cocoa/cocoa_core.m,pendiente
+HB_FUNC,UI_FORMALIGNSELECTED,source/backends/cocoa/cocoa_core.m,pendiente
+HB_FUNC,UI_FORMUNDOCOUNT,source/backends/cocoa/cocoa_core.m,pendiente
+HB_FUNC,UI_FORMUNDOPUSH,source/backends/cocoa/cocoa_core.m,pendiente
+HB_FUNC,UI_FORMUNDO,source/backends/cocoa/cocoa_core.m,pendiente
+HB_FUNC,UI_FORMTABORDERDIALOG,source/backends/cocoa/cocoa_core.m,pendiente
+HB_FUNC,GIT_EXEC,source/backends/cocoa/cocoa_core.m,pendiente
+HB_FUNC,GIT_ISREPO,source/backends/cocoa/cocoa_core.m,pendiente
+HB_FUNC,GIT_CURRENTBRANCH,source/backends/cocoa/cocoa_core.m,pendiente
+HB_FUNC,GIT_STATUS,source/backends/cocoa/cocoa_core.m,pendiente
+HB_FUNC,GIT_LOG,source/backends/cocoa/cocoa_core.m,pendiente
+HB_FUNC,GIT_DIFF,source/backends/cocoa/cocoa_core.m,pendiente
+HB_FUNC,GIT_BRANCHLIST,source/backends/cocoa/cocoa_core.m,pendiente
+HB_FUNC,GIT_REMOTELIST,source/backends/cocoa/cocoa_core.m,pendiente
+HB_FUNC,GIT_STASHLIST,source/backends/cocoa/cocoa_core.m,pendiente
+HB_FUNC,GIT_BLAME,source/backends/cocoa/cocoa_core.m,pendiente
+HB_FUNC,UI_THREADSTART,source/backends/cocoa/cocoa_core.m,pendiente
+HB_FUNC,UI_THREADWAIT,source/backends/cocoa/cocoa_core.m,pendiente
+HB_FUNC,UI_THREADSLEEP,source/backends/cocoa/cocoa_core.m,pendiente
+HB_FUNC,UI_MUTEXCREATE,source/backends/cocoa/cocoa_core.m,pendiente
+HB_FUNC,UI_MUTEXLOCK,source/backends/cocoa/cocoa_core.m,pendiente
+HB_FUNC,UI_MUTEXUNLOCK,source/backends/cocoa/cocoa_core.m,pendiente
+HB_FUNC,UI_MUTEXDESTROY,source/backends/cocoa/cocoa_core.m,pendiente
+HB_FUNC,UI_CRITICALSECTIONCREATE,source/backends/cocoa/cocoa_core.m,pendiente
+HB_FUNC,UI_CRITICALSECTIONENTER,source/backends/cocoa/cocoa_core.m,pendiente
+HB_FUNC,UI_CRITICALSECTIONLEAVE,source/backends/cocoa/cocoa_core.m,pendiente
+HB_FUNC,UI_CRITICALSECTIONDESTROY,source/backends/cocoa/cocoa_core.m,pendiente
+HB_FUNC,UI_ATOMICINCREMENT,source/backends/cocoa/cocoa_core.m,pendiente
+HB_FUNC,UI_ATOMICDECREMENT,source/backends/cocoa/cocoa_core.m,pendiente
+HB_FUNC,UI_TCPCONNECT,source/backends/cocoa/cocoa_core.m,pendiente
+HB_FUNC,UI_TCPSEND,source/backends/cocoa/cocoa_core.m,pendiente
+HB_FUNC,UI_TCPRECV,source/backends/cocoa/cocoa_core.m,pendiente
+HB_FUNC,UI_TCPCLOSE,source/backends/cocoa/cocoa_core.m,pendiente
+HB_FUNC,UI_HTTPGET,source/backends/cocoa/cocoa_core.m,pendiente
+HB_FUNC,UI_HTTPPOST,source/backends/cocoa/cocoa_core.m,pendiente
+HB_FUNC,UI_MENUSETBITMAPBYPOS,source/backends/cocoa/cocoa_core.m,pendiente
+HB_FUNC,UI_STACKTOOLBARS,source/backends/cocoa/cocoa_core.m,pendiente
+HB_FUNC,SETDPIAWARE,source/backends/cocoa/cocoa_core.m,pendiente
+HB_FUNC,RPT_PDFOPEN,source/backends/cocoa/cocoa_core.m,pendiente
+HB_FUNC,RPT_PDFADDPAGE,source/backends/cocoa/cocoa_core.m,pendiente
+HB_FUNC,RPT_PDFDRAWTEXT,source/backends/cocoa/cocoa_core.m,pendiente
+HB_FUNC,RPT_PDFDRAWRECT,source/backends/cocoa/cocoa_core.m,pendiente
+HB_FUNC,RPT_EXPORTPDF,source/backends/cocoa/cocoa_core.m,pendiente
+HB_FUNC,MAC_GETAPPDARKMODE,source/backends/cocoa/cocoa_darkmode.m,pendiente
+HB_FUNC,UI_GETSYSTEMDARKMODE,source/backends/cocoa/cocoa_darkmode.m,pendiente
+HB_FUNC,MAC_GETDARKMODECOLOR,source/backends/cocoa/cocoa_darkmode.m,pendiente
+HB_FUNC,CODEEDITORCREATE,source/backends/cocoa/cocoa_editor.mm,pendiente
+HB_FUNC,CODEEDITORSETTEXT,source/backends/cocoa/cocoa_editor.mm,pendiente
+HB_FUNC,CODEEDITORGETTEXT,source/backends/cocoa/cocoa_editor.mm,pendiente
+HB_FUNC,CODEEDITORAPPENDTEXT,source/backends/cocoa/cocoa_editor.mm,pendiente
+HB_FUNC,CODEEDITORGETTEXT2,source/backends/cocoa/cocoa_editor.mm,pendiente
+HB_FUNC,CODEEDITORGOTOFUNCTION,source/backends/cocoa/cocoa_editor.mm,pendiente
+HB_FUNC,CODEEDITORMARKLINES,source/backends/cocoa/cocoa_editor.mm,pendiente
+HB_FUNC,CODEEDITORCLEARMARKS,source/backends/cocoa/cocoa_editor.mm,pendiente
+HB_FUNC,CODEEDITORINSERTAFTER,source/backends/cocoa/cocoa_editor.mm,pendiente
+HB_FUNC,CODEEDITORADDTAB,source/backends/cocoa/cocoa_editor.mm,pendiente
+HB_FUNC,CODEEDITORSETTABTEXT,source/backends/cocoa/cocoa_editor.mm,pendiente
+HB_FUNC,CODEEDITORGETTABTEXT,source/backends/cocoa/cocoa_editor.mm,pendiente
+HB_FUNC,CODEEDITORSELECTTAB,source/backends/cocoa/cocoa_editor.mm,pendiente
+HB_FUNC,CODEEDITORREMOVETAB,source/backends/cocoa/cocoa_editor.mm,pendiente
+HB_FUNC,CODEEDITORGETACTIVETAB,source/backends/cocoa/cocoa_editor.mm,pendiente
+HB_FUNC,CODEEDITORCLEARTABS,source/backends/cocoa/cocoa_editor.mm,pendiente
+HB_FUNC,CODEEDITORONTABCHANGE,source/backends/cocoa/cocoa_editor.mm,pendiente
+HB_FUNC,CODEEDITORONTEXTCHANGE,source/backends/cocoa/cocoa_editor.mm,pendiente
+HB_FUNC,CODEEDITORBRINGTOFRONT,source/backends/cocoa/cocoa_editor.mm,pendiente
+HB_FUNC,CODEEDITORSHOWDEBUGLINE,source/backends/cocoa/cocoa_editor.mm,pendiente
+HB_FUNC,CODEEDITORDESTROY,source/backends/cocoa/cocoa_editor.mm,pendiente
+HB_FUNC,CODEEDITORSHOWFINDBAR,source/backends/cocoa/cocoa_editor.mm,pendiente
+HB_FUNC,CODEEDITORFINDNEXT,source/backends/cocoa/cocoa_editor.mm,pendiente
+HB_FUNC,CODEEDITORFINDPREV,source/backends/cocoa/cocoa_editor.mm,pendiente
+HB_FUNC,CODEEDITORAUTOCOMPLETE,source/backends/cocoa/cocoa_editor.mm,pendiente
+HB_FUNC,MAC_SETAPPDARKMODE,source/backends/cocoa/cocoa_editor.mm,pendiente
+HB_FUNC,MAC_SETALLDARKMODE,source/backends/cocoa/cocoa_editor.mm,pendiente
+HB_FUNC,MAC_SETDARKMODE,source/backends/cocoa/cocoa_editor.mm,pendiente
+HB_FUNC,CODEEDITORUNDO,source/backends/cocoa/cocoa_editor.mm,pendiente
+HB_FUNC,CODEEDITORREDO,source/backends/cocoa/cocoa_editor.mm,pendiente
+HB_FUNC,CODEEDITORCUT,source/backends/cocoa/cocoa_editor.mm,pendiente
+HB_FUNC,CODEEDITORCOPY,source/backends/cocoa/cocoa_editor.mm,pendiente
+HB_FUNC,CODEEDITORPASTE,source/backends/cocoa/cocoa_editor.mm,pendiente
+HB_FUNC,CODEEDITORTOGGLEBREAKPOINT,source/backends/cocoa/cocoa_editor.mm,pendiente
+HB_FUNC,CODEEDITORADDBREAKPOINT,source/backends/cocoa/cocoa_editor.mm,pendiente
+HB_FUNC,CODEEDITORREMOVEBREAKPOINT,source/backends/cocoa/cocoa_editor.mm,pendiente
+HB_FUNC,CODEEDITORCLEARBREAKPOINTS,source/backends/cocoa/cocoa_editor.mm,pendiente
+HB_FUNC,CODEEDITORGETCURLINE,source/backends/cocoa/cocoa_editor.mm,pendiente
+HB_FUNC,CODEEDITORGETBREAKPOINTS,source/backends/cocoa/cocoa_editor.mm,pendiente
+HB_FUNC,CODEEDITORFIND,source/backends/cocoa/cocoa_editor.mm,pendiente
+HB_FUNC,CODEEDITORREPLACE,source/backends/cocoa/cocoa_editor.mm,pendiente
+HB_FUNC,MAC_AIASSISTANTPANEL,source/backends/cocoa/cocoa_editor.mm,pendiente
+HB_FUNC,MAC_PROJECTINSPECTOR,source/backends/cocoa/cocoa_editor.mm,pendiente
+HB_FUNC,MAC_GITPANEL,source/backends/cocoa/cocoa_editor.mm,pendiente
+HB_FUNC,MAC_GITSETBRANCH,source/backends/cocoa/cocoa_editor.mm,pendiente
+HB_FUNC,MAC_GITSETCHANGES,source/backends/cocoa/cocoa_editor.mm,pendiente
+HB_FUNC,MAC_GITGETMESSAGE,source/backends/cocoa/cocoa_editor.mm,pendiente
+HB_FUNC,MAC_GITCLEARMESSAGE,source/backends/cocoa/cocoa_editor.mm,pendiente
+HB_FUNC,MAC_BUILDERRORDIALOG,source/backends/cocoa/cocoa_editor.mm,pendiente
+HB_FUNC,MAC_PROGRESSOPEN,source/backends/cocoa/cocoa_editor.mm,pendiente
+HB_FUNC,MAC_PROGRESSSTEP,source/backends/cocoa/cocoa_editor.mm,pendiente
+HB_FUNC,MAC_SHELLEXECLIVE,source/backends/cocoa/cocoa_editor.mm,pendiente
+HB_FUNC,MAC_PROGRESSCLOSE,source/backends/cocoa/cocoa_editor.mm,pendiente
+HB_FUNC,MAC_EDITORCOLORSDIALOG,source/backends/cocoa/cocoa_editor.mm,pendiente
+HB_FUNC,MAC_PROJECTOPTIONSDIALOG,source/backends/cocoa/cocoa_editor.mm,pendiente
+HB_FUNC,IDE_ISBREAKPOINT,source/backends/cocoa/cocoa_editor.mm,pendiente
+HB_FUNC,IDE_DBGISSTEPPING,source/backends/cocoa/cocoa_editor.mm,pendiente
+HB_FUNC,IDE_DBGPUMPEVENTS,source/backends/cocoa/cocoa_editor.mm,pendiente
+HB_FUNC,IDE_DBGRUNLOOPENDED,source/backends/cocoa/cocoa_editor.mm,pendiente
+HB_FUNC,MAC_DEBUGPANEL,source/backends/cocoa/cocoa_editor.mm,pendiente
+HB_FUNC,IDE_DEBUGSTART,source/backends/cocoa/cocoa_editor.mm,pendiente
+HB_FUNC,IDE_DEBUGSTART2,source/backends/cocoa/cocoa_editor.mm,pendiente
+HB_FUNC,IDE_DEBUGRUNTOBREAK,source/backends/cocoa/cocoa_editor.mm,pendiente
+HB_FUNC,IDE_DEBUGRUNTOBREAK2,source/backends/cocoa/cocoa_editor.mm,pendiente
+HB_FUNC,IDE_DEBUGGO,source/backends/cocoa/cocoa_editor.mm,pendiente
+HB_FUNC,IDE_DEBUGSTEP,source/backends/cocoa/cocoa_editor.mm,pendiente
+HB_FUNC,IDE_DEBUGSTEPOVER,source/backends/cocoa/cocoa_editor.mm,pendiente
+HB_FUNC,IDE_DEBUGSTOP,source/backends/cocoa/cocoa_editor.mm,pendiente
+HB_FUNC,IDE_DEBUGPAUSEATSTEP,source/backends/cocoa/cocoa_editor.mm,pendiente
+HB_FUNC,IDE_ISDEBUGMODE,source/backends/cocoa/cocoa_editor.mm,pendiente
+HB_FUNC,IDE_DEBUGGETSTATE,source/backends/cocoa/cocoa_editor.mm,pendiente
+HB_FUNC,IDE_DEBUGADDBREAKPOINT,source/backends/cocoa/cocoa_editor.mm,pendiente
+HB_FUNC,IDE_DEBUGREMOVEBREAKPOINT,source/backends/cocoa/cocoa_editor.mm,pendiente
+HB_FUNC,IDE_DEBUGCLEARBREAKPOINTS,source/backends/cocoa/cocoa_editor.mm,pendiente
+HB_FUNC,CODEEDITORRESTOREBREAKPOINTS,source/backends/cocoa/cocoa_editor.mm,pendiente
+HB_FUNC,IDE_DEBUGGETLOCALS,source/backends/cocoa/cocoa_editor.mm,pendiente
+HB_FUNC,MAC_DEBUGUPDATELOCALS,source/backends/cocoa/cocoa_editor.mm,pendiente
+HB_FUNC,MAC_DEBUGUPDATESTACK,source/backends/cocoa/cocoa_editor.mm,pendiente
+HB_FUNC,MAC_DEBUGSETSTATUS,source/backends/cocoa/cocoa_editor.mm,pendiente
+HB_FUNC,CODEEDITORCLEARMESSAGES,source/backends/cocoa/cocoa_editor.mm,pendiente
+HB_FUNC,CODEEDITORADDMESSAGE,source/backends/cocoa/cocoa_editor.mm,pendiente
+HB_FUNC,CODEEDITORPARSEERRORS,source/backends/cocoa/cocoa_editor.mm,pendiente
+HB_FUNC,RPT_PREVIEWOPEN,source/backends/cocoa/cocoa_editor.mm,pendiente
+HB_FUNC,RPT_PREVIEWCLOSE,source/backends/cocoa/cocoa_editor.mm,pendiente
+HB_FUNC,RPT_PREVIEWADDPAGE,source/backends/cocoa/cocoa_editor.mm,pendiente
+HB_FUNC,RPT_PREVIEWDRAWTEXT,source/backends/cocoa/cocoa_editor.mm,pendiente
+HB_FUNC,RPT_PREVIEWDRAWRECT,source/backends/cocoa/cocoa_editor.mm,pendiente
+HB_FUNC,RPT_PREVIEWDRAWLINE,source/backends/cocoa/cocoa_editor.mm,pendiente
+HB_FUNC,RPT_PREVIEWRENDER,source/backends/cocoa/cocoa_editor.mm,pendiente
+HB_FUNC,RPT_DESIGNEROPEN,source/backends/cocoa/cocoa_editor.mm,pendiente
+HB_FUNC,RPT_DESIGNERCLOSE,source/backends/cocoa/cocoa_editor.mm,pendiente
+HB_FUNC,RPT_SETREPORT,source/backends/cocoa/cocoa_editor.mm,pendiente
+HB_FUNC,RPT_ADDBAND,source/backends/cocoa/cocoa_editor.mm,pendiente
+HB_FUNC,RPT_ADDFIELD,source/backends/cocoa/cocoa_editor.mm,pendiente
+HB_FUNC,RPT_GETSELECTED,source/backends/cocoa/cocoa_editor.mm,pendiente
+HB_FUNC,RPT_GETBANDPROPS,source/backends/cocoa/cocoa_editor.mm,pendiente
+HB_FUNC,RPT_GETFIELDPROPS,source/backends/cocoa/cocoa_editor.mm,pendiente
+HB_FUNC,RPT_SETBANDPROP,source/backends/cocoa/cocoa_editor.mm,pendiente
+HB_FUNC,RPT_SETFIELDPROP,source/backends/cocoa/cocoa_editor.mm,pendiente
+HB_FUNC,MESSAGESPANELCREATE,source/backends/cocoa/cocoa_editor.mm,pendiente
+HB_FUNC,MESSAGESPANELSETTEXT,source/backends/cocoa/cocoa_editor.mm,pendiente
+HB_FUNC,MESSAGESPANELCLEAR,source/backends/cocoa/cocoa_editor.mm,pendiente
+HB_FUNC,MESSAGESPANELBRINGTOFRONT,source/backends/cocoa/cocoa_editor.mm,pendiente
+HB_FUNC,MESSAGESPANELREFRESHTHEME,source/backends/cocoa/cocoa_editor.mm,pendiente
+HB_FUNC,MESSAGESPANELDESTROY,source/backends/cocoa/cocoa_editor.mm,pendiente
+HB_FUNC,_INSGETDATA,source/backends/cocoa/cocoa_inspector.m,pendiente
+HB_FUNC,_INSSETDATA,source/backends/cocoa/cocoa_inspector.m,pendiente
+HB_FUNC,_INSSETCOMBOMAP,source/backends/cocoa/cocoa_inspector.m,pendiente
+HB_FUNC,_INSGETCOMBOMAP,source/backends/cocoa/cocoa_inspector.m,pendiente
+HB_FUNC,INS_CREATE,source/backends/cocoa/cocoa_inspector.m,pendiente
+HB_FUNC,INS_REFRESHWITHDATA,source/backends/cocoa/cocoa_inspector.m,pendiente
+HB_FUNC,INS_SETBROWSECOL,source/backends/cocoa/cocoa_inspector.m,pendiente
+HB_FUNC,INS_SETFOLDERPAGE,source/backends/cocoa/cocoa_inspector.m,pendiente
+HB_FUNC,INS_ADDROW,source/backends/cocoa/cocoa_inspector.m,pendiente
+HB_FUNC,INS_ADDCATEGORYROW,source/backends/cocoa/cocoa_inspector.m,pendiente
+HB_FUNC,INS_REBUILD,source/backends/cocoa/cocoa_inspector.m,pendiente
+HB_FUNC,INS_BRINGTOFRONT,source/backends/cocoa/cocoa_inspector.m,pendiente
+HB_FUNC,INS_DESTROY,source/backends/cocoa/cocoa_inspector.m,pendiente
+HB_FUNC,INS_SETFORMCTRL,source/backends/cocoa/cocoa_inspector.m,pendiente
+HB_FUNC,INS_SETONCOMBOSEL,source/backends/cocoa/cocoa_inspector.m,pendiente
+HB_FUNC,INS_COMBOADD,source/backends/cocoa/cocoa_inspector.m,pendiente
+HB_FUNC,INS_COMBOSELECT,source/backends/cocoa/cocoa_inspector.m,pendiente
+HB_FUNC,INS_COMBOCLEAR,source/backends/cocoa/cocoa_inspector.m,pendiente
+HB_FUNC,INS_SETPOS,source/backends/cocoa/cocoa_inspector.m,pendiente
+HB_FUNC,INS_SETEVENTS,source/backends/cocoa/cocoa_inspector.m,pendiente
+HB_FUNC,INS_SETONEVENTDBLCLICK,source/backends/cocoa/cocoa_inspector.m,pendiente
+HB_FUNC,INS_SETONPROPCHANGED,source/backends/cocoa/cocoa_inspector.m,pendiente
+HB_FUNC,INS_SETDEBUGMODE,source/backends/cocoa/cocoa_inspector.m,pendiente
+HB_FUNC,INS_SETDEBUGLOCALS,source/backends/cocoa/cocoa_inspector.m,pendiente
+HB_FUNC,INS_SETDEBUGSTACK,source/backends/cocoa/cocoa_inspector.m,pendiente
+HB_FUNC,HBMYSQL_OPEN,source/backends/cocoa/cocoa_mysql.c,pendiente
+HB_FUNC,HBMYSQL_CLOSE,source/backends/cocoa/cocoa_mysql.c,pendiente
+HB_FUNC,HBMYSQL_EXEC,source/backends/cocoa/cocoa_mysql.c,pendiente
+HB_FUNC,HBMYSQL_QUERY,source/backends/cocoa/cocoa_mysql.c,pendiente
+HB_FUNC,HBMYSQL_FIELDS,source/backends/cocoa/cocoa_mysql.c,pendiente
+HB_FUNC,HBMYSQL_ERROR,source/backends/cocoa/cocoa_mysql.c,pendiente
+HB_FUNC,HBMYSQL_LASTID,source/backends/cocoa/cocoa_mysql.c,pendiente
+HB_FUNC,HBMYSQL_TABLES,source/backends/cocoa/cocoa_mysql.c,pendiente
+HB_FUNC,HBPGSQL_OPEN,source/backends/cocoa/cocoa_pgsql.c,pendiente
+HB_FUNC,HBPGSQL_CLOSE,source/backends/cocoa/cocoa_pgsql.c,pendiente
+HB_FUNC,HBPGSQL_EXEC,source/backends/cocoa/cocoa_pgsql.c,pendiente
+HB_FUNC,HBPGSQL_QUERY,source/backends/cocoa/cocoa_pgsql.c,pendiente
+HB_FUNC,HBPGSQL_FIELDS,source/backends/cocoa/cocoa_pgsql.c,pendiente
+HB_FUNC,HBPGSQL_ERROR,source/backends/cocoa/cocoa_pgsql.c,pendiente
+HB_FUNC,HBPGSQL_LASTID,source/backends/cocoa/cocoa_pgsql.c,pendiente
+HB_FUNC,HBPGSQL_TABLES,source/backends/cocoa/cocoa_pgsql.c,pendiente
+HB_FUNC,RPT_CREATEDESIGNERWINDOW,source/backends/cocoa/cocoa_report.mm,pendiente
+HB_FUNC,RPT_ADDBANDTODESIGNER,source/backends/cocoa/cocoa_report.mm,pendiente
+HB_FUNC,RPT_ADDFIELDTODESIGNER,source/backends/cocoa/cocoa_report.mm,pendiente
+HB_FUNC,RPT_GETSELECTEDFIELD,source/backends/cocoa/cocoa_report.mm,pendiente
+HB_FUNC,RPT_GETSELECTEDBAND,source/backends/cocoa/cocoa_report.mm,pendiente
+HB_FUNC,RPT_SETBANDPOSITION,source/backends/cocoa/cocoa_report.mm,pendiente
+HB_FUNC,RPT_SETFIELDPOSITION,source/backends/cocoa/cocoa_report.mm,pendiente
+HB_FUNC,RPT_UPDATEDESIGNER,source/backends/cocoa/cocoa_report.mm,pendiente
+HB_FUNC,RPT_PDFDRAWLINE,source/backends/cocoa/cocoa_report_core.m,pendiente
+HB_FUNC,RPT_CREATEBAND,source/backends/cocoa/cocoa_report_core.m,pendiente
+HB_FUNC,RPT_CREATEFIELD,source/backends/cocoa/cocoa_report_core.m,pendiente
+HB_FUNC,UI_WEBSERVERSTART,source/backends/cocoa/cocoa_webserver.m,pendiente
+HB_FUNC,UI_WEBSERVERSTOP,source/backends/cocoa/cocoa_webserver.m,pendiente
+HB_FUNC,UI_WEBSERVERRUNNING,source/backends/cocoa/cocoa_webserver.m,pendiente
+HB_FUNC,UI_HIX_METHOD,source/backends/cocoa/cocoa_webserver.m,pendiente
+HB_FUNC,UI_HIX_PATH,source/backends/cocoa/cocoa_webserver.m,pendiente
+HB_FUNC,UI_HIX_QUERY,source/backends/cocoa/cocoa_webserver.m,pendiente
+HB_FUNC,UI_HIX_BODY,source/backends/cocoa/cocoa_webserver.m,pendiente
+HB_FUNC,UI_HIX_IP,source/backends/cocoa/cocoa_webserver.m,pendiente
+HB_FUNC,UI_HIX_WRITE,source/backends/cocoa/cocoa_webserver.m,pendiente
+HB_FUNC,UI_HIX_SETSTATUS,source/backends/cocoa/cocoa_webserver.m,pendiente
+HB_FUNC,UI_HIX_SETCONTENTTYPE,source/backends/cocoa/cocoa_webserver.m,pendiente
+HB_FUNC,UI_HIX_STATUS,source/backends/cocoa/cocoa_webserver.m,pendiente
+HB_FUNC,HB_GT_TRM,source/backends/cocoa/gt_dummy.c,pendiente
+HB_FUNC,UI_FORMNEW,source/backends/gtk3/gtk3_core.c,pendiente
+HB_FUNC,UI_ONSELCHANGE,source/backends/gtk3/gtk3_core.c,pendiente
+HB_FUNC,UI_GETSELECTED,source/backends/gtk3/gtk3_core.c,pendiente
+HB_FUNC,UI_FORMSETDESIGN,source/backends/gtk3/gtk3_core.c,pendiente
+HB_FUNC,UI_FORMRUN,source/backends/gtk3/gtk3_core.c,pendiente
+HB_FUNC,UI_FORMSHOW,source/backends/gtk3/gtk3_core.c,pendiente
+HB_FUNC,UI_FORMSHOWMODAL,source/backends/gtk3/gtk3_core.c,pendiente
+HB_FUNC,UI_FORMCLOSE,source/backends/gtk3/gtk3_core.c,pendiente
+HB_FUNC,UI_FORMDESTROY,source/backends/gtk3/gtk3_core.c,pendiente
+HB_FUNC,UI_FORMRESULT,source/backends/gtk3/gtk3_core.c,pendiente
+HB_FUNC,UI_DROPNONVISUAL,source/backends/gtk3/gtk3_core.c,pendiente
+HB_FUNC,UI_LABELNEW,source/backends/gtk3/gtk3_core.c,pendiente
+HB_FUNC,UI_EDITNEW,source/backends/gtk3/gtk3_core.c,pendiente
+HB_FUNC,UI_BUTTONNEW,source/backends/gtk3/gtk3_core.c,pendiente
+HB_FUNC,UI_CHECKBOXNEW,source/backends/gtk3/gtk3_core.c,pendiente
+HB_FUNC,UI_COMBOBOXNEW,source/backends/gtk3/gtk3_core.c,pendiente
+HB_FUNC,UI_GROUPBOXNEW,source/backends/gtk3/gtk3_core.c,pendiente
+HB_FUNC,UI_RADIOBUTTONNEW,source/backends/gtk3/gtk3_core.c,pendiente
+HB_FUNC,UI_BITBTNNEW,source/backends/gtk3/gtk3_core.c,pendiente
+HB_FUNC,UI_IMAGENEW,source/backends/gtk3/gtk3_core.c,pendiente
+HB_FUNC,UI_SHAPENEW,source/backends/gtk3/gtk3_core.c,pendiente
+HB_FUNC,UI_BEVELNEW,source/backends/gtk3/gtk3_core.c,pendiente
+HB_FUNC,UI_RICHEDITNEW,source/backends/gtk3/gtk3_core.c,pendiente
+HB_FUNC,UI_LISTVIEWNEW,source/backends/gtk3/gtk3_core.c,pendiente
+HB_FUNC,UI_LISTVIEWADDCOLUMN,source/backends/gtk3/gtk3_core.c,pendiente
+HB_FUNC,UI_BROWSENEW,source/backends/gtk3/gtk3_core.c,pendiente
+HB_FUNC,UI_BROWSEADDCOL,source/backends/gtk3/gtk3_core.c,pendiente
+HB_FUNC,UI_BROWSESETCELL,source/backends/gtk3/gtk3_core.c,pendiente
+HB_FUNC,UI_BROWSEGETCELL,source/backends/gtk3/gtk3_core.c,pendiente
+HB_FUNC,UI_BROWSECOLCOUNT,source/backends/gtk3/gtk3_core.c,pendiente
+HB_FUNC,UI_BROWSESETCOLPROP,source/backends/gtk3/gtk3_core.c,pendiente
+HB_FUNC,UI_BROWSEGETCOLPROPS,source/backends/gtk3/gtk3_core.c,pendiente
+HB_FUNC,UI_BROWSEREFRESH,source/backends/gtk3/gtk3_core.c,pendiente
+HB_FUNC,UI_SETPROP,source/backends/gtk3/gtk3_core.c,pendiente
+HB_FUNC,UI_MEMONEW,source/backends/gtk3/gtk3_core.c,pendiente
+HB_FUNC,UI_LISTBOXNEW,source/backends/gtk3/gtk3_core.c,pendiente
+HB_FUNC,UI_TIMERNEW,source/backends/gtk3/gtk3_core.c,pendiente
+HB_FUNC,UI_MAINMENUNEW,source/backends/gtk3/gtk3_core.c,pendiente
+HB_FUNC,MAC_RUNTIMEERRORDIALOG,source/backends/gtk3/gtk3_core.c,pendiente
+HB_FUNC,MAC_APPTERMINATE,source/backends/gtk3/gtk3_core.c,pendiente
+HB_FUNC,UI_GETPROP,source/backends/gtk3/gtk3_core.c,pendiente
+HB_FUNC,UI_ONEVENT,source/backends/gtk3/gtk3_core.c,pendiente
+HB_FUNC,UI_COMBOADDITEM,source/backends/gtk3/gtk3_core.c,pendiente
+HB_FUNC,UI_COMBOSETINDEX,source/backends/gtk3/gtk3_core.c,pendiente
+HB_FUNC,UI_COMBOGETITEM,source/backends/gtk3/gtk3_core.c,pendiente
+HB_FUNC,UI_COMBOGETCOUNT,source/backends/gtk3/gtk3_core.c,pendiente
+HB_FUNC,UI_GETCHILDCOUNT,source/backends/gtk3/gtk3_core.c,pendiente
+HB_FUNC,UI_GETCHILD,source/backends/gtk3/gtk3_core.c,pendiente
+HB_FUNC,UI_GETTYPE,source/backends/gtk3/gtk3_core.c,pendiente
+HB_FUNC,UI_GETPROPCOUNT,source/backends/gtk3/gtk3_core.c,pendiente
+HB_FUNC,UI_GETALLPROPS,source/backends/gtk3/gtk3_core.c,pendiente
+HB_FUNC,UI_FORMTOJSON,source/backends/gtk3/gtk3_core.c,pendiente
+HB_FUNC,UI_TOOLBARNEW,source/backends/gtk3/gtk3_core.c,pendiente
+HB_FUNC,UI_TOOLBTNADD,source/backends/gtk3/gtk3_core.c,pendiente
+HB_FUNC,UI_TOOLBTNADDSEP,source/backends/gtk3/gtk3_core.c,pendiente
+HB_FUNC,UI_TOOLBTNONCLICK,source/backends/gtk3/gtk3_core.c,pendiente
+HB_FUNC,UI_POPUPMENUNEW,source/backends/gtk3/gtk3_core.c,pendiente
+HB_FUNC,UI_POPUPMENUSHOW,source/backends/gtk3/gtk3_core.c,pendiente
+HB_FUNC,UI_MENUBARCREATE,source/backends/gtk3/gtk3_core.c,pendiente
+HB_FUNC,UI_MENUPOPUPADD,source/backends/gtk3/gtk3_core.c,pendiente
+HB_FUNC,UI_MENUITEMADD,source/backends/gtk3/gtk3_core.c,pendiente
+HB_FUNC,UI_MENUITEMADDEX,source/backends/gtk3/gtk3_core.c,pendiente
+HB_FUNC,UI_MENUSEPADD,source/backends/gtk3/gtk3_core.c,pendiente
+HB_FUNC,UI_MENUSETBITMAPBYPOS,source/backends/gtk3/gtk3_core.c,pendiente
+HB_FUNC,UI_FORMSETSIZABLE,source/backends/gtk3/gtk3_core.c,pendiente
+HB_FUNC,UI_FORMSETAPPBAR,source/backends/gtk3/gtk3_core.c,pendiente
+HB_FUNC,UI_FORMGETHWND,source/backends/gtk3/gtk3_core.c,pendiente
+HB_FUNC,UI_PALETTENEW,source/backends/gtk3/gtk3_core.c,pendiente
+HB_FUNC,UI_PALETTEADDTAB,source/backends/gtk3/gtk3_core.c,pendiente
+HB_FUNC,UI_PALETTEADDCOMP,source/backends/gtk3/gtk3_core.c,pendiente
+HB_FUNC,UI_PALETTEONSELECT,source/backends/gtk3/gtk3_core.c,pendiente
+HB_FUNC,UI_TOOLBARGETWIDTH,source/backends/gtk3/gtk3_core.c,pendiente
+HB_FUNC,UI_STATUSBARCREATE,source/backends/gtk3/gtk3_core.c,pendiente
+HB_FUNC,UI_STATUSBARSETTEXT,source/backends/gtk3/gtk3_core.c,pendiente
+HB_FUNC,UI_FORMSELECTCTRL,source/backends/gtk3/gtk3_core.c,pendiente
+HB_FUNC,UI_FORMSETPOS,source/backends/gtk3/gtk3_core.c,pendiente
+HB_FUNC,GTK_BRINGTOTOP,source/backends/gtk3/gtk3_core.c,pendiente
+HB_FUNC,GTK_MSGBOX,source/backends/gtk3/gtk3_core.c,pendiente
+HB_FUNC,UI_MSGBOX,source/backends/gtk3/gtk3_core.c,pendiente
+HB_FUNC,UI_MSGYESNO,source/backends/gtk3/gtk3_core.c,pendiente
+HB_FUNC,GTK_GETSCREENWIDTH,source/backends/gtk3/gtk3_core.c,pendiente
+HB_FUNC,GTK_GETSCREENHEIGHT,source/backends/gtk3/gtk3_core.c,pendiente
+HB_FUNC,GTK_GETWINDOWBOTTOM,source/backends/gtk3/gtk3_core.c,pendiente
+HB_FUNC,CODEEDITORCREATE,source/backends/gtk3/gtk3_core.c,pendiente
+HB_FUNC,CODEEDITORSETTEXT,source/backends/gtk3/gtk3_core.c,pendiente
+HB_FUNC,CODEEDITORGETTEXT,source/backends/gtk3/gtk3_core.c,pendiente
+HB_FUNC,CODEEDITORDESTROY,source/backends/gtk3/gtk3_core.c,pendiente
+HB_FUNC,CODEEDITORUNDO,source/backends/gtk3/gtk3_core.c,pendiente
+HB_FUNC,CODEEDITORREDO,source/backends/gtk3/gtk3_core.c,pendiente
+HB_FUNC,CODEEDITORCUT,source/backends/gtk3/gtk3_core.c,pendiente
+HB_FUNC,CODEEDITORCOPY,source/backends/gtk3/gtk3_core.c,pendiente
+HB_FUNC,CODEEDITORPASTE,source/backends/gtk3/gtk3_core.c,pendiente
+HB_FUNC,CODEEDITORFIND,source/backends/gtk3/gtk3_core.c,pendiente
+HB_FUNC,CODEEDITORREPLACE,source/backends/gtk3/gtk3_core.c,pendiente
+HB_FUNC,CODEEDITORFINDNEXT,source/backends/gtk3/gtk3_core.c,pendiente
+HB_FUNC,CODEEDITORFINDPREV,source/backends/gtk3/gtk3_core.c,pendiente
+HB_FUNC,CODEEDITORAUTOCOMPLETE,source/backends/gtk3/gtk3_core.c,pendiente
+HB_FUNC,UI_FORMALIGNSELECTED,source/backends/gtk3/gtk3_core.c,pendiente
+HB_FUNC,UI_TOOLBARLOADIMAGES,source/backends/gtk3/gtk3_core.c,pendiente
+HB_FUNC,UI_PALETTELOADIMAGES,source/backends/gtk3/gtk3_core.c,pendiente
+HB_FUNC,UI_PALETTESETCOMPICON,source/backends/gtk3/gtk3_core.c,pendiente
+HB_FUNC,UI_SETDESIGNFORM,source/backends/gtk3/gtk3_core.c,pendiente
+HB_FUNC,UI_FORMBRINGTOFRONT,source/backends/gtk3/gtk3_core.c,pendiente
+HB_FUNC,UI_FORMHIDE,source/backends/gtk3/gtk3_core.c,pendiente
+HB_FUNC,UI_FORMISVISIBLE,source/backends/gtk3/gtk3_core.c,pendiente
+HB_FUNC,UI_FORMISKEYWINDOW,source/backends/gtk3/gtk3_core.c,pendiente
+HB_FUNC,UI_TOOLBTNHIGHLIGHT,source/backends/gtk3/gtk3_core.c,pendiente
+HB_FUNC,UI_FORMCLEARCHILDREN,source/backends/gtk3/gtk3_core.c,pendiente
+HB_FUNC,UI_FORMONCOMPONENTDROP,source/backends/gtk3/gtk3_core.c,pendiente
+HB_FUNC,UI_FORMSETPENDING,source/backends/gtk3/gtk3_core.c,pendiente
+HB_FUNC,UI_GETALLEVENTS,source/backends/gtk3/gtk3_core.c,pendiente
+HB_FUNC,CODEEDITORADDTAB,source/backends/gtk3/gtk3_core.c,pendiente
+HB_FUNC,CODEEDITORSETTABTEXT,source/backends/gtk3/gtk3_core.c,pendiente
+HB_FUNC,CODEEDITORGETTABTEXT,source/backends/gtk3/gtk3_core.c,pendiente
+HB_FUNC,CODEEDITORSELECTTAB,source/backends/gtk3/gtk3_core.c,pendiente
+HB_FUNC,CODEEDITORSHOWDEBUGLINE,source/backends/gtk3/gtk3_core.c,pendiente
+HB_FUNC,CODEEDITORCLEARTABS,source/backends/gtk3/gtk3_core.c,pendiente
+HB_FUNC,CODEEDITORREMOVETAB,source/backends/gtk3/gtk3_core.c,pendiente
+HB_FUNC,CODEEDITORGETACTIVETAB,source/backends/gtk3/gtk3_core.c,pendiente
+HB_FUNC,CODEEDITORONTABCHANGE,source/backends/gtk3/gtk3_core.c,pendiente
+HB_FUNC,CODEEDITORONTEXTCHANGE,source/backends/gtk3/gtk3_core.c,pendiente
+HB_FUNC,CODEEDITORAPPENDTEXT,source/backends/gtk3/gtk3_core.c,pendiente
+HB_FUNC,CODEEDITORINSERTAFTER,source/backends/gtk3/gtk3_core.c,pendiente
+HB_FUNC,CODEEDITORGOTOFUNCTION,source/backends/gtk3/gtk3_core.c,pendiente
+HB_FUNC,CODEEDITORBRINGTOFRONT,source/backends/gtk3/gtk3_core.c,pendiente
+HB_FUNC,CODEEDITORGETTEXT2,source/backends/gtk3/gtk3_core.c,pendiente
+HB_FUNC,CODEEDITORSHOWFINDBAR,source/backends/gtk3/gtk3_core.c,pendiente
+HB_FUNC,GTK_PROCESSEVENTS,source/backends/gtk3/gtk3_core.c,pendiente
+HB_FUNC,GTK_SHELLEXEC,source/backends/gtk3/gtk3_core.c,pendiente
+HB_FUNC,GTK_OPENFILEDIALOG,source/backends/gtk3/gtk3_core.c,pendiente
+HB_FUNC,GTK_SAVEFILEDIALOG,source/backends/gtk3/gtk3_core.c,pendiente
+HB_FUNC,GTK_SELECTFROMLIST,source/backends/gtk3/gtk3_core.c,pendiente
+HB_FUNC,GTK_ABOUTDIALOG,source/backends/gtk3/gtk3_core.c,pendiente
+HB_FUNC,GTK_ISDARKMODE,source/backends/gtk3/gtk3_core.c,pendiente
+HB_FUNC,GTK_SETDARKMODE,source/backends/gtk3/gtk3_core.c,pendiente
+HB_FUNC,CODEEDITORAPPLYTHEME,source/backends/gtk3/gtk3_core.c,pendiente
+HB_FUNC,GTK_DEBUGPANEL,source/backends/gtk3/gtk3_core.c,pendiente
+HB_FUNC,GTK_DEBUGUPDATELOCALS,source/backends/gtk3/gtk3_core.c,pendiente
+HB_FUNC,GTK_DEBUGUPDATESTACK,source/backends/gtk3/gtk3_core.c,pendiente
+HB_FUNC,GTK_DEBUGSETSTATUS,source/backends/gtk3/gtk3_core.c,pendiente
+HB_FUNC,GTK_DEBUGUPDATELOCALSSTR,source/backends/gtk3/gtk3_core.c,pendiente
+HB_FUNC,GTK_DEBUGUPDATESTACKSTR,source/backends/gtk3/gtk3_core.c,pendiente
+HB_FUNC,GTK_PROJECTINSPECTOR,source/backends/gtk3/gtk3_core.c,pendiente
+HB_FUNC,GTK_AIASSISTANTPANEL,source/backends/gtk3/gtk3_core.c,pendiente
+HB_FUNC,GTK_EDITORSETTINGSDIALOG,source/backends/gtk3/gtk3_core.c,pendiente
+HB_FUNC,GTK_PROJECTOPTIONSDIALOG,source/backends/gtk3/gtk3_core.c,pendiente
+HB_FUNC,IDE_DEBUGSTART,source/backends/gtk3/gtk3_core.c,pendiente
+HB_FUNC,IDE_DEBUGGO,source/backends/gtk3/gtk3_core.c,pendiente
+HB_FUNC,IDE_DEBUGSTEP,source/backends/gtk3/gtk3_core.c,pendiente
+HB_FUNC,IDE_DEBUGSTEPOVER,source/backends/gtk3/gtk3_core.c,pendiente
+HB_FUNC,IDE_DEBUGSTOP,source/backends/gtk3/gtk3_core.c,pendiente
+HB_FUNC,IDE_DEBUGADDBREAKPOINT,source/backends/gtk3/gtk3_core.c,pendiente
+HB_FUNC,IDE_DEBUGCLEARBREAKPOINTS,source/backends/gtk3/gtk3_core.c,pendiente
+HB_FUNC,IDE_ISBREAKPOINT,source/backends/gtk3/gtk3_core.c,pendiente
+HB_FUNC,IDE_DBGISSTEPPING,source/backends/gtk3/gtk3_core.c,pendiente
+HB_FUNC,IDE_DBGRUNLOOPENDED,source/backends/gtk3/gtk3_core.c,pendiente
+HB_FUNC,IDE_DBGPUMPEVENTS,source/backends/gtk3/gtk3_core.c,pendiente
+HB_FUNC,IDE_DEBUGPAUSEATSTEP,source/backends/gtk3/gtk3_core.c,pendiente
+HB_FUNC,IDE_DEBUGGETSTATE,source/backends/gtk3/gtk3_core.c,pendiente
+HB_FUNC,IDE_DEBUGGETLINE,source/backends/gtk3/gtk3_core.c,pendiente
+HB_FUNC,IDE_DEBUGGETMODULE,source/backends/gtk3/gtk3_core.c,pendiente
+HB_FUNC,IDE_DEBUGGETLOCALS,source/backends/gtk3/gtk3_core.c,pendiente
+HB_FUNC,IDE_DEBUGSETOUTPUTTV,source/backends/gtk3/gtk3_core.c,pendiente
+HB_FUNC,IDE_DEBUGSTART2,source/backends/gtk3/gtk3_core.c,pendiente
+HB_FUNC,RPT_DESIGNEROPEN,source/backends/gtk3/gtk3_core.c,pendiente
+HB_FUNC,RPT_DESIGNERCLOSE,source/backends/gtk3/gtk3_core.c,pendiente
+HB_FUNC,RPT_SETREPORT,source/backends/gtk3/gtk3_core.c,pendiente
+HB_FUNC,RPT_ADDBAND,source/backends/gtk3/gtk3_core.c,pendiente
+HB_FUNC,RPT_ADDFIELD,source/backends/gtk3/gtk3_core.c,pendiente
+HB_FUNC,RPT_GETSELECTED,source/backends/gtk3/gtk3_core.c,pendiente
+HB_FUNC,RPT_GETBANDPROPS,source/backends/gtk3/gtk3_core.c,pendiente
+HB_FUNC,RPT_GETFIELDPROPS,source/backends/gtk3/gtk3_core.c,pendiente
+HB_FUNC,RPT_SETBANDPROP,source/backends/gtk3/gtk3_core.c,pendiente
+HB_FUNC,RPT_SETFIELDPROP,source/backends/gtk3/gtk3_core.c,pendiente
+HB_FUNC,RPT_PREVIEWOPEN,source/backends/gtk3/gtk3_core.c,pendiente
+HB_FUNC,RPT_PREVIEWCLOSE,source/backends/gtk3/gtk3_core.c,pendiente
+HB_FUNC,RPT_PREVIEWADDPAGE,source/backends/gtk3/gtk3_core.c,pendiente
+HB_FUNC,RPT_PREVIEWDRAWTEXT,source/backends/gtk3/gtk3_core.c,pendiente
+HB_FUNC,RPT_PREVIEWDRAWRECT,source/backends/gtk3/gtk3_core.c,pendiente
+HB_FUNC,RPT_PREVIEWDRAWLINE,source/backends/gtk3/gtk3_core.c,pendiente
+HB_FUNC,RPT_PREVIEWRENDER,source/backends/gtk3/gtk3_core.c,pendiente
+HB_FUNC,UI_FORMUNDOPUSH,source/backends/gtk3/gtk3_core.c,pendiente
+HB_FUNC,UI_FORMUNDO,source/backends/gtk3/gtk3_core.c,pendiente
+HB_FUNC,UI_FORMCOPYSELECTED,source/backends/gtk3/gtk3_core.c,pendiente
+HB_FUNC,UI_FORMPASTECONTROLS,source/backends/gtk3/gtk3_core.c,pendiente
+HB_FUNC,UI_FORMGETCLIPCOUNT,source/backends/gtk3/gtk3_core.c,pendiente
+HB_FUNC,UI_FORMTABORDERDIALOG,source/backends/gtk3/gtk3_core.c,pendiente
+HB_FUNC,SETDPIAWARE,source/backends/gtk3/gtk3_core.c,pendiente
+HB_FUNC,GTK_PROGRESSOPEN,source/backends/gtk3/gtk3_core.c,pendiente
+HB_FUNC,GTK_PROGRESSSTEP,source/backends/gtk3/gtk3_core.c,pendiente
+HB_FUNC,GTK_PROGRESSCLOSE,source/backends/gtk3/gtk3_core.c,pendiente
+HB_FUNC,GTK_BUILDERRORDIALOG,source/backends/gtk3/gtk3_core.c,pendiente
+HB_FUNC,GTK_RUNTIMEERRORDIALOG,source/backends/gtk3/gtk3_core.c,pendiente
+HB_FUNC,GTK_APPTERMINATE,source/backends/gtk3/gtk3_core.c,pendiente
+HB_FUNC,UI_SETCTRLOWNER,source/backends/gtk3/gtk3_core.c,"V0003: API equivalente Win64 parcial, mock ABI; backend de origen no portado"
+HB_FUNC,UI_GETCTRLOWNER,source/backends/gtk3/gtk3_core.c,"V0003: API equivalente Win64 parcial, mock ABI; backend de origen no portado"
+HB_FUNC,UI_GETCTRLPAGE,source/backends/gtk3/gtk3_core.c,"V0003: API equivalente Win64 parcial, mock ABI; backend de origen no portado"
+HB_FUNC,UI_ISAUTOPAGE,source/backends/gtk3/gtk3_core.c,pendiente
+HB_FUNC,UI_SETPENDINGPAGEOWNER,source/backends/gtk3/gtk3_core.c,"V0003: API equivalente Win64 parcial, mock ABI; backend de origen no portado"
+HB_FUNC,UI_TABCONTROLNEW,source/backends/gtk3/gtk3_core.c,pendiente
+HB_FUNC,UI_TREEVIEWNEW,source/backends/gtk3/gtk3_core.c,pendiente
+HB_FUNC,UI_TABCONTROLSETSEL,source/backends/gtk3/gtk3_core.c,pendiente
+HB_FUNC,UI_SPEEDBTNNEW,source/backends/gtk3/gtk3_core.c,pendiente
+HB_FUNC,UI_STRINGGRIDNEW,source/backends/gtk3/gtk3_core.c,"V0003: API equivalente Win64 parcial, mock ABI; backend de origen no portado"
+HB_FUNC,UI_GRIDSETCELL,source/backends/gtk3/gtk3_core.c,"V0003: API equivalente Win64 parcial, mock ABI; backend de origen no portado"
+HB_FUNC,UI_GRIDGETCELL,source/backends/gtk3/gtk3_core.c,"V0003: API equivalente Win64 parcial, mock ABI; backend de origen no portado"
+HB_FUNC,UI_MASKEDITNEW,source/backends/gtk3/gtk3_core.c,"V0003: API equivalente Win64 parcial, mock ABI; backend de origen no portado"
+HB_FUNC,UI_DATETIMEPICKERNEW,source/backends/gtk3/gtk3_core.c,pendiente
+HB_FUNC,UI_MONTHCALENDARNEW,source/backends/gtk3/gtk3_core.c,pendiente
+HB_FUNC,UI_DBGRIDNEW,source/backends/gtk3/gtk3_core.c,pendiente
+HB_FUNC,UI_DBGRIDSETCACHE,source/backends/gtk3/gtk3_core.c,pendiente
+HB_FUNC,UI_WEBVIEWNEW,source/backends/gtk3/gtk3_core.c,pendiente
+HB_FUNC,UI_WEBVIEWLOAD,source/backends/gtk3/gtk3_core.c,pendiente
+HB_FUNC,UI_WEBVIEWLOADHTML,source/backends/gtk3/gtk3_core.c,pendiente
+HB_FUNC,UI_WEBVIEWGOBACK,source/backends/gtk3/gtk3_core.c,pendiente
+HB_FUNC,UI_WEBVIEWGOFORWARD,source/backends/gtk3/gtk3_core.c,pendiente
+HB_FUNC,UI_WEBVIEWRELOAD,source/backends/gtk3/gtk3_core.c,pendiente
+HB_FUNC,UI_WEBVIEWSTOP,source/backends/gtk3/gtk3_core.c,pendiente
+HB_FUNC,UI_WEBVIEWEVALUATEJS,source/backends/gtk3/gtk3_core.c,pendiente
+HB_FUNC,UI_WEBVIEWGETURL,source/backends/gtk3/gtk3_core.c,pendiente
+HB_FUNC,UI_WEBVIEWCANGOBACK,source/backends/gtk3/gtk3_core.c,pendiente
+HB_FUNC,UI_WEBVIEWCANGOFORWARD,source/backends/gtk3/gtk3_core.c,pendiente
+HB_FUNC,UI_SCENE3DNEW,source/backends/gtk3/gtk3_core.c,pendiente
+HB_FUNC,UI_EARTHVIEWNEW,source/backends/gtk3/gtk3_core.c,pendiente
+HB_FUNC,UI_MAPNEW,source/backends/gtk3/gtk3_core.c,pendiente
+HB_FUNC,UI_MAPSETREGION,source/backends/gtk3/gtk3_core.c,pendiente
+HB_FUNC,UI_MAPADDPIN,source/backends/gtk3/gtk3_core.c,pendiente
+HB_FUNC,UI_MAPCLEARPINS,source/backends/gtk3/gtk3_core.c,pendiente
+HB_FUNC,UI_GETPRINTERS,source/backends/gtk3/gtk3_core.c,pendiente
+HB_FUNC,UI_SHOWPRINTPANEL,source/backends/gtk3/gtk3_core.c,pendiente
+HB_FUNC,RPT_PDFOPEN,source/backends/gtk3/gtk3_core.c,pendiente
+HB_FUNC,RPT_PDFADDPAGE,source/backends/gtk3/gtk3_core.c,pendiente
+HB_FUNC,RPT_PDFDRAWRECT,source/backends/gtk3/gtk3_core.c,pendiente
+HB_FUNC,RPT_PDFDRAWTEXT,source/backends/gtk3/gtk3_core.c,pendiente
+HB_FUNC,RPT_EXPORTPDF,source/backends/gtk3/gtk3_core.c,pendiente
+HB_FUNC,UI_WEBSERVERSTART,source/backends/gtk3/gtk3_core.c,pendiente
+HB_FUNC,UI_WEBSERVERSTOP,source/backends/gtk3/gtk3_core.c,pendiente
+HB_FUNC,UI_HIX_WRITE,source/backends/gtk3/gtk3_core.c,pendiente
+HB_FUNC,UI_HIX_SETSTATUS,source/backends/gtk3/gtk3_core.c,pendiente
+HB_FUNC,HIX_SETROOT,source/backends/gtk3/gtk3_core.c,pendiente
+HB_FUNC,HIX_EXECPRG,source/backends/gtk3/gtk3_core.c,pendiente
+HB_FUNC,HIX_SERVESTATIC,source/backends/gtk3/gtk3_core.c,pendiente
+HB_FUNC,UI_STATICTEXTNEW,source/backends/gtk3/gtk3_core.c,pendiente
+HB_FUNC,UI_SCROLLBOXNEW,source/backends/gtk3/gtk3_core.c,pendiente
+HB_FUNC,UI_LABELEDEDITNEW,source/backends/gtk3/gtk3_core.c,pendiente
+HB_FUNC,UI_PROGRESSBARNEW,source/backends/gtk3/gtk3_core.c,pendiente
+HB_FUNC,UI_FORMREALIZECHILDREN,source/backends/gtk3/gtk3_core.c,pendiente
+HB_FUNC,CODEEDITORMARKLINES,source/backends/gtk3/gtk3_core.c,pendiente
+HB_FUNC,CODEEDITORCLEARMARKS,source/backends/gtk3/gtk3_core.c,pendiente
+HB_FUNC,MESSAGESPANELCREATE,source/backends/gtk3/gtk3_core.c,pendiente
+HB_FUNC,MESSAGESPANELREFRESHTHEME,source/backends/gtk3/gtk3_core.c,pendiente
+HB_FUNC,MESSAGESPANELSETTEXT,source/backends/gtk3/gtk3_core.c,pendiente
+HB_FUNC,MESSAGESPANELCLEAR,source/backends/gtk3/gtk3_core.c,pendiente
+HB_FUNC,MESSAGESPANELBRINGTOFRONT,source/backends/gtk3/gtk3_core.c,pendiente
+HB_FUNC,MESSAGESPANELDESTROY,source/backends/gtk3/gtk3_core.c,pendiente
+HB_FUNC,HBMYSQL_OPEN,source/backends/gtk3/gtk3_db_real.c,pendiente
+HB_FUNC,HBMYSQL_CLOSE,source/backends/gtk3/gtk3_db_real.c,pendiente
+HB_FUNC,HBMYSQL_EXEC,source/backends/gtk3/gtk3_db_real.c,pendiente
+HB_FUNC,HBMYSQL_QUERY,source/backends/gtk3/gtk3_db_real.c,pendiente
+HB_FUNC,HBMYSQL_FIELDS,source/backends/gtk3/gtk3_db_real.c,pendiente
+HB_FUNC,HBMYSQL_ERROR,source/backends/gtk3/gtk3_db_real.c,pendiente
+HB_FUNC,HBMYSQL_LASTID,source/backends/gtk3/gtk3_db_real.c,pendiente
+HB_FUNC,HBMYSQL_TABLES,source/backends/gtk3/gtk3_db_real.c,pendiente
+HB_FUNC,HBPGSQL_OPEN,source/backends/gtk3/gtk3_db_real.c,pendiente
+HB_FUNC,HBPGSQL_CLOSE,source/backends/gtk3/gtk3_db_real.c,pendiente
+HB_FUNC,HBPGSQL_EXEC,source/backends/gtk3/gtk3_db_real.c,pendiente
+HB_FUNC,HBPGSQL_QUERY,source/backends/gtk3/gtk3_db_real.c,pendiente
+HB_FUNC,HBPGSQL_FIELDS,source/backends/gtk3/gtk3_db_real.c,pendiente
+HB_FUNC,HBPGSQL_ERROR,source/backends/gtk3/gtk3_db_real.c,pendiente
+HB_FUNC,HBPGSQL_LASTID,source/backends/gtk3/gtk3_db_real.c,pendiente
+HB_FUNC,HBPGSQL_TABLES,source/backends/gtk3/gtk3_db_real.c,pendiente
+HB_FUNC,_INSGETDATA,source/backends/gtk3/gtk3_inspector.c,pendiente
+HB_FUNC,_INSSETDATA,source/backends/gtk3/gtk3_inspector.c,pendiente
+HB_FUNC,_INSSETCOMBOMAP,source/backends/gtk3/gtk3_inspector.c,pendiente
+HB_FUNC,_INSGETCOMBOMAP,source/backends/gtk3/gtk3_inspector.c,pendiente
+HB_FUNC,INS_SETBROWSECOL,source/backends/gtk3/gtk3_inspector.c,pendiente
+HB_FUNC,INS_CREATE,source/backends/gtk3/gtk3_inspector.c,pendiente
+HB_FUNC,INS_REFRESHWITHDATA,source/backends/gtk3/gtk3_inspector.c,pendiente
+HB_FUNC,INS_BRINGTOFRONT,source/backends/gtk3/gtk3_inspector.c,pendiente
+HB_FUNC,INS_DESTROY,source/backends/gtk3/gtk3_inspector.c,pendiente
+HB_FUNC,INS_SETFORMCTRL,source/backends/gtk3/gtk3_inspector.c,pendiente
+HB_FUNC,INS_SETONCOMBOSEL,source/backends/gtk3/gtk3_inspector.c,pendiente
+HB_FUNC,INS_COMBOADD,source/backends/gtk3/gtk3_inspector.c,pendiente
+HB_FUNC,INS_COMBOSELECT,source/backends/gtk3/gtk3_inspector.c,pendiente
+HB_FUNC,INS_COMBOCLEAR,source/backends/gtk3/gtk3_inspector.c,pendiente
+HB_FUNC,INS_SETPOS,source/backends/gtk3/gtk3_inspector.c,pendiente
+HB_FUNC,INS_SETEVENTS,source/backends/gtk3/gtk3_inspector.c,pendiente
+HB_FUNC,INS_SETONEVENTDBLCLICK,source/backends/gtk3/gtk3_inspector.c,pendiente
+HB_FUNC,INS_SETONPROPCHANGED,source/backends/gtk3/gtk3_inspector.c,pendiente
+HB_FUNC,INS_SETDEBUGMODE,source/backends/gtk3/gtk3_inspector.c,pendiente
+HB_FUNC,INS_SETDEBUGLOCALS,source/backends/gtk3/gtk3_inspector.c,pendiente
+HB_FUNC,INS_SETDEBUGSTACK,source/backends/gtk3/gtk3_inspector.c,pendiente
+HB_FUNC,INS_SETFOLDERPAGE,source/backends/gtk3/gtk3_inspector.c,pendiente
+HB_FUNC,INS_ADDROW,source/backends/gtk3/gtk3_inspector.c,pendiente
+HB_FUNC,INS_ADDCATEGORYROW,source/backends/gtk3/gtk3_inspector.c,pendiente
+HB_FUNC,INS_REBUILD,source/backends/gtk3/gtk3_inspector.c,pendiente
+HB_FUNC,UI_FORMNEW,source/backends/ios/ios_core.m,pendiente
+HB_FUNC,UI_FORMSHOW,source/backends/ios/ios_core.m,pendiente
+HB_FUNC,UI_FORMHIDE,source/backends/ios/ios_core.m,pendiente
+HB_FUNC,UI_FORMCLOSE,source/backends/ios/ios_core.m,pendiente
+HB_FUNC,UI_FORMDESTROY,source/backends/ios/ios_core.m,pendiente
+HB_FUNC,UI_FORMRUN,source/backends/ios/ios_core.m,pendiente
+HB_FUNC,UI_LABELNEW,source/backends/ios/ios_core.m,pendiente
+HB_FUNC,UI_BUTTONNEW,source/backends/ios/ios_core.m,pendiente
+HB_FUNC,UI_EDITNEW,source/backends/ios/ios_core.m,pendiente
+HB_FUNC,UI_SETTEXT,source/backends/ios/ios_core.m,pendiente
+HB_FUNC,UI_GETTEXT,source/backends/ios/ios_core.m,pendiente
+HB_FUNC,UI_SETFORMCOLOR,source/backends/ios/ios_core.m,pendiente
+HB_FUNC,UI_SETCTRLCOLOR,source/backends/ios/ios_core.m,pendiente
+HB_FUNC,UI_SETCTRLFONT,source/backends/ios/ios_core.m,pendiente
+HB_FUNC,UI_ONCLICK,source/backends/ios/ios_core.m,pendiente
+HB_FUNC,UI_SETCTRLOWNER,source/backends/ios/ios_core.m,"V0003: API equivalente Win64 parcial, mock ABI; backend de origen no portado"
+HB_FUNC,UI_GETCTRLOWNER,source/backends/ios/ios_core.m,"V0003: API equivalente Win64 parcial, mock ABI; backend de origen no portado"
+HB_FUNC,UI_GETCTRLPAGE,source/backends/ios/ios_core.m,"V0003: API equivalente Win64 parcial, mock ABI; backend de origen no portado"
+HB_FUNC,UI_SETPENDINGPAGEOWNER,source/backends/ios/ios_core.m,"V0003: API equivalente Win64 parcial, mock ABI; backend de origen no portado"
+HB_FUNC,UI_TABCONTROLNEW,source/backends/ios/ios_core.m,pendiente
+HB_FUNC,GT_SYS_INIT,source/backends/ios/ios_core.m,pendiente
+HB_FUNC,GT_SYS_EXIT,source/backends/ios/ios_core.m,pendiente
+HB_FUNC,HBMYSQL_OPEN,source/cpp/hb_db_real.cpp,pendiente
+HB_FUNC,HBMYSQL_CLOSE,source/cpp/hb_db_real.cpp,pendiente
+HB_FUNC,HBMYSQL_EXEC,source/cpp/hb_db_real.cpp,pendiente
+HB_FUNC,HBMYSQL_QUERY,source/cpp/hb_db_real.cpp,pendiente
+HB_FUNC,HBMYSQL_FIELDS,source/cpp/hb_db_real.cpp,pendiente
+HB_FUNC,HBMYSQL_ERROR,source/cpp/hb_db_real.cpp,pendiente
+HB_FUNC,HBMYSQL_LASTID,source/cpp/hb_db_real.cpp,pendiente
+HB_FUNC,HBMYSQL_TABLES,source/cpp/hb_db_real.cpp,pendiente
+HB_FUNC,HBPGSQL_OPEN,source/cpp/hb_db_real.cpp,pendiente
+HB_FUNC,HBPGSQL_CLOSE,source/cpp/hb_db_real.cpp,pendiente
+HB_FUNC,HBPGSQL_EXEC,source/cpp/hb_db_real.cpp,pendiente
+HB_FUNC,HBPGSQL_QUERY,source/cpp/hb_db_real.cpp,pendiente
+HB_FUNC,HBPGSQL_FIELDS,source/cpp/hb_db_real.cpp,pendiente
+HB_FUNC,HBPGSQL_ERROR,source/cpp/hb_db_real.cpp,pendiente
+HB_FUNC,HBPGSQL_LASTID,source/cpp/hb_db_real.cpp,pendiente
+HB_FUNC,HBPGSQL_TABLES,source/cpp/hb_db_real.cpp,pendiente
+HB_FUNC,UI_MAINMENUNEW,source/cpp/hbbridge.cpp,pendiente
+HB_FUNC,UI_POPUPMENUNEW,source/cpp/hbbridge.cpp,pendiente
+HB_FUNC,UI_POPUPMENUSHOW,source/cpp/hbbridge.cpp,pendiente
+HB_FUNC,SETDPIAWARE,source/cpp/hbbridge.cpp,pendiente
+HB_FUNC,W32_INVALIDATEWINDOW,source/cpp/hbbridge.cpp,pendiente
+HB_FUNC,UI_FORMNEW,source/cpp/hbbridge.cpp,API nativa parcial V0002; Windows pendiente
+HB_FUNC,UI_ONSELCHANGE,source/cpp/hbbridge.cpp,pendiente
+HB_FUNC,UI_GETSELECTED,source/cpp/hbbridge.cpp,pendiente
+HB_FUNC,UI_FORMSETDESIGN,source/cpp/hbbridge.cpp,pendiente
+HB_FUNC,UI_FORMCREATECHILDREN,source/cpp/hbbridge.cpp,pendiente
+HB_FUNC,UI_FORMRUN,source/cpp/hbbridge.cpp,API nativa parcial V0002; Windows pendiente
+HB_FUNC,UI_FORMSHOW,source/cpp/hbbridge.cpp,API nativa parcial V0002; Windows pendiente
+HB_FUNC,UI_FORMSHOWMODAL,source/cpp/hbbridge.cpp,API nativa parcial V0002; Windows pendiente
+HB_FUNC,UI_FORMHIDE,source/cpp/hbbridge.cpp,API nativa parcial V0002; Windows pendiente
+HB_FUNC,UI_FORMCLOSE,source/cpp/hbbridge.cpp,API nativa parcial V0002; Windows pendiente
+HB_FUNC,UI_FORMDESTROY,source/cpp/hbbridge.cpp,API nativa parcial V0002; Windows pendiente
+HB_FUNC,UI_FORMRESULT,source/cpp/hbbridge.cpp,API nativa parcial V0002; Windows pendiente
+HB_FUNC,UI_LABELNEW,source/cpp/hbbridge.cpp,API nativa parcial V0002; Windows pendiente
+HB_FUNC,UI_EDITNEW,source/cpp/hbbridge.cpp,API nativa parcial V0002; Windows pendiente
+HB_FUNC,UI_MEMONEW,source/cpp/hbbridge.cpp,API nativa parcial V0002; Windows pendiente
+HB_FUNC,UI_BUTTONNEW,source/cpp/hbbridge.cpp,API nativa parcial V0002; Windows pendiente
+HB_FUNC,UI_CHECKBOXNEW,source/cpp/hbbridge.cpp,API nativa parcial V0002; Windows pendiente
+HB_FUNC,UI_COMBOBOXNEW,source/cpp/hbbridge.cpp,API nativa parcial V0002; Windows pendiente
+HB_FUNC,UI_GROUPBOXNEW,source/cpp/hbbridge.cpp,API nativa parcial V0002; Windows pendiente
+HB_FUNC,UI_LISTBOXNEW,source/cpp/hbbridge.cpp,API nativa parcial V0002; Windows pendiente
+HB_FUNC,UI_RADIOBUTTONNEW,source/cpp/hbbridge.cpp,API nativa parcial V0002; Windows pendiente
+HB_FUNC,UI_BITBTNNEW,source/cpp/hbbridge.cpp,API nativa parcial V0002; Windows pendiente
+HB_FUNC,UI_SPEEDBTNNEW,source/cpp/hbbridge.cpp,API nativa parcial V0002; Windows pendiente
+HB_FUNC,UI_IMAGENEW,source/cpp/hbbridge.cpp,API nativa parcial V0002; Windows pendiente
+HB_FUNC,UI_SHAPENEW,source/cpp/hbbridge.cpp,API nativa parcial V0002; Windows pendiente
+HB_FUNC,UI_BEVELNEW,source/cpp/hbbridge.cpp,API nativa parcial V0002; Windows pendiente
+HB_FUNC,UI_TREEVIEWNEW,source/cpp/hbbridge.cpp,API nativa parcial V0002; Windows pendiente
+HB_FUNC,UI_LISTVIEWNEW,source/cpp/hbbridge.cpp,API nativa parcial V0002; Windows pendiente
+HB_FUNC,UI_PROGRESSBARNEW,source/cpp/hbbridge.cpp,API nativa parcial V0002; Windows pendiente
+HB_FUNC,UI_RICHEDITNEW,source/cpp/hbbridge.cpp,API nativa parcial V0002; Windows pendiente
+HB_FUNC,UI_TIMERNEW,source/cpp/hbbridge.cpp,API nativa parcial V0002; Windows pendiente
+HB_FUNC,UI_DATETIMEPICKERNEW,source/cpp/hbbridge.cpp,API nativa parcial V0002; Windows pendiente
+HB_FUNC,UI_MONTHCALENDARNEW,source/cpp/hbbridge.cpp,API nativa parcial V0002; Windows pendiente
+HB_FUNC,UI_WEBVIEWNEW,source/cpp/hbbridge.cpp,pendiente
+HB_FUNC,UI_WEBVIEWLOAD,source/cpp/hbbridge.cpp,pendiente
+HB_FUNC,UI_WEBVIEWLOADHTML,source/cpp/hbbridge.cpp,pendiente
+HB_FUNC,UI_WEBVIEWGOBACK,source/cpp/hbbridge.cpp,pendiente
+HB_FUNC,UI_WEBVIEWGOFORWARD,source/cpp/hbbridge.cpp,pendiente
+HB_FUNC,UI_WEBVIEWRELOAD,source/cpp/hbbridge.cpp,pendiente
+HB_FUNC,UI_WEBVIEWSTOP,source/cpp/hbbridge.cpp,pendiente
+HB_FUNC,UI_WEBVIEWEVALUATEJS,source/cpp/hbbridge.cpp,pendiente
+HB_FUNC,UI_WEBVIEWGETURL,source/cpp/hbbridge.cpp,pendiente
+HB_FUNC,UI_WEBVIEWCANGOBACK,source/cpp/hbbridge.cpp,pendiente
+HB_FUNC,UI_WEBVIEWCANGOFORWARD,source/cpp/hbbridge.cpp,pendiente
+HB_FUNC,UI_BROWSENEW,source/cpp/hbbridge.cpp,API nativa parcial V0002; Windows pendiente
+HB_FUNC,UI_DBGRIDNEW,source/cpp/hbbridge.cpp,API nativa parcial V0002; Windows pendiente
+HB_FUNC,UI_DBGRIDSETCACHE,source/cpp/hbbridge.cpp,pendiente
+HB_FUNC,UI_BANDNEW,source/cpp/hbbridge.cpp,pendiente
+HB_FUNC,UI_REPORTCTRLNEW,source/cpp/hbbridge.cpp,pendiente
+HB_FUNC,UI_SYNCBANDDATA,source/cpp/hbbridge.cpp,pendiente
+HB_FUNC,UI_BANDGETTYPE,source/cpp/hbbridge.cpp,pendiente
+HB_FUNC,UI_BANDSETTYPE,source/cpp/hbbridge.cpp,pendiente
+HB_FUNC,UI_BANDSETLAYOUT,source/cpp/hbbridge.cpp,pendiente
+HB_FUNC,UI_BROWSEADDCOL,source/cpp/hbbridge.cpp,API nativa parcial V0002; Windows pendiente
+HB_FUNC,UI_BROWSESETCELL,source/cpp/hbbridge.cpp,API nativa parcial V0002; Windows pendiente
+HB_FUNC,UI_BROWSEGETCELL,source/cpp/hbbridge.cpp,API nativa parcial V0002; Windows pendiente
+HB_FUNC,UI_BROWSESETFOOTER,source/cpp/hbbridge.cpp,pendiente
+HB_FUNC,UI_BROWSEREFRESH,source/cpp/hbbridge.cpp,API nativa parcial V0002; Windows pendiente
+HB_FUNC,UI_BROWSEONEVENT,source/cpp/hbbridge.cpp,pendiente
+HB_FUNC,UI_BROWSECOLCOUNT,source/cpp/hbbridge.cpp,API nativa parcial V0002; Windows pendiente
+HB_FUNC,UI_BROWSEGETCOLPROPS,source/cpp/hbbridge.cpp,pendiente
+HB_FUNC,UI_BROWSESETCOLPROP,source/cpp/hbbridge.cpp,API nativa parcial V0002; Windows pendiente
+HB_FUNC,UI_STORECLRPANE,source/cpp/hbbridge.cpp,pendiente
+HB_FUNC,UI_HASHANDLE,source/cpp/hbbridge.cpp,pendiente
+HB_FUNC,UI_SETPROP,source/cpp/hbbridge.cpp,API nativa parcial V0002; Windows pendiente
+HB_FUNC,UI_GETPROP,source/cpp/hbbridge.cpp,API nativa parcial V0002; Windows pendiente
+HB_FUNC,UI_ONEVENT,source/cpp/hbbridge.cpp,API nativa parcial V0002; Windows pendiente
+HB_FUNC,UI_GETALLEVENTS,source/cpp/hbbridge.cpp,pendiente
+HB_FUNC,UI_GETCHILDCOUNT,source/cpp/hbbridge.cpp,pendiente
+HB_FUNC,UI_GETCHILD,source/cpp/hbbridge.cpp,pendiente
+HB_FUNC,UI_GETTYPE,source/cpp/hbbridge.cpp,pendiente
+HB_FUNC,UI_COMBOGETITEM,source/cpp/hbbridge.cpp,API nativa parcial V0002; Windows pendiente
+HB_FUNC,UI_COMBOGETCOUNT,source/cpp/hbbridge.cpp,API nativa parcial V0002; Windows pendiente
+HB_FUNC,UI_GETPROPCOUNT,source/cpp/hbbridge.cpp,pendiente
+HB_FUNC,UI_GETALLPROPS,source/cpp/hbbridge.cpp,pendiente
+HB_FUNC,UI_FORMTOJSON,source/cpp/hbbridge.cpp,pendiente
+HB_FUNC,UI_COMBOADDITEM,source/cpp/hbbridge.cpp,API nativa parcial V0002; Windows pendiente
+HB_FUNC,UI_COMBOSETINDEX,source/cpp/hbbridge.cpp,API nativa parcial V0002; Windows pendiente
+HB_FUNC,UI_TOOLBARNEW,source/cpp/hbbridge.cpp,API nativa parcial V0002; Windows pendiente
+HB_FUNC,UI_TOOLBTNADD,source/cpp/hbbridge.cpp,API nativa parcial V0002; Windows pendiente
+HB_FUNC,UI_TOOLBTNADDSEP,source/cpp/hbbridge.cpp,API nativa parcial V0002; Windows pendiente
+HB_FUNC,UI_TOOLBARGETWIDTH,source/cpp/hbbridge.cpp,pendiente
+HB_FUNC,UI_TOOLBTNONCLICK,source/cpp/hbbridge.cpp,API nativa parcial V0002; Windows pendiente
+HB_FUNC,UI_TOOLBARLOADIMAGES,source/cpp/hbbridge.cpp,pendiente
+HB_FUNC,UI_STACKTOOLBARS,source/cpp/hbbridge.cpp,pendiente
+HB_FUNC,UI_MENUBARCREATE,source/cpp/hbbridge.cpp,API nativa parcial V0002; Windows pendiente
+HB_FUNC,UI_MENUBARSETDARK,source/cpp/hbbridge.cpp,pendiente
+HB_FUNC,UI_MENUPOPUPADD,source/cpp/hbbridge.cpp,API nativa parcial V0002; Windows pendiente
+HB_FUNC,UI_MENUITEMADD,source/cpp/hbbridge.cpp,pendiente
+HB_FUNC,UI_MENUITEMADDEX,source/cpp/hbbridge.cpp,API nativa parcial V0002; Windows pendiente
+HB_FUNC,UI_DROPNONVISUAL,source/cpp/hbbridge.cpp,pendiente
+HB_FUNC,W32_PROGRESSOPEN,source/cpp/hbbridge.cpp,pendiente
+HB_FUNC,W32_PROGRESSSTEP,source/cpp/hbbridge.cpp,pendiente
+HB_FUNC,W32_PROGRESSCLOSE,source/cpp/hbbridge.cpp,pendiente
+HB_FUNC,W32_RUNBATCHWITHPROGRESS,source/cpp/hbbridge.cpp,pendiente
+HB_FUNC,W32_BUILDERRORDIALOG,source/cpp/hbbridge.cpp,pendiente
+HB_FUNC,UI_MENUSETBITMAPBYPOS,source/cpp/hbbridge.cpp,pendiente
+HB_FUNC,UI_MENUSEPADD,source/cpp/hbbridge.cpp,API nativa parcial V0002; Windows pendiente
+HB_FUNC,UI_PALETTENEW,source/cpp/hbbridge.cpp,pendiente
+HB_FUNC,UI_PALETTEADDTAB,source/cpp/hbbridge.cpp,pendiente
+HB_FUNC,UI_PALETTEADDCOMP,source/cpp/hbbridge.cpp,pendiente
+HB_FUNC,UI_PALETTELOADIMAGES,source/cpp/hbbridge.cpp,pendiente
+HB_FUNC,UI_PALETTEAPPENDIMAGES,source/cpp/hbbridge.cpp,pendiente
+HB_FUNC,UI_PALETTESETCOMPICON,source/cpp/hbbridge.cpp,pendiente
+HB_FUNC,UI_PALETTEONSELECT,source/cpp/hbbridge.cpp,pendiente
+HB_FUNC,UI_STATUSBARCREATE,source/cpp/hbbridge.cpp,API nativa parcial V0002; Windows pendiente
+HB_FUNC,UI_STATUSBARSETTEXT,source/cpp/hbbridge.cpp,API nativa parcial V0002; Windows pendiente
+HB_FUNC,UI_FORMSELECTCTRL,source/cpp/hbbridge.cpp,pendiente
+HB_FUNC,UI_FORMSETSIZABLE,source/cpp/hbbridge.cpp,pendiente
+HB_FUNC,UI_FORMSETAPPBAR,source/cpp/hbbridge.cpp,pendiente
+HB_FUNC,UI_FORMSETPOS,source/cpp/hbbridge.cpp,API nativa parcial V0002; Windows pendiente
+HB_FUNC,UI_FORMSETBGCOLOR,source/cpp/hbbridge.cpp,pendiente
+HB_FUNC,UI_FORMGETHWND,source/cpp/hbbridge.cpp,pendiente
+HB_FUNC,UI_HTTPGET,source/cpp/hbbridge.cpp,pendiente
+HB_FUNC,UI_HTTPPOST,source/cpp/hbbridge.cpp,pendiente
+HB_FUNC,UI_WEBSERVERSTART,source/cpp/hbbridge.cpp,pendiente
+HB_FUNC,UI_WEBSERVERSTOP,source/cpp/hbbridge.cpp,pendiente
+HB_FUNC,UI_TCPCONNECT,source/cpp/hbbridge.cpp,pendiente
+HB_FUNC,UI_TCPSEND,source/cpp/hbbridge.cpp,pendiente
+HB_FUNC,UI_TCPRECV,source/cpp/hbbridge.cpp,pendiente
+HB_FUNC,UI_TCPCLOSE,source/cpp/hbbridge.cpp,pendiente
+HB_FUNC,UI_THREADSTART,source/cpp/hbbridge.cpp,pendiente
+HB_FUNC,UI_THREADWAIT,source/cpp/hbbridge.cpp,pendiente
+HB_FUNC,UI_THREADSLEEP,source/cpp/hbbridge.cpp,pendiente
+HB_FUNC,UI_MUTEXCREATE,source/cpp/hbbridge.cpp,pendiente
+HB_FUNC,UI_MUTEXLOCK,source/cpp/hbbridge.cpp,pendiente
+HB_FUNC,UI_MUTEXUNLOCK,source/cpp/hbbridge.cpp,pendiente
+HB_FUNC,UI_MUTEXDESTROY,source/cpp/hbbridge.cpp,pendiente
+HB_FUNC,UI_CRITICALSECTIONCREATE,source/cpp/hbbridge.cpp,pendiente
+HB_FUNC,UI_CRITICALSECTIONENTER,source/cpp/hbbridge.cpp,pendiente
+HB_FUNC,UI_CRITICALSECTIONLEAVE,source/cpp/hbbridge.cpp,pendiente
+HB_FUNC,UI_CRITICALSECTIONDESTROY,source/cpp/hbbridge.cpp,pendiente
+HB_FUNC,UI_ATOMICINCREMENT,source/cpp/hbbridge.cpp,pendiente
+HB_FUNC,UI_ATOMICDECREMENT,source/cpp/hbbridge.cpp,pendiente
+HB_FUNC,UI_FORMSETPENDING,source/cpp/hbbridge.cpp,pendiente
+HB_FUNC,UI_SETDESIGNFORM,source/cpp/hbbridge.cpp,pendiente
+HB_FUNC,UI_FORMISKEYWINDOW,source/cpp/hbbridge.cpp,pendiente
+HB_FUNC,UI_FORMISVISIBLE,source/cpp/hbbridge.cpp,pendiente
+HB_FUNC,UI_FORMBRINGTOFRONT,source/cpp/hbbridge.cpp,pendiente
+HB_FUNC,UI_FORMONCOMPONENTDROP,source/cpp/hbbridge.cpp,pendiente
+HB_FUNC,UI_FORMSETACTIVATEAPP,source/cpp/hbbridge.cpp,pendiente
+HB_FUNC,UI_FORMALIGNSELECTED,source/cpp/hbbridge.cpp,pendiente
+HB_FUNC,IDE_DEBUGSTART,source/cpp/hbbridge.cpp,pendiente
+HB_FUNC,IDE_DEBUGGO,source/cpp/hbbridge.cpp,pendiente
+HB_FUNC,IDE_DEBUGSTEP,source/cpp/hbbridge.cpp,pendiente
+HB_FUNC,IDE_DEBUGSTEPOVER,source/cpp/hbbridge.cpp,pendiente
+HB_FUNC,IDE_DEBUGSTOP,source/cpp/hbbridge.cpp,pendiente
+HB_FUNC,IDE_DEBUGADDBREAKPOINT,source/cpp/hbbridge.cpp,pendiente
+HB_FUNC,IDE_DEBUGREMOVEBREAKPOINT,source/cpp/hbbridge.cpp,pendiente
+HB_FUNC,IDE_DEBUGCLEARBREAKPOINTS,source/cpp/hbbridge.cpp,pendiente
+HB_FUNC,IDE_ISBREAKPOINT,source/cpp/hbbridge.cpp,pendiente
+HB_FUNC,IDE_DBGISSTEPPING,source/cpp/hbbridge.cpp,pendiente
+HB_FUNC,IDE_DBGRUNLOOPENDED,source/cpp/hbbridge.cpp,pendiente
+HB_FUNC,IDE_DBGPUMPEVENTS,source/cpp/hbbridge.cpp,pendiente
+HB_FUNC,IDE_DEBUGPAUSEATSTEP,source/cpp/hbbridge.cpp,pendiente
+HB_FUNC,IDE_DEBUGGETSTATE,source/cpp/hbbridge.cpp,pendiente
+HB_FUNC,IDE_DEBUGGETLINE,source/cpp/hbbridge.cpp,pendiente
+HB_FUNC,IDE_DEBUGGETMODULE,source/cpp/hbbridge.cpp,pendiente
+HB_FUNC,IDE_DEBUGGETLOCALS,source/cpp/hbbridge.cpp,pendiente
+HB_FUNC,IDE_DEBUGSTART2,source/cpp/hbbridge.cpp,pendiente
+HB_FUNC,W32_DEBUGPANEL,source/cpp/hbbridge.cpp,pendiente
+HB_FUNC,W32_DEBUGUPDATELOCALS,source/cpp/hbbridge.cpp,pendiente
+HB_FUNC,W32_DEBUGUPDATESTACK,source/cpp/hbbridge.cpp,pendiente
+HB_FUNC,W32_DEBUGSETSTATUS,source/cpp/hbbridge.cpp,pendiente
+HB_FUNC,W32_DEBUGUPDATELOCALSSTR,source/cpp/hbbridge.cpp,pendiente
+HB_FUNC,W32_DEBUGUPDATESTACKSTR,source/cpp/hbbridge.cpp,pendiente
+HB_FUNC,UI_FORMCOPYSELECTED,source/cpp/hbbridge.cpp,pendiente
+HB_FUNC,UI_FORMPASTECONTROLS,source/cpp/hbbridge.cpp,pendiente
+HB_FUNC,UI_FORMGETCLIPCOUNT,source/cpp/hbbridge.cpp,pendiente
+HB_FUNC,UI_FORMUNDOPUSH,source/cpp/hbbridge.cpp,pendiente
+HB_FUNC,UI_FORMUNDO,source/cpp/hbbridge.cpp,pendiente
+HB_FUNC,UI_FORMCLEARCHILDREN,source/cpp/hbbridge.cpp,pendiente
+HB_FUNC,UI_FORMTABORDERDIALOG,source/cpp/hbbridge.cpp,pendiente
+HB_FUNC,RPT_DESIGNEROPEN,source/cpp/hbbridge.cpp,pendiente
+HB_FUNC,RPT_DESIGNERCLOSE,source/cpp/hbbridge.cpp,pendiente
+HB_FUNC,RPT_SETREPORT,source/cpp/hbbridge.cpp,pendiente
+HB_FUNC,RPT_ADDBAND,source/cpp/hbbridge.cpp,pendiente
+HB_FUNC,RPT_ADDFIELD,source/cpp/hbbridge.cpp,pendiente
+HB_FUNC,RPT_GETSELECTED,source/cpp/hbbridge.cpp,pendiente
+HB_FUNC,RPT_GETBANDPROPS,source/cpp/hbbridge.cpp,pendiente
+HB_FUNC,RPT_GETFIELDPROPS,source/cpp/hbbridge.cpp,pendiente
+HB_FUNC,RPT_SETBANDPROP,source/cpp/hbbridge.cpp,pendiente
+HB_FUNC,RPT_SETFIELDPROP,source/cpp/hbbridge.cpp,pendiente
+HB_FUNC,RPT_PREVIEWOPEN,source/cpp/hbbridge.cpp,pendiente
+HB_FUNC,RPT_PREVIEWCLOSE,source/cpp/hbbridge.cpp,pendiente
+HB_FUNC,RPT_PREVIEWADDPAGE,source/cpp/hbbridge.cpp,pendiente
+HB_FUNC,RPT_PREVIEWDRAWTEXT,source/cpp/hbbridge.cpp,pendiente
+HB_FUNC,RPT_PREVIEWDRAWRECT,source/cpp/hbbridge.cpp,pendiente
+HB_FUNC,RPT_PREVIEWDRAWLINE,source/cpp/hbbridge.cpp,pendiente
+HB_FUNC,RPT_PREVIEWRENDER,source/cpp/hbbridge.cpp,pendiente
+HB_FUNC,GIT_EXEC,source/cpp/hbbridge.cpp,pendiente
+HB_FUNC,GIT_STATUS,source/cpp/hbbridge.cpp,pendiente
+HB_FUNC,GIT_LOG,source/cpp/hbbridge.cpp,pendiente
+HB_FUNC,GIT_DIFF,source/cpp/hbbridge.cpp,pendiente
+HB_FUNC,GIT_BRANCHLIST,source/cpp/hbbridge.cpp,pendiente
+HB_FUNC,GIT_CURRENTBRANCH,source/cpp/hbbridge.cpp,pendiente
+HB_FUNC,GIT_BLAME,source/cpp/hbbridge.cpp,pendiente
+HB_FUNC,GIT_ISREPO,source/cpp/hbbridge.cpp,pendiente
+HB_FUNC,GIT_REMOTELIST,source/cpp/hbbridge.cpp,pendiente
+HB_FUNC,W32_GITPANEL,source/cpp/hbbridge.cpp,pendiente
+HB_FUNC,W32_GITSETBRANCH,source/cpp/hbbridge.cpp,pendiente
+HB_FUNC,W32_GITSETCHANGES,source/cpp/hbbridge.cpp,pendiente
+HB_FUNC,W32_GITGETMESSAGE,source/cpp/hbbridge.cpp,pendiente
+HB_FUNC,W32_GITCLEARMESSAGE,source/cpp/hbbridge.cpp,pendiente
+HB_FUNC,GIT_STASHLIST,source/cpp/hbbridge.cpp,pendiente
+HB_FUNC,UI_TABCONTROLNEW,source/cpp/hbbridge.cpp,API nativa parcial V0002; Windows pendiente
+HB_FUNC,UI_SETCTRLOWNER,source/cpp/hbbridge.cpp,"V0003: API equivalente Win64 parcial, mock ABI; backend de origen no portado"
+HB_FUNC,UI_GETCTRLOWNER,source/cpp/hbbridge.cpp,"V0003: API equivalente Win64 parcial, mock ABI; backend de origen no portado"
+HB_FUNC,UI_GETCTRLPAGE,source/cpp/hbbridge.cpp,"V0003: API equivalente Win64 parcial, mock ABI; backend de origen no portado"
+HB_FUNC,UI_SETPENDINGPAGEOWNER,source/cpp/hbbridge.cpp,"V0003: API equivalente Win64 parcial, mock ABI; backend de origen no portado"
+HB_FUNC,UI_TABCONTROLSETSEL,source/cpp/hbbridge.cpp,API nativa parcial V0002; Windows pendiente
+HB_FUNC,UI_GETPRINTERS,source/cpp/hbbridge.cpp,pendiente
+HB_FUNC,UI_SHOWPRINTPANEL,source/cpp/hbbridge.cpp,pendiente
+HB_FUNC,UI_HIX_SETSTATUS,source/cpp/hbbridge.cpp,pendiente
+HB_FUNC,UI_HIX_WRITE,source/cpp/hbbridge.cpp,pendiente
+HB_FUNC,UI_HIX_QUERY,source/cpp/hbbridge.cpp,pendiente
+HB_FUNC,UI_HIX_BODY,source/cpp/hbbridge.cpp,pendiente
+HB_FUNC,UI_HIX_METHOD,source/cpp/hbbridge.cpp,pendiente
+HB_FUNC,UI_HIX_PATH,source/cpp/hbbridge.cpp,pendiente
+HB_FUNC,UI_HIX_IP,source/cpp/hbbridge.cpp,pendiente
+HB_FUNC,UI_HIX_SETCONTENTTYPE,source/cpp/hbbridge.cpp,pendiente
+HB_FUNC,HIX_SETROOT,source/cpp/hbbridge.cpp,pendiente
+HB_FUNC,HIX_EXECPRG,source/cpp/hbbridge.cpp,pendiente
+HB_FUNC,HIX_SERVESTATIC,source/cpp/hbbridge.cpp,pendiente
+HB_FUNC,RPT_PDFOPEN,source/cpp/hbbridge.cpp,pendiente
+HB_FUNC,RPT_PDFADDPAGE,source/cpp/hbbridge.cpp,pendiente
+HB_FUNC,RPT_PDFDRAWRECT,source/cpp/hbbridge.cpp,pendiente
+HB_FUNC,RPT_PDFDRAWTEXT,source/cpp/hbbridge.cpp,pendiente
+HB_FUNC,RPT_EXPORTPDF,source/cpp/hbbridge.cpp,pendiente
+HB_FUNC,MESSAGESPANELCREATE,source/cpp/hbbridge.cpp,pendiente
+HB_FUNC,MESSAGESPANELREFRESHTHEME,source/cpp/hbbridge.cpp,pendiente
+HB_FUNC,MESSAGESPANELSETTEXT,source/cpp/hbbridge.cpp,pendiente
+HB_FUNC,MESSAGESPANELCLEAR,source/cpp/hbbridge.cpp,pendiente
+HB_FUNC,MESSAGESPANELBRINGTOFRONT,source/cpp/hbbridge.cpp,pendiente
+HB_FUNC,MESSAGESPANELDESTROY,source/cpp/hbbridge.cpp,pendiente
+HB_FUNC,DBGHOOKINSTALL,source/debugger/dbghook.c,pendiente
+HB_FUNC,DBGHOOKREMOVE,source/debugger/dbghook.c,pendiente

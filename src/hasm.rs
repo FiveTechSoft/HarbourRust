@@ -420,6 +420,13 @@ impl Asm {
                 for v in &split_operands(rest) { b.push(parse_int(v)? as u8); }
                 self.push_data(DItem::Bytes(b));
             }
+            ".word" | ".short" | ".2byte" | ".value" => {
+                let mut b = Vec::new();
+                for v in split_operands(rest) {
+                    b.extend_from_slice(&(parse_int(&v)? as u16).to_le_bytes());
+                }
+                self.push_data(DItem::Bytes(b));
+            }
             ".long" => {
                 for v in split_operands(rest) {
                     if let Ok(n) = parse_int(&v) { self.push_data(DItem::Bytes((n as u32).to_le_bytes().to_vec())); }
@@ -629,15 +636,15 @@ fn fits_i32(v: i64) -> bool { (i32::MIN as i64..=i32::MAX as i64).contains(&v) }
 
 fn suffix_width(m: &str) -> (&str, Option<u8>) {
     // mnemónicos con significado propio que terminan en letra de sufijo: no tocar
-    if matches!(m, "ret"|"leave"|"cqto"|"cqo"|"cltq"|"cdqe"|"cvtsi2sdl"|"cvtsi2sdq"|"cvttsd2siq"|"syscall"|"pause"|"endbr64"|"nop"|"ud2"|"rep movsb"|"rep movsq"|"rep stosb"|"rep stosl"|"rep stosq"|
+    if matches!(m, "ret"|"leave"|"cbtw"|"cbw"|"cwtl"|"cwde"|"cltq"|"cdqe"|"cwtd"|"cwd"|"cltd"|"cdq"|"cqto"|"cqo"|"cvtsi2sdl"|"cvtsi2sdq"|"cvttsd2siq"|"syscall"|"pause"|"endbr64"|"nop"|"ud2"|"rep movsb"|"rep movsq"|"rep stosb"|"rep stosl"|"rep stosq"|
         "fyl2x"|"fscale"|"frndint"|"fld1"|"f2xm1"|"fprem"|"fnstsw"|
         "fldl"|"fstpl"|"fld"|"fstp"|"fxch"|"faddp"|"fsub"|"fmul"|
-        "movsd"|"addsd"|"subsd"|"mulsd"|"divsd"|"ucomisd"|"xorpd"|"cvtsi2sd"|"cvttsd2si"|"roundsd"|
+        "cvtss2sd"|"movsd"|"addsd"|"subsd"|"mulsd"|"divsd"|"ucomisd"|"xorpd"|"cvtsi2sd"|"cvttsd2si"|"roundsd"|
         "movslq"|"movsbq"|"movzbl"|"movzbq"|"movzwl"|"movzx"|"movabs"|"movq"|"comisd") { return (m,None); }
     if m.starts_with("set") || m.starts_with("cmov") || m.starts_with('j') { return (m, None); }
     const BASES: &[&str] = &[
         "mov","cmp","add","adc","sbb","sub","and","or","xor","test","inc","dec",
-        "rol","ror","shl","sal","shr","sar","neg","not","lea","push","pop","bt","bts","btr",
+        "rol","ror","shl","sal","shr","sar","neg","not","lea","push","pop","bt","bts","btr","btc",
         "imul","mul","div","idiv","xchg","cmpxchg",
     ];
     for (suf, w) in [('q', 64u8), ('l', 32), ('b', 8), ('w', 16)] {
@@ -672,14 +679,30 @@ fn encode_ins(e: &Enc, mnem: &str, ops: &[Op], lock: bool, cur_va: u64, near: bo
 fn encode_into(e: &Enc, out: &mut Vec<u8>, ripp: &mut RipPatches, mnem0: &str, ops: &[Op], cur_va: u64, near: bool) -> Result<(), String> {
     // sin cambio de contexto; cur_va = va del inicio de la instrucción (post lock prefix!)
     let (m, sfx) = suffix_width(mnem0);
-    if ["movd","movdqu","movdqa","movaps","movups","movapd","pcmpeqb","pcmpgtb","pand","pxor","punpcklbw","punpcklwd","pshufd","pmovmskb","bsf"].contains(&m) {
+    if ["movd","movdqu","movdqa","movaps","movups","movapd","pcmpeqb","pcmpgtb","pand","pxor","punpcklbw","punpcklwd","punpcklqdq","punpckldq","pcmpeqd","paddb","paddd","psubd","pandn","psrldq","movhps","pshufd","pmovmskb","bsf"].contains(&m) {
         return encode_byte_simd(e,out,ripp,m,ops);
     }
     match m {
         "ret" => { out.push(0xC3); return Ok(()); }
         "leave" => { out.push(0xC9); return Ok(()); }
-        "cqto" | "cqo" => { out.extend_from_slice(&[0x48, 0x99]); return Ok(()); }
-        "cltq" | "cdqe" => { out.extend_from_slice(&[0x48, 0x98]); return Ok(()); }
+        // Implicit sign extensions, AT&T and Intel aliases. The operand
+        // size selects the 16/32/64-bit form; REX.W must not be emitted
+        // for CLTD/CDQ (EAX -> EDX:EAX).
+        "cbtw" | "cbw" | "cwtl" | "cwde" | "cltq" | "cdqe" |
+        "cwtd" | "cwd" | "cltd" | "cdq" | "cqto" | "cqo" => {
+            if !ops.is_empty() || sfx.is_some() { return Err(format!("{} takes no operands", m)); }
+            let bytes: &[u8] = match m {
+                "cbtw" | "cbw" => &[0x66, 0x98],
+                "cwtl" | "cwde" => &[0x98],
+                "cltq" | "cdqe" => &[0x48, 0x98],
+                "cwtd" | "cwd" => &[0x66, 0x99],
+                "cltd" | "cdq" => &[0x99],
+                "cqto" | "cqo" => &[0x48, 0x99],
+                _ => unreachable!(),
+            };
+            out.extend_from_slice(bytes);
+            return Ok(());
+        }
         "syscall" => { out.extend_from_slice(&[0x0F, 0x05]); return Ok(()); }
         "pause" => { out.extend_from_slice(&[0xF3, 0x90]); return Ok(()); }
         "endbr64" => { out.extend_from_slice(&[0xF3, 0x0F, 0x1E, 0xFA]); return Ok(()); }
@@ -732,7 +755,7 @@ fn encode_into(e: &Enc, out: &mut Vec<u8>, ripp: &mut RipPatches, mnem0: &str, o
     }
     // SSE y movq GPR<->XMM
     match m {
-        "movsd" | "addsd" | "subsd" | "mulsd" | "divsd" | "ucomisd" | "xorpd"
+        "cvtss2sd" | "movsd" | "addsd" | "subsd" | "mulsd" | "divsd" | "ucomisd" | "xorpd"
         | "cvtsi2sd" | "cvttsd2si" | "roundsd" | "comisd" => {
             return encode_sse(e, out, ripp, m, ops);
         }
@@ -794,6 +817,19 @@ fn encode_into(e: &Enc, out: &mut Vec<u8>, ripp: &mut RipPatches, mnem0: &str, o
             return Ok(());
         }
         return Err("movabs forma".into());
+    }
+    // MOVSX/MOVZX byte to word: preserve upper destination bits and flags.
+    if matches!(m, "movsbw" | "movzbw") {
+        if ops.len() != 2 { return Err("mov byte to word operands".into()); }
+        let (src, dst) = (&ops[0], &ops[1]);
+        let dc = match dst { Op::Reg(c, 16, _) => *c, _ => return Err("mov byte to word dst".into()) };
+        if !matches!(src, Op::Reg(_, 8, _) | Op::Mem { .. }) { return Err("mov byte to word src".into()); }
+        if dc >= 8 && matches!(src, Op::Reg(_, 8, true)) { return Err("high byte with REX".into()); }
+        out.push(0x66);
+        if let Some(r) = rex_for(false, dc, src, false) { out.push(r); }
+        out.extend_from_slice(&[0x0F, if m == "movsbw" { 0xBE } else { 0xB6 }]);
+        emit_modrm(out, ripp, e, dc, src)?;
+        return Ok(());
     }
     // movzx/movsx
     match m {
@@ -963,10 +999,17 @@ fn encode_into(e: &Enc, out: &mut Vec<u8>, ripp: &mut RipPatches, mnem0: &str, o
             _ => return Err("shift forma".into()),
         }
     }
-    // bt/bts/btr con inmediato
-    if let Some(digit) = match m { "bt" => Some(4u8), "bts" => Some(5), "btr" => Some(6), _ => None } {
+    // BT/BTS/BTR/BTC: immediate (0F BA /4..7) or register bit index.
+    if let Some(digit) = match m { "bt" => Some(4u8), "bts" => Some(5), "btr" => Some(6), "btc" => Some(7), _ => None } {
+        if ops.len()!=2 {return Err("bt family expects two operands".into());}
         let rm = &ops[1];
-        let w = sfx.or_else(|| reg_width(ops)).ok_or("bt sin ancho")? == 64;
+        let width = sfx.or_else(|| reg_width(ops)).ok_or("bt sin ancho")?;
+        if !matches!(width,16|32|64) {return Err("bt operand width".into());}
+        if !matches!(rm,Op::Reg(_,w,false) if *w==width) && !matches!(rm,Op::Mem{..}) {
+            return Err("bt destination width or form".into());
+        }
+        let w=width==64;
+        if width==16 {out.push(0x66);}
         if let Op::Imm(x) = &ops[0] {
             let v = e.eval(x)?;
             if let Some(r) = rex_for(w, digit, rm, false) { out.push(r); }
@@ -975,10 +1018,10 @@ fn encode_into(e: &Enc, out: &mut Vec<u8>, ripp: &mut RipPatches, mnem0: &str, o
             out.push(v as u8);
             return Ok(());
         }
-        if let Op::Reg(c,width,false) = ops[0] {
-            if width!=32 && width!=64 {return Err("bt register width".into());}
+        if let Op::Reg(c,src_width,false) = ops[0] {
+            if src_width!=width {return Err("bt register width".into());}
             if let Some(r)=rex_for(w,c,rm,false) {out.push(r);}
-            out.extend_from_slice(&[0x0F,match digit {4=>0xA3,5=>0xAB,_=>0xB3}]);
+            out.extend_from_slice(&[0x0F,match digit {4=>0xA3,5=>0xAB,6=>0xB3,_=>0xBB}]);
             return emit_modrm(out,ripp,e,c,rm);
         }
         return Err("bt forma".into());
@@ -1222,7 +1265,7 @@ fn encode_alu(e: &Enc, out: &mut Vec<u8>, ripp: &mut RipPatches, ops: &[Op], sfx
     }
 }
 
-// Only the instruction forms needed by the bounded byte-string helpers.
+// SSE2 forms needed by bounded byte-string helpers and GCC-emitted runtime code.
 fn encode_byte_simd(e: &Enc, out: &mut Vec<u8>, ripp: &mut RipPatches, m: &str, ops: &[Op]) -> Result<(), String> {
     fn rm(e: &Enc,out: &mut Vec<u8>,ripp: &mut RipPatches,prefix: u8,opcode: u8,reg: u8,operand: &Op) -> Result<(),String> {
         if !matches!(operand,Op::Xmm(_)|Op::Mem{..}) {return Err("SSE2 source must be XMM or memory".into());}
@@ -1251,7 +1294,11 @@ fn encode_byte_simd(e: &Enc, out: &mut Vec<u8>, ripp: &mut RipPatches, m: &str, 
                 // movd %xmm, %r32 (66 0F 7E /r): GCC emits it for float bit tests.
                 out.push(0x66);if let Some(r)=rex_byte(false,*x,0,*g,false){out.push(r);}
                 out.extend_from_slice(&[0x0f,0x7e]);out.push(modrm(3,*x,*g));Ok(())
-            }else{Err("movd supports GPR32 <-> XMM only".into())}
+            }else if let (src @ Op::Mem{..}, Op::Xmm(x))=(&ops[0],&ops[1]){
+                rm(e,out,ripp,0x66,0x6e,*x,src)
+            }else if let (Op::Xmm(x),dst @ Op::Mem{..})=(&ops[0],&ops[1]){
+                rm(e,out,ripp,0x66,0x7e,*x,dst)
+            }else{Err("movd supports GPR32/m32 <-> XMM only".into())}
         }
         "pmovmskb"=>{
             if let (Op::Xmm(x),Op::Reg(g,32,false))=(&ops[0],&ops[1]) {
@@ -1274,6 +1321,21 @@ fn encode_byte_simd(e: &Enc, out: &mut Vec<u8>, ripp: &mut RipPatches, m: &str, 
         "movdqu" if matches!(&ops[0],Op::Xmm(_)) && matches!(&ops[1],Op::Mem{..})=>{
             if let Op::Xmm(x)=&ops[0]{rm(e,out,ripp,0xf3,0x7f,*x,&ops[1])}else{unreachable!()}
         }
+        "movhps"=>{
+            match (&ops[0], &ops[1]) {
+                (src @ Op::Mem{..}, Op::Xmm(x)) => rm(e,out,ripp,0,0x16,*x,src),
+                (Op::Xmm(x), dst @ Op::Mem{..}) => rm(e,out,ripp,0,0x17,*x,dst),
+                _ => Err("movhps requires memory and XMM".into()),
+            }
+        }
+        "psrldq"=>{
+            let value=if let Op::Imm(v)=&ops[0]{e.eval(v)?}else{return Err("psrldq requires immediate".into());};
+            if !(0..=255).contains(&value){return Err("psrldq immediate outside 0..255".into());}
+            let dst=if let Op::Xmm(x)=&ops[1]{*x}else{return Err("psrldq destination must be XMM".into());};
+            out.push(0x66);
+            if let Some(r)=rex_byte(false,3,0,dst,false){out.push(r);}
+            out.extend_from_slice(&[0x0f,0x73,modrm(3,3,dst),value as u8]);Ok(())
+        }
         "pshufd"=>{
             let value=if let Op::Imm(v)=&ops[0]{e.eval(v)?}else{return Err("pshufd requires immediate".into());};
             if !(0..=255).contains(&value){return Err("pshufd immediate outside 0..255".into());}
@@ -1286,7 +1348,9 @@ fn encode_byte_simd(e: &Enc, out: &mut Vec<u8>, ripp: &mut RipPatches, m: &str, 
                 "movdqu"=>(0xf3,0x6f),"movdqa"=>(0x66,0x6f),"pcmpeqb"=>(0x66,0x74),
                 "movaps"=>(0,0x28),"movapd"=>(0x66,0x28),"movups"=>(0,0x10),
                 "pcmpgtb"=>(0x66,0x64),"pand"=>(0x66,0xdb),"pxor"=>(0x66,0xef),
-                "punpcklbw"=>(0x66,0x60),"punpcklwd"=>(0x66,0x61),_=>unreachable!()
+                "punpcklbw"=>(0x66,0x60),"punpcklwd"=>(0x66,0x61),"punpcklqdq"=>(0x66,0x6c),"punpckldq"=>(0x66,0x62),
+                "pcmpeqd"=>(0x66,0x76),"paddb"=>(0x66,0xfc),"paddd"=>(0x66,0xfe),
+                "psubd"=>(0x66,0xfa),"pandn"=>(0x66,0xdf),_=>unreachable!()
             };
             rm(e,out,ripp,prefix,opcode,dst,&ops[0])
         }
@@ -1319,8 +1383,9 @@ fn encode_sse(e: &Enc, out: &mut Vec<u8>, ripp: &mut RipPatches, m: &str, ops: &
             }
             Ok(())
         }
-        "addsd" | "subsd" | "mulsd" | "divsd" | "ucomisd" | "xorpd" | "comisd" => {
+        "cvtss2sd" | "addsd" | "subsd" | "mulsd" | "divsd" | "ucomisd" | "xorpd" | "comisd" => {
             let (p1, p2, op2) = match m {
+                "cvtss2sd" => (0xF3u8, false, 0x5Au8),
                 "addsd" => (0xF2u8, false, 0x58u8), "subsd" => (0xF2, false, 0x5C),
                 "mulsd" => (0xF2, false, 0x59), "divsd" => (0xF2, false, 0x5E),
                 "ucomisd" => (0x66, false, 0x2E), "xorpd" => (0x66, false, 0x57),
@@ -1937,12 +2002,12 @@ impl Asm {
         // D2: SetFilePointerEx + GetSystemTime feed record write-back and
         // the UTC header date on appends. D7: SetEndOfFile sizes the
         // close-time NTX flush.
-        const WHITELIST: [&str; 36] = ["GetCommandLineA", "VirtualAlloc", "VirtualFree", "GetSystemInfo", "ExitProcess", "GetEnvironmentVariableA", "GetLocalTime", "GetProcessHeap",
-            "GetStdHandle", "HeapAlloc", "HeapFree", "WriteFile", "CreateFileW", "ReadFile", "GetFileSizeEx", "CloseHandle",
-            "GetLastError", "SetFilePointerEx", "SetEndOfFile", "GetSystemTime",
+        const WHITELIST: [&str; 47] = ["GetCommandLineA", "VirtualAlloc", "VirtualFree", "GetSystemInfo", "ExitProcess", "GetEnvironmentVariableA", "GetLocalTime", "GetProcessHeap",
+            "GetStdHandle", "HeapAlloc", "HeapFree", "WriteFile", "CreateFileW", "ReadFile", "GetFileSizeEx", "CloseHandle", "LockFileEx", "UnlockFileEx",
+            "DeleteFileW", "MoveFileW", "RemoveDirectoryW", "SetCurrentDirectoryW", "GetCurrentDirectoryW", "GetLastError", "SetFilePointerEx", "SetEndOfFile", "GetSystemTime", "FlushFileBuffers",
             // Threads on Windows (CreateThread runtime, TEB TLS slots,
             // WaitOnAddress resolved at run time from the synch API set).
-            "CreateThread", "ExitThread", "GetCurrentThreadId", "TlsAlloc", "TlsFree", "LoadLibraryA", "GetProcAddress", "Sleep", "FindFirstFileW", "FindNextFileW", "FindClose", "CreateDirectoryW", "MultiByteToWideChar", "GetFileType", "PeekNamedPipe", "GetTickCount64"];
+            "CreateThread", "ExitThread", "GetCurrentThreadId", "TlsAlloc", "TlsFree", "LoadLibraryA", "GetProcAddress", "Sleep", "FindFirstFileW", "FindNextFileW", "FindClose", "CreateDirectoryW", "MultiByteToWideChar", "WideCharToMultiByte", "GetFileType", "PeekNamedPipe", "GetTickCount64", "FileTimeToLocalFileTime", "FileTimeToSystemTime"];
         fn scan_expr(p: &Parser, e: &Expr, names: &mut Vec<String>) {
             for (_, t) in &e.0 {
                 if let Term::Sym(n) = t {
@@ -2485,6 +2550,10 @@ mod gcc_sse_forms_tests {
     // Reference bytes are GNU as encodings of the same AT&T lines.
     #[test]fn gcc_emitted_forms_match_gnu_bytes(){
         let cases:&[(&str,&[u8])]=&[
+            ("movsbw %al, %dx", &[0x66,0x0f,0xbe,0xd0]),
+            ("movsbw %sil, %r9w", &[0x66,0x44,0x0f,0xbe,0xce]),
+            ("movsbw 8(%r12), %ax", &[0x66,0x41,0x0f,0xbe,0x44,0x24,0x08]),
+            ("movzbw %ah, %dx", &[0x66,0x0f,0xb6,0xd4]),
             ("cltq",&[0x48,0x98]),
             ("cvtsi2sdl %edx, %xmm1",&[0xf2,0x0f,0x2a,0xca]),
             ("cvtsi2sdq %r11, %xmm0",&[0xf2,0x49,0x0f,0x2a,0xc3]),
@@ -2495,6 +2564,21 @@ mod gcc_sse_forms_tests {
             ("movups (%rax), %xmm0",&[0x0f,0x10,0x00]),
             ("movups %xmm9, -16(%rax)",&[0x44,0x0f,0x11,0x48,0xf0]),
             ("movapd %xmm2, %xmm1",&[0x66,0x0f,0x28,0xca]),
+            ("punpcklqdq %xmm2, %xmm0",&[0x66,0x0f,0x6c,0xc2]),
+            ("punpcklqdq %xmm13, %xmm9",&[0x66,0x45,0x0f,0x6c,0xcd]),
+            ("punpcklqdq 16(%r12), %xmm10",&[0x66,0x45,0x0f,0x6c,0x54,0x24,0x10]),
+            ("punpckldq %xmm1, %xmm0",&[0x66,0x0f,0x62,0xc1]),
+            ("pcmpeqd 156416(%rdx), %xmm0",&[0x66,0x0f,0x76,0x82,0,0x63,2,0]),
+            ("paddb %xmm1, %xmm0",&[0x66,0x0f,0xfc,0xc1]),
+            ("movd 16(%r12), %xmm10",&[0x66,0x45,0x0f,0x6e,0x54,0x24,0x10]),
+            ("movd %xmm10, 16(%r12)",&[0x66,0x45,0x0f,0x7e,0x54,0x24,0x10]),
+            ("paddd %xmm1, %xmm0",&[0x66,0x0f,0xfe,0xc1]),
+            ("psubd %xmm1, %xmm0",&[0x66,0x0f,0xfa,0xc1]),
+            ("pandn %xmm1, %xmm0",&[0x66,0x0f,0xdf,0xc1]),
+            ("psrldq $8, %xmm1",&[0x66,0x0f,0x73,0xd9,8]),
+            ("psrldq $4, %xmm12",&[0x66,0x41,0x0f,0x73,0xdc,4]),
+            ("movhps 8(%rsp), %xmm0",&[0x0f,0x16,0x44,0x24,8]),
+            ("movhps %xmm10, 16(%r12)",&[0x45,0x0f,0x17,0x54,0x24,0x10]),
             ("movaps 32(%rsp), %xmm3",&[0x0f,0x28,0x5c,0x24,0x20]),
             ("pushq 8(%rbp)",&[0xff,0x75,0x08]),
             ("pushq 8(%rax,%rdx)",&[0xff,0x74,0x10,0x08]),
@@ -2510,6 +2594,12 @@ mod gcc_sse_forms_tests {
             assert!(out.windows(want.len()).any(|w|w==*want),"{} did not encode as {:02x?}",line,want);
         }
     }
+    #[test]fn packed_sse2_rejects_invalid_operands(){
+        for line in ["punpcklqdq %rax, %xmm0","punpcklqdq %xmm0, %rax","punpcklqdq %xmm0","punpcklqdq %xmm0, (%rax)","movhps %xmm1, %xmm0","psrldq $256, %xmm0","psrldq $8, (%rax)","paddd %rax, %xmm0"]{
+            let src=format!(".text\n.globl _start\n_start:\n    {}\n",line);
+            assert!(assemble(&src).is_err(),"{}",line);
+        }
+    }
 }
 
 #[cfg(test)]
@@ -2519,11 +2609,45 @@ mod safe_shorten_tests {
         let mut a=Asm{p:Parser{consts:HashMap::new(),labels:HashMap::new(),numlabels:HashMap::new(),seq:Cell::new(0)},text:vec![],rodata:vec![],data:vec![],bss:vec![],note:vec![],has_gnu_stack:false,cur:Sec::Text,secstack:vec![],text_align:1,rod_align:1,dat_align:1,bss_align:1,branch_align:false};
         for l in expand_rept(src).unwrap().lines(){a.parse_line(l).unwrap();}a
     }
-    #[test]fn signed_dividend_extension_aliases() {
-        let resolve=|_: &Expr| -> Result<i64,String> { panic!("CQO has no operands") };
+    #[test]fn signed_accumulator_extension_aliases() {
+        let resolve=|_: &Expr| -> Result<i64,String> { panic!("CWDE has no operands") };
         let e=Enc{resolve:&resolve};
-        for mnemonic in ["cqto","cqo"] {
-            assert_eq!(encode_ins(&e,mnemonic,&[],false,0,false).unwrap(),vec![0x48,0x99]);
+        for mnemonic in ["cwtl","cwde"] {
+            assert_eq!(encode_ins(&e,mnemonic,&[],false,0,false).unwrap(),vec![0x98]);
+            let src=format!(".text\n.globl _start\n_start:\n mov $0x8001, %eax\n {}\n ret\n",mnemonic);
+            let expected=[0xb8,0x01,0x80,0x00,0x00,0x98,0xc3];
+            for image in [assemble(&src).unwrap(),assemble_pe(&format!("{}\ncall ExitProcess\n",src)).unwrap()] {
+                assert!(image.windows(expected.len()).any(|w|w==expected.as_slice()));
+            }
+            assert!(encode_ins(&e,mnemonic,&[Op::Reg(0,32,false)],false,0,false).is_err());
+        }
+        for mnemonic in ["cltq","cdqe"] {
+            assert_eq!(encode_ins(&e,mnemonic,&[],false,0,false).unwrap(),vec![0x48,0x98]);
+        }
+    }
+    #[test]fn signed_dividend_extension_aliases() {
+        let resolve=|_: &Expr| -> Result<i64,String> { panic!("implicit sign extension has no operands") };
+        let e=Enc{resolve:&resolve};
+        let forms: &[(&[&str], &[u8])] = &[
+            (&["cbtw","cbw"], &[0x66,0x98]),
+            (&["cwtl","cwde"], &[0x98]),
+            (&["cltq","cdqe"], &[0x48,0x98]),
+            (&["cwtd","cwd"], &[0x66,0x99]),
+            (&["cltd","cdq"], &[0x99]),
+            (&["cqto","cqo"], &[0x48,0x99]),
+        ];
+        for &(names,want) in forms {
+            for &mnemonic in names {
+                assert_eq!(encode_ins(&e,mnemonic,&[],false,0,false).unwrap().as_slice(),want);
+                assert!(encode_ins(&e,mnemonic,&[Op::Reg(0,32,false)],false,0,false).is_err());
+                let src=format!(".text\n.globl _start\n_start:\n mov $0x80000001, %eax\n {}\n ret\n",mnemonic);
+                let mut expected=vec![0xb8,0x01,0x00,0x00,0x80];
+                expected.extend_from_slice(want);
+                expected.push(0xc3);
+                for image in [assemble(&src).unwrap(),assemble_pe(&format!("{}\ncall ExitProcess\n",src)).unwrap()] {
+                    assert!(image.windows(expected.len()).any(|w|w==expected.as_slice()),"{}",mnemonic);
+                }
+            }
         }
     }
     #[test]fn exact_target_identity_keeps_expression_fallback(){
@@ -2610,7 +2734,7 @@ mod pe_dbf_encoder_tests {
         }
     }
     #[test] fn file_imports_are_explicit_only() {
-        for name in ["CreateFileW","GetFileSizeEx","ReadFile","CloseHandle"] {
+        for name in ["CreateFileW","GetFileSizeEx","ReadFile","CloseHandle","LockFileEx","UnlockFileEx"] {
             assert!(assemble_pe(&format!(".text\n.globl _start\n_start:\ncall {}\ncall ExitProcess\n",name)).is_ok());
         }
         assert!(assemble_pe(".text\n.globl _start\n_start:\ncall NotAnApprovedFileApi\n").is_err());
@@ -2703,17 +2827,17 @@ mod branch_align_tests {
 fn original_suffix_width(m: &str) -> (&str, Option<u8>) {
     // mnemónicos con significado propio que terminan en letra de sufijo: no tocar
     const EXACT: &[&str] = &[
-        "ret","leave","cqto","cqo","cltq","cdqe","cvtsi2sdl","cvtsi2sdq","cvttsd2siq","syscall","pause","endbr64","nop","ud2","rep movsb","rep movsq","rep stosb","rep stosl","rep stosq",
+        "ret","leave","cbtw","cbw","cwtl","cwde","cltq","cdqe","cwtd","cwd","cltd","cdq","cqto","cqo","cvtsi2sdl","cvtsi2sdq","cvttsd2siq","syscall","pause","endbr64","nop","ud2","rep movsb","rep movsq","rep stosb","rep stosl","rep stosq",
         "fyl2x","fscale","frndint","fld1","f2xm1","fprem","fnstsw",
         "fldl","fstpl","fld","fstp","fxch","faddp","fsub","fmul",
-        "movsd","addsd","subsd","mulsd","divsd","ucomisd","xorpd","cvtsi2sd","cvttsd2si","roundsd",
+        "cvtss2sd","movsd","addsd","subsd","mulsd","divsd","ucomisd","xorpd","cvtsi2sd","cvttsd2si","roundsd",
         "movslq","movsbq","movzbl","movzbq","movzwl","movzx","movabs","movq","comisd",
     ];
     for x in EXACT { if m == *x { return (m, None); } }
     if m.starts_with("set") || m.starts_with("cmov") || m.starts_with('j') { return (m, None); }
     const BASES: &[&str] = &[
         "mov","cmp","add","adc","sbb","sub","and","or","xor","test","inc","dec",
-        "rol","ror","shl","sal","shr","sar","neg","not","lea","push","pop","bt","bts","btr",
+        "rol","ror","shl","sal","shr","sar","neg","not","lea","push","pop","bt","bts","btr","btc",
         "imul","mul","div","idiv","xchg","cmpxchg",
     ];
     for (suf, w) in [('q', 64u8), ('l', 32), ('b', 8), ('w', 16)] {
@@ -2733,3 +2857,29 @@ fn original_suffix_width(m: &str) -> (&str, Option<u8>) {
 }
 
 #[cfg(test)]mod extended_jump_classification_test{use super::*;#[test]fn every_source_token_matches_original_classifier(){let source=include_str!("hasm.rs");for token in source.split(|c:char|!c.is_alphanumeric()){for ending in ["","q","l","w","b","z"]{let mnem=format!("{}{}",token,ending);let(m,_)=suffix_width(&mnem);let old=m=="jmp"||(m.starts_with('j')&&m.len()>1&&cc_code(&m[1..]).is_some());assert_eq!(is_jump(&mnem),old,"{}",mnem);}}}}
+
+
+#[cfg(test)]
+mod b09_btc_encoder_tests {
+    use super::*;
+    #[test]
+    fn btc_encoding_matches_gnu_as() {
+        let input=[
+            ("btcq $63, %rax",vec![0x48,0x0f,0xba,0xf8,0x3f]),
+            ("btcq $63, %rdi",vec![0x48,0x0f,0xba,0xff,0x3f]),
+            ("btcq %r9, %r10",vec![0x4d,0x0f,0xbb,0xca]),
+            ("btcl %ecx, %eax",vec![0x0f,0xbb,0xc8]),
+            ("btcw %cx, %ax",vec![0x66,0x0f,0xbb,0xc8]),
+            ("btc %rcx, %rax",vec![0x48,0x0f,0xbb,0xc8]),
+            ("btcq %rcx, (%r12)",vec![0x49,0x0f,0xbb,0x0c,0x24]),
+        ];
+        for (line,expected) in input {
+            let elf=assemble(&format!(".text\n.globl _start\n_start:\n{}\nret\n",line)).unwrap();
+            assert!(elf.windows(expected.len()).any(|b|b==expected.as_slice()),"ELF: {}",line);
+            let pe=assemble_pe(&format!(".text\n.globl _start\n_start:\n{}\ncall ExitProcess\n",line)).unwrap();
+            assert!(pe.windows(expected.len()).any(|b|b==expected.as_slice()),"PE: {}",line);
+        }
+        assert_eq!(suffix_width("btcq"),("btc",Some(64)));
+        assert!(assemble_pe(".text\n.globl _start\n_start:\nbtcq $63, %rax\ncall ExitProcess\n").is_ok());
+    }
+}

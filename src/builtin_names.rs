@@ -50,6 +50,9 @@ pub(crate) fn is_builtin(id: &str, name: &str) -> bool {
     if id == INTERNAL_STOD {return name.eq_ignore_ascii_case("stod");}
     if USER_FUNC_NAMES.with(|u| { let u = u.borrow(); !u.is_empty() && u.contains(&id.to_ascii_lowercase()) }) { return false; }
     id.eq_ignore_ascii_case(name)
+        || (name=="dirmake" && id.eq_ignore_ascii_case("makedir"))
+        || (name=="hb_memoread" && id.eq_ignore_ascii_case("memoread"))
+        || (name=="hb_memowrit" && id.eq_ignore_ascii_case("memowrite"))
         || (name=="chr" && id.eq_ignore_ascii_case("hb_bchar"))
         || (name=="asc" && id.eq_ignore_ascii_case("hb_bcode"))
 }

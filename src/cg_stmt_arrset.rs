@@ -122,8 +122,8 @@ pub(crate) fn cg_stmt_arrset(s: &Stmt, env: &mut Vec<CgLocal>, _frame: &mut usiz
                 out.push_str(&format!("    cmp $1, %rcx\n    jl 89f\n    cmp -{}(%rbp), %rcx\n    jg 89f\n", v.off - 8));
                 out.push_str(&format!("    mov -{}(%rbp), %r11\n", v.off));
                 out.push_str("    mov %rcx, %r10\n    dec %r10\n    shl $4, %r10\n    add %r11, %r10\n");
-                // free the old child (a Dyn-element array: shallow free)
-                out.push_str("    mov (%r10), %rdi\n    test %rdi, %rdi\n    je 85f\n    mov $16, %esi\n    sub $16, %rsp\n    mov %r10, (%rsp)\n    call hbc_free\n    mov (%rsp), %r10\n    add $16, %rsp\n85:\n");
+                // free the old child and its owned scalar payloads
+                out.push_str("    mov (%r10), %rdi\n    test %rdi, %rdi\n    je 85f\n    mov $16, %esi\n    sub $16, %rsp\n    mov %r10, (%rsp)\n    mov 8(%r10), %rdx\n    call hbc_float_cells_release\n    call hbc_free\n    mov (%rsp), %r10\n    add $16, %rsp\n85:\n");
                 out.push_str("    mov (%rsp), %rax\n    mov 8(%rsp), %rdx\n    mov %rax, (%r10)\n    mov %rdx, 8(%r10)\n    add $16, %rsp\n    jmp 86f\n89:\n    call hbc_bound_error\n86:\n");
             } else if v.ty == Ty::DArrS {
                 // Element overwrite on an array of strings: the value
@@ -381,7 +381,7 @@ pub(crate) fn cg_stmt_arrset(s: &Stmt, env: &mut Vec<CgLocal>, _frame: &mut usiz
             out.push_str("    mov %rcx, %r10\n    dec %r10\n    shl $4, %r10\n    add %r11, %r10\n");
             }
             out.push_str("    cmp $1, %r9\n    jl 90f\n    cmp 8(%r10), %r9\n    jg 90f\n");
-            out.push_str("    mov (%r10), %r11\n    dec %r9\n    shl $4, %r9\n    add %r11, %r9\n    mov %rax, (%r9)\n    mov %rdx, 8(%r9)\n    jmp 92f\n90:\n    call hbc_bound_error\n92:\n");
+            out.push_str("    mov (%r10), %r11\n    dec %r9\n    shl $4, %r9\n    add %r11, %r9\n    cmpq $4, (%r9)\n    jne 93f\n    sub $32, %rsp\n    mov %rax, (%rsp)\n    mov %rdx, 8(%rsp)\n    mov %r9, 16(%rsp)\n    mov %r9, %rdi\n    mov $1, %edx\n    call hbc_float_cells_release\n    mov 16(%rsp), %r9\n    mov (%rsp), %rax\n    mov 8(%rsp), %rdx\n    add $32, %rsp\n93:\n    mov %rax, (%r9)\n    mov %rdx, 8(%r9)\n    jmp 92f\n90:\n    call hbc_bound_error\n92:\n");
             }
         }
         Stmt::ArrSet3(_, id, ie, ie2, ie3, e) => {
@@ -425,7 +425,7 @@ pub(crate) fn cg_stmt_arrset(s: &Stmt, env: &mut Vec<CgLocal>, _frame: &mut usiz
             // level 2: j in rcx against the child length
             out.push_str("    cmp $1, %rcx\n    jl 90f\n    cmp 8(%r10), %rcx\n    jg 90f\n    mov (%r10), %r11\n    test %r11, %r11\n    jz 90f\n    dec %rcx\n    shl $4, %rcx\n    add %r11, %rcx\n");
             // level 3: k in r9 against the innermost length
-            out.push_str("    cmp $1, %r9\n    jl 90f\n    cmp 8(%rcx), %r9\n    jg 90f\n    mov (%rcx), %r11\n    test %r11, %r11\n    jz 90f\n    dec %r9\n    shl $4, %r9\n    add %r11, %r9\n    mov %rax, (%r9)\n    mov %rdx, 8(%r9)\n    jmp 92f\n90:\n    call hbc_bound_error\n92:\n");
+            out.push_str("    cmp $1, %r9\n    jl 90f\n    cmp 8(%rcx), %r9\n    jg 90f\n    mov (%rcx), %r11\n    test %r11, %r11\n    jz 90f\n    dec %r9\n    shl $4, %r9\n    add %r11, %r9\n    cmpq $4, (%r9)\n    jne 93f\n    sub $32, %rsp\n    mov %rax, (%rsp)\n    mov %rdx, 8(%rsp)\n    mov %r9, 16(%rsp)\n    mov %r9, %rdi\n    mov $1, %edx\n    call hbc_float_cells_release\n    mov 16(%rsp), %r9\n    mov (%rsp), %rax\n    mov 8(%rsp), %rdx\n    add $32, %rsp\n93:\n    mov %rax, (%r9)\n    mov %rdx, 8(%r9)\n    jmp 92f\n90:\n    call hbc_bound_error\n92:\n");
             }
         }
         Stmt::ArrSet4(_, id, ie, ie2, ie3, ie4, e) => {

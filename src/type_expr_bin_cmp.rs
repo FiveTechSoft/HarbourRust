@@ -367,7 +367,7 @@ pub(crate) fn type_expr_bin_cmp(e: &Expr, env: &mut [Local], sigs: &mut Vec<Sig>
                 }
                 // Dynamic casillas (hk132/hk133/hk138/hk140): `==`
                 // between two casillas, or between a casilla and a
-                // string/integer, dispatches on the runtime tag -
+                // string/integer/logical, dispatches on the runtime tag -
                 // string x string is the EXACT byte compare, number x
                 // number the value compare, NIL x NIL .T., NIL x
                 // payload .F. Mixed number x string raises Harbour's
@@ -375,8 +375,8 @@ pub(crate) fn type_expr_bin_cmp(e: &Expr, env: &mut [Local], sigs: &mut Vec<Sig>
                 // headless) - a clean named exit 1 here, registered
                 // failure mode, not exact equivalence.
                 if (matches!(ta, Ty::Dyn) || matches!(tb, Ty::Dyn))
-                    && matches!(ta, Ty::Dyn | Ty::Str | Ty::StrOwn | Ty::I64 | Ty::F64)
-                    && matches!(tb, Ty::Dyn | Ty::Str | Ty::StrOwn | Ty::I64 | Ty::F64) {
+                    && matches!(ta, Ty::Dyn | Ty::Str | Ty::StrOwn | Ty::I64 | Ty::F64 | Ty::Bool)
+                    && matches!(tb, Ty::Dyn | Ty::Str | Ty::StrOwn | Ty::I64 | Ty::F64 | Ty::Bool) {
                     return Ok(Ty::Bool);
                 }
                 // Codeblocks stay rejected: Harbour's identity is per

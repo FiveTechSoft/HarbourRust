@@ -1,0 +1,12 @@
+"""Theme fonts: retain original WM_GETFONT and explicit V4 fonts."""
+def emit_font(g):
+    emit,pro,call=g['emit'],g['pro'],g['call']
+    emit('.data\n.align 8\nhrgui_theme_fonts: .quad 0,0\nhrgui_theme_original: .zero 4096\nhrgui_theme_font_active: .zero 4096\n.section .rdata,"r"\nhrgui_theme_face: .byte '+','.join(str(b) for b in ('Segoe UI'+chr(0)).encode('utf-16le'))+'\n.text')
+    pro('hrgui_theme_font_apply',208)
+    emit('mov %rcx,64(%rsp)\nlea hrgui_handles(%rip),%r10\nmov -8(%r10,%rcx,8),%rax\ntest %rax,%rax\njz .Ltf_end\nmov %rax,72(%rsp)\nlea hrgui_kinds(%rip),%r10\nmov -8(%r10,%rcx,8),%rax\nmov %rax,80(%rsp)\ncmp $0,%rax\nje .Ltf_end\ncmp $13,%rax\nje .Ltf_end\ncmp $17,%rax\nje .Ltf_end\ncmp $20,%rax\nje .Ltf_end\nlea hrgui_fonts(%rip),%r10\ncmpq $0,-8(%r10,%rcx,8)\njne .Ltf_end\ncall hrgui_theme_effective\ncmp $1,%rax\njb .Ltf_restore\ncmp $5,%rax\nje .Ltf_modern\ncmp $3,%rax\nja .Ltf_restore\n.Ltf_modern:\nmovq $0,88(%rsp)\ncmpq $6,80(%rsp)\njne .Ltf_slot\nmovq $1,88(%rsp)\n.Ltf_slot:\nlea hrgui_theme_fonts(%rip),%r10\nmov 88(%rsp),%rax\nmov (%r10,%rax,8),%rax\ntest %rax,%rax\njnz .Ltf_have\nlea hrgui_gdi(%rip),%rcx\ncall LoadLibraryA\ntest %rax,%rax\njz .Ltf_end\nmov %rax,%rcx\nlea hrgui_create_font_name(%rip),%rdx\ncall GetProcAddress\ntest %rax,%rax\njz .Ltf_end\nlea 104(%rsp),%r10\n')
+    for i in range(0,96,8): emit(f'movq $0,{i}(%r10)')
+    emit('movl $-14,(%r10)\ncmpq $1,88(%rsp)\njne .Ltf_height\nmovl $-18,(%r10)\n.Ltf_height:\nmovl $400,16(%r10)\nmovb $1,23(%r10)\nmovb $5,26(%r10)\nlea hrgui_theme_face(%rip),%r11\nmov (%r11),%rdx\nmov %rdx,28(%r10)\nmov 8(%r11),%rdx\nmov %rdx,36(%r10)\nmov %r10,%rcx\ncall *%rax\ntest %rax,%rax\njz .Ltf_end\nlea hrgui_theme_fonts(%rip),%r10\nmov 88(%rsp),%rdx\nmov %rax,(%r10,%rdx,8)\n.Ltf_have:\nmov %rax,96(%rsp)\nmov 64(%rsp),%rax\nlea hrgui_theme_font_active(%rip),%r10\ncmpq $0,-8(%r10,%rax,8)\njne .Ltf_send\nmov 72(%rsp),%rcx\nmov $49,%edx\nxor %r8d,%r8d\nxor %r9d,%r9d')
+    call('SendMessageW')
+    emit('mov 64(%rsp),%rdx\nlea hrgui_theme_original(%rip),%r10\nmov %rax,-8(%r10,%rdx,8)\nlea hrgui_theme_font_active(%rip),%r10\nmovq $1,-8(%r10,%rdx,8)\njmp .Ltf_send\n.Ltf_restore:\nmov 64(%rsp),%rdx\nlea hrgui_theme_font_active(%rip),%r10\ncmpq $0,-8(%r10,%rdx,8)\nje .Ltf_end\nmovq $0,-8(%r10,%rdx,8)\nlea hrgui_theme_original(%rip),%r10\nmov -8(%r10,%rdx,8),%rax\nmov %rax,96(%rsp)\n.Ltf_send:\nmov 72(%rsp),%rcx\nmov $48,%edx\nmov 96(%rsp),%r8\nmov $1,%r9d')
+    call('SendMessageW')
+    emit('.Ltf_end:\nleave\nret')

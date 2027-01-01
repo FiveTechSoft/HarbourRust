@@ -295,6 +295,15 @@ pub(crate) fn cg_stmt_send_local(stmts: &[Stmt], si: usize, s: &Stmt, env: &mut 
             if let Some(ci) = OBJ_NARROW.with(|m| m.borrow().get(&(CUR_FN.with(|c| c.borrow().clone()), id.clone())).copied()) { t = Ty::Obj(ci); }
             *frame += size_of(t);
             let off = *frame;
+            // Layout discovers whether {} eventually becomes an object
+            // array. Repeated execution of LOCAL must release its cells
+            // before resetting the slot, even before the AAdd type pin.
+            if slots.iter().any(|(o, class)| *o == off && *class == 11) {
+                debug_assert!(matches!(e, Expr::ArrLit(es) if es.is_empty()) || matches!(e, Expr::DArrNew));
+                out.push_str(&format!("    lea -{}(%rbp), %rdi\n    call hbc_oarr_clear\n", off));
+                env.push(CgLocal { name: id.clone(), ty: t, off });
+                return;
+            }
             if bare_cnt || bare_arr || bare_tokens || bare_hkeys || bare_nested {
                 if bare_nested{out.push_str(&format!("    mov -{}(%rbp), %rdi\n    test %rdi, %rdi\n    je 84f\n    mov -{}(%rbp), %rsi\n    call hbc_free2\n84:\n",off,off-8));}
                 if bare_arr {
@@ -372,6 +381,13 @@ pub(crate) fn cg_stmt_send_local(stmts: &[Stmt], si: usize, s: &Stmt, env: &mut 
                         cg_value::cg_value(e, env, sigs, strs, out, target);
                         if !obj_fresh::obj_fresh(e, env, sigs) {
                             out.push_str("    sub $16, %rsp\n    mov %rax, (%rsp)\n    mov %rax, %rdi\n    call hrobj_retain\n    mov (%rsp), %rax\n    add $16, %rsp\n");
+                        }
+                        if matches!(e, Expr::Index(..)) && obj_fresh::obj_fresh(e, env, sigs) {
+                            // A1 read-local inside a loop may execute repeatedly.
+                            // Keep the new owned reference alive while dropping
+                            // the previous slot owner; it may be the same object.
+                            let k = fresh_lbl();
+                            out.push_str(&format!("    sub $16, %rsp\n    mov %rax, (%rsp)\n    mov -{}(%rbp), %rdi\n    test %rdi, %rdi\n    je .Loarrlocal_empty{k}\n    call hrobj_release\n.Loarrlocal_empty{k}:\n    mov (%rsp), %rax\n    add $16, %rsp\n", off));
                         }
                         out.push_str(&format!("    mov %rax, -{}(%rbp)\n", off));
                     }

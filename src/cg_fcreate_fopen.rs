@@ -68,7 +68,7 @@
 // re-confirms 0 collisions after the move.
 // Forced deviations from the usual dispatcher shape:
 // (a) the body uses `id` EXACTLY ONCE (L15944:
-// `if is_builtin(id,"fcreate"){578}else if args.len() == 2 {2}else{0}`), so -- like rounds 90,
+// `if is_builtin(id,"fcreate"){578}else if let Some(Expr::Int(v))=args.get(1) {v.parse::<i64>().unwrap_or(0)}else{0}`), so -- like rounds 90,
 // 92, 100 and 105 -- the dispatcher DOES take `id: &str` (it is not
 // cloned, so `&str`, not `&String` -- round-75 lesson). `handles` is a
 // ONE-parameter `handles(id: &str) -> bool` preserving the COMPOUND
@@ -159,7 +159,13 @@ pub(crate) fn cg_fcreate_fopen_builtin(id: &str, args: &Vec<Expr>, env: &[CgLoca
     let a=&args[0]; let temp=expr_ty::expr_ty(a,env,sigs)==Ty::StrOwn&&!matches!(a,Expr::Var(_));
     cg_value::cg_value(a,env,sigs,strs,out,target);
     out.push_str("    sub $32, %rsp\n    mov %rax, (%rsp)\n    mov %rax, %rdi\n    mov %rdx, %rsi\n");
-    out.push_str(&format!("    mov ${}, %edx\n    call hbc_fileio_open\n    mov %rax, 8(%rsp)\n",if is_builtin(id,"fcreate"){578}else if args.len() == 2 {2}else{0}));
+    if is_builtin(id,"fopen") && args.len()==2 && !matches!(&args[1],Expr::Int(_)) {
+        out.push_str("    mov %rdx, 16(%rsp)\n");
+        cg_value::cg_value(&args[1],env,sigs,strs,out,target);
+        out.push_str("    mov %rax, %rdx\n    mov (%rsp), %rdi\n    mov 16(%rsp), %rsi\n    call hbc_fileio_open_mode\n    mov %rax, 8(%rsp)\n");
+    } else {
+        out.push_str(&format!("    mov ${}, %edx\n    call {}\n    mov %rax, 8(%rsp)\n",if is_builtin(id,"fcreate"){578}else if let Some(Expr::Int(v))=args.get(1) {v.parse::<i64>().unwrap_or(-1)}else{0},if is_builtin(id,"fopen") {"hbc_fileio_open_mode"} else {"hbc_fileio_open"}));
+    }
     if temp {out.push_str("    mov (%rsp), %rdi\n    call hbc_freestr\n");}
     out.push_str("    mov 8(%rsp), %rax\n    xor %edx, %edx\n    add $32, %rsp\n");
 }

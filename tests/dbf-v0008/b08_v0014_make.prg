@@ -1,0 +1,8 @@
+REQUEST DBFCDX
+FUNCTION Main()
+   dbUseArea(.T., "DBFCDX", "filter.dbf", "DATA", .F., .F.)
+   INDEX ON NAME TAG LIVE FOR ACTIVE
+   INDEX ON NAME TAG UNIQ FOR ACTIVE UNIQUE DESCENDING
+   dbCommit()
+   dbCloseArea()
+RETURN NIL

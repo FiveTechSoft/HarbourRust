@@ -29,7 +29,7 @@ pub struct PeImage {
 // Hints de libkernel32.a (medidos del oráculo; estables por DLL).
 fn hint_of(name: &str) -> u16 {
     match name {
-        "FindFirstFileW" | "FindNextFileW" | "FindClose" | "CreateDirectoryW" | "MultiByteToWideChar" | "GetFileType" | "PeekNamedPipe" | "GetTickCount64" | "GetCommandLineA" => 0, // advisory hints, resolved by export name
+        "FindFirstFileW" | "FindNextFileW" | "FindClose" | "CreateDirectoryW" | "MultiByteToWideChar" | "WideCharToMultiByte" | "GetFileType" | "PeekNamedPipe" | "GetTickCount64" | "GetCommandLineA" => 0, // advisory hints, resolved by export name
         "VirtualAlloc" => 1486,
         "VirtualFree" => 1489,
         "GetSystemInfo" => 763,
@@ -42,8 +42,10 @@ fn hint_of(name: &str) -> u16 {
         "HeapFree" => 869,
         "WriteFile" => 1567,
         "CreateFileW" => 212,
+        "DeleteFileW" | "MoveFileW" | "RemoveDirectoryW" | "SetCurrentDirectoryW" | "GetCurrentDirectoryW" => 0, // advisory hint; resolved by name
         "ReadFile" => 1170,
         "GetFileSizeEx" => 610,
+        "LockFileEx" | "UnlockFileEx" | "FlushFileBuffers" => 0,
         "CloseHandle" => 141,
         // D1.1: exact open-rejection diagnostics report the raw Win32 error.
         // D2 write-back: record commits and the UTC header date on appends.
@@ -53,6 +55,7 @@ fn hint_of(name: &str) -> u16 {
         "SetFilePointerEx" => 1255,
         // D7: close-time NTX flush sizes the rewritten image.
         "SetEndOfFile" => 1219,
+        "FileTimeToLocalFileTime" | "FileTimeToSystemTime" => 0,
         "GetSystemTime" => 775,
         // Threads on Windows (measured from mingw-w64 libkernel32.a of the
         // bundled toolchain; advisory like the rest).

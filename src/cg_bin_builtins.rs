@@ -118,6 +118,6 @@ pub(crate) fn cg_bin_builtin(id: &str, args: &[Expr], env: &[CgLocal], sigs: &[S
     } else if is_builtin(id,"os") {
             out.push_str("    call hbc_os_uname_linux\n");
     } else if is_builtin(id,"curdir") {
-            out.push_str("    call hbc_curdir_linux\n");
+            out.push_str(if matches!(target,Target::Windows){"    call hbc_fileio_curdir\n"}else{"    call hbc_curdir_linux\n"});
     }
 }

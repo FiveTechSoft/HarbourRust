@@ -1,0 +1,84 @@
+Clase upstream,Herencia upstream,Estado,Herencia en adaptador,Miembros declarados compartidos,Miembros upstream
+TApplication,,Pendiente en adaptador comun,,0,6
+TBand,TControl,Pendiente en adaptador comun,,0,17
+TBevel,TControl,Adaptacion parcial (no verificada en Windows),TControl,1,5
+TBitBtn,TControl,Adaptacion parcial (no verificada en Windows),TControl,1,11
+TBrowse,TControl,Adaptacion parcial (no verificada en Windows),TControl,3,12
+TBrwColumn,,Pendiente en adaptador comun,,0,6
+TButton,TControl,Adaptacion parcial (no verificada en Windows),TControl,1,5
+TChannel,,Pendiente en adaptador comun,,0,6
+TCheckBox,TControl,Adaptacion parcial (no verificada en Windows),TControl,3,3
+TColorDialog,,Pendiente en adaptador comun,,0,3
+TComboBox,TControl,Adaptacion parcial (no verificada en Windows),TControl,4,5
+TCompArray,,Pendiente en adaptador comun,,0,6
+TComponentPalette,TControl,Pendiente en adaptador comun,,0,4
+TControl,,Adaptacion parcial (no verificada en Windows),,13,33
+TDBCheckBox,TDBControl,Pendiente en adaptador comun,,0,2
+TDBComboBox,TDBControl,Pendiente en adaptador comun,,0,1
+TDBControl,TControl,Pendiente en adaptador comun,,0,5
+TDBEdit,TDBControl,Pendiente en adaptador comun,,0,2
+TDBFTable,TDatabase,Pendiente en adaptador comun,,0,33
+TDBGrid,TControl,Adaptacion parcial (no verificada en Windows),TControl,1,8
+TDBNavigator,TDBControl,Pendiente en adaptador comun,,0,9
+TDBText,TDBControl,Pendiente en adaptador comun,,0,1
+TDataSource,,Pendiente en adaptador comun,,0,14
+TDatabase,,Pendiente en adaptador comun,,0,19
+TDateTimePicker,TControl,Adaptacion parcial (no verificada en Windows),TControl,1,1
+TDotNet,TInteropRuntime,Pendiente en adaptador comun,,0,18
+TEarthView,TControl,Pendiente en adaptador comun,,0,7
+TEdit,TControl,Adaptacion parcial (no verificada en Windows),TControl,3,3
+TFindDialog,,Pendiente en adaptador comun,,0,5
+TFirebird,TDatabase,Pendiente en adaptador comun,,0,2
+TFolder,TControl,Adaptacion parcial (no verificada en Windows),TTabControl2,0,4
+TFolderPage,,Pendiente en adaptador comun,,0,4
+TFontDialog,,Pendiente en adaptador comun,,0,6
+TForm,TControl,Adaptacion parcial (no verificada en Windows),TControl,10,75
+TGo,TInteropRuntime,Pendiente en adaptador comun,,0,4
+TGroupBox,TControl,Adaptacion parcial (no verificada en Windows),TControl,1,1
+THttpClient,,Pendiente en adaptador comun,,0,11
+TImage,TControl,Adaptacion parcial (no verificada en Windows),TControl,1,3
+TInteropRuntime,TControl,Pendiente en adaptador comun,,0,22
+TJava,TInteropRuntime,Pendiente en adaptador comun,,0,20
+TLabel,TControl,Adaptacion parcial (no verificada en Windows),TControl,1,1
+TListBox,TControl,Adaptacion parcial (no verificada en Windows),TControl,3,7
+TListView,TControl,Adaptacion parcial (no verificada en Windows),TControl,1,10
+TLua,TInteropRuntime,Pendiente en adaptador comun,,0,0
+TMainMenu,,Pendiente en adaptador comun,,0,6
+TMap,TControl,Pendiente en adaptador comun,,0,12
+TMariaDB,TMySQL,Pendiente en adaptador comun,,0,1
+TMaskEdit,TControl,Adaptacion parcial (no verificada en Windows),TControl,3,5
+TMemo,TControl,Adaptacion parcial (no verificada en Windows),TControl,3,3
+TMenuItem,,Pendiente en adaptador comun,,0,8
+TMenuPopup,,Adaptacion parcial (no verificada en Windows),TControl,1,5
+TMongoDB,TDatabase,Pendiente en adaptador comun,,0,2
+TMonthCalendar,TControl,Adaptacion parcial (no verificada en Windows),TControl,1,1
+TMutex,,Pendiente en adaptador comun,,0,4
+TMySQL,TDatabase,Pendiente en adaptador comun,,0,25
+TNode,TInteropRuntime,Pendiente en adaptador comun,,0,9
+TOpenDialog,,Pendiente en adaptador comun,,0,8
+TOracle,TDatabase,Pendiente en adaptador comun,,0,2
+TPopupMenu,,Pendiente en adaptador comun,,0,7
+TPostgreSQL,TDatabase,Pendiente en adaptador comun,,0,25
+TPrinter,,Pendiente en adaptador comun,,0,24
+TPython,TInteropRuntime,Pendiente en adaptador comun,,0,6
+TRadioButton,TControl,Adaptacion parcial (no verificada en Windows),TControl,3,3
+TReplaceDialog,,Pendiente en adaptador comun,,0,7
+TReport,,Pendiente en adaptador comun,,0,26
+TReportBand,,Pendiente en adaptador comun,,0,11
+TReportField,,Pendiente en adaptador comun,,0,25
+TRuby,TInteropRuntime,Pendiente en adaptador comun,,0,9
+TRust,TInteropRuntime,Pendiente en adaptador comun,,0,18
+TSQLServer,TDatabase,Pendiente en adaptador comun,,0,2
+TSQLite,TDatabase,Pendiente en adaptador comun,,0,26
+TSaveDialog,,Pendiente en adaptador comun,,0,8
+TScene3D,TControl,Pendiente en adaptador comun,,0,3
+TShape,TControl,Adaptacion parcial (no verificada en Windows),TControl,1,7
+TSpeedButton,TControl,Adaptacion parcial (no verificada en Windows),TControl,1,7
+TStringGrid,TControl,Adaptacion parcial (no verificada en Windows),TControl,5,11
+TSwift,TInteropRuntime,Pendiente en adaptador comun,,0,4
+TThread,,Pendiente en adaptador comun,,0,7
+TTimer,,Adaptacion parcial (no verificada en Windows),TControl,1,9
+TToolBar,TControl,Pendiente en adaptador comun,,0,4
+TTreeView,TControl,Adaptacion parcial (no verificada en Windows),TControl,1,3
+TWebServer,,Pendiente en adaptador comun,,0,24
+TWebView,TControl,Pendiente en adaptador comun,,0,12

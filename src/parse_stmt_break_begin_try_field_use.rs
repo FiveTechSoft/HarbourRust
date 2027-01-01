@@ -257,7 +257,7 @@ pub(crate) fn parse_stmt_break_begin_try_field_use(lines: &[(usize, Vec<Tok>)], 
             // USE command (D1): desugared onto dbUseArea/dbCloseArea with the
             // literal six-argument form. Measured on the pinned oracle
             // (probes use_forms, use_readonly_write, use_dup_alias): default
-            // driver DBFNTX, default extension .dbf, alias = upper-cased file
+            // driver from RddSetDefault (initially DBFNTX natively), default extension .dbf, alias = upper-cased file
             // stem unless ALIAS is given, clauses accepted in any order,
             // default open is exclusive read-write, bare USE closes the area.
             if toks.len() == 1 {
@@ -268,6 +268,7 @@ pub(crate) fn parse_stmt_break_begin_try_field_use(lines: &[(usize, Vec<Tok>)], 
             let file = match &toks[1] { Tok::Ident(f) | Tok::Str(f) => f.clone(), _ => unreachable!() };
             let (mut alias, mut new, mut shared, mut excl, mut ro) = (None::<String>, false, false, false, false);
             let mut idx: Option<String> = None;
+            let mut driver: Option<String> = None;
             let mut k = 2usize;
             while k < toks.len() {
                 let w = match &toks[k] { Tok::Ident(w) => w.to_ascii_lowercase(), _ => return Err(format!("line {}: USE: unexpected token after the file name", n)) };
@@ -288,7 +289,14 @@ pub(crate) fn parse_stmt_break_begin_try_field_use(lines: &[(usize, Vec<Tok>)], 
                             _ => return Err(format!("line {}: USE INDEX takes one index file name (identifier or string), once; an index list is outside this increment", n)),
                         }
                     }
-                    "via" => return Err(format!("line {}: USE {} is outside this increment (default DBFNTX, no index list)", n, w.to_ascii_uppercase())),
+                    "via" => {
+                        match toks.get(k + 1) {
+                            Some(Tok::Ident(v)) | Some(Tok::Str(v)) if driver.is_none() && (v.eq_ignore_ascii_case("DBFNTX") || v.eq_ignore_ascii_case("DBFCDX")) => {
+                                driver=Some(v.to_ascii_uppercase()); k+=2;
+                            }
+                            _ => return Err(format!("line {}: USE VIA expects literal DBFNTX or DBFCDX once", n)),
+                        }
+                    }
                     _ => return Err(format!("line {}: USE: unknown clause `{}`", n, w)),
                 }
             }
@@ -306,7 +314,7 @@ pub(crate) fn parse_stmt_break_begin_try_field_use(lines: &[(usize, Vec<Tok>)], 
                 }
             };
             out.push(Stmt::CallStmt(n, Expr::Call("dbusearea".to_string(), vec![
-                Expr::Log(new), Expr::Str("DBFNTX".to_string()), Expr::Str(path), Expr::Str(alias), Expr::Log(shared), Expr::Log(ro)])));
+                Expr::Log(new), driver.map(Expr::Str).unwrap_or(Expr::Nil), Expr::Str(path), Expr::Str(alias), Expr::Log(shared), Expr::Log(ro)])));
             if let Some(f) = idx { out.push(Stmt::CallStmt(n, Expr::Call("ordlistadd".to_string(), vec![Expr::Str(f)]))); }
             *i += 1;
             return Ok(());

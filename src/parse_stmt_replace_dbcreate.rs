@@ -193,6 +193,34 @@ pub(crate) fn parse_stmt_replace_dbcreate(_lines: &[(usize, Vec<Tok>)], i: &mut 
             // bytes: version 3, date, 0 records, 32-byte field entries, 0D 00, 1A).
             let e = parse_expr_tokens(toks.clone(), n)?;
             let Expr::Call(_, args) = &e else { return Err(format!("line {}: dbCreate expects (cFile, aStruct)", n)) };
+            if !(2..=3).contains(&args.len()) {
+                return Err(format!("line {}: dbCreate expects (cFile, aStruct [, cRDD])", n));
+            }
+            let literal_rows = matches!(&args[1], Expr::ArrLit(rows) if rows.iter().all(|r|
+                matches!(r, Expr::ArrLit(f) if matches!(f.as_slice(), [Expr::Str(_), Expr::Str(_), Expr::Int(_), Expr::Int(_)]))));
+            let driver = match args.get(2) {
+                None => 0,
+                Some(Expr::Str(s)) if s.eq_ignore_ascii_case("DBFCDX") => 1,
+                Some(Expr::Str(s)) if s.eq_ignore_ascii_case("DBFNTX") => 2,
+                _ => return Err(format!("line {}: dbCreate RDD must be DBFNTX or DBFCDX", n)),
+            };
+            // Preserve the native literal fast path. All runtime matrices,
+            // and external RDD creation, use the checked descriptor adapter.
+            let extended = matches!(&args[1], Expr::ArrLit(rows) if rows.iter().any(|r|
+                matches!(r, Expr::ArrLit(f) if matches!(f.get(1), Some(Expr::Str(t)) if
+                    matches!(t.to_ascii_uppercase().as_str(),"F"|"I"|"B"|"@"|"T")))));
+            if super::hb_rdd() || !literal_rows || extended || driver == 2
+                || (super::DBF_WINDOWS.with(|v|v.get()) && !matches!(&args[0], Expr::Str(_) | Expr::Var(_)))
+                || !matches!(&args[0], Expr::Str(_) | Expr::Var(_) | Expr::Bin('+',_,_)) {
+                out.push(Stmt::CallStmt(n, Expr::Call("@dbcreate_rows".into(),
+                    vec![args[0].clone(), args[1].clone(), Expr::Int(driver.to_string())])));
+                *i += 1;
+                return Ok(());
+            }
+            // Explicit DBFCDX selects FoxPro memo format for literal Windows structures.
+            let fpt = args.len() == 3 && matches!(&args[2], Expr::Str(v) if v.eq_ignore_ascii_case("DBFCDX"));
+            if fpt && !super::DBF_WINDOWS.with(|v| v.get()) && !super::DYN_SEND_LINUX.with(|v| v.get()) { return Err(format!("line {}: FPT creation requires native Linux/Windows x86-64", n)); }
+            let args = if fpt { &args[..2] } else { &args[..] };
             let (Some(name), Some(Expr::ArrLit(rows)), 2) = (args.first(), args.get(1), args.len()) else {
                 return Err(format!("line {}: dbCreate takes a file name and a literal array of {{name, type, len, dec}} rows in this increment", n));
             }; // limited to the two-argument statement
@@ -231,9 +259,11 @@ pub(crate) fn parse_stmt_replace_dbcreate(_lines: &[(usize, Vec<Tok>)], i: &mut 
                     "D" => { fl = 8; lo = 8; }
                     "L" => { fl = 1; lo = 1; }
                     "=" => { fl = 8; lo = 8; flags = 4; } // measured DBFNTX modification stamp descriptor
-                    "M" if fl == 4 && fd == 0 => { lo = 4; memo = true; } // measured compact memo descriptor
-                    "M" => return Err(format!("line {}: dbCreate memo requires width 4 and decimals 0 in this increment", n)),
-                    _ => return Err(format!("line {}: dbCreate field types C, N, D, L, = and M(4,0) only in this increment", n)),
+                    "M" if fpt && fl == 4 && fd == 0 => { lo = 4; memo = true; }
+                    "M" if !fpt && fl == 10 && fd == 0 => { fl = 10; lo = 10; memo = true; }
+                    "M" if !super::DBF_WINDOWS.with(|v| v.get()) && fl == 4 && fd == 0 => { lo = 4; memo = true; } // measured compact memo descriptor
+                    "M" => return Err(format!("line {}: dbCreate memo requires width 4 for explicit DBFCDX or Linux, width 10 for default DBT, decimals 0", n)),
+                    _ => return Err(format!("line {}: dbCreate field types C, N, D, L, = and M only in this increment", n)),
                 }
                 let mut e32 = [0u8; 32];
                 e32[..fname.len()].copy_from_slice(fname.as_bytes());
@@ -247,6 +277,21 @@ pub(crate) fn parse_stmt_replace_dbcreate(_lines: &[(usize, Vec<Tok>)], i: &mut 
             rest.extend_from_slice(&[0u8; 20]);
             rest.extend_from_slice(&desc);
             rest.extend_from_slice(&[0x0d, 0]);
+            if super::DBF_WINDOWS.with(|v| v.get()) {
+                let path = if let Expr::Str(name) = name {
+                    let leaf = name.rsplit(|c| c == '/' || c == '\\').next().unwrap_or("");
+                    Expr::Str(if leaf.contains('.') { name.clone() } else { format!("{}.dbf", name) })
+                } else if matches!(name, Expr::Var(_)) { name.clone() } else {
+                    return Err(format!("line {}: Windows dbCreate requires a literal or typed filename variable", n));
+                };
+                let mut image = vec![if memo { if fpt { 0xf5u8 } else { 0x83u8 } } else { 3u8 }, 0, 0, 0];
+                image.extend_from_slice(&rest);
+                image.push(26);
+                let hex = image.iter().map(|b| format!("{:02x}", b)).collect::<Vec<_>>().join("");
+                out.push(Stmt::CallStmt(n, Expr::Call("dbfcreatewin".to_string(), vec![path, Expr::Str(hex)])));
+                *i += 1;
+                return Ok(());
+            }
             // bytes >= 0x80 cannot ride a string literal (it is UTF-8): they go through Chr()
             let mut rest_e: Option<Expr> = None;
             let mut run = String::new();
@@ -277,7 +322,7 @@ pub(crate) fn parse_stmt_replace_dbcreate(_lines: &[(usize, Vec<Tok>)], i: &mut 
             }; // finished the file-name lowering
             let chr = |x: Expr| Expr::Call("chr".to_string(), vec![x]);
             let dt = || Expr::Call("date".to_string(), vec![]);
-            let head = Expr::Bin('+', Box::new(Expr::Bin('+', Box::new(Expr::Bin('+', Box::new(if memo { chr(Expr::Int("131".to_string())) } else { Expr::Str("\u{3}".to_string()) }),
+            let head = Expr::Bin('+', Box::new(Expr::Bin('+', Box::new(Expr::Bin('+', Box::new(if memo { chr(Expr::Int((if fpt { "245" } else { "131" }).to_string())) } else { Expr::Str("\u{3}".to_string()) }),
                 Box::new(chr(Expr::Bin('-', Box::new(Expr::Call("year".to_string(), vec![dt()])), Box::new(Expr::Int("1900".to_string()))))))),
                 Box::new(chr(Expr::Call("month".to_string(), vec![dt()]))))), Box::new(chr(Expr::Call("day".to_string(), vec![dt()]))));
             if memo {

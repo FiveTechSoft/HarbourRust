@@ -1,0 +1,11 @@
+FUNCTION Main()
+   dbUseArea(.T., "DBFNTX", "fpt_win.dbf", "MEMOS", .F., .T.)
+   ? FieldGet(1)
+   ? Len(FieldGet(1))
+   dbSkip()
+   ? Len(FieldGet(1))
+   dbCloseArea()
+   dbUseArea(.T., "DBFNTX", "fpt_win.dbf", "MEMOS", .T., .T.)
+   ? FieldGet(1)
+   dbCloseArea()
+RETURN NIL

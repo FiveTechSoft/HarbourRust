@@ -39,7 +39,7 @@
 // `pub(crate)` and re-exported from hbc.rs so its single call
 // site needs no edit. The nested `tname` fn stays nested inside
 // `setpin`, which is legal at module level too.
-use super::{byref_param, enum_protocol_method, foreach_string_asc_evidence, is_builtin, is_output_call, receiver_pin_class, retyped_val_param, root_param, str_builtin_kinds::str_builtin_kinds, string_iterator_observer, ty_name, visit_stmts_ref, BRet, Expr, Func, Sig, Stmt, Ty, DECIMAL_LOCAL_PROFILE, DEFAULT_DYN, DEFAULT_ENABLED, INTERNAL_CELL_INC, INTERNAL_MEMVAR_READ, MACRO_CONTEXT, METHOD_CLASS, THREAD_RUNTIME_NAMES};
+use super::{class_is_a, byref_param, enum_protocol_method, foreach_string_asc_evidence, is_builtin, is_output_call, receiver_pin_class, retyped_val_param, root_param, str_builtin_kinds::str_builtin_kinds, string_iterator_observer, ty_name, visit_stmts_ref, BRet, Expr, Func, Sig, Stmt, Ty, DECIMAL_LOCAL_PROFILE, DEFAULT_DYN, DEFAULT_ENABLED, INTERNAL_CELL_INC, INTERNAL_MEMVAR_READ, MACRO_CONTEXT, METHOD_CLASS, THREAD_RUNTIME_NAMES};
 use super::{cell_len, expr_shape, method_arrays, method_results, method_valtype, optional_empty, shared_local, timestamp};
 
 #[derive(Clone,Default)]
@@ -198,6 +198,14 @@ fn setpin(pin: &mut Vec<Option<Ty>>, idx: usize, ty: Ty, n: usize) -> Result<(),
         Some(Ty::Dyn) if shared_local::active() => Ok(()),
         None => { pin[idx] = Some(ty); Ok(()) }
         Some(t) if t == ty => Ok(()),
+        // A receiver can use an inherited member and a member introduced
+        // by a descendant. Keep the narrower compatible object type, so
+        // both member accesses are valid regardless of source order.
+        Some(Ty::Obj(a)) if matches!(ty, Ty::Obj(b) if class_is_a(b, a)) => {
+            pin[idx] = Some(ty);
+            Ok(())
+        }
+        Some(Ty::Obj(a)) if matches!(ty, Ty::Obj(b) if class_is_a(a, b)) => Ok(()),
         // A parameter used numerically in one place and as NIL in
         // another pins to the tagged union (probe n2: x := NIL / x := 9).
         Some(t) if matches!((t, ty), (Ty::I64, Ty::Dyn) | (Ty::Dyn, Ty::I64)) => {
@@ -275,8 +283,9 @@ fn pin_vars(f: &Func, e: &Expr, ty: Ty, pin: &mut Vec<Option<Ty>>, n: usize) -> 
 
     // String parameters are uniformly OWNED strings (StrOwn): the
     // callee owns and frees its parameter, a rodata argument is
-    // copied at the call boundary and an owned argument moves. One
-    // kind keeps the freeing behaviour unambiguous.
+    // copied at the call boundary; an owned argument normally moves,
+    // except at the native GUI method value boundary where the caller
+    // clones named strings. One kind keeps callee freeing unambiguous.
     let ty = if ty == Ty::Str { Ty::StrOwn } else { ty };
     // Float evidence pins a VARIABLE only (63zd): the operands of a
     // float-typed compound expression may legitimately stay integers
@@ -491,6 +500,21 @@ fn walk(f: &Func, e: &Expr, sigs: &[Sig], lit: &[(String, Ty)], pin: &mut Vec<Op
             walk(f, b, sigs, lit, pin, printed, n)
         }
         Expr::Call(id, args) => {
+            // Native GUI event parameters have a fixed block ABI even if
+            // the wrapper method is never called in this program.
+            if super::gui_native::arity(id).is_some() {
+                for (i, a) in args.iter().enumerate() {
+                    if super::gui_native::callback_argument(id, i) {
+                        if let Expr::Var(v) = a {
+                            if let Some(j) = is_param(f, v) {
+                                setpin(pin, j, Ty::Block(0, BRet::Int), n)?;
+                            }
+                        }
+                    }
+                    walk(f, a, sigs, lit, pin, printed, n)?;
+                }
+                return Ok(());
+            }
             if id==INTERNAL_CELL_INC {if expr_shape::cell_path(&args[0]).map_or(false,|(v,_)|is_param(f,v).is_some()){return Err(format!("line {}: cell increment through parameters is outside this increment",n));}return walk(f,&args[0],sigs,lit,pin,printed,n);}
             if is_output_call(id) {
                 for a in args {
@@ -856,8 +880,8 @@ fn walk(f: &Func, e: &Expr, sigs: &[Sig], lit: &[(String, Ty)], pin: &mut Vec<Op
             if method_arrays::active(){
                 for(_,id)in method_results::choices(name){if let Some(sg)=sigs.iter().find(|s|s.name==id){for(i,a)in args.iter().enumerate(){if sg.inferred.get(i+1)==Some(&true){pin_vars(f,a,sg.params[i+1],pin,n)?;}}}}
             }
-            // A send on a parameter pins it to the member's unique
-            // hierarchy root (receiver_pin_class); ambiguity is a
+            // A send on a parameter pins it to the highest class in
+            // the member's unique declaring branch; ambiguity is a
             // named error, the no-owner case keeps the Dyn pin for
             // the checker's named rejection.
             if let Expr::Var(v) = o.as_ref() {
