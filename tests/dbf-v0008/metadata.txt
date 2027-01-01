@@ -1,0 +1,13 @@
+0
+PRODUCTO
+C
+20
+0
+2
+ACTIVO
+L
+1
+0
+0
+PRECIO
+0

@@ -130,7 +130,7 @@
 // candidate (round 111): 7 lines, single `is_builtin(id,
 // "hb_memoread")` guard, body uses `id` 0 times (dispatcher WITHOUT
 // id), `temp`/`freestr` shape over `args[0]`.
-use super::{cg_expr, expr_ty, is_builtin, CgLocal, Expr, Sig, Target, Ty};
+use super::{cg_value, cg_expr, expr_ty, is_builtin, CgLocal, Expr, Sig, Target, Ty};
 /// True when `id` is `fclose` -- exactly the original guard, verbatim:
 /// `is_builtin(id,"fclose")`.
 /// Positional: the dispatcher must stay exactly where the arm stood
@@ -147,4 +147,42 @@ pub(crate) fn cg_fclose_builtin(args: &Vec<Expr>, env: &[CgLocal], sigs: &[Sig],
     cg_expr(&args[0],env,sigs,strs,out,target);
     if expr_ty::expr_ty(&args[0],env,sigs)==Ty::Dyn {out.push_str("    call hbc_dyn_to_i64\n");}
     out.push_str("    mov %rax, %rdi\n    call hbc_fileio_close\n");
+}
+
+// FCommit follows Harbour's NIL return contract.
+pub(crate) fn cg_position_builtin(id: &str, args: &Vec<Expr>, env: &[CgLocal], sigs: &[Sig], strs: &mut Vec<String>, out: &mut String, target: Target) {
+    cg_expr(&args[0],env,sigs,strs,out,target);
+    if expr_ty::expr_ty(&args[0],env,sigs)==Ty::Dyn {out.push_str("    call hbc_dyn_to_i64\n");}
+    if is_builtin(id,"fcommit") {
+        out.push_str("    mov %rax, %rdi\n    call hbc_fileio_commit\n    mov $1, %eax\n    xor %edx, %edx\n");
+        return;
+    }
+    out.push_str("    sub $32, %rsp\n    mov %rax, (%rsp)\n");
+    cg_expr(&args[1],env,sigs,strs,out,target);
+    out.push_str("    mov %rax, 8(%rsp)\n");
+    if args.len()==3 {cg_expr(&args[2],env,sigs,strs,out,target);} else {out.push_str("    xor %eax, %eax\n");}
+    out.push_str("    mov %rax, %rdx\n    mov (%rsp), %rdi\n    mov 8(%rsp), %rsi\n    add $32, %rsp\n    call hbc_fileio_seek\n");
+}
+
+pub(crate) fn cg_admin_builtin(id: &str,args: &Vec<Expr>,env: &[CgLocal],sigs: &[Sig],strs: &mut Vec<String>,out: &mut String,target: Target) {
+    out.push_str("    sub $64, %rsp\n");
+    for (i,a) in args.iter().enumerate() {
+        cg_value::cg_value(a,env,sigs,strs,out,target);
+        out.push_str(&format!("    mov %rax, {}(%rsp)\n    mov %rdx, {}(%rsp)\n",i*16,i*16+8));
+    }
+    out.push_str("    mov (%rsp), %rdi\n    mov 8(%rsp), %rsi\n");
+    if is_builtin(id,"frename") {out.push_str("    mov 16(%rsp), %rdx\n    mov 24(%rsp), %rcx\n    call hbc_fileio_rename\n");}
+    else if is_builtin(id,"dirremove") {out.push_str("    call hbc_fileio_dirremove\n");}
+    else if is_builtin(id,"dirchange") {out.push_str("    call hbc_fileio_dirchange\n");}
+    else {out.push_str("    call hbc_fileio_erase\n");}
+    out.push_str("    mov %rax, 48(%rsp)\n");
+    for (i,a) in args.iter().enumerate() {if super::expr_ty::expr_ty(a,env,sigs)==Ty::StrOwn && !matches!(a,Expr::Var(_)){out.push_str(&format!("    mov {}(%rsp), %rdi\n    call hbc_freestr\n",i*16));}}
+    out.push_str("    mov 48(%rsp), %rax\n    xor %edx, %edx\n    add $64, %rsp\n");
+}
+
+pub(crate) fn cg_lock_builtin(id: &str,args: &Vec<Expr>,env: &[CgLocal],sigs: &[Sig],strs: &mut Vec<String>,out: &mut String,target: Target) {
+    out.push_str("    sub $32, %rsp\n");
+    for (i,a) in args.iter().enumerate() {cg_expr(a,env,sigs,strs,out,target); if i==0 && expr_ty::expr_ty(a,env,sigs)==Ty::Dyn {out.push_str("    call hbc_dyn_to_i64\n");} out.push_str(&format!("    mov %rax, {}(%rsp)\n",i*8));}
+    out.push_str("    mov (%rsp), %rdi\n    mov 8(%rsp), %rsi\n    mov 16(%rsp), %rdx\n    add $32, %rsp\n");
+    out.push_str(if is_builtin(id,"hb_flock") {"    call hbc_fileio_lock\n"} else {"    call hbc_fileio_unlock\n"});
 }

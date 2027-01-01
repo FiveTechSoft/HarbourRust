@@ -290,8 +290,28 @@ pub(crate) fn type_expr_blocklit_hashlit(e: &Expr, env: &mut [Local], sigs: &mut
             if method_results::active() && matches!(recv.as_ref(),Expr::Call(..)|Expr::Send(..)) && method_lookup(ci,&name.to_lowercase()).is_none() && name.to_lowercase()!="classname"{return Err(format!("line {}: B1 temporary DATA receivers must first be stored in a local",n));}
             let lname = name.to_lowercase();
             scope_check(ci, &lname, false, n)?;
-            if method_lookup(ci, &lname).is_some() { SEND_SITES.with(|ss| { ss.borrow_mut().insert((lname.clone(), ci, !send_discarded)); }); }
             if let Some((_, fname)) = method_lookup(ci, &lname) {
+                let is_ctor = CLASSES.with(|c| c.borrow()[ci as usize].ctor.as_deref() == Some(fname.as_str()));
+                // An explicit native GUI C():New(...) has an *exact* receiver.
+                // C() creates a fresh instance with C's descriptor, not an
+                // arbitrary child. The existing indirect call therefore can
+                // reach only the constructor looked up on that descriptor
+                // (possibly inherited). Check that constructor normally below,
+                // but do not charge this site to polymorphic override checks.
+                // Every variable, Self, DATA, user function result and other
+                // message keeps the existing conservative dispatch check.
+                let exact_ctor = is_ctor && lname == "new" && super::gui_native::active()
+                    && !MACRO_CONTEXT.with(|v| v.get())
+                    && !method_arrays::active() && !method_results::active()
+                    && !super::timestamp::object_lifetimes()
+                    && matches!(recv.as_ref(), Expr::Call(id, argv)
+                        if argv.is_empty()
+                            && super::class_find(id) == Some(ci)
+                            && !sigs.iter().any(|sg| sg.name == *id)
+                            && !super::EXTERNS.with(|v| v.borrow().contains(id)));
+                if !exact_ctor {
+                    SEND_SITES.with(|ss| { ss.borrow_mut().insert((lname.clone(), ci, !send_discarded)); });
+                }
                 if args.iter().any(|a| matches!(a, Expr::ByRef(_))) {
                     return Err(format!("line {}: by-reference `@` message arguments are not in this increment", n));
                 }
@@ -306,7 +326,6 @@ pub(crate) fn type_expr_blocklit_hashlit(e: &Expr, env: &mut [Local], sigs: &mut
                 // A constructor returns the instance it ran on: typed at
                 // the RECEIVER's class even when the method is inherited
                 // (the `local d := Dog():New()` idiom).
-                let is_ctor = CLASSES.with(|c| c.borrow()[ci as usize].ctor.as_deref() == Some(fname.as_str()));
                 return Ok(if is_ctor { Ty::Obj(ci) } else { rt2 });
             }
             // User methods retain priority over the universal ClassName.

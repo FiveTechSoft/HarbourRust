@@ -1,0 +1,46 @@
+// Direct native UI API: no external library or Harbour VM.
+FUNCTION Aviso()
+   MsgInfo( "Evento OnClick desde PRG nativo" )
+RETURN 0
+
+FUNCTION Main()
+   LOCAL f, b, e, m, c, combo, list, g, r, br, p
+   f := UI_FormNew( "HarbourRust + HarbourBuilder", 640, 540 )
+   IF f == NIL
+      ? "No se pudo crear la ventana", HrGuiError()
+      RETURN NIL
+   ENDIF
+   g := UI_GroupBoxNew( f, "Producto", 12, 12, 602, 172 )
+   UI_LabelNew( f, "Nombre:", 28, 38, 85, 22 )
+   e := UI_EditNew( f, "Cafe", 120, 36, 260, 26 )
+   b := UI_ButtonNew( f, "Probar evento", 420, 36, 160, 30 )
+   UI_OnEvent( b, "OnClick", { || Aviso() } )
+   c := UI_CheckBoxNew( f, "Disponible", 28, 80, 130, 25 )
+   UI_SetProp( c, "lChecked", .T. )
+   r := UI_RadioButtonNew( f, "Mayoreo", 170, 80, 120, 25 )
+   combo := UI_ComboBoxNew( f, 28, 116, 175, 120 )
+   UI_ComboAddItem( combo, "Bebidas" )
+   UI_ComboAddItem( combo, "Alimentos" )
+   UI_ComboSetIndex( combo, 1 )
+   list := UI_ListBoxNew( f, 220, 115, 180, 60 )
+   HrGuiListAddItem( list, "Sucursal 1" )
+   HrGuiListAddItem( list, "Sucursal 2" )
+   HrGuiListSetIndex( list, 1 )
+   br := UI_BrowseNew( f, 12, 200, 602, 175 )
+   UI_BrowseAddCol( br, "Codigo", "", 100, 0 )
+   UI_BrowseAddCol( br, "Nombre", "", 240, 0 )
+   UI_BrowseAddCol( br, "Precio", "", 100, 1 )
+   UI_BrowseSetCell( br, 0, 0, "001" )
+   UI_BrowseSetCell( br, 0, 1, "Cafe" )
+   UI_BrowseSetCell( br, 0, 2, "25.00" )
+   UI_BrowseSetCell( br, 1, 0, "002" )
+   UI_BrowseSetCell( br, 1, 1, "Leche" )
+   UI_BrowseSetCell( br, 1, 2, "32.00" )
+   p := UI_ProgressBarNew( f, 12, 386, 602, 18 )
+   HrGuiProgressSet( p, 65 )
+   m := UI_MemoNew( f, "Prueba del motor Win32", 12, 415, 602, 60 )
+   ? "Texto:", UI_GetProp( e, "cText" )
+   ? "Celda:", UI_BrowseGetCell( br, 0, 1 )
+   ? "Error GUI:", HrGuiError()
+   UI_FormRun( f )
+RETURN NIL

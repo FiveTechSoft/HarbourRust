@@ -341,6 +341,12 @@ pub(crate) fn type_expr_call_arrtype(e: &Expr, id: &str, args: &Vec<Expr>, env: 
         if args.len() != 1 {
             return Err(format!("line {}: `len` takes one argument", n));
         }
+        if let Expr::Var(id) = &args[0] {
+            if let Some(v) = env.iter().find(|v| v.name == *id && matches!(v.ty, Ty::DArrObj(_))) {
+                if v.moved { return Err(format!("line {}: use of moved object array {}", n, id)); }
+                return Ok(Ty::I64);
+            }
+        }
         match &args[0] {
             Expr::Index(id, ie) => {
                 // len(h["k"]): a hash read yields the stored Dyn
@@ -425,6 +431,9 @@ pub(crate) fn type_expr_call_arrtype(e: &Expr, id: &str, args: &Vec<Expr>, env: 
                 // it also existed for dynamic ones - named
                 // rejection instead of the cg unreachable.
                 if !matches!(&args[0], Expr::Var(_)) {
+                    if matches!(&args[0],Expr::Call(id,_) if (id=="dbrlocklist"&&t==Ty::DArr)||(matches!(id.as_str(),"dbstruct"|"directory")&&t==Ty::DArr2&&dbf_result(id)==Some(t))||(id=="rddlist"&&t==Ty::DArrS&&dbf_result(id)==Some(t))) {
+                        return Ok(Ty::I64);
+                    }
                     if t == Ty::DArrU && CURDIR_LINUX_NATIVE.with(|v|v.get()) && !THREADS.with(|v|v.get()) {
                         return Ok(Ty::I64);
                     }
@@ -441,7 +450,7 @@ pub(crate) fn type_expr_call_arrtype(e: &Expr, id: &str, args: &Vec<Expr>, env: 
             // ains P2 stage 1: len of a Dyn VARIABLE dispatches on
             // the runtime tag (string or tag-8 array: length/count
             // at payload-8; anything else is hbc_len_error).
-            Ty::Dyn if method_arrays::active() || matches!(&args[0], Expr::Var(_)) || (shared_local::active()&&matches!(&args[0],Expr::Call(id,aa)if is_builtin(id,"asort")||(is_builtin(id,"atail")&&matches!(aa.as_slice(),[Expr::Var(v)]if shared_local::current(v))))) => Ok(Ty::I64),
+            Ty::Dyn if matches!(&args[0], Expr::Call(id, _) if matches!(id.as_str(), "fieldget" | "dbffieldref")) || method_arrays::active() || matches!(&args[0], Expr::Var(_)) || (shared_local::active()&&matches!(&args[0],Expr::Call(id,aa)if is_builtin(id,"asort")||(is_builtin(id,"atail")&&matches!(aa.as_slice(),[Expr::Var(v)]if shared_local::current(v))))) => Ok(Ty::I64),
             _ => return Err(format!("line {}: `len` expects an array", n)),
         };
     }

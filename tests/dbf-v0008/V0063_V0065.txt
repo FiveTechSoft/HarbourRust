@@ -1,0 +1,54 @@
+HarbourRust | V0063 a V0065 | Incremental para el respaldo V0056
+
+V0063. Linux x86-64
+HRDbCodepage funciona con el backend nativo de Linux y el de Windows x64.
+Se mantiene la exclusión de --harbour-rdd. El ensamblador interno acepta la
+directiva .value de GCC como dato de 16 bits en orden little endian.
+El ZIP incluye el ASM de Linux regenerado y su receta. La creación explícita
+de un memo FPT en Linux usa dbCreate("tabla",{{"NOTE","M",4,0}},"DBFCDX").
+Usa exclusivamente archivos nuevos. La ruta de DBT sigue siendo la predeterminada.
+Los índices HRES1 son propios de HarbourRust. Para trabajar con otros RDD se
+deben emplear índices binarios compatibles. VFP sigue limitado a lectura.
+
+V0064. Regresión acumulada desde la raíz del proyecto
+Windows PowerShell
+  powershell.exe -NoProfile -File .\tests\dbf-v0008\run_v0063_v0065.ps1
+
+Linux x86-64 (GCC, binutils, Python 3 y Cargo)
+  bash tests/dbf-v0008/run_v0063_v0065.sh
+
+Cada script regenera el ASM de su plataforma antes de compilar en release.
+El script Linux comprueba primero un ELF directo. Para las pruebas PRG
+acumuladas Linux usa GNU as y ld. Windows usa el ensamblador de hbc.
+V0064 cubre 20 pruebas PRG principales, tres compilaciones C y sus tres
+ejecuciones. Linux suma tres pruebas nativas. Son pruebas seleccionadas
+de índices, CSV, SDF, transferencias, ordenación, FPT, lectura de VFP y
+páginas de códigos. No equivalen a toda la batería histórica de DBF.
+Si falla una prueba, se registra su nombre y el conjunto devuelve error.
+
+V0065. Pruebas externas
+La prueba predeterminada usa copias temporales del caso CDX de Harbour 3.0
+que ya venía en el respaldo. Comprueba lectura, actualización y reapertura.
+PENDING significa que falta la prueba externa indicada. No cuenta como PASS.
+
+Con Harbour 3.2 MinGW64 instalado, indicar su directorio raíz en Windows
+para comparar cinco programas NTX y dos CDX ejecutados por ambos sistemas.
+  python -u .\tests\dbf-v0008\check_v0065_interop.py --compiler .\target\release\hbc.exe --mingw-bin C:\mingw64\bin --harbour C:\Harbour
+
+Para probar Visual FoxPro, ejecutar v0065_fixture.prg en Visual FoxPro
+dentro de una carpeta vacía. El programa crea dos registros de prueba.
+Pasar la carpeta con hr65.dbf y hr65.fpt al verificador. Lee copias en
+un directorio temporal y compara datos y archivos al terminar.
+  python -u .\tests\dbf-v0008\check_v0065_interop.py --compiler .\target\release\hbc.exe --mingw-bin C:\mingw64\bin --vfp-dir C:\Pruebas\Fox65
+
+Sustituir las rutas de ejemplo por las de la instalación. Ambas opciones
+se pueden combinar. No usar tablas de producción para estas pruebas.
+
+Resultados en la copia de V0056 usada para preparar el incremental
+- Cargo release compiló con las nueve advertencias conocidas.
+- V0063 internal ELF PASS en release y debug.
+- V0064 PASS 29 steps en Linux con el compilador release final.
+- V0065 Harbour 3.0 captured CDX PASS. Verificador VFP ensayado con un
+  par sintético. Pendientes Harbour en vivo y archivos reales de VFP.
+- Se generó un PE64 de prueba desde Linux. La ejecución del incremental
+  en Windows queda pendiente.

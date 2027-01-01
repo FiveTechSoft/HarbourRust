@@ -1,0 +1,18 @@
+FUNCTION Main()
+   LOCAL cPrefix := "schema"
+   ? "NONE", HrDbCopyStructure("noarea.dbf"), HrDbExportSnapshot("noarea.dbf")
+   dbUseArea(.T., "DBFNTX", "work.dbf", "WORK", .F., .T.)
+   dbGoTo(2)
+   ? "EXPORT", HrDbCopyStructure(cPrefix + ".dbf"), HrDbExportSnapshot("snapshot.dbf"), RecNo(), RecCount()
+   ? "PROTECT", HrDbCopyStructure("work.dbf"), HrDbExportSnapshot("snapshot.dbf"), HrDbExportSnapshot("wrong.txt"), HrDbCopyStructure("missing/fail.dbf")
+   dbUseArea(.T., "DBFNTX", "snapshot.dbf", "SNAP", .F., .T.)
+   dbGoTo(2)
+   ? "READ", RecCount(), Deleted(), FieldGet(1)
+   dbCloseAll()
+   dbUseArea(.T., "DBFNTX", "work.dbf", "WORK", .T., .T.)
+   ? "SHARED", HrDbCopyStructure("shared.dbf"), HrDbExportSnapshot("shared.dbf")
+   dbCloseAll()
+   dbUseArea(.T., "DBFNTX", "memo.dbf", "MEMO", .F., .T.)
+   ? "MEMO", HrDbCopyStructure("memo_schema.dbf"), HrDbExportSnapshot("memo_snapshot.dbf")
+   dbCloseAll()
+RETURN NIL

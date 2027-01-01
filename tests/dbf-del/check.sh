@@ -11,9 +11,9 @@ run() { # program table
 }
 for t in dd de da d1 dz; do run walk $t; done
 run goto dd; run cmd dd
-# SET DELETED outside a DBF program and on the Windows target is rejected by name
+# Reject programs without a DBF operation. Cross-assemble the native Windows path.
 printf 'PROCEDURE Main()\n   SET DELETED ON\n   RETURN\n' > $T/n1.prg
 $H $T/n1.prg $T/n1.bin 2>&1 | grep -q "SET DELETED is supported" && echo "PASS SET DELETED without a DBF open rejected by name" || { echo "FAIL n1"; fail=1; }
 cp $D/cmd.prg $T/n2.prg; cp $T/dd.dbf $T/t.dbf
-( cd $T; $H n2.prg n2.bin --target=windows 2>&1 | grep -q "SET DELETED is supported" ) && echo "PASS SET DELETED on the Windows target rejected by name" || { echo "FAIL n2"; fail=1; }
+( cd "$T" && "$H" n2.prg n2.exe --target=windows && [ "$(head -c 2 n2.exe)" = MZ ] ) && echo "PASS SET DELETED compiles to PE64" || { echo "FAIL n2"; fail=1; }
 [ $fail = 0 ] && echo "ALL GREEN" || echo "FAILURES"; exit $fail

@@ -1,0 +1,15 @@
+<!doctype html><html lang="es"><meta charset="utf-8"><title>Globo geográfico</title>
+<style>body{margin:0;background:#101e30;color:#eff5fa;font:14px Segoe UI,sans-serif}header{padding:14px;display:flex;align-items:center;gap:15px}button{padding:6px 10px;border:1px solid #6b93b1;border-radius:5px;color:#fff;background:#244864}canvas{display:block;width:100%;height:calc(100vh - 85px);min-height:160px;touch-action:none}footer{padding:8px 14px;color:#bdcede;font-size:12px}</style>
+<header><strong>Globo de coordenadas 3D</strong><button id="toggle">Pausar rotación</button></header><canvas id="c"></canvas><footer>Proyección ortográfica de la esfera; sin imágenes satelitales. Arrastra para girar.</footer>
+<script>
+const c=document.querySelector('#c'),g=c.getContext('2d'),btn=document.querySelector('#toggle'),rad=Math.PI/180;
+let yaw=-100*rad,pitch=0.15,auto=true,drag=null,W,H,R;
+const pins=[[-109.93,27.49,'Obregón'],[-99.13,19.43,'México'],[-3.70,40.42,'Madrid']];
+function project(a,b){a=a*rad-yaw;b=b*rad;let x=Math.cos(b)*Math.sin(a),y=Math.sin(b),z=Math.cos(b)*Math.cos(a);return [W/2+R*x,H/2-R*(y*Math.cos(pitch)-z*Math.sin(pitch)),y*Math.sin(pitch)+z*Math.cos(pitch)]}
+function path(points){g.beginPath();let prev=false;for(let p of points){let [x,y,z]=project(...p);if(z<0){prev=false;continue}if(prev)g.lineTo(x,y);else g.moveTo(x,y);prev=true}g.stroke()}
+function draw(){let r=c.getBoundingClientRect(),d=devicePixelRatio||1;W=r.width;H=r.height;if(c.width!==Math.round(W*d)||c.height!==Math.round(H*d)){c.width=Math.round(W*d);c.height=Math.round(H*d)}g.setTransform(d,0,0,d,0,0);R=Math.max(5,Math.min(W,H)*.43);g.clearRect(0,0,W,H);let grad=g.createRadialGradient(W/2-R*.3,H/2-R*.3,R*.08,W/2,H/2,R);grad.addColorStop(0,'#4789b2');grad.addColorStop(1,'#163f6a');g.fillStyle=grad;g.beginPath();g.arc(W/2,H/2,R,0,Math.PI*2);g.fill();g.strokeStyle='#8bbdd4';g.lineWidth=.8;for(let a=-180;a<180;a+=30){let pts=[];for(let b=-90;b<=90;b+=2)pts.push([a,b]);path(pts)}for(let b=-60;b<=60;b+=30){let pts=[];for(let a=-180;a<=180;a+=2)pts.push([a,b]);path(pts)}g.font='12px Segoe UI';for(let [a,b,n] of pins){let [x,y,z]=project(a,b);if(z<0)continue;g.fillStyle='#ffbd69';g.beginPath();g.arc(x,y,4,0,Math.PI*2);g.fill();g.fillStyle='#fff';g.fillText(n,x+7,y-5)}}
+let last=0;function tick(t){if(auto&&!drag&&last)yaw+=Math.min(t-last,50)*.00025;last=t;draw();requestAnimationFrame(tick)}requestAnimationFrame(tick);
+window.hrGlobeSetRegion=(a,b)=>{if(![a,b].every(Number.isFinite)||Math.abs(a)>180||Math.abs(b)>90)return false;yaw=a*rad;pitch=b*rad;return true};window.hrGlobeAutoRotate=(on)=>{auto=!!on;btn.textContent=auto?'Pausar rotación':'Girar automáticamente';return auto};
+btn.onclick=()=>{auto=!auto;btn.textContent=auto?'Pausar rotación':'Girar automáticamente'};
+c.addEventListener('pointerdown',e=>{drag=[e.clientX,e.clientY,yaw,pitch];c.setPointerCapture(e.pointerId)});c.addEventListener('pointermove',e=>{if(!drag)return;yaw=drag[2]-(e.clientX-drag[0])*.008;pitch=Math.max(-1.45,Math.min(1.45,drag[3]+(e.clientY-drag[1])*.008))});c.addEventListener('pointerup',()=>drag=null);c.addEventListener('pointercancel',()=>drag=null);
+</script></html>

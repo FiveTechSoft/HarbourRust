@@ -12,7 +12,8 @@ Harbour itself, build_fixture.prg). The gate compares, byte for byte:
     *.ntx, *.fpt), including the ones the program created.
 First-line directives: `// expect-reject: <text>` - hbc must reject the
 program with <text> in its message and the Harbour run must leave every
-table unchanged; `// compare: rc,files` - streams are not compared (used
+table unchanged; `// expect-success` requires Harbour to exit 0 (a matching
+failure does not pass); `// compare: rc,files` - streams are not compared (used
 where hbc's own, non-RDD error text differs from Harbour's in every mode).
 Programs never end a `?` line with a padded character field (hbc's console
 drops a line's trailing spaces; docs/BASELINE-2026-11-13.md). A DBF header
@@ -118,7 +119,10 @@ def main():
             g = run(cd / (name + '.exe'), cd)
             gtab = tables(cd)
             why = []
-            streams = not prg.read_text().startswith('// compare: rc,files')
+            source = prg.read_text()
+            if source.startswith('// expect-success') and h[0] != 0:
+                why.append(f'Harbour expected success, rc={h[0]} stdout={hout!r} stderr={h[2]!r}')
+            streams = not source.startswith('// compare: rc,files')
             if h[0] != g[0]: why.append(f'rc harbour={h[0]} hbc={g[0]}')
             if streams and h[2] != g[2]: why.append(f'stderr\n    harbour={h[2]!r}\n    hbc    ={g[2]!r}')
             if streams and hout != g[1]: why.append(f'stdout\n    harbour={hout!r}\n    hbc    ={g[1]!r}')

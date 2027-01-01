@@ -64,7 +64,7 @@
 // was not worth a second coordinated edit.
 //
 use std::process;
-use super::{aview_scratch, cell_len, cg_aview_cell, cg_aview_whole, cg_dyn_clone_if_str, cg_dyn_stack_release, cg_expr, cg_ext_call, cg_f64_load, cg_i64_f64_format, cg_i64_tagged, cg_value, class_find, dyn_expr_owned, expr_ty, fresh_lbl, method_arrays, method_results, module_static, nullable_objs, obj_fresh, optional_empty, param_mutated, timestamp, valtype_scalar_copy, vas, CLASSES, DEFAULT_DYN, DISPATCH_SLOT, PCOUNT_FUNCTIONS, TRACE_LINE, CgLocal, Expr, Sig, Target, Ty};
+use super::{aview_scratch, cell_len, cg_aview_cell, cg_aview_whole, cg_dyn_clone_if_str, cg_dyn_stack_release, cg_expr, cg_ext_call, cg_f64_load, cg_i64_f64_format, cg_i64_tagged, cg_value, class_find, dyn_expr_owned, expr_ty, fresh_lbl, gui_method_string_value, method_arrays, method_results, module_static, nullable_objs, obj_fresh, optional_empty, param_mutated, timestamp, valtype_scalar_copy, vas, CLASSES, DEFAULT_DYN, DISPATCH_SLOT, PCOUNT_FUNCTIONS, TRACE_LINE, CgLocal, Expr, Sig, Target, Ty};
 
 /// True for every id: this is the catch-all `Call` arm, reached only
 /// after every other `Call` arm failed to match. Positional: the
@@ -336,7 +336,13 @@ pub(crate) fn cg_generic_call_builtin(id: &String, args: &[Expr], env: &[CgLocal
                     out.push_str("    sub $16, %rsp\n    mov %rax, (%rsp)\n    mov %rdx, 8(%rsp)\n");
                     continue;
                 }
-                if (matches!(ta,Ty::Str|Ty::StrOwn) && matches!(pty,Some(Ty::Str|Ty::StrOwn)) && valtype_scalar_copy(id,a,sigs)) || (module_static::string_value(a) && pty != Some(Ty::Dyn)) || (ta == Ty::Str && pty == Some(Ty::StrOwn)) || pcopied.as_ref().and_then(|p| p.get(ai)).copied() == Some(true) {
+                // Named string -> owned method parameter: allocate an independent
+                // string using the existing caller-copy path. Do NOT add the
+                // source to moved_nulls. Owned temporaries still transfer as
+                // before; read-only Str -> Str uses the immutable pair below.
+                let method_copy = ta == Ty::StrOwn && pty == Some(Ty::StrOwn)
+                    && gui_method_string_value(id, ai, pty, a);
+                if method_copy || (matches!(ta,Ty::Str|Ty::StrOwn) && matches!(pty,Some(Ty::Str|Ty::StrOwn)) && valtype_scalar_copy(id,a,sigs)) || (module_static::string_value(a) && pty != Some(Ty::Dyn)) || (ta == Ty::Str && pty == Some(Ty::StrOwn)) || pcopied.as_ref().and_then(|p| p.get(ai)).copied() == Some(true) {
                     // Copy into the owned observer parameter; a named input
                     // keeps its owner. A computed input is freed AFTER copy.
                     let temp = ta == Ty::StrOwn && !matches!(a, Expr::Var(_));

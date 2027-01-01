@@ -239,7 +239,7 @@ pub(crate) fn type_expr_call_defaultgtinfo(id: &str, args: &Vec<Expr>, env: &mut
         return Ok(if is_builtin(id,"procname") { Ty::Str } else { Ty::I64 });
     }
     if is_builtin(id,"fread") {
-        if !CURDIR_LINUX_NATIVE.with(|v|v.get()) {return Err(format!("line {}: typed FRead is measured only on ordinary Linux",n));}
+        if !CURDIR_LINUX_NATIVE.with(|v|v.get()) && !super::DIRMAKE_WIN.with(|v|v.get()) {return Err(format!("line {}: typed FRead is measured only on ordinary Linux",n));}
         if args.len()!=3 {return Err(format!("line {}: FRead needs handle, @owned_local_string, literal_count",n));}
         let t=type_expr(&args[0],env,sigs,n)?;
         if t!=Ty::I64 && !(t==Ty::Dyn&&matches!(&args[0],Expr::Var(_))) {return Err(format!("line {}: FRead handle requires integer or integer Dyn variable",n));}

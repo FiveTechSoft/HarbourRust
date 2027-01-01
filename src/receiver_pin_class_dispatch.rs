@@ -170,26 +170,90 @@
 
 use super::{data_lookup, method_lookup, virtual_lookup, CLASSES};
 
+// B14A fix01: the root is a valid receiver only if it actually owns the
+// member. For a single declaring branch, pin to its highest owning class;
+// all of that class's descendants inherit the compatible member layout.
+// Multiple independent branches of the same hierarchy retain the former
+// root-based rejection (we cannot select a sibling from the member alone).
 pub(crate) fn receiver_pin_class_dispatch(member: &str) -> Result<Option<u32>, String> {
-let lm = member.to_lowercase();
-CLASSES.with(|c| {
-    let table = c.borrow();
-    let mut root: Option<u32> = None;
-    for ci in 0..table.len() as u32 {
-        if method_lookup(ci, &lm).is_none() && data_lookup(ci, &lm).is_none() && virtual_lookup(ci, &lm).is_none() { continue; }
-        let mut r = ci;
-        while let Some(p) = table[r as usize].parent { r = p; }
-        match root {
-            None => root = Some(r),
-            Some(x) if x == r => {}
-            Some(x) => {
-                return Err(format!(
-                    "`:{}` is ambiguous in this increment: the hierarchies rooted at `{}` and `{}` both own it (Harbour resolves the member at runtime; pin the receiver to one hierarchy first)",
-                    member, table[x as usize].name, table[r as usize].name
-                ));
+    let lm = member.to_lowercase();
+    CLASSES.with(|c| {
+        let table = c.borrow();
+        let owns = |ci: u32| {
+            method_lookup(ci, &lm).is_some() || data_lookup(ci, &lm).is_some()
+                || virtual_lookup(ci, &lm).is_some()
+        };
+        let mut root: Option<u32> = None;
+        let mut declaring: Option<u32> = None;
+        let mut independent_branches = false;
+        for ci in 0..table.len() as u32 {
+            if !owns(ci) { continue; }
+            let mut r = ci;
+            while let Some(p) = table[r as usize].parent { r = p; }
+            match root {
+                None => root = Some(r),
+                Some(x) if x == r => {}
+                Some(x) => {
+                    return Err(format!(
+                        "`:{}` is ambiguous in this increment: the hierarchies rooted at `{}` and `{}` both own it (Harbour resolves the member at runtime; pin the receiver to one hierarchy first)",
+                        member, table[x as usize].name, table[r as usize].name
+                    ));
+                }
+            }
+            let mut owner = ci;
+            while let Some(p) = table[owner as usize].parent {
+                if !owns(p) { break; }
+                owner = p;
+            }
+            match declaring {
+                None => declaring = Some(owner),
+                Some(x) if x == owner => {},
+                Some(_) => independent_branches = true,
             }
         }
+        // Qualified parser-internal sends preserve the old lexical rules.
+        if independent_branches || lm.starts_with('@') { Ok(root) } else { Ok(declaring) }
+    })
+}
+
+#[cfg(test)]
+mod receiver_pin_tests {
+    use super::*;
+    use crate::ClassInfo;
+
+    fn cls(name: &str, parent: Option<u32>, methods: &[&str], data: &[&str]) -> ClassInfo {
+        ClassInfo {
+            name: name.into(), parent, own_start: 0, ndatas: data.len() as u32,
+            datas: data.iter().enumerate().map(|(i, n)| (n.to_string(), i as u32)).collect(),
+            slots: methods.iter().map(|n| (n.to_string(), n.to_string())).collect(),
+            virtuals: vec![], inline_methods: Default::default(), ctor: None, inits: vec![],
+        }
     }
-    Ok(root)
-})
+
+    #[test]
+    fn highest_actual_owner_inherited_root_and_leaf() {
+        CLASSES.with(|t| *t.borrow_mut() = vec![
+            cls("Database", None, &["connected"], &[]),
+            cls("Dbf", Some(0), &["connected", "enterarea"], &["alias"]),
+            cls("DerivedDbf", Some(1), &["connected", "enterarea"], &[]),
+            cls("Ado", Some(0), &["connected"], &[]),
+        ]);
+        assert_eq!(receiver_pin_class_dispatch("EnterArea"), Ok(Some(1)));
+        assert_eq!(receiver_pin_class_dispatch("CONNECTED"), Ok(Some(0)));
+        assert_eq!(receiver_pin_class_dispatch("alias"), Ok(Some(1)));
+        assert_eq!(receiver_pin_class_dispatch("none"), Ok(None));
+    }
+
+    #[test]
+    fn sibling_and_unrelated_ambiguity_remains_bounded() {
+        CLASSES.with(|t| *t.borrow_mut() = vec![
+            cls("Base", None, &[], &[]),
+            cls("Left", Some(0), &["leaf"], &[]),
+            cls("Right", Some(0), &["leaf"], &[]),
+            cls("Other", None, &["unique"], &[]),
+        ]);
+        assert_eq!(receiver_pin_class_dispatch("leaf"), Ok(Some(0)));
+        CLASSES.with(|t| t.borrow_mut()[3].slots.push(("leaf".into(), "leaf".into())));
+        assert!(receiver_pin_class_dispatch("leaf").unwrap_err().contains("hierarchies rooted at `Base` and `Other`"));
+    }
 }

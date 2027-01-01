@@ -111,6 +111,15 @@ pub(crate) fn cg_idx_compound_builtin(id: &String, ie: &Box<Expr>, op: &char, re
 /// Codegen for `a[i]`: the moved `Index` arm, verbatim.
 pub(crate) fn cg_index_builtin(id: &String, ie: &Box<Expr>, env: &[CgLocal], sigs: &[Sig], strs: &mut Vec<String>, out: &mut String, target: Target) {
             let v = env.iter().rev().find(|v| v.name == *id).expect("checked");
+            if matches!(v.ty, Ty::DArrObj(_)) {
+                // 1-based read; A0 returns an owned raw object reference.
+                // obj_fresh classifies this expression as an owned temporary.
+                cg_expr(ie, env, sigs, strs, out, target);
+                if expr_ty::expr_ty(ie, env, sigs) == Ty::Dyn { out.push_str("    call hbc_dyn_to_i64\n"); }
+                let k = fresh_lbl();
+                out.push_str(&format!("    mov %rax, %rsi\n    lea -{}(%rbp), %rdi\n    call hbc_oarr_get\n    test %rax, %rax\n    jne .Loarrread_ok{k}\n    call hbc_bound_error\n.Loarrread_ok{k}:\n", v.off));
+                return;
+            }
             if v.ty == Ty::RefDyn {
                 let k = fresh_lbl();
                 out.push_str(&format!("    sub $32, %rsp\n    mov -{}(%rbp), %r11\n    @HBC_TAG_KIND@cmpq $8, (%r11)@HBC_TAG_END@\n    jne hbc_type_error\n    mov 8(%r11), %r11\n    addq $1, -16(%r11)\n    jc hbc_oom\n    mov %r11, (%rsp)\n", v.off));

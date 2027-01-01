@@ -147,7 +147,24 @@ method_results::init(&funcs);
 if method_results::active() && llvm {eprintln!("error: B1 method results require the native Linux backend");process::exit(1);}
 if let Err(e)=method_results::validate(&funcs){eprintln!("error: {}",e);process::exit(1);}
 method_valtype::analyze(&funcs);
-let cap = 2 + 4 * funcs.iter().map(|f| f.params.len() + 1).sum::<usize>();
+// Native GUI object evidence can now climb the class hierarchy rather
+// than going directly to Dyn. Allow for that finite chain in both arg_ev
+// and the inferred parameter pin; leave other profiles' bound unchanged.
+let gui_parent_depth = if super::gui_native::active() {
+    CLASSES.with(|classes| {
+        let table = classes.borrow();
+        table.iter().map(|class| {
+            let mut depth = 0usize;
+            let mut parent = class.parent;
+            while let Some(ci) = parent {
+                depth += 1;
+                parent = table[ci as usize].parent;
+            }
+            depth
+        }).max().unwrap_or(0)
+    })
+} else { 0 };
+let cap = 2 + (4 + 2 * gui_parent_depth) * funcs.iter().map(|f| f.params.len() + 1).sum::<usize>();
 // A single inline-IF return can carry its own concrete base-case
 // anchor before recursive signatures exist (stock recursiv.prg).
 // This is ONLY a provisional scalar seed: every arm and every call
@@ -293,7 +310,8 @@ loop {
             if first_err.is_none() { first_err = Some(format!("array-view parameter of `{}` cannot escape, mutate, be captured, or pass to an unknown/owned route (ains piece 1b)", f.name)); }
         }
         // Parameters enter the frame as owned locals: integer arguments copy,
-        // string arguments move (callers hand over ownership). A parameter
+        // string arguments own their payload (native GUI ordinary methods
+        // copy named strings; other routes may transfer). A parameter
         // some caller passes as `@p` is BORROWED from that caller instead
         // (hk216): the flag rejects moving it out (the caller keeps it).
         let brp: std::collections::HashSet<usize> = byref_params.get(&f.name).cloned().unwrap_or_default().into_iter().collect();

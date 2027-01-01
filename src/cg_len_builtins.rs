@@ -55,6 +55,18 @@ pub(crate) fn cg_len_builtin(id: &str, args: &[Expr], env: &[CgLocal], sigs: &[S
             if DECIMAL_LOCAL_PROFILE.with(|v|v.get())&&!MACRO_CONTEXT.with(|v|v.get())&&shared_local::literal(&args[0]){
                 let len=if let Expr::ArrLit(es)=&args[0]{es.len()}else{0};out.push_str(&format!("    mov ${len}, %rax\n"));return;
             }
+            // DBF field reads return an owned Dyn scalar. Consume the
+            // temporary once, checking its tag before reading the string header.
+            if matches!(&args[0], Expr::Call(id, _) if matches!(id.as_str(), "fieldget" | "dbffieldref")) && expr_ty::expr_ty(&args[0],env,sigs)==Ty::Dyn {
+                cg_value::cg_value(&args[0],env,sigs,strs,out,target);
+                let k=fresh_lbl();
+                out.push_str(&format!("    sub $32, %rsp\n    mov %rax, (%rsp)\n    mov %rdx, 8(%rsp)\n    @HBC_TAG_KIND@cmp $2, %rax@HBC_TAG_END@\n    je .Ldbflenstr{k}\n    @HBC_TAG_KIND@cmp $4, %rax@HBC_TAG_END@\n    jne .Ldbflenbad{k}\n.Ldbflenstr{k}:\n    test %rdx, %rdx\n    jz .Ldbflenbad{k}\n    mov -8(%rdx), %rax\n    mov %rax, 16(%rsp)\n"));
+                cg_dyn_stack_release::cg_dyn_stack_release(out,0,false);
+                out.push_str(&format!("    mov 16(%rsp), %rax\n    add $32, %rsp\n    jmp .Ldbflenend{k}\n.Ldbflenbad{k}:\n"));
+                cg_dyn_stack_release::cg_dyn_stack_release(out,0,false);
+                out.push_str(&format!("    add $32, %rsp\n    jmp hbc_len_error\n.Ldbflenend{k}:\n"));
+                return;
+            }
             if (shared_local::active()&&matches!(&args[0],Expr::Index2(id,..)|Expr::Index3(id,..)|Expr::Index4(id,..)if is_sarr(id)))||(method_arrays::active()||(shared_local::active()&&matches!(&args[0],Expr::Call(id,aa)if is_builtin(id,"asort")||(is_builtin(id,"atail")&&matches!(aa.as_slice(),[Expr::Var(v)]if shared_local::current(v)))))) && expr_ty::expr_ty(&args[0],env,sigs)==Ty::Dyn && !matches!(&args[0],Expr::Var(_)|Expr::Index(..)|Expr::Index2(..)|Expr::Index3(..)){
                 cg_value::cg_value(&args[0],env,sigs,strs,out,target);
                 let k=fresh_lbl();out.push_str(&format!("    sub $32, %rsp\n    mov %rax, (%rsp)\n    mov %rdx, 8(%rsp)\n    cmp $16, %rax\n    jne .Lb2lenstr{k}\n    mov (%rdx), %rax\n    jmp .Lb2lendone{k}\n.Lb2lenstr{k}:\n    cmp $2, %rax\n    je .Lb2lenok{k}\n    cmp $4, %rax\n    jne .Lb2lenbad{k}\n.Lb2lenok{k}:\n    mov -8(%rdx), %rax\n.Lb2lendone{k}:\n    mov %rax, 16(%rsp)\n"));
@@ -72,6 +84,19 @@ pub(crate) fn cg_len_builtin(id: &str, args: &[Expr], env: &[CgLocal], sigs: &[S
                 } else {
                     out.push_str("    mov %rdx, %rax\n");
                 }
+                return;
+            }
+            if matches!(&args[0],Expr::Call(id,_) if (matches!(id.as_str(),"dbstruct"|"directory")&&super::dbf_result(id)==Some(Ty::DArr2))||(id=="rddlist"&&super::dbf_result(id)==Some(Ty::DArrS))) {
+                cg_value::cg_value(&args[0],env,sigs,strs,out,target);
+                let helper=if expr_ty::expr_ty(&args[0],env,sigs)==Ty::DArr2{"hbc_free2"}else{"hbc_sfree"};
+                out.push_str(&format!("    sub $16, %rsp\n    mov %rdx, (%rsp)\n    mov %rax, %rdi\n    mov %rdx, %rsi\n    call {}\n    mov (%rsp), %rax\n    add $16, %rsp\n",helper));
+                return;
+            }
+            // DBRLockList is a fresh integer-only array. Release its owned
+            // storage immediately when consumed by Len; no payload owns memory.
+            if matches!(&args[0],Expr::Call(id,_) if id=="dbrlocklist") {
+                cg_value::cg_value(&args[0],env,sigs,strs,out,target);
+                out.push_str("    sub $16, %rsp\n    mov %rdx, (%rsp)\n    mov %rax, %rdi\n    mov $16, %esi\n    call hbc_free\n    mov (%rsp), %rax\n    add $16, %rsp\n");
                 return;
             }
             // A fresh unpinned empty-array result still owns its header-only
@@ -96,7 +121,7 @@ pub(crate) fn cg_len_builtin(id: &str, args: &[Expr], env: &[CgLocal], sigs: &[S
                 Expr::Var(v) => {
                     let var = env.iter().rev().find(|x| x.name == *v).expect("checked");
                     match var.ty {
-                        Ty::DArrDyn | Ty::DArr | Ty::DArrU | Ty::DArr2 | Ty::DArr3 | Ty::DArr4 | Ty::DArrS | Ty::Hash => out.push_str(&format!("    mov -{}(%rbp), %rax\n", var.off - 8)),
+                        Ty::DArrDyn | Ty::DArr | Ty::DArrU | Ty::DArr2 | Ty::DArr3 | Ty::DArr4 | Ty::DArrS | Ty::Hash | Ty::DArrObj(_) => out.push_str(&format!("    mov -{}(%rbp), %rax\n", var.off - 8)),
                         Ty::AView => {
                             out.push_str(&format!("    mov -{}(%rbp), %rax\n", var.off));
                             if cell_len::current(v) {out.push_str("    cmpq $7, (%rax)\n    je hbc_len_error\n");}

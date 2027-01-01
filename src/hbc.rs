@@ -5,6 +5,8 @@ macro_rules! lf_str {
     ($p:literal) => {{
         const S: &str = include_str!($p);
         const fn no_cr(b: &[u8]) -> bool { let mut i = 0; while i < b.len() { if b[i] == 13 { return false; } i += 1; } true }
+        // The scan is bounded by the included file size; large generated ASM can exceed Rust's lint budget.
+        #[allow(long_running_const_eval)]
         const _: () = assert!(no_cr(S.as_bytes()), "text blob contains CR (CRLF checkout): set eol=lf for it (see .gitattributes)");
         S
     }};
@@ -28,6 +30,8 @@ mod block_ret;
 mod local_eval_string;
 mod eval_call_scope;
 mod visit;
+mod com_native;
+mod gui_native;
 mod tok_shape;
 mod tokenizer;
 mod scan_line;
@@ -139,6 +143,26 @@ mod cg_darrnew;
 mod cg_darr1_literal;
 mod cg_darrdyn_literal;
 mod cg_darr2_literal;
+
+// DBF descriptor rows retain the DArr2 ABI: scalars in the child,
+// typed string components copied into owned tag-4 cells.
+fn mixed_row_checked(e: &Expr, env: &mut [Local], sigs: &mut Vec<Sig>, n: usize) -> Result<bool,String> {
+    let Expr::ArrLit(row) = e else { return Ok(false); };
+    if row.len()!=4 { return Ok(false); }
+    if !matches!(type_expr(&row[0],env,sigs,n)?,Ty::Str|Ty::StrOwn|Ty::Dyn)
+        || !matches!(type_expr(&row[1],env,sigs,n)?,Ty::Str|Ty::StrOwn|Ty::Dyn) { return Ok(false); }
+    for v in &row[2..] {
+        if !matches!(type_expr(v,env,sigs,n)?,Ty::I64|Ty::Dyn) {
+            return Err(format!("line {}: field width and decimals must be integers",n));
+        }
+    }
+    Ok(true)
+}
+fn mixed_row_cg(e: &Expr,env:&[CgLocal],sigs:&[Sig])->bool {
+    matches!(e,Expr::ArrLit(row) if row.len()==4
+        && row[..2].iter().all(|v|matches!(expr_ty::expr_ty(v,env,sigs),Ty::Str|Ty::StrOwn|Ty::Dyn))
+        && row[2..].iter().all(|v|matches!(expr_ty::expr_ty(v,env,sigs),Ty::I64|Ty::Dyn)))
+}
 mod cg_darr3_literal;
 mod cg_blocklit;
 mod cg_seq_set_self;
@@ -607,7 +631,7 @@ mod module_static;
 mod hbrdd;
 
 #[derive(Clone, Copy, PartialEq, Debug)]
-enum Ty { NumLocal, F64, I64, Str, Bool, Date, Arr(usize), Block(usize, BRet), DArr, DArrU, DArr2, DArr3, DArr4, DArrS, StrOwn, Dyn, Hash, DArrRef, DArrRef2, RefI64, RefDyn, RefStrOwn, DArrDyn, AView, Obj(u32) }
+enum Ty { NumLocal, F64, I64, Str, Bool, Date, Arr(usize), Block(usize, BRet), DArr, DArrU, DArr2, DArr3, DArr4, DArrS, StrOwn, Dyn, Hash, DArrRef, DArrRef2, RefI64, RefDyn, RefStrOwn, DArrDyn, AView, Obj(u32), DArrObj(u32) }
 
 // What a codeblock body's LAST expression returns (original t1.prg piece):
 // Int = an i64 in %rax; Nil = a payload-free Dyn NIL pair (%rax=1, %rdx=0,
@@ -804,6 +828,24 @@ impl Drop for ValtypeScalarCopy {
 fn valtype_scalar_copy(id:&str,a:&Expr,sigs:&[Sig]) -> bool {
     VALTYPE_SCALAR_COPY.with(|v|v.get()>0) && matches!(a,Expr::Var(_))
         && sigs.iter().any(|s|s.name==id && matches!(s.ret,Some(Ty::I64|Ty::Bool|Ty::F64|Ty::Str|Ty::StrOwn)))
+}
+
+// Native GUI ordinary methods follow Harbour's by-value string semantics:
+// a named scalar string survives the send (including repeated arguments and
+// loop backedges). A StrOwn parameter receives a distinct owned copy; a Str
+// parameter receives only immutable rodata. Dyn already clones independently.
+// Keep this predicate shared by checking, move propagation and marshalling.
+// The constructor, by-reference, macro, other backend and specialized object
+// profiles retain their existing ABI/ownership contracts.
+fn gui_method_string_value(id: &str, i: usize, pty: Option<Ty>, a: &Expr) -> bool {
+    i > 0 && matches!(pty, Some(Ty::Str | Ty::StrOwn)) && matches!(a, Expr::Var(_))
+        && gui_native::active()
+        && METHOD_CLASS.with(|m| m.borrow().contains_key(id))
+        && !id.ends_with("__new")
+        && !MACRO_CONTEXT.with(|v| v.get())
+        && !method_arrays::active()
+        && !method_results::active()
+        && !timestamp::object_lifetimes()
 }
 
 // Narrow ValType arithmetic frontier: no direct division, sequence, inline
@@ -1765,12 +1807,11 @@ fn build_class_table(decls: &[ClassDecl], methods: &[MethodDef]) -> Result<Vec<C
     build_class_table_dispatch::build_class_table_dispatch(decls, methods)
 }
 
-// Receiver-class pinning (bounded subset, p12): a message send on a
-// parameter pins it to the ROOT of the single class hierarchy owning the
-// member. Harbour resolves the member at runtime; this PoC bounds it at
-// compile time - flat DATA offsets and method slots are hierarchy-wide,
-// so every instance of the hierarchy fits the pin. A member owned by
-// classes of two different hierarchies is ambiguous: named error.
+// Receiver-class pinning: a message on an untyped parameter pins it to
+// the highest class that actually provides the member in a single branch.
+// Inherited members still pin to their declaring base; compatible later
+// evidence can narrow to a descendant. Unrelated hierarchies are ambiguous.
+// Multiple declaring sibling branches remain bounded by the old root rule.
 fn receiver_pin_class(member: &str) -> Result<Option<u32>, String> {
     receiver_pin_class_dispatch::receiver_pin_class_dispatch(member)
 }
@@ -2486,6 +2527,11 @@ fn date_static_cond(e: &Expr, env: &[Local]) -> Option<bool> {
     date_static_cond_dispatch::date_static_cond_dispatch(e, env)
 }
 fn check_stmts(stmts: &[Stmt], env: &mut Vec<Local>, sigs: &mut Vec<Sig>, ret: &mut Option<Ty>, ctxs: &mut Vec<ChkCtx>, dyn_names: &std::collections::HashSet<String>, byref_names: &std::collections::HashSet<String>, mixed_finally_line: Option<usize>) -> Result<bool, String> {
+    thread_local! { static CHECK_DEPTH: std::cell::Cell<usize> = const { std::cell::Cell::new(0) }; }
+    struct DepthGuard;
+    impl Drop for DepthGuard { fn drop(&mut self) { CHECK_DEPTH.with(|d| d.set(d.get()-1)); } }
+    let top_level = CHECK_DEPTH.with(|d| { let old=d.get(); d.set(old+1); old==0 });
+    let _depth_guard = DepthGuard;
     let mut falls = true;
     for (si, s) in stmts.iter().enumerate() {
         match s {
@@ -3176,10 +3222,12 @@ fn check_stmts(stmts: &[Stmt], env: &mut Vec<Local>, sigs: &mut Vec<Sig>, ret: &
                 if env[kp].ty == Ty::DArr4 {
                     return Err(format!("line {}: `AAdd` on the root of a four-level array is not in this increment", n));
                 }
-                if !matches!(env[kp].ty, Ty::DArr | Ty::DArrU | Ty::DArr2 | Ty::DArrS) {
+                if !matches!(env[kp].ty, Ty::DArr | Ty::DArrU | Ty::DArr2 | Ty::DArrS | Ty::DArrObj(_)) {
                     return Err(format!("line {}: `AAdd` applies to dynamic arrays (`{{}}`); `{}` is not one", n, id));
                 }
-                let t = type_expr(e, env, sigs, *n)?;
+                let t = if matches!(env[kp].ty, Ty::DArrU | Ty::DArr2) && mixed_row_checked(e,env,sigs,*n)? {
+                    Ty::DArr
+                } else { type_expr(e, env, sigs, *n)? };
                 let moves = match env[kp].ty {
                     Ty::DArrU => {
                         match t {
@@ -3188,8 +3236,107 @@ fn check_stmts(stmts: &[Stmt], env: &mut Vec<Local>, sigs: &mut Vec<Sig>, ret: &
                             // A string pins an array of strings; an owned
                             // string moves in, a rodata one is copied.
                             Ty::Str | Ty::StrOwn => { env[kp].ty = Ty::DArrS; t == Ty::StrOwn }
+                            Ty::Obj(ci) => {
+                                // A1: unique local, known class, direct LOCAL {}.
+                                // The first append pins before branching, so only
+                                // one cleanup class is valid on every path.
+                                if !ORDINARY_NATIVE.with(|v|v.get()) || MACHO_MODE.with(|v|v.get()) || MACHO_ARM64.with(|v|v.get()) || EXIT_LLVM_MODE.with(|v|v.get()) || THREADS.with(|v|v.get()) || MACRO_CONTEXT.with(|v|v.get()) {
+                                    return Err(format!("line {}: object arrays A1 require ordinary native Windows/Linux without threads or macros", n));
+                                }
+                                if !top_level || env[kp].byref || env[kp].ro || byref_names.contains(id) {
+                                    return Err(format!("line {}: object array A1 must first be appended in its function's top-level body; reference/branch/loop pinning is not supported", n));
+                                }
+                                let Some(decl) = stmts[..si].iter().position(|s| matches!(s, Stmt::Local(_, v, Expr::DArrNew) if v==id)) else {
+                                    return Err(format!("line {}: object array A1 requires a preceding LOCAL {} := {{}}", n, id));
+                                };
+                                let harmless = |e: &Expr| !expr_mentions(e,id) || matches!(e,Expr::Call(f, aa) if is_builtin(f,"len") && matches!(aa.as_slice(), [Expr::Var(v)] if v==id));
+                                for prior in &stmts[decl+1..si] {
+                                    if !stmt_mentions(prior,id) { continue; }
+                                    let allowed = match prior {
+                                        Stmt::Print(_, es, _) => es.iter().all(harmless),
+                                        Stmt::Local(_, v, e) | Stmt::Assign(_, v, e) if v!=id => harmless(e),
+                                        _ => false,
+                                    };
+                                    if !allowed {
+                                        return Err(format!("line {}: object array A1 cannot be borrowed, aliased or reassigned before its first object AAdd", n));
+                                    }
+                                }
+                                let mut unwind = false;
+                                visit_stmts_ref(stmts, &mut |s| unwind |= matches!(s,Stmt::Try(..)|Stmt::Break(..)), &mut |_| {});
+                                if unwind {
+                                    return Err(format!("line {}: object arrays A1 do not support TRY/BREAK in the containing function yet",n));
+                                }
+                                // Pointer-identity whitelist of the exact AST leaves
+                                // whose consumers know they own the retained object.
+                                // Reject direct raw-cell printing, generic builtins,
+                                // captures, array values and all other escapes.
+                                let allowed = std::cell::RefCell::new(std::collections::HashSet::<*const Expr>::new());
+                                let forbidden = std::cell::Cell::new(false);
+                                let accept_index = |e:&Expr| {
+                                    if matches!(e,Expr::Index(v,_) if v==id) {
+                                        allowed.borrow_mut().insert(e as *const Expr);
+                                    }
+                                };
+                                // Include the first append; the checker will reject
+                                // attempts to index an as-yet unpinned array in it.
+                                visit_stmts_ref(&stmts[si..], &mut |s| {
+                                    match s {
+                                        Stmt::Local(_, _, e) | Stmt::Assign(_, _, e) | Stmt::AAdd(_, _, e) => accept_index(e),
+                                        Stmt::SendSet(_, recv, _, _) => accept_index(recv),
+                                        _ => {}
+                                    }
+                                    match s {
+                                        Stmt::Local(_, v, _) | Stmt::Static(_, v, _) | Stmt::Assign(_, v, _)
+                                        | Stmt::MemvarDecl(_, _, v) | Stmt::MemvarUse(_, v) | Stmt::MemvarSet(_, _, v, _)
+                                        | Stmt::ArrSet(_, v, ..) | Stmt::ArrSet2(_, v, ..)
+                                        | Stmt::ArrSet3(_, v, ..) | Stmt::ArrSet4(_, v, ..)
+                                        | Stmt::ASize(_, v, ..) | Stmt::AIns(_, v, ..) | Stmt::ADel(_, v, ..)
+                                        | Stmt::AFill(_, v, ..) | Stmt::AAddSub(_, v, ..) | Stmt::ASizeSub(_, v, ..)
+                                        | Stmt::AAddSub2(_, v, ..) | Stmt::ASizeSub2(_, v, ..)
+                                        | Stmt::AAddSub3(_, v, ..) | Stmt::ASizeSub3(_, v, ..)
+                                        | Stmt::For(_, v, ..) | Stmt::ForEach(_, v, ..)
+                                        | Stmt::HClear(_,v) | Stmt::HDel(_,v,..) | Stmt::HDelAt(_,v,..)
+                                        | Stmt::HFill(_,v,..) | Stmt::HSetCaseMatch(_,v,..) | Stmt::HSet(_,v,..)
+                                        if v==id => forbidden.set(true),
+                                        Stmt::HMerge(_,a,b) | Stmt::HCopy(_,a,b,..) if a==id||b==id => forbidden.set(true),
+                                        Stmt::ForEachMulti(_, vs, ..) if vs.contains(id) => forbidden.set(true),
+                                        _ => {}
+                                    }
+                                }, &mut |e| {
+                                    match e {
+                                        Expr::Call(f, aa) if is_builtin(f,"len") => {
+                                            if let [v @ Expr::Var(name)] = aa.as_slice() {
+                                                if name==id {allowed.borrow_mut().insert(v as *const Expr);}
+                                            }
+                                        }
+                                        Expr::Send(recv,_,_) => accept_index(recv),
+                                        Expr::BlockLit(_,_,body) if body.iter().any(|e|expr_mentions(e,id)) => forbidden.set(true),
+                                        _ => {}
+                                    }
+                                });
+                                visit_stmts_ref(&stmts[si..], &mut |_|{}, &mut |e| {
+                                    match e {
+                                        Expr::Var(v) | Expr::Index(v,_) if v==id && !allowed.borrow().contains(&(e as *const Expr)) => forbidden.set(true),
+                                        Expr::ByRef(v) | Expr::RefEval(v) | Expr::Set(v,_) | Expr::Inc(v,..)
+                                        | Expr::Index2(v,..) | Expr::Index3(v,..) | Expr::Index4(v,..) | Expr::IdxCompound(v,..)
+                                        if v==id => forbidden.set(true),
+                                        _ => {}
+                                    }
+                                });
+                                if forbidden.get() {
+                                    return Err(format!("line {}: object array A1 only supports AAdd, Len, indexed local/assignment and object message receivers; other usages are not yet supported",n));
+                                }
+                                env[kp].ty = Ty::DArrObj(ci);
+                                false
+                            }
                             _ => return Err(format!("line {}: `AAdd` grows with integer, string or dynamic-array elements in this increment", n)),
                         }
+                    }
+                    Ty::DArrObj(ci) => {
+                        if t != Ty::Obj(ci) {
+                            return Err(format!("line {}: object array {} A1 expects typed object of class {} (no mixed elements)", n,id,class_name(ci)));
+                        }
+                        false
                     }
                     Ty::DArrS => {
                         if !matches!(t, Ty::Str | Ty::StrOwn) {
@@ -3325,6 +3472,9 @@ fn check_stmts(stmts: &[Stmt], env: &mut Vec<Local>, sigs: &mut Vec<Sig>, ret: &
                 };
                 if env[idx].ro {
                     return Err(format!("line {}: cannot assign to the `for` loop variable `{}` (it advances only via the loop itself)", n, id));
+                }
+                if matches!(env[idx].ty,Ty::DArrObj(_)) || matches!(t,Ty::DArrObj(_)) {
+                    return Err(format!("line {}: object array A1 cannot be aliased or reassigned",n));
                 }
                 if env[idx].ty == Ty::NumLocal && matches!(t,Ty::I64|Ty::F64|Ty::NumLocal) {
                     // Executed stores, not the prescan, select the runtime kind.
@@ -4248,7 +4398,7 @@ fn fold_int(e: &Expr) -> Option<i64> {
     fold_int_dispatch::fold_int_dispatch(e)
 }
 fn size_of(t: Ty) -> usize {
-    match t { Ty::NumLocal | Ty::F64 | Ty::I64 => 16, Ty::Str | Ty::StrOwn => 16, Ty::Arr(n) => 8 * n, Ty::Block(..) => 8, Ty::DArr | Ty::DArrU | Ty::DArr2 | Ty::DArr3 | Ty::DArr4 | Ty::DArrS | Ty::Dyn | Ty::Hash | Ty::DArrRef | Ty::DArrRef2 | Ty::DArrDyn => 16, Ty::Bool | Ty::Date => 8, Ty::RefI64 | Ty::RefDyn | Ty::RefStrOwn | Ty::AView | Ty::Obj(_) => 8 }
+    match t { Ty::NumLocal | Ty::F64 | Ty::I64 => 16, Ty::Str | Ty::StrOwn => 16, Ty::Arr(n) => 8 * n, Ty::Block(..) => 8, Ty::DArr | Ty::DArrU | Ty::DArr2 | Ty::DArr3 | Ty::DArr4 | Ty::DArrS | Ty::Dyn | Ty::Hash | Ty::DArrRef | Ty::DArrRef2 | Ty::DArrDyn | Ty::DArrObj(_) => 16, Ty::Bool | Ty::Date => 8, Ty::RefI64 | Ty::RefDyn | Ty::RefStrOwn | Ty::AView | Ty::Obj(_) => 8 }
 }
 
 #[derive(Clone)]
@@ -4651,7 +4801,11 @@ fn uses_macro_runtime() -> bool {
 fn emit_asm(funcs: &[Func], sigs: &[Sig], externs: &[String], target: Target, instrument: bool) -> String {
     let out = emit_asm_inner(funcs, sigs, externs, target, instrument);
     if ESC_ENV_USED.with(|v| v.get()) { return out; }
-    out.replace("    test $1, %r11\n    jz 8f\n    dec %r11\n    mov 8(%r11), %r10\n    lea 16(%r11,%r10), %r10\n    mov (%r11), %r11\n8:\n", "").replace("    .align 2\nhbc_blk_", "hbc_blk_")
+    let out = out.replace("    test $1, %r11\n    jz 8f\n    dec %r11\n    mov 8(%r11), %r10\n    lea 16(%r11,%r10), %r10\n    mov (%r11), %r11\n8:\n", "");
+    // Native GUI's callback ABI reserves bit 0 for closure environments,
+    // even in programs that never construct one. Preserve plain code
+    // pointer alignment when GUI is active.
+    if gui_native::active() { out } else { out.replace("    .align 2\nhbc_blk_", "hbc_blk_") }
 }
 fn emit_asm_inner(funcs: &[Func], sigs: &[Sig], externs: &[String], target: Target, instrument: bool) -> String {
     box_gtstd::reset();
@@ -4804,6 +4958,7 @@ fn emit_asm_inner(funcs: &[Func], sigs: &[Sig], externs: &[String], target: Targ
             if nclasses > 0 { out.push_str("    call hbc_obj_drop_pending\n"); }
             out.push_str("    call hbc_pflush\n");
             out.push_str("    call hbc_persistent_cleanup\n    call hbc_str_cache_flush\n");
+            if com_native::active(externs) { out.push_str("    call hbc_com_shutdown\n"); }
             out.push_str("    xor %ecx, %ecx\n");
             out.push_str("    call ExitProcess\n\n");
         }
@@ -4843,6 +4998,10 @@ fn emit_asm_inner(funcs: &[Func], sigs: &[Sig], externs: &[String], target: Targ
     // entry. Nothing here is emitted for a program without EXTERNAL.
     if nclasses > 0 {
         emit_class_runtime(sigs, &mut strs, &mut out, target);
+        // A1: only programs emitting an object-array primitive need this runtime.
+        if out.contains("call hbc_oarr_") {
+            out.push_str(lf_str!("object_array.s"));
+        }
     }
     if !externs.is_empty() {
         // The bridge channel (hbc_ext_argc/argv/ret_tag/ret_pay) is process
@@ -5096,11 +5255,15 @@ hbc_obj_drop_pending:
                 out.push_str(ARENA_WINDOWS);
                 out = out.replace("@REG_ARENA_ALLOC@", "    decq hbc_mem_allocs(%rip)\n");
             }
+        if out.contains("call hbc_fileio_") {
+            out.push_str(lf_str!("fileio_windows.s"));
+        }
         let mut result=finalize_trace(out,target);
         if THREADS.with(|c| c.get()) { result = finalize_threads(result, target); }
         if active {
-            result=result.replace("    call hbc_fn_main\n", "    call hbc_fn_main\n    call hrdbf_app_close\n");
-            result=result.replace("hbc_panic_exit:\n", "hbc_panic_exit:\n    and $-16, %rsp\n    call hrdbf_app_close\n");
+            let close = if hb_rdd() { "hrdbf_app_close" } else { "hrdbf_app_close_all" };
+            result=result.replace("    call hbc_fn_main\n", &format!("    call hbc_fn_main\n    call {close}\n"));
+            result=result.replace("hbc_panic_exit:\n", &format!("hbc_panic_exit:\n    and $-16, %rsp\n    call {close}\n"));
             for helper in ["hbc_print_dyn","hbc_print_dyncell"] {
                 let label=format!("{}:\n",helper);
                 result=result.replace(&label,&format!("{}    cmpb $11, %al\n    je hbc_dbf_print\n    cmpb $12, %al\n    je hbc_dbf_print\n",label));
@@ -5198,9 +5361,13 @@ hbc_dbf_eprint:
             if hb_rdd() {
                 // runtime/hrharbour_rdd.c serves the seam; it reports
                 // Harbour's run-time errors through hrm_fail.
+                if result.contains("call hrdbf_build_rows") || result.contains("call hrdbf_build_dyn_rows") { result.push_str(lf_str!("dbf_rows.s")); }
                 if !MACRO_CONTEXT.with(|c|c.get()) {result.push_str(MACRO_FAIL_WINDOWS);}
             } else {
             result.push_str(lf_str!("../generated/hrdbf_windows.s"));
+            if result.contains("call hrdbf_build_rows") || result.contains("call hrdbf_build_dyn_rows") { result.push_str(lf_str!("dbf_rows.s")); }
+            // Windows metadata is provided by the generated C adapter.
+            if result.contains("call hrdbf_app_createwin\n") || result.contains("call hrdbf_app_createwin_path\n") { result.push_str(lf_str!("dbf_create_windows.s")); }
             if result.contains("call hrm_fail") && !MACRO_CONTEXT.with(|c|c.get()) {
                 result.push_str(MACRO_FAIL_WINDOWS);
             }
@@ -7453,17 +7620,19 @@ hbc_asize:
     test %r15, %r15
     jz 76f
     mov (%rbx), %r13
-    mov %r12, %r9
-77: cmp 8(%rbx), %r9
+    mov %r12, %r14
+77: cmp 8(%rbx), %r14
     jge 76f
-    mov %r9, %r10
+    mov %r14, %r10
     shl $4, %r10
     mov (%r13,%r10), %rdi
     test %rdi, %rdi
     jz 78f
+    mov 8(%r13,%r10), %rdx
+    call hbc_float_cells_release
     mov $16, %esi
     call hbc_free
-78: inc %r9
+78: inc %r14
     jmp 77b
 80: mov (%rbx), %r13
     mov %r12, %r9
@@ -7857,7 +8026,7 @@ hbc_free_lists: .skip 10240
     if out.contains("call hbc_pathexists_linux") {out.push_str(lf_str!("pathexists_linux.s"));}
     if out.contains("call hbc_fileio_memoread") {out.push_str(lf_str!("memoread_linux.s"));}
     if out.contains("call hbc_fileio_") { out.push_str(lf_str!("fileio_linux.s")); }
-    if out.contains("hbc_flink_") || out.contains("hbc_ferror_") {out.push_str(lf_str!("flink_linux.s"));}
+    if out.contains("hbc_flink_") || out.contains("hbc_ferror_") || out.contains("call hbc_fileio_") {out.push_str(lf_str!("flink_linux.s"));}
     if out.contains("call hbc_libname_linux") { out.push_str(lf_str!("libname_linux.s")); }
     if out.contains("call hbc_hextonum_linux") {out.push_str(lf_str!("hextonum_linux.s"));}
     if out.contains("call hbc_base64decode_linux") {out.push_str(lf_str!("base64decode_linux.s"));}
@@ -8024,6 +8193,8 @@ hbc_dbf_eprint:
 "#);
             }
             result.push_str(lf_str!("../generated/hrdbf_linux.s"));
+            if result.contains("call hrdbf_build_rows") || result.contains("call hrdbf_build_dyn_rows") { result.push_str(lf_str!("dbf_rows.s")); }
+            // Metadata is exported by the native runtime; no fixed stride.
             if result.contains("call hrdbf_app_fieldpos") || (result.contains("call hrm_fail") && !MACRO_CONTEXT.with(|c|c.get())) {
                 // D6a: on Linux hrdbf_app_fieldpos lives in the runtime blob (it reads the selected work area).
                 if !MACRO_CONTEXT.with(|c|c.get()) {result.push_str(MACRO_FAIL_LINUX);}
@@ -8128,7 +8299,14 @@ fn borrow_readonly_args(funcs: &mut Vec<Func>) {
     borrow_readonly_args_dispatch::borrow_readonly_args_dispatch(funcs)
 }
 
+mod android_build;
+
 fn main() {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    if let Some(result) = android_build::dispatch(&args) {
+        if let Err(e) = result { eprintln!("Android: {e}"); std::process::exit(1); }
+        return;
+    }
     main_dispatch::main_dispatch()
 }
 
@@ -8248,7 +8426,7 @@ fn real_main() {
   --experimental-llvm-dyn-f1 enables the Linux x86-64 numeric-cell experiment with --experimental-llvm[-no-trace]
   --experimental-llvm-dyn-f2 enables the Linux x86-64 numeric while-loop experiment, instead of F1
   --experimental-llvm-dyn-f3 enables the Linux x86-64 numeric base-case branch experiment, instead of F1/F2
-  --harbour-rdd links Harbour 3.2's own VM + RDD for DBF access (Windows; needs MinGW gcc and --harbour-dir=<install> or HB_DIR; --harbour-dll links harbour-32-x64.dll)"); process::exit(2); }
+  --harbour-rdd links Harbour's own VM + RDD for DBF access (Windows; needs MinGW gcc and --harbour-dir=<install> or HB_DIR; --harbour-dll selects a Harbour 3.2 or 3.0 x64 import library and matching DLL)"); process::exit(2); }
             _ => pos.push(a),
         }
         ai += 1;
@@ -8266,7 +8444,7 @@ fn real_main() {
   --experimental-llvm-dyn-f1 enables the Linux x86-64 numeric-cell experiment with --experimental-llvm[-no-trace]
   --experimental-llvm-dyn-f2 enables the Linux x86-64 numeric while-loop experiment, instead of F1
   --experimental-llvm-dyn-f3 enables the Linux x86-64 numeric base-case branch experiment, instead of F1/F2
-  --harbour-rdd links Harbour 3.2's own VM + RDD for DBF access (Windows; needs MinGW gcc and --harbour-dir=<install> or HB_DIR; --harbour-dll links harbour-32-x64.dll)");
+  --harbour-rdd links Harbour's own VM + RDD for DBF access (Windows; needs MinGW gcc and --harbour-dir=<install> or HB_DIR; --harbour-dll selects a Harbour 3.2 or 3.0 x64 import library and matching DLL)");
         process::exit(2);
     }
     // Keep argv strings unchanged. The optional derived output owns storage
@@ -8592,6 +8770,14 @@ fn real_main() {
             eprintln!("error: {}", msg);
             process::exit(1);
         }
+    }
+    if let Err(msg) = com_native::lower(&mut prog, target == Target::Windows,
+        llvm || macho || macho_arm64 || hb_rdd() || external_as || (explicit_output && pos[1].ends_with(".s"))) {
+        eprintln!("error: {}", msg); process::exit(1);
+    }
+    if let Err(msg) = gui_native::lower(&mut prog, target == Target::Windows,
+        llvm || macho || macho_arm64 || hb_rdd() || external_as || (explicit_output && pos[1].ends_with(".s"))) {
+        eprintln!("error: {}", msg); process::exit(1);
     }
     let (mut funcs, externs, prog_has_externs, generated_hex_allowed) = real_main_prepare::real_main_prepare(prog, macho, macho_arm64, llvm, target, hash_case_mode);
 

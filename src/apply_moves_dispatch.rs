@@ -66,7 +66,7 @@
 use super::{
     apply_moves, class_find, dbf_result, is_bitindex,
     is_bitop, is_builtin, is_output_call, timestamp,
-    valtype_scalar_copy, Expr, Local, Sig, Ty,
+    valtype_scalar_copy, gui_method_string_value, Expr, Local, Sig, Ty,
     ValtypeScalarCopy, EXTERNS,
     INTERNAL_CDPSELECT, INTERNAL_CELL_INC,
     INTERNAL_GTINFO, INTERNAL_MEMVAR_READ,
@@ -236,7 +236,7 @@ match e {
             for a in args {apply_moves(a,env,sigs,false);}return;
         }
         if is_builtin(id,"hb_memoread") {for a in args {apply_moves(a,env,sigs,false);}return;}
-        if ["fread","fcreate","fopen","fwrite","fclose","freadstr"].iter().any(|b|is_builtin(id,b)) {
+        if ["fread","fcreate","fopen","fwrite","fclose","freadstr","hb_flock","hb_funlock","fseek","fcommit","ferase","frename","dirremove","dirchange"].iter().any(|b|is_builtin(id,b)) {
             for a in args { apply_moves(a,env,sigs,false); }
             return;
         }
@@ -441,7 +441,8 @@ match e {
             // A static array argument is COPIED at the boundary (33l):
             // the source variable keeps its value.
             let copy = matches!(a, Expr::Var(v) if env.iter().any(|x| x.name == *v && matches!(x.ty, Ty::Arr(_))));
-            let m = !copy && !(matches!(sig.params.get(i),Some(Ty::Str|Ty::StrOwn)) && valtype_scalar_copy(id,a,sigs)) && !sig.string_iter_copy.get(i).copied().unwrap_or(false) && !sig.aview.get(i).copied().unwrap_or(false) && i < sig.params.len() && (sig.params[i] == Ty::Str || sig.params[i] == Ty::StrOwn || sig.params[i] == Ty::DArr || sig.params[i] == Ty::DArr2 || sig.params[i] == Ty::DArr3 || sig.params[i] == Ty::DArr4 || sig.params[i] == Ty::DArrS || sig.params[i] == Ty::Hash);
+            let m = !copy && !gui_method_string_value(id, i, sig.params.get(i).copied(), a)
+                && !(matches!(sig.params.get(i),Some(Ty::Str|Ty::StrOwn)) && valtype_scalar_copy(id,a,sigs)) && !sig.string_iter_copy.get(i).copied().unwrap_or(false) && !sig.aview.get(i).copied().unwrap_or(false) && i < sig.params.len() && (sig.params[i] == Ty::Str || sig.params[i] == Ty::StrOwn || sig.params[i] == Ty::DArr || sig.params[i] == Ty::DArr2 || sig.params[i] == Ty::DArr3 || sig.params[i] == Ty::DArr4 || sig.params[i] == Ty::DArrS || sig.params[i] == Ty::Hash);
             apply_moves(a, env, sigs, m);
         }
     }

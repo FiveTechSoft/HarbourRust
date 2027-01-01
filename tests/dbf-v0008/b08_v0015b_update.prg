@@ -1,0 +1,17 @@
+REQUEST DBFNTX
+FUNCTION Main()
+   dbUseArea(.T., "DBFNTX", "pred.dbf", "DATA", .F., .F.)
+   OrdListAdd("live.ntx")
+   OrdListAdd("rev.ntx")
+   dbGoto(2)
+   FieldPut(2, .F.)
+   ? dbSeek("B"), RecNo()
+   dbGoto(3)
+   dbDelete()
+   ? dbSeek("B")
+   dbGoto(3)
+   dbRecall()
+   ? dbSeek("B"), RecNo()
+   dbCommit()
+   dbCloseArea()
+RETURN NIL

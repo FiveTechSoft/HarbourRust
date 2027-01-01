@@ -212,7 +212,7 @@ if !externs.is_empty() && llvm {
     eprintln!("error: EXTERNAL (C Extend bridge) is not available on the --experimental-llvm emit path (docs/EXTEND-BRIDGE.md)");
     process::exit(1);
 }
-EXTERNS.with(|c| *c.borrow_mut() = externs.iter().cloned().collect());
+EXTERNS.with(|c| { let mut names = c.borrow_mut(); *names = externs.iter().cloned().collect(); super::com_native::register_native_names(&mut names); super::gui_native::register_names(&mut names); });
 discover_root_params(&prog.funcs);
 for f in &prog.funcs {
     if let Err(msg)=validate_persistent(f) {eprintln!("error: {}",msg);process::exit(1);}

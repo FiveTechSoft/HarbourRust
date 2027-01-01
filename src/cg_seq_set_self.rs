@@ -106,6 +106,10 @@ pub(crate) fn handles_seq() -> bool {
 pub(crate) fn cg_seq_builtin(es: &[Expr], env: &[CgLocal], sigs: &[Sig], strs: &mut Vec<String>, out: &mut String, target: Target) {
     for (i,e) in es.iter().enumerate() {
         let t = expr_ty::expr_ty(e, env, sigs);
+        if i+1<es.len() && matches!(t,Ty::Obj(_) | Ty::Dyn) && matches!(e,Expr::Call(..)|Expr::Send(..)) {
+            super::cg_round_discard_arg(e,t,env,sigs,strs,out,target);
+            continue;
+        }
         if t == Ty::F64 {
             cg_f64_load(e, env, sigs, strs, out, target);
         } else if let Expr::Str(s) = e {

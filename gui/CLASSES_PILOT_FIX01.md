@@ -1,0 +1,1 @@
+Piloto 01 fix: aislar propiedades y contraseña del fallo de inferencia en TControl:OnClick. Cerrar con X. No se modifica el compilador ni se desactiva la protección de referencias. Eventos pendientes de resolver. No validado con hbc en Windows.

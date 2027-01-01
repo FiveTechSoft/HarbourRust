@@ -1,0 +1,15 @@
+REQUEST DBFNTX, DBFCDX
+FUNCTION Main()
+   dbUseArea(.T., "DBFNTX", "ntx.dbf", "DATA", .F., .F.)
+   INDEX ON UPPER(NAME)+LEFT(CITY,2)+DTOS(DAY) TO "live.ntx" FOR AMOUNT >= -3.25 .AND. AMOUNT < LIMIT .AND. ACTIVE .AND. .NOT. DELETED()
+   INDEX ON RIGHT(CODE,2)+SUBSTR(NAME,2,3) TO "slice.ntx"
+   INDEX ON LOWER(NAME) TO "exact.ntx" FOR NAME == "a     "
+   dbCommit()
+   dbCloseArea()
+   dbUseArea(.T., "DBFCDX", "cdx.dbf", "DATA", .F., .F.)
+   INDEX ON UPPER(NAME)+LEFT(CITY,2)+DTOS(DAY) TAG ALIVE FOR AMOUNT >= -3.25 .AND. AMOUNT < LIMIT .AND. ACTIVE .AND. .NOT. DELETED()
+   INDEX ON RIGHT(CODE,2)+SUBSTR(NAME,2,3) TAG BSLICE
+   INDEX ON LOWER(NAME) TAG CEXACT FOR NAME == "a     "
+   dbCommit()
+   dbCloseArea()
+RETURN NIL

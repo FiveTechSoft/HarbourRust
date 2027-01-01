@@ -92,7 +92,7 @@
 // (round-200 precedent).
 
 use super::{
-    const_array_init, is_builtin, parse_expr_tokens,
+    check_ident, const_array_init, is_builtin, parse_expr_tokens,
     parse_ret_expr, parse_stmt_break_begin_try_field_use,
     parse_stmt_builtin_mutate, parse_stmt_for_while_switch_if,
     parse_stmt_go_to_delete, parse_stmt_ident_tail,
@@ -189,6 +189,11 @@ while *i < lines.len() {
         Tok::KwLocal | Tok::Question | Tok::QuestionQ | Tok::KwExit | Tok::KwLoop => {
             parse_stmt_local_question_exit_loop_do::parse_stmt_local_question_exit_loop_do(lines, i, out, depth, n, toks)?;
         }
+        Tok::Ident(id) if id.eq_ignore_ascii_case("activate")
+            && matches!(toks.get(1), Some(Tok::Ident(kind)) if ["window", "dialog", "form"].contains(&kind.as_str())) => {
+            out.extend(parse_activate_gui(toks, n)?);
+            *i += 1;
+        }
         Tok::Ident(id) if id.eq_ignore_ascii_case("do") => {
             parse_stmt_local_question_exit_loop_do::parse_stmt_local_question_exit_loop_do(lines, i, out, depth, n, toks)?;
         }
@@ -226,10 +231,10 @@ while *i < lines.len() {
             parse_stmt_go_to_delete::parse_stmt_go_to_delete(lines, i, out, depth, n, toks)?;
         }
         Tok::Ident(id) if id.eq_ignore_ascii_case("set") && toks.len() >= 3 && toks[2] == Tok::KwTo
-            && matches!(toks.get(1), Some(Tok::Ident(w)) if w.eq_ignore_ascii_case("index")) => {
+            && matches!(toks.get(1), Some(Tok::Ident(w)) if ["index","filter","relation","scope","scopetop","scopebottom"].iter().any(|v|w.eq_ignore_ascii_case(v))) => {
             parse_stmt_go_to_delete::parse_stmt_go_to_delete(lines, i, out, depth, n, toks)?;
         }
-        Tok::Ident(id) if id.eq_ignore_ascii_case("set") && toks.len() >= 4 && toks[2] == Tok::KwTo
+        Tok::Ident(id) if id.eq_ignore_ascii_case("set") && toks.len() >= 3 && toks[2] == Tok::KwTo
             && matches!(toks.get(1), Some(Tok::Ident(w)) if w.eq_ignore_ascii_case("order")) => {
             parse_stmt_go_to_delete::parse_stmt_go_to_delete(lines, i, out, depth, n, toks)?;
         }
@@ -261,8 +266,22 @@ while *i < lines.len() {
             && (!matches!(toks.get(1), Some(Tok::LParen)) || parse_expr_tokens(toks[1..].to_vec(), n).is_ok()) => {
             parse_stmt_go_to_delete::parse_stmt_go_to_delete(lines, i, out, depth, n, toks)?;
         }
+        Tok::Ident(id) if ["pack","zap","reindex","commit"].iter().any(|w| id.eq_ignore_ascii_case(w)) && toks.len() == 1 => {
+            parse_stmt_go_to_delete::parse_stmt_go_to_delete(lines, i, out, depth, n, toks)?;
+        }
+        Tok::Ident(id) if (id.eq_ignore_ascii_case("sort") || id.eq_ignore_ascii_case("total")) && matches!(toks.get(1),Some(Tok::KwTo)) => {
+            parse_stmt_go_to_delete::parse_stmt_go_to_delete(lines, i, out, depth, n, toks)?;
+        }
+        Tok::Ident(id) if id.eq_ignore_ascii_case("copy") && matches!(toks.get(1),Some(Tok::KwTo)) => {
+            parse_stmt_go_to_delete::parse_stmt_go_to_delete(lines, i, out, depth, n, toks)?;
+        }
         Tok::Ident(id) if id.eq_ignore_ascii_case("append")
-            && matches!(toks.get(1), Some(Tok::Ident(w)) if w.eq_ignore_ascii_case("blank")) && toks.len() == 2 => {
+            && (matches!(toks.get(1), Some(Tok::Ident(w)) if w.eq_ignore_ascii_case("blank")) && toks.len() == 2
+                || matches!(toks.get(1), Some(Tok::Ident(w)) if w.eq_ignore_ascii_case("from"))) => {
+            parse_stmt_go_to_delete::parse_stmt_go_to_delete(lines, i, out, depth, n, toks)?;
+        }
+        Tok::Ident(id) if id.eq_ignore_ascii_case("delete")
+            && matches!(toks.get(1),Some(Tok::Ident(w)) if w.eq_ignore_ascii_case("tag")) => {
             parse_stmt_go_to_delete::parse_stmt_go_to_delete(lines, i, out, depth, n, toks)?;
         }
         Tok::Ident(id) if (id.eq_ignore_ascii_case("delete") || id.eq_ignore_ascii_case("recall"))
@@ -390,4 +409,114 @@ while *i < lines.len() {
     }
 }
 Ok(())
+}
+
+
+// Native GUI command sugar. Form handles are scalar variables, so reading
+// one in each generated call has no side effects. No new runtime entrypoints.
+fn parse_activate_gui(toks: &[Tok], n: usize) -> Result<Vec<Stmt>, String> {
+    let err = |msg: &str| format!("line {}: ACTIVATE: {}", n, msg);
+    let mut modal = matches!(toks.get(1), Some(Tok::Ident(k)) if k == "dialog");
+    let form = match toks.get(2) {
+        Some(Tok::Ident(name)) => { check_ident(name, n)?; name.clone() }
+        _ => return Err(err("expected a form handle variable after WINDOW, DIALOG or FORM")),
+    };
+    let (mut centered, mut maximized, mut autolayout, mut explicit_modal) = (false, false, false, false);
+    let mut result = None;
+    let mut i = 3;
+    while i < toks.len() {
+        let option = match &toks[i] {
+            Tok::Ident(name) => name.as_str(),
+            _ => return Err(err("expected CENTERED, MAXIMIZED, AUTOLAYOUT, MODAL or RESULT")),
+        };
+        if option == "result" {
+            if result.is_some() { return Err(err("duplicate RESULT")); }
+            i += 1;
+            match toks.get(i) {
+                Some(Tok::Ident(name)) => { check_ident(name, n)?; result = Some(name.clone()); }
+                _ => return Err(err("RESULT needs a destination variable")),
+            }
+        } else {
+            let flag = match option {
+                "centered" => &mut centered,
+                "maximized" => &mut maximized,
+                "autolayout" => &mut autolayout,
+                "modal" => &mut explicit_modal,
+                _ => return Err(err(&format!("unsupported option {}", option))),
+            };
+            if *flag { return Err(err(&format!("duplicate option {}", option))); }
+            *flag = true;
+        }
+        i += 1;
+    }
+    modal |= explicit_modal;
+    if result.is_some() && !modal { return Err(err("RESULT requires DIALOG or MODAL")); }
+
+    let call = |name: &str| Expr::Call(name.to_owned(), vec![Expr::Var(form.clone())]);
+    let mut stmts = Vec::new();
+    for (enabled, name) in [
+        (centered, "ui_formcenter"),
+        (autolayout, "ui_formautolayout"),
+        (maximized, "ui_formmaximize"),
+    ] {
+        if enabled { stmts.push(Stmt::CallStmt(n, call(name))); }
+    }
+    if let Some(dest) = result {
+        stmts.push(Stmt::Assign(n, dest, Expr::Call("int".into(), vec![call("ui_formshowmodal")])));
+    } else {
+        stmts.push(Stmt::CallStmt(n, call(if modal { "ui_formshowmodal" } else { "ui_formrun" })));
+    }
+    Ok(stmts)
+}
+
+#[cfg(test)]
+mod gui_native_activate_tests {
+    use super::*;
+    fn parse_command(src: &str) -> Result<Vec<Stmt>, String> {
+        let lines = vec![(1, crate::tokenizer::tokenize(src, 1)?)];
+        let mut stmts = Vec::new();
+        let mut i = 0;
+        parse_stmts_dispatch(&lines, &mut i, &mut stmts, 0)?;
+        assert_eq!(i, lines.len());
+        Ok(stmts)
+    }
+    fn call_names(stmts: &[Stmt]) -> Vec<&str> {
+        stmts.iter().map(|s| match s {
+            Stmt::CallStmt(1, Expr::Call(name, args)) => {
+                assert!(matches!(&args[..], [Expr::Var(v)] if v == "f"));
+                name.as_str()
+            }
+            _ => panic!("unexpected statement: {:?}", s),
+        }).collect()
+    }
+    #[test]
+    fn gui_native_activate_modes_and_order() {
+        assert_eq!(call_names(&parse_command("ACTIVATE WINDOW f MAXIMIZED CENTERED AUTOLAYOUT").unwrap()),
+            ["ui_formcenter", "ui_formautolayout", "ui_formmaximize", "ui_formrun"]);
+        assert_eq!(call_names(&parse_command("activate dialog f centered").unwrap()),
+            ["ui_formcenter", "ui_formshowmodal"]);
+        assert_eq!(call_names(&parse_command("ACTIVATE FORM f MODAL MAXIMIZED").unwrap()),
+            ["ui_formmaximize", "ui_formshowmodal"]);
+        assert_eq!(call_names(&parse_command("ACTIVATE FORM f").unwrap()), ["ui_formrun"]);
+        assert_eq!(call_names(&parse_command("Activate(f)").unwrap()), ["activate"]);
+    }
+    #[test]
+    fn gui_native_activate_modal_result() {
+        let stmts = parse_command("ACTIVATE DIALOG f RESULT nResult CENTERED").unwrap();
+        assert_eq!(call_names(&stmts[..1]), ["ui_formcenter"]);
+        assert!(matches!(&stmts[1], Stmt::Assign(1, dest, Expr::Call(int, args))
+            if dest == "nresult" && int == "int" &&
+                matches!(&args[..], [Expr::Call(name, fs)] if name == "ui_formshowmodal" &&
+                    matches!(&fs[..], [Expr::Var(v)] if v == "f"))));
+        assert!(parse_command("ACTIVATE WINDOW f MODAL RESULT n").is_ok());
+    }
+    #[test]
+    fn gui_native_activate_invalid_clauses() {
+        for src in ["ACTIVATE WINDOW", "ACTIVATE WINDOW 1", "ACTIVATE FORM f CENTERED CENTERED",
+                    "ACTIVATE DIALOG f MAXIMIZED MAXIMIZED", "ACTIVATE DIALOG f MODAL MODAL",
+                    "ACTIVATE FORM f RESULT n", "ACTIVATE DIALOG f RESULT",
+                    "ACTIVATE DIALOG f RESULT n RESULT m", "ACTIVATE FORM f NOWAIT"] {
+            assert!(parse_command(src).unwrap_err().contains("ACTIVATE"), "{}", src);
+        }
+    }
 }

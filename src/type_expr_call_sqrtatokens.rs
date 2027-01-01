@@ -93,7 +93,7 @@ use super::{
     dyn_num_arg_ty, is_builtin, ty_name, type_expr,
     val_lowering_gap, val_quiet_arg, Expr, Local, Sig, Ty,
     CURDIR_LINUX_NATIVE, DECIMAL_LOCAL_PROFILE,
-    ERRORLEVEL_USED, MACRO_CONTEXT,
+    ERRORLEVEL_USED, MACRO_CONTEXT, PCOUNT_PROFILE,
 };
 
 pub(crate) fn type_expr_call_sqrtatokens(id: &str, args: &Vec<Expr>, env: &mut [Local], sigs: &mut Vec<Sig>, n: usize) -> Result<Ty, String> {
@@ -213,13 +213,13 @@ pub(crate) fn type_expr_call_sqrtatokens(id: &str, args: &Vec<Expr>, env: &mut [
         // on the payload kind. Other static types: named rejection.
         if args.len()!=1 { return Err(format!("line {}: `hb_cstr` takes one argument in this increment",n)); }
         let ta = type_expr(&args[0],env,sigs,n)?;
-        if !matches!(ta, Ty::I64 | Ty::F64 | Ty::Dyn | Ty::Str | Ty::StrOwn) {
-            return Err(format!("line {}: `hb_cstr` expects a string or numeric argument in this increment",n));
+        if !matches!(ta, Ty::I64 | Ty::F64 | Ty::Dyn | Ty::Str | Ty::StrOwn | Ty::Date) {
+            return Err(format!("line {}: `hb_cstr` expects a string, date or numeric argument in this increment",n));
         }
         return Ok(Ty::StrOwn);
     }
     if is_builtin(id,"substr") && (2..=3).contains(&args.len()) && (matches!(&args[0],Expr::Var(v) if env.iter().rev().any(|l|l.name==*v&&l.ty==Ty::Dyn)) || matches!(&args[0],Expr::Call(id,_) if is_builtin(id,"hb_defaultvalue"))) {
-        if !DECIMAL_LOCAL_PROFILE.with(|v|v.get()) || MACRO_CONTEXT.with(|v|v.get()) {return Err(format!("line {}: Dyn SubStr requires ordinary Linux without threads or macros in this increment",n));}
+        if !PCOUNT_PROFILE.with(|v|v.get()) || MACRO_CONTEXT.with(|v|v.get()) {return Err(format!("line {}: Dyn SubStr requires ordinary Linux or Windows without threads or macros in this increment",n));}
         if type_expr(&args[0],env,sigs,n)?!=Ty::Dyn {return Err(format!("line {}: Dyn SubStr source changed type during checking",n));}
         apply_moves(&args[0],env,sigs,false);
         for a in &args[1..] {if type_expr(a,env,sigs,n)?!=Ty::I64 {return Err(format!("line {}: Dyn SubStr position/length must be typed integers in this increment",n));}apply_moves(a,env,sigs,false);}

@@ -1,0 +1,3 @@
+FUNCTION Main()
+    ? "ORDINARY", 20 + 22
+RETURN NIL

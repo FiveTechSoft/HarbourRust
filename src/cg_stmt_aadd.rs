@@ -69,6 +69,26 @@ pub(crate) fn cg_stmt_aadd(s: &Stmt, env: &mut Vec<CgLocal>, _frame: &mut usize,
     match s {
         Stmt::AAdd(_, id, e) => {
             let v = env.iter().find(|v| v.name == *id).expect("checked").clone();
+            // A1: an exclusive local object array owns one reference per cell.
+            // hbc_oarr_append retains the input; drop the temporary owner
+            // after success, but never release a borrowed expression here.
+            let object_ci = if let Ty::DArrObj(ci) = v.ty { Some(ci) }
+                else if v.ty == Ty::DArrU {
+                    if let Ty::Obj(ci) = expr_ty::expr_ty(e, env, sigs) { Some(ci) } else { None }
+                } else { None };
+            if let Some(ci) = object_ci {
+                let fresh = super::obj_fresh::obj_fresh(e, env, sigs);
+                cg_value::cg_value(e, env, sigs, strs, out, target);
+                out.push_str(&format!("    sub $16, %rsp\n    mov %rax, (%rsp)\n    mov %rax, %rsi\n    lea -{}(%rbp), %rdi\n    call hbc_oarr_append\n", v.off));
+                let k = fresh_lbl();
+                out.push_str(&format!("    test %eax, %eax\n    jne .Loarrappend_ok{k}\n    add $16, %rsp\n    call hbc_type_error\n.Loarrappend_ok{k}:\n"));
+                if fresh { out.push_str("    mov (%rsp), %rdi\n    call hrobj_release\n"); }
+                out.push_str("    add $16, %rsp\n");
+                if v.ty == Ty::DArrU {
+                    env.iter_mut().rev().find(|x| x.name == *id).expect("checked").ty = Ty::DArrObj(ci);
+                }
+                return;
+            }
             if v.ty==Ty::AView && optional_empty::mutable_current(){
                 cg_expr(e,env,sigs,strs,out,target);
                 if expr_ty::expr_ty(e,env,sigs)==Ty::I64{cg_i64_tagged(out);}
@@ -91,6 +111,7 @@ pub(crate) fn cg_stmt_aadd(s: &Stmt, env: &mut Vec<CgLocal>, _frame: &mut usize,
                 if shared_local::active(){out.push_str(&format!("    cmpq $0, 16(%rsp)\n    je .Lsaapop{k}\n    call hbc_aux_pop\n.Lsaapop{k}:\n    add $32, %rsp\n"));}
             } else {
             let vt = expr_ty::expr_ty(e, env, sigs);
+            let descriptor=super::mixed_row_cg(e,env,sigs);
             // DArrRef (borrowed middle array): the slot holds the child
             // cell's ADDRESS - feed THAT to hbc_aadd exactly like the
             // middle arm does, so growth reallocates through the
@@ -115,7 +136,7 @@ pub(crate) fn cg_stmt_aadd(s: &Stmt, env: &mut Vec<CgLocal>, _frame: &mut usize,
                 }
                 out.push_str("    mov %rax, %r11\n    sub $16, %rsp\n    movq $2, (%rsp)\n    mov %r11, 8(%rsp)\n");
                 out.push_str(&format!("    mov %rsp, %rdx\n    mov $16, %esi\n    {}\n    call hbc_aadd\n    add $16, %rsp\n", aptr));
-            } else if v.ty == Ty::DArr2 || v.ty == Ty::DArrRef2 || (v.ty == Ty::DArrU && matches!(vt, Ty::DArr | Ty::DArrU)) {
+            } else if v.ty == Ty::DArr2 || v.ty == Ty::DArrRef2 || (v.ty == Ty::DArrU && (descriptor || matches!(vt, Ty::DArr | Ty::DArrU))) {
                 // Insert a dynamic array: the value MOVES into the
                 // parent (null the source right after the load). A
                 // static literal materializes as a dynamic child
@@ -127,7 +148,7 @@ pub(crate) fn cg_stmt_aadd(s: &Stmt, env: &mut Vec<CgLocal>, _frame: &mut usize,
                     out.push_str(&format!("    mov ${}, %rdi\n    call hbc_alloc\n", 8 + m * 16));
                     out.push_str(&format!("    movq ${}, (%rax)\n    add $8, %rax\n    mov %rax, (%rsp)\n", m));
                     for (p, xe) in inner.iter().enumerate() {
-                        cg_expr(xe, env, sigs, strs, out, target);
+                        super::cg_darr2_literal::emit_cell(xe,env,sigs,strs,out,target);
                         if expr_ty::expr_ty(xe, env, sigs) == Ty::I64 {
                             cg_i64_tagged(out);
                         }
@@ -190,7 +211,7 @@ pub(crate) fn cg_stmt_aadd(s: &Stmt, env: &mut Vec<CgLocal>, _frame: &mut usize,
             // Replicate the checker's pinning of `{}`.
             if let Some(x) = env.iter_mut().find(|x| x.name == *id) {
                 if x.ty == Ty::DArrU {
-                    x.ty = if matches!(vt, Ty::DArr | Ty::DArrU) { Ty::DArr2 } else if matches!(vt, Ty::Str | Ty::StrOwn) { Ty::DArrS } else { Ty::DArr };
+                    x.ty = if descriptor || matches!(vt, Ty::DArr | Ty::DArrU) { Ty::DArr2 } else if matches!(vt, Ty::Str | Ty::StrOwn) { Ty::DArrS } else { Ty::DArr };
                 }
             }
             }

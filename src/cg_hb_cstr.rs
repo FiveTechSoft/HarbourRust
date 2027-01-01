@@ -95,6 +95,7 @@ pub(crate) fn cg_hb_cstr_builtin(args: &Vec<Expr>, env: &[CgLocal], sigs: &[Sig]
             }
         }
         Ty::F64 => { cg_str_f64_helper::cg_str_f64(args,env,sigs,strs,out,target); }
+        Ty::Date => { cg_expr(&args[0],env,sigs,strs,out,target); out.push_str("    mov %rax, %rdi\n    call hbc_dtoc\n"); }
         Ty::Dyn => { cg_cstr_dyn::cg_cstr_dyn(&args[0],env,sigs,strs,out,target); }
         _ => {
             cg_expr(&args[0],env,sigs,strs,out,target);

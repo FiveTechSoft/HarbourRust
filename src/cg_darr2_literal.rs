@@ -79,7 +79,7 @@ pub(crate) fn cg_darr2_literal(es: &[Expr], env: &[CgLocal], sigs: &[Sig], strs:
                 out.push_str(&format!("    mov ${}, %rdi\n    call hbc_alloc\n", 8 + m * 16));
                 out.push_str(&format!("    movq ${}, (%rax)\n    add $8, %rax\n    mov %rax, 8(%rsp)\n", m));
                 for (p, ie) in inner.iter().enumerate() {
-                    cg_expr(ie, env, sigs, strs, out, target);
+                    emit_cell(ie,env,sigs,strs,out,target);
                     if expr_ty::expr_ty(ie, env, sigs) == Ty::I64 {
                         cg_i64_tagged(out);
                     }
@@ -95,4 +95,32 @@ pub(crate) fn cg_darr2_literal(es: &[Expr], env: &[CgLocal], sigs: &[Sig], strs:
     }
     out.push_str(&format!("    mov (%rsp), %rax\n    mov ${}, %edx\n    add $48, %rsp\n", k));
     let _ = target;
+}
+
+// Borrow a length-prefixed literal (tag 2). Its lifetime is the program's.
+// No heap allocation or string release on resize, replacement or return.
+pub(crate) fn borrow_literal(e: &Expr, out: &mut String) -> bool {
+    let Expr::Str(s) = e else { return false };
+    let k = super::fresh_lbl();
+    let size = (s.len() as u64).to_le_bytes();
+    let header = size.iter().map(u8::to_string).collect::<Vec<_>>().join(",");
+    let bytes = s.bytes().chain(std::iter::once(0)).map(|b|b.to_string()).collect::<Vec<_>>().join(",");
+    out.push_str(&format!("    jmp .Lrowend{k}\n    .byte {header}\n.Lrowstr{k}:\n    .byte {bytes}\n.Lrowend{k}:\n    lea .Lrowstr{k}(%rip), %rdx\n    mov $2, %eax\n"));
+    true
+}
+
+// Reuse DATA's string ownership boundary. Literal strings stay borrowed
+// from static storage; a computed or variable string becomes an owned copy.
+pub(crate) fn emit_cell(e:&Expr,env:&[CgLocal],sigs:&[Sig],strs:&mut Vec<String>,out:&mut String,target:Target){
+    if borrow_literal(e,out) { return; }
+    if matches!(expr_ty::expr_ty(e,env,sigs),Ty::Str|Ty::StrOwn) {
+        super::cg_data_value(e,env,sigs,strs,out,target);
+    } else {
+        cg_expr(e,env,sigs,strs,out,target);
+        // DArr2 owns its scalar string / heap-float cells, even when
+        // a descriptor is read from a borrowed Dyn field or array cell.
+        if expr_ty::expr_ty(e,env,sigs)==Ty::Dyn && !super::dyn_expr_owned::dyn_expr_owned(e) {
+            super::cg_dyn_clone_if_str::cg_dyn_clone_if_str(out);
+        }
+    }
 }

@@ -130,8 +130,41 @@ if CAPTURE_MODE.get().is_none() && nested_static && CURDIR_LINUX_NATIVE.with(|v|
 }
 let mut static_names=Vec::new();
 for e in body {let mut found=Vec::new();free_vars(e,&mut found);for v in found {if !params.contains(&v) && !static_names.contains(&v) {static_names.push(v);}}}
+let gui_event = super::gui_native::event_literal(id) && CAPTURE_MODE.get().is_none()
+    && !MACRO_CONTEXT.with(|v|v.get()) && !super::THREADS.with(|v|v.get());
+let gui_scoped = gui_event && !static_names.is_empty()
+    && static_names.iter().any(|v| !module_static::current_integer_slot(v));
+if gui_event {
+    let mut unsupported_shape = false;
+    let mut unlowered_self = false;
+    for e in body {
+        visit_expr_ref(e, &mut |x| {
+            unlowered_self |= matches!(x, Expr::SelfObj | Expr::SelfGet(..));
+            unsupported_shape |= matches!(x, Expr::ByRef(..) | Expr::RefEval(..)
+                | Expr::BlockLit(..) | Expr::SelfObj | Expr::SelfGet(..)
+                | Expr::Index(..) | Expr::Index2(..) | Expr::Index3(..)
+                | Expr::Index4(..) | Expr::IdxCompound(..));
+        });
+    }
+    if unlowered_self || (unsupported_shape && !static_names.is_empty()) {
+        return Err(format!("line {}: GUI ACTION captures do not support nested blocks, indexed values, Self or @ aliases", n));
+    }
+}
+if gui_scoped {
+    // A live owner frame is the sole source of truth. Admit only fixed
+    // integer locals and borrowed typed object receivers; no strings, Dyn or aliases.
+    for name in &static_names {
+        if module_static::current_integer_slot(name) { continue; }
+        if !super::gui_native::local_capture(id, name)
+            || !env.iter().rev().find(|v| v.name == *name)
+                .is_some_and(|v| matches!(v.ty, Ty::I64 | Ty::Obj(_)) && !v.moved && !v.byref && !v.ro) {
+            return Err(format!("line {}: GUI ACTION capture `{}` requires a live top-level integer/object LOCAL or integer STATIC", n, name));
+        }
+    }
+    super::gui_native::mark_scoped(id);
+}
 let static_only = CAPTURE_MODE.get().is_none() && !static_names.is_empty() && static_names.iter().all(|v|module_static::current_integer_slot(v))
-    && CURDIR_LINUX_NATIVE.with(|v|v.get()) && !MACRO_CONTEXT.with(|v|v.get());
+    && (CURDIR_LINUX_NATIVE.with(|v|v.get()) || gui_event) && !MACRO_CONTEXT.with(|v|v.get());
 // Name this boundary before the historical no-capture fallback. A
 // mixed frame/static block must never be accepted as a static snapshot.
 let escaping_caps = CAPTURE_MODE.get().is_none() && !static_only && !static_names.is_empty()
@@ -154,7 +187,7 @@ if CAPTURE_MODE.get().is_none() && !static_only && !static_names.is_empty() && !
     return Err(format!("line {}: codeblock captures are not in this increment (`{}` is not a codeblock parameter); persistent integer Eval capture guard: local and mixed captures need a separate environment",n,unsupported));
 }
 if static_only {PERSISTENT_INTEGER_BLOCKS.with(|v|{v.borrow_mut().insert(id);});}
-if CAPTURE_MODE.get().is_some() || static_only || escaping_caps {
+if CAPTURE_MODE.get().is_some() || static_only || escaping_caps || gui_scoped {
     for e in body {
         let mut found = Vec::new();
         free_vars(e, &mut found);
@@ -173,7 +206,7 @@ if CAPTURE_MODE.get().is_some() || static_only || escaping_caps {
                     if escaping_caps && !matches!(loc.ty, Ty::Str | Ty::I64) {
                         return Err(format!("line {}: codeblock captures are not in this increment (`{}` is {}: a block that returns from its function captures integer or string parameters only)", n, v, ty_name(loc.ty)));
                     }
-                    if !matches!(loc.ty, Ty::Str | Ty::StrOwn | Ty::I64 | Ty::Dyn) && !(CAPTURE_MODE.get()==Some(2)&&loc.ty==Ty::Bool) {
+                    if !matches!(loc.ty, Ty::Str | Ty::StrOwn | Ty::I64 | Ty::Dyn) && !(CAPTURE_MODE.get()==Some(2)&&loc.ty==Ty::Bool) && !(gui_scoped && matches!(loc.ty, Ty::Obj(_))) {
                         return Err(format!("line {}: codeblock capture of `{}` ({}) is not in this increment (strings, integers and Dyn casillas only)", n, v, ty_name(loc.ty)));
                     }
                     caps.push((v, loc.ty));
@@ -209,10 +242,13 @@ if CAPTURE_MODE.get().is_some() || static_only || escaping_caps {
 BLOCK_PARAM_TYS.with(|m| m.borrow_mut().insert(id, (0..params.len()).map(|i| pty(i)).collect()));
 let mut benv: Vec<Local> = params.iter().enumerate().map(|(i, p)| Local { name: p.clone(), ty: pty(i), moved: false, ro: false, byref: false, kd: false }).collect();
 for (cname, cty) in &caps {
-    benv.push(Local { name: cname.clone(), ty: *cty, moved: false, ro: !static_only && !esc_mut.contains(cname), byref: false, kd: false });
+    benv.push(Local { name: cname.clone(), ty: *cty, moved: false, ro: matches!(cty, Ty::Obj(_)) || (!static_only && !gui_scoped && !esc_mut.contains(cname)), byref: false, kd: false });
 }
 for (i, e) in body.iter().enumerate() {
-    let t = type_expr(e, &mut benv, sigs, n)?;
+    let (t, gui_discarded) = super::gui_native::action_check(gui_event, || {
+        let t = type_expr(e, &mut benv, sigs, n)?;
+        Ok::<_, String>((t, i + 1 < body.len() && super::gui_native::action_effect(e, t)))
+    })?;
     // A discarded non-final NIL-producing call runs for its effect
     // (oracle t1f: {|| 42, QOut("test") } prints and returns NIL).
     let discarded_nil = i + 1 < body.len() && matches!(e, Expr::Call(id, _) if is_output_call(id) || sigs.iter().any(|s| s.name == *id && s.nil_ret_only));
@@ -224,7 +260,7 @@ for (i, e) in body.iter().enumerate() {
     let asort_literal=CAPTURE_MODE.get()==Some(2)&&i+1==body.len()&&matches!(e,Expr::Nil|Expr::Str(_));
     let scalar_for=FOR_INLINE_BLOCKS.with(|v|v.borrow().contains(&id)) && params.is_empty()&&body.len()==1&&t==Ty::Dyn&&module_scalar_getter(e);
     if scalar_for && (!DECIMAL_LOCAL_PROFILE.with(|v|v.get())||MACRO_CONTEXT.with(|v|v.get())||shared_local::active()){return Err(format!("line {}: scalar module getter FOR blocks require ordinary Linux without threads/macros/shared captures",n));}
-    if t != Ty::I64 && !discarded_nil && !final_nil && !final_bool && !final_owned_string && !asort_literal && !scalar_for {
+    if t != Ty::I64 && !gui_discarded && !discarded_nil && !final_nil && !final_bool && !final_owned_string && !asort_literal && !scalar_for {
         return Err(format!("line {}: codeblock bodies are integer expressions, NIL-only calls or a final logical comparison in this increment", n));
     }
 }

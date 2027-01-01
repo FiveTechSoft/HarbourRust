@@ -92,6 +92,11 @@ pub(crate) fn type_expr_arrlit_index4(e: &Expr, env: &mut [Local], sigs: &mut Ve
             }
             let nested = es.iter().any(|e| matches!(e, Expr::ArrLit(_) | Expr::DArrNew));
             if nested {
+                let mut descriptors=true;
+                for row in es {
+                    if !super::mixed_row_checked(row,env,sigs,n)? { descriptors=false;break; }
+                }
+                if descriptors { return Ok(Ty::DArr2); }
                 // {{1,2},{3,4}}: a DArr2 - dynamic array of dynamic arrays
                 // of i64 (probe m1). Two levels in this increment.
                 for e in es {
@@ -224,6 +229,14 @@ pub(crate) fn type_expr_arrlit_index4(e: &Expr, env: &mut [Local], sigs: &mut Ve
                     // ains P2 stage 1: a Dyn root is admitted - codegen
                     // guards tag 8 at runtime before dereferencing.
                     Ok(Ty::Dyn)
+                }
+                Some(v) if matches!(v.ty, Ty::DArrObj(_)) => {
+                    if v.moved { return Err(format!("line {}: use of moved object array {}", n, id)); }
+                    if it != Ty::I64 {
+                        return Err(format!("line {}: object array A1 index must be a typed integer", n));
+                    }
+                    let Ty::DArrObj(ci) = v.ty else { unreachable!() };
+                    Ok(Ty::Obj(ci))
                 }
                 Some(v) if v.ty == Ty::DArrU => {
                     Err(format!("line {}: the element type of `{}` is unknown until its first `AAdd` (pin it first)", n, id))

@@ -347,7 +347,9 @@ pub(crate) fn expr_ty(e: &Expr, env: &[CgLocal], sigs: &[Sig]) -> Ty {
             if id==INTERNAL_GTINFO || id==INTERNAL_SETTERMCP || is_builtin(id,"dispbox") {return Ty::Dyn;}
             if is_builtin(id,"hb_memoread") {return Ty::StrOwn;}
             if is_builtin(id,"freadstr") {return Ty::StrOwn;}
-            if is_builtin(id,"fclose") {return Ty::Bool;}
+            if is_builtin(id,"fcommit") {return Ty::Dyn;}
+            if is_builtin(id,"ferase") || is_builtin(id,"frename") || is_builtin(id,"dirremove") || is_builtin(id,"dirchange") || is_builtin(id,"fseek") {return Ty::I64;}
+            if ["fclose","hb_flock","hb_funlock"].iter().any(|b|is_builtin(id,b)) {return Ty::Bool;}
             if ["fread","fcreate","fopen","fwrite"].iter().any(|b|is_builtin(id,b)) {return Ty::I64;}
             if is_builtin(id,"hb_hextonum") {return Ty::I64;}
             if is_builtin(id,"hb_strformat") || is_builtin(id,"hb_base64decode") {return Ty::StrOwn;}
@@ -395,6 +397,7 @@ pub(crate) fn expr_ty(e: &Expr, env: &[CgLocal], sigs: &[Sig]) -> Ty {
         Expr::Index(id, _) => match env.iter().find(|v| v.name == *id).map(|v| v.ty) {
             Some(Ty::Arr(_)) => Ty::I64,
             Some(Ty::DArrS) => Ty::StrOwn,
+            Some(Ty::DArrObj(ci)) => Ty::Obj(ci),
             _ => Ty::Dyn,
         },
         Expr::Index2(_, _, _) => Ty::Dyn,

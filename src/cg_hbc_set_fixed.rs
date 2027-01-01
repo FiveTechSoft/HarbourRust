@@ -110,14 +110,22 @@ pub(crate) fn handles(id: &str, args: &[Expr]) -> bool {
 }
 
 /// Codegen for `SET FIXED ON/OFF` / `Set(2, ...)`: the moved arm, verbatim.
-pub(crate) fn cg_hbc_set_fixed_builtin(id: &str, args: &Vec<Expr>, _env: &[CgLocal], _sigs: &[Sig], _strs: &mut Vec<String>, out: &mut String, _target: Target) {
+pub(crate) fn cg_hbc_set_fixed_builtin(id: &str, args: &Vec<Expr>, _env: &[CgLocal], _sigs: &[Sig], _strs: &mut Vec<String>, out: &mut String, target: Target) {
     // Rebase transplant over 33e1db8: the remote added the hbc_set_deleted
     // arm immediately before this one in cg_expr_inner, so it is served
     // here first (the dispatcher order keeps it before the generic set arm).
     if id=="hbc_set_deleted" || is_builtin(id,"set") && matches!(args.first(),Some(Expr::Int(v))if v=="11") {
         let value=if id=="hbc_set_deleted"{args.first()}else{args.get(1)};
         let v:i32=match value{Some(Expr::Log(true))=>1,Some(Expr::Log(false))=>0,_=>-1};
-        out.push_str(&format!("    mov ${}, %edi\n    call hrdbf_app_setdel\n    xor %edx, %edx\n",v));
+        // This entry has no SysV thunk on Windows. Use RCX and reserve
+        // shadow space. Pass the query sentinel as a signed 64-bit value
+        // on both targets so Set(11) never switches the filter on.
+        if matches!(target, Target::Windows) {
+            out.push_str(&format!("    sub $32, %rsp\n    mov ${v}, %rcx\n    call hrdbf_app_setdel\n    add $32, %rsp\n"));
+        } else {
+            out.push_str(&format!("    mov ${v}, %rdi\n    call hrdbf_app_setdel\n"));
+        }
+        out.push_str("    xor %edx, %edx\n");
         return;
     }
     out.push_str("    mov .Lset_fixed(%rip), %rax\n    xor %edx, %edx\n");

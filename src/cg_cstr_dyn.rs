@@ -45,7 +45,7 @@ use super::{cg_dyn_stack_release, cg_expr, dyn_expr_owned, fresh_lbl, lit_origin
 pub(crate) fn cg_cstr_dyn(a:&Expr,env:&[CgLocal],sigs:&[Sig],strs:&mut Vec<String>,out:&mut String,target:Target){
     let owned=dyn_expr_owned::dyn_expr_owned(a);let k=fresh_lbl();
     cg_expr(a,env,sigs,strs,out,target);
-    out.push_str(&format!("    sub $64, %rsp\n    mov %rax, (%rsp)\n    mov %rdx, 8(%rsp)\n    mov (%rsp), %rax\n    and $255, %eax\n    je .Lcsi{k}\n    cmp $9, %eax\n    je .Lcsi{k}\n    cmp $5, %eax\n    je .Lcsf{k}\n    cmp $2, %eax\n    je .Lcss{k}\n    cmp $4, %eax\n    je .Lcss{k}\n"));
+    out.push_str(&format!("    sub $64, %rsp\n    mov %rax, (%rsp)\n    mov %rdx, 8(%rsp)\n    mov (%rsp), %rax\n    and $255, %eax\n    je .Lcsi{k}\n    cmp $9, %eax\n    je .Lcsi{k}\n    cmp $5, %eax\n    je .Lcsf{k}\n    cmp $11, %eax\n    je .Lcsdate{k}\n    cmp $2, %eax\n    je .Lcss{k}\n    cmp $4, %eax\n    je .Lcss{k}\n"));
     if owned{cg_dyn_stack_release::cg_dyn_stack_release(out,0,false);}
     out.push_str(&format!("    add $64, %rsp\n    jmp hbc_type_error\n"));
     STR_ORIGIN_USED.with(|v| v.set(true));
@@ -58,6 +58,8 @@ pub(crate) fn cg_cstr_dyn(a:&Expr,env:&[CgLocal],sigs:&[Sig],strs:&mut Vec<Strin
     out.push_str(&format!(".Lcsf{k}:\n    mov (%rsp), %rax\n    mov 8(%rsp), %rdx\n    call hbc_float_unpack\n    movsd %xmm0, 32(%rsp)\n    mov %rdi, 40(%rsp)\n"));
     if owned{cg_dyn_stack_release::cg_dyn_stack_release(out,0,false);}
     out.push_str(&format!("    movsd 32(%rsp), %xmm0\n    mov 40(%rsp), %rdi\n    xor %esi, %esi\n    xor %edx, %edx\n    xor %ecx, %ecx\n    call hbc_str_f64\n    jmp .Lcsd{k}\n"));
+    // Harbour date cells hold YYYYMMDD directly, not an owned pointer.
+    out.push_str(&format!(".Lcsdate{k}:\n    mov 8(%rsp), %rdi\n    call hbc_dtoc\n    jmp .Lcsd{k}\n"));
     out.push_str(&format!(".Lcss{k}:\n    mov 8(%rsp), %rdi\n    mov -8(%rdi), %rsi\n    call hbc_strcpy\n"));
     if owned{
         out.push_str(&format!("    mov %rax, 16(%rsp)\n    mov %rdx, 24(%rsp)\n"));

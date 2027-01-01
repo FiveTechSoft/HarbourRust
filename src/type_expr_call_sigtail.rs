@@ -84,7 +84,7 @@ use super::{
     method_arrays, method_results, method_valtype,
     module_static, optional_empty, root_position,
     shared_local, static_dyn, timestamp, ty_name,
-    type_expr, valtype_scalar_copy, BRet, Expr, Local,
+    type_expr, valtype_scalar_copy, gui_method_string_value, BRet, Expr, Local,
     Sig, Ty, CALL_STMT_CTX, CLASSES, CUR_FN,
     DECIMAL_LOCAL_PROFILE, DEFAULT_DYN, EXTERNS,
     FD1_FLOATY, MACRO_CONTEXT, METHOD_CLASS,
@@ -92,7 +92,71 @@ use super::{
     VALTYPE_SCALAR_COPY, VARIADIC_HEADERS,
 };
 
+// Merge only the static class evidence of related objects. In a native
+// GUI program, a TForm and several derived forms legitimately share a
+// TLabel/TEdit/etc. constructor: their common ancestor is still an
+// object, not a tagged scalar. The ordinary per-call is-a check remains
+// authoritative. Unrelated hierarchies, scalar mixes and actual Dyn
+// evidence still merge to Dyn, including outside the GUI profile.
+fn merge_call_evidence(old: Option<Ty>, new: Ty, join_objects: bool) -> Option<Ty> {
+    Some(match (old, new) {
+        (None, x) => x,
+        (Some(x), y) if x == y => x,
+        (Some(Ty::I64), Ty::F64) | (Some(Ty::F64), Ty::I64) => Ty::F64,
+        (Some(Ty::Obj(a)), Ty::Obj(b)) if join_objects => {
+            // Walk a's parent chain from nearest to farthest. The first
+            // ancestor also containing b is the least common ancestor.
+            // The result can only stay at the old class or move upward,
+            // so evidence is order-independent and remains monotone.
+            let mut cur = Some(a);
+            let mut common = None;
+            while let Some(ci) = cur {
+                if class_is_a(b, ci) {
+                    common = Some(ci);
+                    break;
+                }
+                cur = CLASSES.with(|c| c.borrow()[ci as usize].parent);
+            }
+            common.map(Ty::Obj).unwrap_or(Ty::Dyn)
+        }
+        (Some(_), _) => Ty::Dyn,
+    })
+}
+
 pub(crate) fn type_expr_call_sigtail(id: &String, args: &Vec<Expr>, env: &mut [Local], sigs: &mut Vec<Sig>, n: usize) -> Result<Ty, String> {
+    if let Some(arity) = super::gui_native::arity(id) {
+        if args.len() != arity { return Err(format!("line {}: invalid native GUI argument count: expected {}", n, arity)); }
+        for (i,a) in args.iter().enumerate() {
+            let callback = super::gui_native::callback_argument(id, i);
+            if matches!(a, Expr::ByRef(_)) { return Err(format!("line {}: GUI by-reference arguments are not supported", n)); }
+            match type_expr(a, env, sigs, n)? {
+                Ty::Block(0, BRet::Int) if callback => {},
+                Ty::I64 | Ty::Bool | Ty::Str | Ty::StrOwn | Ty::Dyn if !callback => {},
+                _ => return Err(format!("line {}: native GUI accepts scalar arguments and zero-argument integer event codeblocks only", n)),
+            }
+            if has_dyn_string_concat(a,env,sigs) { return Err(format!("line {}: materialize GUI string concatenation into a local first",n)); }
+        }
+        return Ok(Ty::Dyn);
+    }
+    if super::com_native::is_native(id) {
+        let valid = match id.as_str() {
+            "hbccom_create" | "hbccom_release" => args.len() == 1,
+            "hbccom_error" | "hbccom_clear" => args.is_empty(),
+            "hbccom_put" => args.len() == 3,
+            "hbccom_get" | "hbccom_invoke" => (2..=34).contains(&args.len()),
+            _ => false,
+        };
+        if !valid { return Err(format!("line {}: invalid COM argument count", n)); }
+        for a in args {
+            if matches!(a, Expr::ByRef(_)) { return Err(format!("line {}: COM by-reference arguments are not supported", n)); }
+            match type_expr(a, env, sigs, n)? {
+                Ty::I64 | Ty::Bool | Ty::Str | Ty::StrOwn | Ty::Dyn | Ty::F64 => {},
+                _ => return Err(format!("line {}: COM accepts scalar or dynamic arguments only", n)),
+            }
+            if has_dyn_string_concat(a,env,sigs) { return Err(format!("line {}: materialize COM string concatenation into a local first",n)); }
+        }
+        return Ok(Ty::Dyn);
+    }
     let si = match sigs.iter().position(|v| v.name == *id) {
         Some(si) => si,
         None if EXTERNS.with(|c| c.borrow().contains(id)) => {
@@ -234,19 +298,77 @@ pub(crate) fn type_expr_call_sigtail(id: &String, args: &Vec<Expr>, env: &mut [L
                     match ty {
                         Ok(Ty::F64) => Some(Ty::F64),
                         Ok(Ty::Date) => Some(Ty::Date),
-                        Ok(Ty::Obj(c)) if !(i == 0 && METHOD_CLASS.with(|m| m.borrow().contains_key(id))) => Some(Ty::Obj(c)), // C16 (never the Self receiver): an object argument is call-site evidence for its parameter (typed Obj; differing classes merge to Dyn and stay rejected)
+                        // Int(...) has an exact I64 result, including when its
+                        // operand is a DATA/Dyn value. A method forwarding that
+                        // parameter through Int again has no body-only pin:
+                        // ignoring the typed call argument creates DEFAULT_DYN
+                        // and its object-safe boundary screen rejects even Self.
+                        // Record this explicit numeric conversion before the
+                        // defaulting phase, without accepting arbitrary scalar
+                        // variables or relaxing the boundary screen.
+                        Ok(Ty::I64) if i > 0
+                            && METHOD_CLASS.with(|m| m.borrow().contains_key(id))
+                            && !MACRO_CONTEXT.with(|v| v.get())
+                            && !method_arrays::active()
+                            && !method_results::active()
+                            && !timestamp::object_lifetimes()
+                            && matches!(a, Expr::Call(b, _) if super::is_builtin(b, "int")) => Some(Ty::I64),
+                        // Ordinary methods can also receive already typed
+                        // scalar locals (e.g. combo:Item(nIndex), browse
+                        // coordinates) without a literal in that position.
+                        // Wait until the caller's signature has converged far
+                        // enough to exclude its uninferred I64 placeholders.
+                        // Do not change the default constructor forwarding
+                        // contract or admit arbitrary tagged values as evidence.
+                        Ok(t @ (Ty::I64 | Ty::Bool | Ty::Str)) if i > 0
+                            && METHOD_CLASS.with(|m| m.borrow().contains_key(id))
+                            && !id.ends_with("__new")
+                            && !SYNTH_NEW.with(|m| m.borrow().contains(&CUR_FN.with(|c| c.borrow().clone())))
+                            && !MACRO_CONTEXT.with(|v| v.get())
+                            && !method_arrays::active()
+                            && !method_results::active()
+                            && !timestamp::object_lifetimes()
+                            && CUR_FN.with(|c| sigs.iter().find(|s| s.name == *c.borrow())
+                                .is_some_and(|s| s.inferred.iter().all(|&v| v))) => Some(t),
+                        Ok(Ty::Obj(c)) if !(i == 0 && METHOD_CLASS.with(|m| m.borrow().contains_key(id))) => Some(Ty::Obj(c)), // C16 (never Self): object call-site evidence; native GUI methods join related classes below
                         Ok(Ty::Str|Ty::StrOwn) if VALTYPE_SCALAR_COPY.with(|v|v.get()>0) => Some(Ty::StrOwn),
+                        // A normal method receiving both a literal string and an
+                        // owned string (e.g. TControl:SetText("ready") and
+                        // TControl:SetText(AllTrim(Str(n)))) must not remain
+                        // pinned to rodata just because the computed call was
+                        // ignored as evidence. Feed the owned representation
+                        // into the existing monotonic merge: Str + StrOwn -> Dyn.
+                        // On the next round the ordinary tagged-string copy ABI
+                        // admits both callers without moving the caller's local.
+                        // A non-constructor method receiving only an owned
+                        // string also needs its exact StrOwn evidence instead
+                        // of falling into DEFAULT_DYN beside an object receiver.
+                        // Keep constructor-only computed-string behavior and
+                        // the Self/byref/other runtime profiles unchanged.
+                        Ok(Ty::StrOwn) if i > 0
+                            && METHOD_CLASS.with(|m| m.borrow().contains_key(id))
+                            && !MACRO_CONTEXT.with(|v| v.get())
+                            && !method_arrays::active()
+                            && !method_results::active()
+                            && !timestamp::object_lifetimes()
+                            && (!id.ends_with("__new")
+                                || matches!(sigs[si].arg_ev[i], Some(Ty::Str | Ty::StrOwn | Ty::Dyn))) => Some(Ty::StrOwn),
                         _ => None,
                     }
                 },
             };
             if let Some(e) = ev {
-                sigs[si].arg_ev[i] = match (sigs[si].arg_ev[i], e) {
-                    (None, x) => Some(x),
-                    (Some(x), y) if x == y => Some(x),
-                    (Some(Ty::I64), Ty::F64) | (Some(Ty::F64), Ty::I64) => Some(Ty::F64),
-                    (Some(_), _) => Some(Ty::Dyn),
-                };
+                // A constructor (e.g. TLabel:New(oParent,...)) or an
+                // ordinary method can be called with multiple related GUI
+                // classes. Keep their shared ancestor as object evidence,
+                // without admitting Dyn -> Obj or changing the object ABI.
+                let join_objects = i > 0 && super::gui_native::active()
+                    && METHOD_CLASS.with(|m| m.borrow().contains_key(id))
+                    && !MACRO_CONTEXT.with(|v| v.get())
+                    && !method_arrays::active()
+                    && !method_results::active()
+                    && !timestamp::object_lifetimes();
+                sigs[si].arg_ev[i] = merge_call_evidence(sigs[si].arg_ev[i], e, join_objects);
             }
         }
         if !sig_inferred.get(i).copied().unwrap_or(false) && !sig_aview[i] {
@@ -535,9 +657,9 @@ pub(crate) fn type_expr_call_sigtail(id: &String, args: &Vec<Expr>, env: &mut [L
         if ta == Ty::DArrU {
             return Err(format!("line {}: the element type of the argument is unknown until its first `AAdd` (pin it first)", n));
         }
-        // A string argument moves out of its variable right away, so
-        // a second use later in the same expression (e.g. the other
-        // side of a `+`) is rejected like any other use-after-move.
+        // Preserve a named string passed by value to a normal GUI method,
+        // just as for the existing Dyn/observer copy boundary. Elsewhere
+        // a moved string is still rejected on any subsequent use.
         if ta == Ty::Str || ta == Ty::StrOwn {
             if let Expr::Var(v) = a {
                 if let Some(_) = env.iter().find(|x| x.name == *v && x.byref && matches!(x.ty, Ty::Str | Ty::StrOwn) && module_static::current(&x.name) != Some(Ty::StrOwn)) {
@@ -545,7 +667,9 @@ pub(crate) fn type_expr_call_sigtail(id: &String, args: &Vec<Expr>, env: &mut [L
                 }
                 // A Dyn target CLONES at the boundary (the
                 // caller keeps its value), so no move is marked.
-                if sig_params[i] != Ty::Dyn && !sig_string_copy[i] && !valtype_scalar_copy(id,a,sigs) && module_static::current(v) != Some(Ty::StrOwn) {
+                if sig_params[i] != Ty::Dyn && !sig_string_copy[i] && !valtype_scalar_copy(id,a,sigs)
+                    && !gui_method_string_value(id, i, Some(sig_params[i]), a)
+                    && module_static::current(v) != Some(Ty::StrOwn) {
                     if let Some(x) = env.iter_mut().find(|x| x.name == *v && matches!(x.ty, Ty::Str | Ty::StrOwn)) { x.moved = true; }
                 }
             }
@@ -579,6 +703,21 @@ pub(crate) fn type_expr_call_sigtail(id: &String, args: &Vec<Expr>, env: &mut [L
         let ok = ta == sig_params[i]
             || (ta == Ty::Dyn && sig_params[i] == Ty::I64)  // runtime extract (nil -> clean type error)
             || (ta == Ty::Dyn && matches!(a, Expr::Var(_)) && matches!(sig_params[i], Ty::Str | Ty::StrOwn) && DECIMAL_LOCAL_PROFILE.with(|v|v.get()) && !MACRO_CONTEXT.with(|v|v.get())) // DYNARG-1: a local Dyn variable to a string parameter, tag checked at run time
+            // In the Windows GUI path a proven owned-string method
+            // parameter may take a tagged local (e.g. a COM field checked
+            // with ValType). Reuse the existing DYNARG-1 codegen: it tests
+            // tags 2/4, copies the string for the callee, and rejects other
+            // kinds. No dynamic-object screen is disabled; no rodata
+            // borrowing, byref, temporary or array conversion is added.
+            || (ta == Ty::Dyn && sig_params[i] == Ty::StrOwn
+                && i > 0 && matches!(a, Expr::Var(v) if env.iter().rev().any(|l| l.name == *v && l.ty == Ty::Dyn && !l.byref))
+                && super::gui_native::active()
+                && METHOD_CLASS.with(|m| m.borrow().contains_key(id))
+                && !id.ends_with("__new")
+                && !MACRO_CONTEXT.with(|v| v.get())
+                && !method_arrays::active()
+                && !method_results::active()
+                && !timestamp::object_lifetimes())
             || (ta == Ty::I64 && sig_params[i] == Ty::F64) // integer converts to a double at the boundary (63zd; oracles hk302/hk303/hk307)
             || (matches!(ta,Ty::I64|Ty::F64) && sig_params[i] == Ty::Dyn) // tagged at the call
             || ((ta == Ty::Str || ta == Ty::StrOwn) && sig_params[i] == Ty::Dyn) // cloned to an owned tag-4 payload at the boundary (hk259)
@@ -627,5 +766,44 @@ pub(crate) fn type_expr_call_sigtail(id: &String, args: &Vec<Expr>, env: &mut [L
         Some(t) => Ok(t),
         None if CALL_STMT_CTX.with(|c| c.get()) => Ok(Ty::I64), // statement position: value discarded, nothing to release
         None => Err(format!("line {}: `{}` never returns a value; its result cannot be used in an expression in this PoC", n, id)),
+    }
+}
+
+
+#[cfg(test)]
+mod object_evidence_tests {
+    use super::*;
+    use super::super::ClassInfo;
+
+    fn cls(name: &str, parent: Option<u32>) -> ClassInfo {
+        ClassInfo {
+            name: name.into(), parent, own_start: 0, ndatas: 0,
+            datas: vec![], slots: vec![], virtuals: vec![],
+            inline_methods: std::collections::HashSet::new(), ctor: None,
+            inits: vec![],
+        }
+    }
+
+    #[test]
+    fn arg_evidence_merge_fix06f() {
+        let old = CLASSES.with(|c| std::mem::replace(&mut *c.borrow_mut(), vec![
+            cls("TControl", None), cls("TForm", Some(0)),
+            cls("Menu", Some(1)), cls("Viewer", Some(1)),
+            cls("Panel", Some(0)), cls("Unrelated", None),
+        ]));
+        let join = |a, b| merge_call_evidence(Some(a), b, true);
+        assert_eq!(join(Ty::Obj(2), Ty::Obj(3)), Some(Ty::Obj(1)));
+        assert_eq!(join(Ty::Obj(3), Ty::Obj(2)), Some(Ty::Obj(1)));
+        assert_eq!(join(Ty::Obj(2), Ty::Obj(1)), Some(Ty::Obj(1)));
+        assert_eq!(join(Ty::Obj(1), Ty::Obj(2)), Some(Ty::Obj(1)));
+        assert_eq!(join(Ty::Obj(1), Ty::Obj(4)), Some(Ty::Obj(0)));
+        assert_eq!(join(Ty::Obj(0), Ty::Obj(3)), Some(Ty::Obj(0)));
+        assert_eq!(join(Ty::Obj(2), Ty::Obj(5)), Some(Ty::Dyn));
+        assert_eq!(join(Ty::Obj(2), Ty::I64), Some(Ty::Dyn));
+        assert_eq!(join(Ty::Obj(2), Ty::Dyn), Some(Ty::Dyn));
+        assert_eq!(join(Ty::Dyn, Ty::Obj(2)), Some(Ty::Dyn));
+        assert_eq!(join(Ty::I64, Ty::F64), Some(Ty::F64));
+        assert_eq!(merge_call_evidence(Some(Ty::Obj(2)), Ty::Obj(3), false), Some(Ty::Dyn));
+        CLASSES.with(|c| *c.borrow_mut() = old);
     }
 }

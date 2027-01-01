@@ -7,12 +7,15 @@
 #include <unistd.h>
 #include <errno.h>
 #include <sys/mman.h>
+#include <sys/file.h>
 /* test seams for the linux file layer */
 long hrdbf_test_syscall3(long nr,long a,long b,long c){
  switch(nr){
  case 0: return read((int)a,(void*)b,(size_t)c);
  case 3: return close((int)a);
  case 8: return lseek((int)a,(off_t)b,(int)c);
+ case 72: return fcntl((int)a,(int)b,(void*)c);
+ case 73: return flock((int)a,(int)b);
  case 11: return munmap((void*)a,(size_t)b);
  }
  return -38;

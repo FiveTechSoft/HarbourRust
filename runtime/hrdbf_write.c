@@ -540,7 +540,9 @@ hrdbf_error hrdbf_write_int32_double(unsigned char *rec, const hrdbf_field *f,
  * same state an untouched memo field carries. */
 hrdbf_error hrdbf_write_memo_ptr(unsigned char *rec, const hrdbf_field *f, uint32_t block){
  unsigned char *dst=rec+f->offset;unsigned i=10;
- if(f->type!='M'||f->width!=10)return HRDBF_TYPE;
+ if(f->type!='M')return HRDBF_TYPE;
+ if(f->width==4){for(i=0;i<4;i++){dst[i]=(unsigned char)block;block>>=8;}return HRDBF_OK;}
+ if(f->width!=10)return HRDBF_TYPE;
  fill(dst,10,' ');
  while(block&&i){i--;dst[i]=(unsigned char)('0'+block%10);block/=10;}
  return HRDBF_OK;

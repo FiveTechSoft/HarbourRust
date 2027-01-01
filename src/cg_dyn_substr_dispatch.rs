@@ -146,7 +146,13 @@ if args.len()==3 {cg_expr(&args[2],env,sigs,strs,out,target);} else {out.push_st
 out.push_str(&format!("    mov %rax, 40(%rsp)\n    cmpq $0, 48(%rsp)\n    je .Ldss_check{k}\n    call hbc_seq_pop\n.Ldss_check{k}:\n    cmpb $4, (%rsp)\n    jne .Ldss_limit{k}\n    mov 8(%rsp), %rdi\n    mov -8(%rdi), %rsi\n    mov 32(%rsp), %rdx\n    mov 40(%rsp), %rcx\n    call hbc_substr\n    mov %rax, 16(%rsp)\n    mov %rdx, 24(%rsp)\n"));
 cg_dyn_stack_release::cg_dyn_stack_release(out,0,false);out.push_str(&format!("    mov 16(%rsp), %rax\n    mov 24(%rsp), %rdx\n    add $64, %rsp\n    jmp .Ldss_end{k}\n.Ldss_catch{k}:\n"));
 cg_dyn_stack_release::cg_dyn_stack_release(out,0,false);out.push_str(&format!("    add $64, %rsp\n    jmp hbc_seq_unwind\n.Ldss_limit{k}:\n"));
-cg_dyn_stack_release::cg_dyn_stack_release(out,0,false);let msg="Limit: Dyn SubStr requires a string source in this increment\n";let si=strs.len();strs.push(msg.to_string());
+cg_dyn_stack_release::cg_dyn_stack_release(out,0,false);
+// Windows already has a sequence-aware string argument error entry.
+if target==Target::Windows {
+    out.push_str(&format!("    add $64, %rsp\n    jmp hbc_strarg_error\n.Ldss_end{k}:\n"));
+    return;
+}
+let msg="Limit: Dyn SubStr requires a string source in this increment\n";let si=strs.len();strs.push(msg.to_string());
 if operr_enabled(target) {out.push_str(&format!("    cmpq $0, hbc_seq_edepth(%rip)\n    jne .Ldss_orig{k}\n    add $64, %rsp\n    movq $1110, hbc_err_op(%rip)\n    jmp hbc_type_error\n.Ldss_orig{k}:\n"));}
 out.push_str(&format!("    add $64, %rsp\n    cmpq $0, hbc_seq_edepth(%rip)\n    je .Ldss_pr{k}\n    lea .LseqD_roundarg(%rip), %rsi\n    jmp hbc_seq_throw_error\n.Ldss_pr{k}:\n    lea .Lstr{si}(%rip), %rax\n    mov ${}, %edx\n    call hbc_write_bytes\n    jmp hbc_panic_exit\n.Ldss_end{k}:\n",msg.len()));
 }

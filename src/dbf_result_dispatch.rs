@@ -114,8 +114,46 @@
 use super::{hb_rdd, is_builtin, Ty, EXTERNS};
 
 pub(crate) fn dbf_result_dispatch(id: &str) -> Option<Ty> {
-if is_builtin(id,"indexkey") && !EXTERNS.with(|names| names.borrow().contains(id)) {
+if is_builtin(id,"directory") && !EXTERNS.with(|names| names.borrow().contains(id)) { return Some(Ty::DArr2); }
+if matches!(id, "fieldname" | "fieldtype" | "fieldlen" | "fielddec" |
+                 "hb_fieldtype" | "hb_fieldlen" | "hb_fielddec")
+    && is_builtin(id, id) && !EXTERNS.with(|names| names.borrow().contains(id))
+{
+    return Some(match id {
+        "fieldname" | "fieldtype" | "hb_fieldtype" => Ty::StrOwn,
+        _ => Ty::I64,
+    });
+}
+if is_builtin(id,"hrdbcodepage") && !EXTERNS.with(|names| names.borrow().contains(id)) {return Some(Ty::I64);}
+if is_builtin(id,"hrdbdisplay") && !EXTERNS.with(|names| names.borrow().contains(id)) {
     return Some(Ty::StrOwn);
+}
+if matches!(id,"ordcondset"|"ordkeyadd"|"ordkeydel")&&is_builtin(id,id)&&!EXTERNS.with(|names|names.borrow().contains(id)){return Some(Ty::Bool);}
+if is_builtin(id,"orddestroy")&&!EXTERNS.with(|names| names.borrow().contains(id)) {return Some(Ty::Bool);}
+if is_builtin(id,"ordskipunique")&&!EXTERNS.with(|names| names.borrow().contains(id)) {return Some(Ty::Bool);}
+if matches!(id,"dbsetindex"|"dbclearindex"|"dbreindex"|"ordkey"|"ordfor"|"indexord"|"ordisunique"|"orddescend"|"ordkeyval")
+    && is_builtin(id,id) && !EXTERNS.with(|names| names.borrow().contains(id)) {
+    return Some(match id {"ordkey"|"ordfor"=>Ty::StrOwn,"indexord"=>Ty::I64,"ordisunique"|"orddescend"=>Ty::Bool,_=>Ty::Dyn});
+}
+if matches!(id,"indexkey"|"ordbagname"|"ordbagext"|"ordcount"|"dborderinfo"|"ordinfo")
+    && is_builtin(id,id) && !EXTERNS.with(|names| names.borrow().contains(id)) {
+    return Some(match id {"ordcount"=>Ty::I64,"dborderinfo"|"ordinfo"=>Ty::Dyn,_=>Ty::StrOwn});
+}
+if matches!(id,"dbrelation"|"dbrselect")
+    && is_builtin(id,id) && !EXTERNS.with(|names| names.borrow().contains(id)) {
+    return Some(if id=="dbrelation" {Ty::StrOwn} else {Ty::I64});
+}
+if matches!(id,"hrdbsortto"|"hrdbtotalto"|"__hrdbsortto"|"__hrdbtotalto") && is_builtin(id,id) && !EXTERNS.with(|names| names.borrow().contains(id)){return Some(Ty::Bool);}
+if matches!(id,"__hrdbexporttextscope"|"__hrdbimporttextscope"|"hrdbcopystructure"|"hrdbexportsnapshot"|"hrdbappendfrom"|"__hrdbappendfrom"|"hrdbexportcsv"|"__hrdbexportcsv"|"hrdbexportsdf"|"__hrdbexportsdf"|"hrdbimportsdf"|"__hrdbimportsdf"|"hrdbimportcsv"|"__hrdbimportcsv") && is_builtin(id,id) && !EXTERNS.with(|names| names.borrow().contains(id)){return Some(Ty::Bool);}
+if matches!(id,"header"|"lupdate"|"neterr"|"hrdbtryusearea"|"hrdbtryappend") && is_builtin(id,id) && !EXTERNS.with(|names|names.borrow().contains(id)){
+    return Some(match id{"header"=>Ty::I64,"lupdate"=>Ty::Date,_=>Ty::Bool});
+}
+if matches!(id,"dbfieldinfo"|"dbrecordinfo"|"recsize") && is_builtin(id,id) && !EXTERNS.with(|names|names.borrow().contains(id)){
+    return Some(if id=="recsize"{Ty::I64}else{Ty::Dyn});
+}
+if matches!(id,"dbstruct"|"dbinfo"|"dbfilter"|"rddname"|"rddlist"|"rddsetdefault"|"dbsetdriver"|"dbf"|"dbdriver"|"rddinfo")
+    && is_builtin(id,id) && !EXTERNS.with(|names| names.borrow().contains(id)) {
+    return Some(match id {"dbstruct"=>Ty::DArr2,"rddlist"=>Ty::DArrS,"dbinfo"|"rddinfo"=>Ty::Dyn,_=>Ty::StrOwn});
 }
 if hb_rdd() {
     match id {
@@ -123,7 +161,7 @@ if hb_rdd() {
         _ => {}
     }
 }
-match id { "dbselect" | "dbselectalias" | "dbaliasfn" | "dbcloseall" | "dbaliasexpr" | "dbsetfound" => Some(Ty::Dyn), "dbselectfn" => Some(Ty::I64), "dbusedfn" => Some(Ty::Bool),
-    "fieldget" | "dbclosearea" | "dbgotop" | "dbgobottom" | "ordlistclear" | "dbskip" | "dbffieldref" | "dbappend" | "fieldput" | "dbffieldput" | "dbcommit" | "dbdelete" | "dbrecall" | "dbgoto" | "ordcreate" | "ordsetfocus" | "dbsetorder" => Some(Ty::Dyn),
-    "recno" | "lastrec" | "reccount" | "fcount" => Some(Ty::I64), "bof" | "eof" | "deleted" | "dbusearea" | "ordlistadd" | "dbseek" | "found" | "dbfindexon" | "dbfcreatememo" | "dbfindextag" => Some(Ty::Bool), _ => None }
+match id { "ordname" => Some(Ty::StrOwn), "ordscope" => Some(Ty::Dyn), "ordkeycount" | "ordkeyno" | "ordnumber" => Some(Ty::I64), "ordkeygoto" => Some(Ty::Bool), "dbrlocklist" => Some(Ty::DArr), "dbselectarea" | "dbselect" | "dbselectalias" | "dbaliasfn" | "dbcloseall" | "dbaliasexpr" | "dbsetfound" => Some(Ty::Dyn), "dbselectfn" => Some(Ty::I64), "dbusedfn" => Some(Ty::Bool),
+    "dbpack" | "__dbpack" | "dbzap" | "__dbzap" | "ordlistrebuild" | "dbrunlock" | "dbcommitall" | "dbeval" | "dbunlock" | "dbunlockall" | "fieldget" | "dbcreateindex" | "dbclosearea" | "dbgotop" | "dbgobottom" | "ordlistclear" | "dbskip" | "dbffieldref" | "dbappend" | "fieldput" | "dbffieldput" | "dbcommit" | "dbdelete" | "dbrecall" | "dbgoto" | "ordcreate" | "ordsetfocus" | "dbsetorder" => Some(Ty::Dyn),
+    "recno" | "lastrec" | "reccount" | "fcount" | "fieldpos" => Some(Ty::I64), "dbsetfilter" | "dbclearfilter" | "dbsetrelation" | "dbaddrelation" | "dbclearrelation" | "dbrefresh" | "dbrlock" | "rlock" | "flock" | "bof" | "eof" | "deleted" | "dbusearea" | "ordlistadd" | "dbseek" | "found" | "dbfindexon" | "dbfcreatememo" | "@dbcreate_rows" | "dbfcreatewin" | "dbfindextag" | "dbfindextagopts" | "dbfindexonopts" => Some(Ty::Bool), _ => None }
 }

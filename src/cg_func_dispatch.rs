@@ -333,6 +333,16 @@ if f64_ret {
 } else {
     out.push_str("    sub $16, %rsp\n    mov %rax, (%rsp)\n    mov %rdx, 8(%rsp)\n");
 }
+// Invalidate callbacks before any captured frame storage is released.
+let mut owns_scoped_events = false;
+super::visit_stmts_ref(&f.stmts, &mut |_| {}, &mut |e| {
+    if let Expr::BlockLit(id, ..) = e {
+        owns_scoped_events |= super::gui_native::scoped_event(*id);
+    }
+});
+if owns_scoped_events {
+    out.push_str("    mov %rbp, %r10\n    call hrgui_detach_frame\n");
+}
 if arena_on {
     // All arena payloads of this frame die here, in one rewind; the
     // routed slots below skip their individual frees.
@@ -405,6 +415,11 @@ for (i, (off, class)) in darr_slots.iter().enumerate() {
         10 => {
             let k=fresh_lbl();out.push_str(&format!("    mov -{}(%rbp), %r11\n    test %r11, %r11\n    je .Lmutfree{k}\n    cmpq $1, 24(%r11)\n    jne .Lmutfree{k}\n    mov 8(%r11), %r11\n    mov (%r11), %rdi\n    test %rdi, %rdi\n    je .Lmutfree{k}\n    mov 8(%r11), %rsi\n    call hbc_dfree\n.Lmutfree{k}:\n",off));
         }
+        11 => {
+            // Exclusive local object array, including never-executed
+            // declaration branches: clear accepts a zeroed slot.
+            out.push_str(&format!("    lea -{}(%rbp), %rdi\n    call hbc_oarr_clear\n", off));
+        }
         9 => {
             // Object slot: release the reference (refc 0 recycles the
             // instance into its class freelist).
@@ -451,8 +466,9 @@ for (id, ps, body) in blocks {
     for (cname, _) in BLOCK_CAPTURES.with(|m| m.borrow().get(&id).cloned()).unwrap_or_default() {
         let loc = lenv.iter().find(|l| l.name == cname)
             .unwrap_or_else(|| panic!("block #{} capture `{}` has no slot in `{}`", id, cname, f.name));
-        let persistent=PERSISTENT_INTEGER_BLOCKS.with(|v|v.borrow().contains(&id)) && module_static::integer_slot(&f.name,&cname);
-        caps.push((cname, if persistent {0}else{loc.off}, if persistent {Ty::RefI64}else{loc.ty}));
+        let scoped = super::gui_native::scoped_event(id);
+        let persistent=(scoped || PERSISTENT_INTEGER_BLOCKS.with(|v|v.borrow().contains(&id))) && module_static::integer_slot(&f.name,&cname);
+        caps.push((cname, if persistent {0}else{loc.off}, if persistent || (scoped && loc.ty == Ty::I64) {Ty::RefI64}else{loc.ty}));
     }
     emit_block(&f.name, id, &ps, &body, sigs, strs, out, target, &caps);
 }

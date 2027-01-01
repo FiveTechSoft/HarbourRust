@@ -1,0 +1,35 @@
+HarbourRust V0062C3B | Base V0055 con V0062C3A
+
+Orden español opcional para un campo C completo por índice o etiqueta.
+Las expresiones son extensiones internas de HarbourRust para OrdCreate.
+Ejemplos para una tabla con LDID 02 (CP850) y campo NAME
+
+  DBFNTX    OrdCreate("alpha.ntx","ALPHA","HRES1_850(NAME)")
+  DBFCDX    OrdCreate("","ALPHA","HRES1_850(NAME)")
+
+LDID 01 usa HRES1_437(NAME), 02 usa HRES1_850(NAME) y 03 usa HRES1_1252(NAME).
+El sufijo identifica la codificación del DBF. HRDbCodepage configura la
+codificación de la aplicación de manera independiente. Con valor 0 las
+consultas reciben bytes de la tabla. Un LDID desconocido o incompatible
+impide admitir el índice español. Se rechazan bytes indefinidos CP1252.
+Las claves simples NAME siguen usando el orden binario existente.
+
+La expresión persiste en la cabecera. HRES1 conserva un byte de peso por
+byte del campo. A, a y á coinciden, como también Ü y u. N precede a Ñ y
+Ñ precede a O. UNIQUE agrupa por peso primario. OrdKeyVal devuelve el
+campo, dbSeek y OrdScope aceptan texto. No combinar HRES1 con otras partes.
+Los índices HRES1 están destinados a HarbourRust. No se ha comprobado su
+interoperabilidad con otros RDD. Conservar copia de los datos e índices
+originales y usar una bolsa nueva al probar.
+
+Windows desde la raíz del proyecto después de extraer el incremental
+  powershell.exe -NoProfile -File .\tests\dbf-v0008\run_v0062c3b.ps1
+El script regenera ASM para Windows, compila y ejecuta cinco suites.
+Linux desde la raíz
+  python3 tests/dbf-v0008/check_v0062c3b_linux.py
+  python3 tests/generate_linux_asm.py
+Regenerar el ASM de cada plataforma antes de compilar hbc para ella.
+La prueba nativa Linux usa GCC y datos temporales. Comprueba los 256 x 256
+pares de bytes por página contra C3A, índices normales, UNIQUE, binarios,
+árboles de 1200 registros, modificación, borrado lógico, recuperación,
+reconstrucción y rechazo al cambiar LDID.

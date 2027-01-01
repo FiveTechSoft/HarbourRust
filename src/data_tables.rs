@@ -621,7 +621,7 @@ pub(crate) const RTL_HB_NAMES: &[&str] = &[
     "hb_md5decrypt",
     "hb_md5encrypt",
     "hb_md5file",
-    "hb_memoread",
+    "hb_memoread", "memoread", "memowrite",
     "hb_memowrit",
     "hb_methodname",
     "hb_mgetbounds",

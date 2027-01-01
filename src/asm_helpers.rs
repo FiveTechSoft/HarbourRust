@@ -9841,6 +9841,8 @@ hbc_asize:
     mov (%r13,%r10), %rdi
     test %rdi, %rdi
     jz 78f
+    mov 8(%r13,%r10), %rdx
+    call hbc_float_cells_release
     mov $16, %esi
     call hbc_free
 78: incq -48(%rbp)

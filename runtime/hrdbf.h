@@ -7,6 +7,9 @@
  * real Harbour 3.2 creates and opens 2046 fields and refuses 2047
  * (measured). */
 #define HRDBF_MAX_FIELDS 2046
+#define HRDBF_VFP(v) ((v)==0x30||(v)==0x31||(v)==0x32)
+#define HRDBF_FPT(v) ((v)==0xf5||HRDBF_VFP(v))
+#define HRDBF_HAS_MEMO(b) ((b)[0]==0x83||(b)[0]==0xf5||(HRDBF_VFP((b)[0])&&((b)[28]&2)))
 /* All byte slices borrow the input buffer. The caller keeps it alive and
  * immutable until close. No allocation, file I/O, locale or libc dependency. */
 typedef enum { HRDBF_OK,HRDBF_FORMAT,HRDBF_VERSION,HRDBF_TYPE,HRDBF_LIMIT,
@@ -41,6 +44,7 @@ typedef struct {
  unsigned char logical;
  size_t len; /* M: byte length of text (the text ends at the first 0x1A or the end of the .dbt) */
 } hrdbf_value;
+hrdbf_error hrdbf_number(const unsigned char *,const hrdbf_field *,int64_t *);
 hrdbf_error hrdbf_open(hrdbf_area *,const unsigned char *,size_t);
 hrdbf_error hrdbf_open_memo(hrdbf_area *,const unsigned char *,size_t,const unsigned char *,size_t);
 void hrdbf_close(hrdbf_area *);

@@ -5,6 +5,10 @@
 #ifndef HRCDX_H
 #define HRCDX_H
 #include "hrntx.h"
+#define HRCDX_MAX_TAGS 8
+typedef struct {unsigned char name[10]; uint32_t header;} hrcdx_tag;
+unsigned hrcdx_directory(const unsigned char*,size_t,hrcdx_tag*);
+hrntx_error hrcdx_open_tag(hrntx_index*,const unsigned char*,size_t,const hrdbf_area*,hrntx_entry*,size_t,unsigned char*,size_t,unsigned);
 hrntx_error hrcdx_open(hrntx_index*,const unsigned char*,size_t,const hrdbf_area*,
                      hrntx_entry*,size_t,unsigned char*,size_t);
 /* D7b: emit a fresh CDX image from the table snapshot (see hrcdx.c).

@@ -70,7 +70,11 @@ use super::{expr_ty, CgLocal, Expr, Sig, Ty};
 
 // An Obj-typed call/send result is a FRESH owned reference at the call
 // site (borrowed returns are retained, fresh returns transfer; hrobj_new
-// starts at 1). Vars and everything else are shared and need a retain.
+// starts at 1). A1 object-array indexed reads retain in hbc_oarr_get.
+// Vars and everything else are shared and need a retain.
 pub(crate) fn obj_fresh(e: &Expr, env: &[CgLocal], sigs: &[Sig]) -> bool {
+    if let Expr::Index(id, _) = e {
+        return env.iter().rev().find(|v| v.name == *id).is_some_and(|v| matches!(v.ty, Ty::DArrObj(_)));
+    }
     matches!(e, Expr::Call(..) | Expr::Send(..) | Expr::SelfGet(..)) && matches!(expr_ty::expr_ty(e, env, sigs), Ty::Obj(_))
 }

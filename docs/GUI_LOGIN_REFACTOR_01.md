@@ -1,0 +1,5 @@
+# Login refactor 01 (partial)
+Base: V0003 plus VMYSL modular incremental, not dashboard revisions.
+Native HrGuiPasswordVisibility(edit,mode): 0 masks with '*', 1 reveals, 2 toggles; returns numeric visibility or NIL on invalid handle/mode. Works on EDIT kind 23. Uses EM_GETPASSWORDCHAR and EM_SETPASSWORDCHAR, retains text in one control. No duplicate GET or visibility STATIC. Existing ABI unchanged. Shared PRG helpers encapsulate reveal/reset and button label. Demo credentials unchanged. No production authentication implied.
+Pending: actual TGet/TDialog object integration, property access, automatic VAR binding, ACTION lexical captures, automatic ownership and cleanup. Existing numeric handles and READ GET remain. Do not regenerate src/hrgui_win.s with gui/generate_win.py: generator not synchronized.
+Tests: Linux mock login (toggle, explicit reveal/mask, text preserved), full mock ABI/modal/ODBC, clang Win64 COFF assembly passed. Rust compiler and Windows PRG execution unavailable; include resolution and callbacks must be checked on Windows.

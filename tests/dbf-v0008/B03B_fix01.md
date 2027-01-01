@@ -1,0 +1,1 @@
+B03B1 fix01: native MOVSX/MOVZX byte-to-word encoding, preserving upper bits and flags. Removes obsolete generator workaround. Python syntax checked; Rust and MinGW tests pending on Windows. Run cargo test gcc_emitted_forms_match_gnu_bytes, regenerate assembly, cargo build --release, gate.ps1 and check_memo_win.ps1.

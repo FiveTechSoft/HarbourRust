@@ -119,6 +119,14 @@ pub fn prune(asm: &str) -> String {
                     block_names.push(name.to_string());
                     last_insn.push(String::new());
                     cur = Some(block_names.len() - 1);
+                    // emit_block_dispatch places this directive immediately
+                    // before the block. It belongs to the new block, not the
+                    // preceding helper (which may be pruned independently).
+                    if name.starts_with("hbc_blk_") && i > 0
+                        && codes[i - 1].trim() == ".align 2"
+                    {
+                        owner[i - 1] = cur;
+                    }
                 }
                 if let Some(b) = cur { defs.entry(name.to_string()).or_insert(b); }
                 rest = after;
@@ -209,6 +217,14 @@ mod tests {
         let p = prune(s);
         assert!(p.contains("x:\n") && p.contains(".Lx_tail:"));
         assert!(!p.contains("y:\n"));
+    }
+
+    #[test]
+    fn gui_callback_alignment_follows_live_block() {
+        let s = ".text\n_start:\n    lea hbc_blk_1(%rip), %rax\n    ret\nunused:\n    ret\n    .align 2\nhbc_blk_1:\n    ret\n";
+        let p = prune(s);
+        assert!(!p.contains("unused:"));
+        assert!(p.contains("    .align 2\nhbc_blk_1:"));
     }
 
     #[test]

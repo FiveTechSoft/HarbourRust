@@ -68,25 +68,398 @@ pub(crate) fn handles(id: &str) -> bool {
 /// Codegen for dbf-result calls: the moved arm, verbatim.
 pub(crate) fn cg_dbf_result_builtin(id: &String, args: &Vec<Expr>, env: &[CgLocal], sigs: &[Sig], strs: &mut Vec<String>, out: &mut String, target: Target) {
     match id.as_str() {
-        "indexkey" => {
-            out.push_str("    call hrdbf_app_indexkey\n    mov %rax, %rdi\n    mov %rdx, %rsi\n    call hbc_strcpy\n");
+        "hrdbcodepage" => {
+            cg_value::cg_value(&args[0],env,sigs,strs,out,target);
+            out.push_str("    mov %rax, %rdi\n    call hrdbf_app_codepage\n    xor %edx, %edx\n");
         },
-        "dbusearea" if !hb_rdd() => {
-            if let Expr::Str(al)=&args[3] {
-                // D6a: the literal alias reaches the runtime work-area slot.
-                let it=strs.len();strs.push(al.to_ascii_uppercase());
-                out.push_str(&format!("    lea .Lstr{}(%rip), %rdi\n    mov ${}, %esi\n    call hrdbf_app_alias_stage\n", it, al.len()));
+        "__hrdbexporttextscope"|"__hrdbimporttextscope"=>{
+            // Stack option record: fields pointer, length, FOR/WHILE code
+            // pointers, scope, count, format; path allocation saved separately.
+            cg_value::cg_value(&args[0],env,sigs,strs,out,target);
+            out.push_str("    sub $80, %rsp\n    mov %rax, 56(%rsp)\n    mov %rdx, 64(%rsp)\n");
+            let Expr::Str(fields)=&args[1] else{unreachable!()};
+            let k=strs.len();strs.push(fields.clone());
+            out.push_str(&format!("    lea .Lstr{}(%rip), %rax\n    mov %rax, (%rsp)\n    movq ${}, 8(%rsp)\n",k,fields.len()));
+            for i in 2..4{if let Expr::BlockLit(bid,..)=&args[i]{out.push_str(&format!("    lea hbc_blk_{}(%rip), %rax\n",bid));}else{out.push_str("    xor %eax, %eax\n");}
+                out.push_str(&format!("    mov %rax, {}(%rsp)\n",i*8));}
+            for i in 4..7{
+                cg_value::cg_value(&args[i],env,sigs,strs,out,target);
+                out.push_str(&format!("    mov %rax, {}(%rsp)\n",i*8));
+            }
+            out.push_str("    mov 56(%rsp), %rdi\n    mov 64(%rsp), %rsi\n    mov %rsp, %rdx\n");
+            out.push_str(if id=="__hrdbexporttextscope"{"    call hrdbf_app_export_text_scope\n"}else{"    call hrdbf_app_import_text_scope\n"});
+            if expr_ty::expr_ty(&args[0],env,sigs)==Ty::StrOwn&&!matches!(&args[0],Expr::Var(_)){
+                out.push_str("    mov %rax, 72(%rsp)\n    mov 56(%rsp), %rdi\n    call hbc_freestr\n    mov 72(%rsp), %rax\n");
+            }
+            out.push_str("    add $80, %rsp\n    xor %edx, %edx\n");
+        },
+        "hrdbsortto" | "hrdbtotalto" | "__hrdbsortto" | "__hrdbtotalto" => {
+            cg_value::cg_value(&args[0],env,sigs,strs,out,target);
+            out.push_str("    sub $48, %rsp\n    mov %rax, (%rsp)\n    mov %rdx, 8(%rsp)\n");
+            cg_value::cg_value(&args[1],env,sigs,strs,out,target);
+            out.push_str("    mov %rax, 16(%rsp)\n    mov %rdx, %rcx\n    mov %rax, %rdx\n    mov (%rsp), %rdi\n    mov 8(%rsp), %rsi\n");
+            out.push_str(if id.starts_with("__"){"    mov $1, %r8d\n"}else{"    xor %r8d, %r8d\n"});
+            out.push_str(if matches!(id.as_str(),"hrdbsortto"|"__hrdbsortto"){"    call hrdbf_app_sort_to\n"}else{"    call hrdbf_app_total_to\n"});
+            out.push_str("    mov %rax, 24(%rsp)\n");
+            for (j,arg) in args.iter().enumerate(){
+                if expr_ty::expr_ty(arg,env,sigs)==Ty::StrOwn && !matches!(arg,Expr::Var(_)){
+                    out.push_str(&format!("    mov {}(%rsp), %rdi\n    call hbc_freestr\n",16*j));
+                }
+            }
+            out.push_str("    mov 24(%rsp), %rax\n    add $48, %rsp\n    xor %edx, %edx\n");
+        },
+        "hrdbcopystructure" | "hrdbexportsnapshot" | "hrdbappendfrom" | "__hrdbappendfrom" | "hrdbexportcsv" | "__hrdbexportcsv" | "hrdbexportsdf" | "__hrdbexportsdf" | "hrdbimportsdf" | "__hrdbimportsdf" | "hrdbimportcsv" | "__hrdbimportcsv" => {
+            cg_value::cg_value(&args[0],env,sigs,strs,out,target);
+            out.push_str("    sub $16, %rsp\n    mov %rax, (%rsp)\n    mov %rax, %rdi\n    mov %rdx, %rsi\n");
+            out.push_str(if id=="hrdbcopystructure" || id=="__hrdbappendfrom" || id=="__hrdbexportsdf" || id=="__hrdbexportcsv" || id=="__hrdbimportsdf" || id=="__hrdbimportcsv" {"    mov $1, %edx\n"}else{"    xor %edx, %edx\n"});
+            out.push_str(if matches!(id.as_str(),"hrdbappendfrom"|"__hrdbappendfrom") {"    call hrdbf_app_append_from\n"} else if matches!(id.as_str(),"hrdbexportcsv"|"__hrdbexportcsv") {"    call hrdbf_app_export_csv\n"} else if matches!(id.as_str(),"hrdbexportsdf"|"__hrdbexportsdf") {"    call hrdbf_app_export_sdf\n"} else if matches!(id.as_str(),"hrdbimportsdf"|"__hrdbimportsdf") {"    call hrdbf_app_import_sdf\n"} else if matches!(id.as_str(),"hrdbimportcsv"|"__hrdbimportcsv") {"    call hrdbf_app_import_csv\n"} else {"    call hrdbf_app_copy_snapshot\n"});
+            if expr_ty::expr_ty(&args[0],env,sigs)==Ty::StrOwn && !matches!(&args[0],Expr::Var(_)){
+                out.push_str("    mov %rax, 8(%rsp)\n    mov (%rsp), %rdi\n    call hbc_freestr\n    mov 8(%rsp), %rax\n");
+            }
+            out.push_str("    add $16, %rsp\n    xor %edx, %edx\n");
+        },
+        "fieldname" | "fieldtype" | "fieldlen" | "fielddec" |
+        "hb_fieldtype" | "hb_fieldlen" | "hb_fielddec" => {
+            let operation = match id.as_str() {
+                "fieldname" => 0,
+                "fieldtype" | "hb_fieldtype" => 1,
+                "fieldlen" | "hb_fieldlen" => 2,
+                _ => 3,
+            };
+            cg_value::cg_value(&args[0], env, sigs, strs, out, target);
+            out.push_str(&format!("    mov %rax, %rdi\n    mov ${}, %esi\n    call hrdbf_app_metadata\n", operation));
+            if operation < 2 {
+                out.push_str("    mov %rax, %rdi\n    mov %rdx, %rsi\n    call hbc_strcpy\n");
+            }
+        },
+        "hrdbdisplay" => {
+            // The native renderer knows the scale stored in DBF numeric tags.
+            cg_value::cg_value(&args[0],env,sigs,strs,out,target);
+            let k=super::fresh_lbl();
+            out.push_str(&format!("    cmp $11, %al\n    je .Ldbdisp{k}\n    cmp $12, %al\n    jne hbc_type_error\n.Ldbdisp{k}:\n    sub $256, %rsp\n    mov %rax, %rdi\n    mov %rdx, %rsi\n    mov %rsp, %rdx\n    call hrdbf_app_render\n    mov %rax, %rsi\n    mov %rsp, %rdi\n    call hbc_strcpy\n    add $256, %rsp\n"));
+        },
+        "directory" => {
+            let default = Expr::Str("*.*".to_string());
+            let mask = args.first().unwrap_or(&default);
+            cg_value::cg_value(mask,env,sigs,strs,out,target);
+            out.push_str("    sub $64, %rsp\n    mov %rax, (%rsp)\n    mov %rdx, 8(%rsp)\n");
+            if let Some(attr)=args.get(1) {
+                cg_value::cg_value(attr,env,sigs,strs,out,target);
+                out.push_str("    mov %rax, 32(%rsp)\n    mov %rdx, %rcx\n    mov %rax, %rdx\n");
+            } else { out.push_str("    xor %edx, %edx\n    xor %ecx, %ecx\n"); }
+            out.push_str("    mov (%rsp), %rdi\n    mov 8(%rsp), %rsi\n    call hbc_fileio_directory\n    mov %rax, 16(%rsp)\n    mov %rdx, 24(%rsp)\n");
+            if let Some(attr)=args.get(1) { if expr_ty::expr_ty(attr,env,sigs)==Ty::StrOwn && !matches!(attr,Expr::Var(_)) { out.push_str("    mov 32(%rsp), %rdi\n    call hbc_freestr\n"); } }
+            if expr_ty::expr_ty(mask,env,sigs)==Ty::StrOwn && !matches!(mask,Expr::Var(_)) { out.push_str("    mov (%rsp), %rdi\n    call hbc_freestr\n"); }
+            out.push_str("    mov 16(%rsp), %rax\n    mov 24(%rsp), %rdx\n    add $64, %rsp\n");
+        },
+        "dbstruct" => {
+            out.push_str("    lea hbc_alloc(%rip), %rdi\n    lea hbc_strcpy(%rip), %rsi\n    call hrdbf_app_dbstruct\n    mov -8(%rax), %rdx\n");
+        },
+        "rddsetdefault"|"dbsetdriver" => {
+            // Return a fresh owned string even when used as a setter.
+            // The RDD receives a borrowed string pair; free temporary input
+            // only after the RDD copies the prior default.
+            out.push_str("    sub $16, %rsp\n");
+            if let Some(a)=args.first().filter(|a| !matches!(a,Expr::Nil)) {
+                cg_value::cg_value(a,env,sigs,strs,out,target);
+                out.push_str("    mov %rax, (%rsp)\n    mov %rax, %rdi\n    mov %rdx, %rsi\n");
+            }else{out.push_str("    xor %edi, %edi\n    xor %esi, %esi\n");}
+            out.push_str("    lea hbc_strcpy(%rip), %rdx\n    call hrdbf_app_rdddefault\n    mov %rax, 8(%rsp)\n");
+            if args.first().is_some_and(|a| expr_ty::expr_ty(a,env,sigs)==Ty::StrOwn && !matches!(a,Expr::Var(_))) {
+                out.push_str("    mov (%rsp), %rdi\n    call hbc_freestr\n");
+            }
+            out.push_str("    mov 8(%rsp), %rax\n    mov -8(%rax), %rdx\n    add $16, %rsp\n");
+        },
+        "rddlist" => {
+            if args.is_empty(){out.push_str("    mov $-1, %rdi\n");}
+            else {
+                cg_value::cg_value(&args[0],env,sigs,strs,out,target);
+                out.push_str("    test %rax, %rax\n    jl hbc_type_error\n    mov %rax, %rdi\n");
+            }
+            out.push_str("    lea hbc_alloc(%rip), %rsi\n    lea hbc_strcpy(%rip), %rdx\n    call hrdbf_app_rddlist\n    mov -8(%rax), %rdx\n");
+        },
+        "dbrelation"|"dbrselect" => {
+            cg_value::cg_value(&args[0],env,sigs,strs,out,target);
+            out.push_str("    mov %rax, %rsi\n");
+            out.push_str(if id=="dbrelation"{"    xor %edi, %edi\n"}else{"    mov $1, %edi\n"});
+            out.push_str("    lea hbc_strcpy(%rip), %rdx\n    call hrdbf_app_relmeta\n");
+            if id=="dbrelation"{out.push_str("    mov %rdx, %rax\n    mov -8(%rax), %rdx\n");}
+            else{out.push_str("    mov %rdx, %rax\n    xor %edx, %edx\n");}
+        },
+        "dbf" => {
+            out.push_str("    xor %edi, %edi\n    lea hbc_strcpy(%rip), %rsi\n    call hrdbf_app_alias\n    mov %rdx, %rax\n    mov -8(%rax), %rdx\n");
+        },
+        "header"|"lupdate" => {
+            out.push_str(if id=="header"{"    mov $3, %edi\n"}else{"    mov $4, %edi\n"});
+            out.push_str("    lea hbc_strcpy(%rip), %rsi\n    call hrdbf_app_dbinfo\n    mov %rdx, %rax\n    xor %edx, %edx\n");
+        },
+        "neterr" => {
+            if let Some(a)=args.first().filter(|a|!matches!(a,Expr::Nil)){
+                cg_value::cg_value(a,env,sigs,strs,out,target);
+                out.push_str("    mov %rax, %rdi\n");
+            }else{out.push_str("    mov $-1, %rdi\n");}
+            out.push_str("    call hrdbf_app_neterr\n    xor %edx, %edx\n");
+        },
+        "hrdbtryappend" => {
+            out.push_str("    call hrdbf_app_try_append\n    xor %edx, %edx\n");
+        },
+        "recsize" => {
+            out.push_str("    mov $7, %edi\n    lea hbc_strcpy(%rip), %rsi\n    call hrdbf_app_dbinfo\n    mov %rdx, %rax\n    xor %edx, %edx\n");
+        },
+        "dbfieldinfo"|"dbrecordinfo" => {
+            out.push_str("    sub $16, %rsp\n");
+            cg_value::cg_value(&args[0],env,sigs,strs,out,target);
+            out.push_str("    mov %rax, (%rsp)\n");
+            if let Some(a)=args.get(1).filter(|a|!matches!(a,Expr::Nil)){
+                cg_value::cg_value(a,env,sigs,strs,out,target);
+                out.push_str("    mov %rax, %rsi\n");
+            }else{out.push_str("    xor %esi, %esi\n");}
+            out.push_str(&format!("    mov (%rsp), %rdi\n    lea hbc_strcpy(%rip), %rdx\n    call hrdbf_app_{}\n    add $16, %rsp\n",if id=="dbfieldinfo"{"fieldinfo"}else{"recordinfo"}));
+        },
+        "rddinfo" => {
+            out.push_str("    sub $32, %rsp\n");
+            cg_value::cg_value(&args[0],env,sigs,strs,out,target);
+            out.push_str("    mov %rax, (%rsp)\n");
+            if let Some(a)=args.get(2).filter(|a|!matches!(a,Expr::Nil)){
+                cg_value::cg_value(a,env,sigs,strs,out,target);
+                out.push_str("    mov %rax, 8(%rsp)\n    mov %rax, %rdi\n    mov %rdx, %rsi\n    call hrdbf_app_driver_mode\n    mov %rax, 16(%rsp)\n");
+                if expr_ty::expr_ty(a,env,sigs)==Ty::StrOwn&&!matches!(a,Expr::Var(_)){
+                    out.push_str("    mov 8(%rsp), %rdi\n    call hbc_freestr\n");
+                }
+                out.push_str("    mov 16(%rsp), %rsi\n");
+            }else{out.push_str("    mov $2, %esi\n");}
+            out.push_str("    mov (%rsp), %rdi\n    lea hbc_strcpy(%rip), %rdx\n    call hrdbf_app_rddinfo\n    add $32, %rsp\n");
+        },
+        "dbinfo"|"dbfilter"|"rddname"|"dbdriver" => {
+            if id=="dbinfo"{
+                cg_value::cg_value(&args[0],env,sigs,strs,out,target);
+                out.push_str("    test %rax, %rax\n    jl hbc_type_error\n    mov %rax, %rdi\n");
+            }else if id=="dbfilter"{out.push_str("    mov $-1, %rdi\n");}
+            else{out.push_str("    mov $-2, %rdi\n");}
+            out.push_str("    lea hbc_strcpy(%rip), %rsi\n    call hrdbf_app_dbinfo\n");
+            if id!="dbinfo"{out.push_str("    mov %rdx, %rax\n    mov -8(%rax), %rdx\n");}
+        },
+        "orddescend" if args.len()==3 => {
+            cg_value::cg_value(&args[2],env,sigs,strs,out,target);
+            out.push_str("    mov %rax, %rdi\n    call hrdbf_app_orddescend_set\n    xor %edx, %edx\n");
+        },
+        "ordkeycount" if args.len()==3 => {
+            out.push_str("    sub $32, %rsp\n");
+            cg_data_value(&args[0],env,sigs,strs,out,target);
+            out.push_str("    mov %rax, (%rsp)\n    mov %rdx, 8(%rsp)\n");
+            cg_value::cg_value(&args[2],env,sigs,strs,out,target);
+            out.push_str("    mov %rax, %rdx\n    mov (%rsp), %rdi\n    mov 8(%rsp), %rsi\n    call hrdbf_app_ordkeycount_raw\n    mov %rax, 16(%rsp)\n");
+            cg_dyn_stack_release::cg_dyn_stack_release(out,0,false);
+            out.push_str("    mov 16(%rsp), %rax\n    add $32, %rsp\n    xor %edx, %edx\n");
+        },
+        "ordkeycount" | "ordkeyno" if args.is_empty() => {
+            out.push_str(&format!("    call hrdbf_app_{}\n    xor %edx, %edx\n",id));
+        },
+        "indexkey"|"ordbagname"|"ordbagext"|"ordcount"|"dborderinfo"|"ordinfo"|"ordkey"|"ordfor"|"ordisunique"|"orddescend"|"ordkeyval"|"ordkeycount"|"ordkeyno" => {
+            if matches!(id.as_str(),"dborderinfo"|"ordinfo"){
+                cg_value::cg_value(&args[0],env,sigs,strs,out,target);
+                out.push_str("    test %rax, %rax\n    jl hbc_type_error\n    mov %rax, %rdi\n    mov $1, %esi\n    xor %edx, %edx\n    lea hbc_strcpy(%rip), %rcx\n    call hrdbf_app_ordmeta\n");
+            } else {
+                let op=match id.as_str(){"ordbagname"=>-1,"ordbagext"=>-2,"ordcount"=>-3,"indexkey"=>-4,"ordkey"=>-5,"ordfor"=>-6,"ordisunique"=>-7,"orddescend"=>-8,"ordkeyval"=>-9,"ordkeycount"=>-10,"ordkeyno"=>-11,_=>unreachable!()};
+                out.push_str("    sub $32, %rsp\n");
+                if let Some(a)=args.first(){cg_data_value(a,env,sigs,strs,out,target);}
+                else{out.push_str("    mov $1, %eax\n    xor %edx, %edx\n");}
+                out.push_str(&format!("    mov %rax, (%rsp)\n    mov %rdx, 8(%rsp)\n    mov ${}, %rdi\n    mov %rax, %rsi\n    lea hbc_strcpy(%rip), %rcx\n    call hrdbf_app_ordmeta\n    mov %rax, 16(%rsp)\n    mov %rdx, 24(%rsp)\n",op));
+                cg_dyn_stack_release::cg_dyn_stack_release(out,0,false);
+                out.push_str("    mov 16(%rsp), %rax\n    mov 24(%rsp), %rdx\n    add $32, %rsp\n");
+                if matches!(id.as_str(),"ordcount"|"ordisunique"|"orddescend"|"ordkeycount"|"ordkeyno"){out.push_str("    mov %rdx, %rax\n    xor %edx, %edx\n");}
+                else if id!="ordkeyval"{out.push_str("    mov %rdx, %rax\n    mov -8(%rax), %rdx\n");}
+            }
+        },
+        "dbusearea"|"hrdbtryusearea" => {
+            let flag=|i:usize| matches!(args.get(i),Some(Expr::Log(true))) as u64;
+            let (new,shared,readonly)=(flag(0),flag(4),flag(5));
+            let owned_temp=|a:&Expr| expr_ty::expr_ty(a,env,sigs)==Ty::StrOwn && !matches!(a,Expr::Var(_));
+            // Save evaluated driver mode, filename, alias in distinct stack
+            // slots. The global native alias staging buffer is populated
+            // immediately before open; nested filename/alias expressions
+            // cannot consume it. Each expression is evaluated once.
+            out.push_str("    sub $48, %rsp\n");
+            let driver=match &args[1]{
+                Expr::Nil=>Some(2),
+                Expr::Str(d) if d.is_empty()=>Some(2),
+                Expr::Str(d) if d.eq_ignore_ascii_case("HRVFP")=>Some(3),
+                Expr::Str(d)=>Some(if d.eq_ignore_ascii_case("DBFCDX"){1}else{0}),
+                _=>None,
+            };
+            if let Some(mode)=driver {
+                out.push_str(&format!("    movq ${mode}, 32(%rsp)\n"));
+            }else{
+                cg_value::cg_value(&args[1],env,sigs,strs,out,target);
+                out.push_str("    mov %rax, 40(%rsp)\n    mov %rax, %rdi\n    mov %rdx, %rsi\n    call hrdbf_app_driver_mode\n    mov %rax, 32(%rsp)\n");
+                if owned_temp(&args[1]){out.push_str("    mov 40(%rsp), %rdi\n    call hbc_freestr\n");}
             }
             cg_value::cg_value(&args[2],env,sigs,strs,out,target);
-            out.push_str("    sub $16, %rsp\n    mov %rax, (%rsp)\n    mov %rax, %rdi\n    mov %rdx, %rsi\n");
-            out.push_str(if matches!(args[0],Expr::Log(true)){"    mov $1, %edx\n"}else{"    xor %edx, %edx\n"});
-            out.push_str(if matches!(&args[1],Expr::Str(v) if v.eq_ignore_ascii_case("DBFCDX")){"    mov $1, %ecx\n"}else{"    xor %ecx, %ecx\n"});
-            // hrdbf_app_open mode: 0 readonly exclusive, 1 read-write
-            // exclusive, 2 readonly shared.
-            out.push_str(if matches!(&args[5],Expr::Log(false)){"    mov $1, %r8d\n"}else if matches!(&args[4],Expr::Log(true)){"    mov $2, %r8d\n"}else{"    xor %r8d, %r8d\n"});
-            out.push_str("    call hrdbf_app_open\n");
-            if expr_ty::expr_ty(&args[2],env,sigs)==Ty::StrOwn && !matches!(&args[2],Expr::Var(_)) {out.push_str("    mov (%rsp), %rdi\n    call hbc_freestr\n");}
-            out.push_str("    add $16, %rsp\n    mov $1, %eax\n    xor %edx, %edx\n");
+            out.push_str("    mov %rax, (%rsp)\n    mov %rdx, 8(%rsp)\n");
+            let alias=args.get(3).filter(|a| !matches!(a,Expr::Nil));
+            if let Some(a)=alias {
+                cg_value::cg_value(a,env,sigs,strs,out,target);
+                out.push_str("    mov %rax, 16(%rsp)\n    mov %rdx, 24(%rsp)\n");
+            }else{
+                out.push_str("    movq $0, 16(%rsp)\n    movq $0, 24(%rsp)\n");
+            }
+            let k=super::fresh_lbl();
+            if hb_rdd() {
+                // Preserve pre-B16C flags; bit 4 denotes omitted driver.
+                let fixed=new | (shared<<2) | (readonly<<3);
+                out.push_str(&format!("    mov 32(%rsp), %rdx\n    cmp $2, %rdx\n    je .Ldbuse_default{k}\n    shl $1, %rdx\n    jmp .Ldbuse_mode{k}\n.Ldbuse_default{k}:\n    mov $16, %edx\n.Ldbuse_mode{k}:\n    or ${fixed}, %edx\n    mov (%rsp), %rdi\n    mov 8(%rsp), %rsi\n    mov 16(%rsp), %rcx\n    mov 24(%rsp), %r8\n    call hrdbf_app_open6\n"));
+            }else{
+                let writable=(shared<<1)|(1-readonly);
+                out.push_str(&format!("    mov 24(%rsp), %rsi\n    test %rsi, %rsi\n    jz .Ldbuse_alias{k}\n    mov 16(%rsp), %rdi\n    call hrdbf_app_alias_stage\n.Ldbuse_alias{k}:\n    mov (%rsp), %rdi\n    mov 8(%rsp), %rsi\n    mov ${new}, %edx\n    mov 32(%rsp), %rcx\n    mov ${writable}, %r8d\n    call hrdbf_app_{}\n",if id=="hrdbtryusearea"{"try_open"}else{"open"}));
+            }
+            if id=="hrdbtryusearea"{out.push_str("    mov %rax, 32(%rsp)\n");}
+            if owned_temp(&args[2]){out.push_str("    mov (%rsp), %rdi\n    call hbc_freestr\n");}
+            if alias.is_some_and(owned_temp){out.push_str("    mov 16(%rsp), %rdi\n    call hbc_freestr\n");}
+            if id=="hrdbtryusearea"{out.push_str("    mov 32(%rsp), %rax\n    add $48, %rsp\n    xor %edx, %edx\n");}
+            else{out.push_str("    add $48, %rsp\n    mov $1, %eax\n    xor %edx, %edx\n");}
+        },
+        "@dbcreate_rows" => {
+            let k = super::fresh_lbl();
+            let win = matches!(target, Target::Windows);
+            let external = hb_rdd();
+            let Expr::Int(mode) = &args[2] else { unreachable!() };
+            let rows_ty = expr_ty::expr_ty(&args[1],env,sigs);
+            // The validated image is independent of source ownership. Save
+            // the evaluated pair, validate it, then release owned temporaries.
+            out.push_str("    sub $3312, %rsp\n");
+            cg_value::cg_value(&args[1],env,sigs,strs,out,target);
+            if rows_ty==Ty::DArrRef2 {
+                out.push_str("    mov 8(%rax), %rdx\n    mov (%rax), %rax\n");
+            }
+            let helper = if rows_ty==Ty::Dyn {"hrdbf_build_dyn_rows"} else {"hrdbf_build_rows_mode"};
+            out.push_str(&format!("    mov %rax, (%rsp)\n    mov %rdx, 8(%rsp)\n    mov %rax, %rdi\n    mov %rdx, %rsi\n    lea 64(%rsp), %rdx\n    mov ${mode}, %ecx\n    call {helper}\n    test %rax, %rax\n    jz .Ldbr_error{k}\n    mov %rax, 32(%rsp)\n"));
+            if matches!(&args[1],Expr::Call(_,_)|Expr::ArrLit(_)|Expr::Send(..)) {
+                if rows_ty==Ty::DArr2 {
+                    out.push_str("    mov (%rsp), %rdi\n    mov 8(%rsp), %rsi\n    call hbc_free2\n");
+                } else if rows_ty==Ty::Dyn && super::dyn_expr_owned::dyn_expr_owned(&args[1]) {
+                    // Registry arrays (tag 16) are GC roots, not owned
+                    // buffers. An owned tag-8 result requires deep release.
+                    out.push_str(&format!("    cmpq $8, (%rsp)\n    jne .Ldbr_keep{k}\n    mov 8(%rsp), %rdi\n    mov -8(%rdi), %rsi\n    call hbc_dfree\n.Ldbr_keep{k}:\n"));
+                }
+            }
+            cg_value::cg_value(&args[0],env,sigs,strs,out,target);
+            out.push_str("    mov %rax, 16(%rsp)\n    mov %rax, %rdi\n    mov %rdx, %rsi\n");
+            if external {
+                out.push_str(&format!("    lea 64(%rsp), %rdx\n    mov 32(%rsp), %rcx\n    mov ${mode}, %r8d\n    call hrdbf_app_create_rows_rdd_mode\n"));
+            } else if win {
+                out.push_str("    lea 64(%rsp), %rdx\n    mov 32(%rsp), %rcx\n    call hrdbf_app_createwin_path\n");
+            } else {
+                out.push_str(&format!(r#"    test %rsi, %rsi
+    jz .Ldbr_error{k}
+    cmp $258, %rsi
+    ja .Ldbr_error{k}
+    xor %ecx, %ecx
+.Ldbr_path{k}:
+    cmpb $0, (%rdi,%rcx)
+    je .Ldbr_error{k}
+    inc %rcx
+    cmp %rsi, %rcx
+    jb .Ldbr_path{k}
+    cmpb $47, -1(%rdi,%rsi)
+    je .Ldbr_error{k}
+    lea .Ldbr_ext{k}(%rip), %rdx
+    mov $4, %ecx
+    call hbc_fnameextsetdef_linux
+    mov %rax, 40(%rsp)
+    mov %rdx, 48(%rsp)
+    call hbc_date_today
+    mov $100, %ecx
+    xor %edx, %edx
+    div %ecx
+    movb %dl, 67(%rsp)
+    xor %edx, %edx
+    div %ecx
+    movb %dl, 66(%rsp)
+    sub $1900, %eax
+    movb %al, 65(%rsp)
+    mov 40(%rsp), %rdi
+    mov 48(%rsp), %rsi
+    cmpb $131, 64(%rsp)
+    jne .Ldbr_plain{k}
+    lea 64(%rsp), %rdx
+    mov 32(%rsp), %rcx
+    call hrdbf_app_creatememo
+    mov 40(%rsp), %rdi
+    call hbc_freestr
+    jmp .Ldbr_done{k}
+.Ldbr_plain{k}:
+    mov $578, %edx
+    call hbc_fileio_open
+    mov %rax, 48(%rsp)
+    mov 40(%rsp), %rdi
+    call hbc_freestr
+    cmpq $0, 48(%rsp)
+    jl .Ldbr_error{k}
+    mov 48(%rsp), %rdi
+    lea 64(%rsp), %rsi
+    mov 32(%rsp), %rdx
+    call hbc_fileio_write
+    mov %rax, 56(%rsp)
+    mov 48(%rsp), %rdi
+    call hbc_fileio_close
+    test %eax, %eax
+    jz .Ldbr_error{k}
+    mov 56(%rsp), %rax
+    cmp 32(%rsp), %rax
+    jne .Ldbr_error{k}
+.Ldbr_done{k}:
+"#));
+            }
+            if expr_ty::expr_ty(&args[0],env,sigs)==Ty::StrOwn && !matches!(&args[0],Expr::Var(_)) {
+                out.push_str("    mov 16(%rsp), %rdi\n    call hbc_freestr\n");
+            }
+            let arg = if win && !external { "%rcx" } else { "%rdi" };
+            let fail = if external { "hrdbf_app_create_rows_fail" } else { "hrdbf_app_fail" };
+            out.push_str(&format!(r#"    jmp .Ldbr_ok{k}
+.Ldbr_error{k}:
+    lea .Ldbr_msg{k}(%rip), {arg}
+    call {fail}
+    ud2
+.Ldbr_msg{k}:
+    .ascii "dbCreate failed (field structure, path or write)"
+    .byte 10,0
+.Ldbr_ext{k}:
+    .byte 46,100,98,102
+.Ldbr_ok{k}:
+    add $3312, %rsp
+    mov $1, %eax
+    xor %edx, %edx
+"#));
+        },
+        "dbfcreatewin" => {
+            let Expr::Str(hex) = &args[1] else { unreachable!() };
+            let k = strs.len();
+            strs.push(String::new());
+            if let Expr::Str(path) = &args[0] {
+            let path_bytes = path.bytes().chain(std::iter::once(0)).map(|b| b.to_string()).collect::<Vec<_>>().join(",");
+            let bytes = (0..hex.len()).step_by(2).map(|i| u8::from_str_radix(&hex[i..i+2],16).unwrap().to_string()).collect::<Vec<_>>().join(",");
+            out.push_str(&format!("    jmp .Ldbcw_run{k}\n.Ldbcw_data{k}:\n    .byte {bytes}\n.Ldbcw_path{k}:\n    .byte {path_bytes}\n.Ldbcw_run{k}:\n    lea .Ldbcw_path{k}(%rip), %rdi\n    lea .Ldbcw_data{k}(%rip), %rsi\n    mov ${}, %edx\n    call hrdbf_app_createwin\n    xor %edx, %edx\n", hex.len()/2));
+            } else {
+                let bytes = (0..hex.len()).step_by(2).map(|i| u8::from_str_radix(&hex[i..i+2],16).unwrap().to_string()).collect::<Vec<_>>().join(",");
+                out.push_str(&format!("    jmp .Ldbcw_run{k}\n.Ldbcw_data{k}:\n    .byte {bytes}\n.Ldbcw_run{k}:\n"));
+                cg_value::cg_value(&args[0],env,sigs,strs,out,target);
+                out.push_str(&format!("    mov %rax, %rdi\n    mov %rdx, %rsi\n    lea .Ldbcw_data{k}(%rip), %rdx\n    mov ${}, %ecx\n    call hrdbf_app_createwin_path\n    xor %edx, %edx\n", hex.len()/2));
+            }
+        },
+        "dbcreateindex" => {
+            // Both string pairs remain live across argument evaluation and RDD call.
+            out.push_str("    sub $32, %rsp\n");
+            for (i,a) in args.iter().enumerate() {
+                cg_value::cg_value(a,env,sigs,strs,out,target);
+                out.push_str(&format!("    mov %rax, {}(%rsp)\n    mov %rdx, {}(%rsp)\n",i*16,i*16+8));
+            }
+            out.push_str("    mov (%rsp), %rdi\n    mov 8(%rsp), %rsi\n    mov 16(%rsp), %rdx\n    mov 24(%rsp), %rcx\n    call hrdbf_app_createindex\n");
+            for (i,a) in args.iter().enumerate() {
+                if expr_ty::expr_ty(a,env,sigs)==Ty::StrOwn && !matches!(a,Expr::Var(_)) {
+                    out.push_str(&format!("    mov {}(%rsp), %rdi\n    call hbc_freestr\n",i*16));
+                }
+            }
+            out.push_str("    add $32, %rsp\n    mov $1, %eax\n    xor %edx, %edx\n");
         },
         "dbfcreatememo" => {
             out.push_str("    sub $32, %rsp\n");
@@ -100,6 +473,16 @@ pub(crate) fn cg_dbf_result_builtin(id: &String, args: &Vec<Expr>, env: &[CgLoca
             } // The result is true on return; a failure stops with a diagnostic.
             out.push_str("    add $32, %rsp\n    mov $1, %eax\n    xor %edx, %edx\n");
         }, // end of memo table creation emission
+        "dbfindextagopts" | "dbfindexonopts" => {
+            out.push_str("    sub $48, %rsp\n");
+            for (i,a) in args.iter().enumerate(){
+                cg_value::cg_value(a,env,sigs,strs,out,target);
+                out.push_str(&format!("    mov %rax, {}(%rsp)\n    mov %rdx, {}(%rsp)\n",i*16,i*16+8));
+            }
+            out.push_str("    mov (%rsp), %rdi\n    mov 8(%rsp), %rsi\n    mov 16(%rsp), %rdx\n    mov 24(%rsp), %rcx\n    mov 32(%rsp), %r8\n    mov 40(%rsp), %r9\n");
+            out.push_str(if id=="dbfindexonopts" {"    call hrdbf_app_indexon_opts\n"} else {"    call hrdbf_app_indextag_opts\n"});
+            out.push_str("    add $48, %rsp\n    xor %edx, %edx\n");
+        },
         "dbfindexon" | "dbfindextag" => {
             // TYPES-10 INDEX ON: hrdbf_app_indexon(field ptr,len, file
             // ptr,len, descending) in the SysV order of every other
@@ -111,10 +494,10 @@ pub(crate) fn cg_dbf_result_builtin(id: &String, args: &Vec<Expr>, env: &[CgLoca
             out.push_str("    mov %rax, 16(%rsp)\n    mov %rdx, 24(%rsp)\n");
             out.push_str(if matches!(&args[2],Expr::Log(true)){"    mov $1, %eax\n"}else{"    xor %eax, %eax\n"});
             out.push_str("    mov %eax, 32(%rsp)\n    mov (%rsp), %rdi\n    mov 8(%rsp), %rsi\n    mov 16(%rsp), %rdx\n    mov 24(%rsp), %rcx\n    mov 32(%rsp), %r8d\n");
-            out.push_str(if id=="dbfindextag" {"    call hrdbf_app_indextag\n"} else {"    call hrdbf_app_indexon\n"});
+            out.push_str(if id=="dbfindextag" && matches!(&args[2],Expr::Log(true)) {"    call hrdbf_app_indextag_ex\n"} else if id=="dbfindextag" {"    call hrdbf_app_indextag\n"} else {"    call hrdbf_app_indexon\n"});
             out.push_str("    xor %edx, %edx\n    add $48, %rsp\n");
         }, // end of the dbfindexon emission
-        "ordlistadd" | "dbseek" => {
+        "ordlistadd" | "dbsetindex" | "dbseek" => {
             if id=="dbseek" && !matches!(expr_ty::expr_ty(&args[0],env,sigs),Ty::Str|Ty::StrOwn) {
                 // cg_data_value normalizes the Dyn operand to an
                 // exclusively owned cell (Var reads clone). The runtime
@@ -134,11 +517,46 @@ pub(crate) fn cg_dbf_result_builtin(id: &String, args: &Vec<Expr>, env: &[CgLoca
             out.push_str("    sub $48, %rsp\n    mov %rax, (%rsp)\n    mov %rdx, 8(%rsp)\n    movq $0, 16(%rsp)\n    movq $0, 24(%rsp)\n");
             for (i,a) in args.iter().enumerate().skip(1){cg_value::cg_value(a,env,sigs,strs,out,target);out.push_str(&format!("    mov %rax, {}(%rsp)\n",8+i*8));}
                 out.push_str("    mov (%rsp), %rdi\n    mov 8(%rsp), %rsi\n    mov 16(%rsp), %rdx\n    mov 24(%rsp), %rcx\n");
-                out.push_str(if id=="ordlistadd"{"    call hrdbf_app_order_add\n"}else{"    call hrdbf_app_seek\n"});
+                out.push_str(if id!="dbseek"{"    call hrdbf_app_order_add\n"}else{"    call hrdbf_app_seek\n"});
                 out.push_str("    mov %rax, 32(%rsp)\n");
                 if expr_ty::expr_ty(&args[0],env,sigs)==Ty::StrOwn && !matches!(&args[0],Expr::Var(_)){out.push_str("    mov (%rsp), %rdi\n    call hbc_freestr\n");}
             }
-            out.push_str("    mov 32(%rsp), %rax\n    xor %edx, %edx\n    add $48, %rsp\n");
+            if id=="dbsetindex" {out.push_str("    mov $1, %eax\n    xor %edx, %edx\n    add $48, %rsp\n");}
+            else {out.push_str("    mov 32(%rsp), %rax\n    xor %edx, %edx\n    add $48, %rsp\n");}
+        },
+        "dbselectarea" | "dbselectfn" | "fieldpos"
+            if args.len() == 1 && expr_ty::expr_ty(&args[0],env,sigs) == Ty::Dyn => {
+            // Alias() returns an owned cell. Snapshot borrowed locals through
+            // the standard scalar path before calling any work-area helper.
+            cg_data_value(&args[0],env,sigs,strs,out,target);
+            let k = super::fresh_lbl();
+            out.push_str(&format!("    sub $32, %rsp\n    mov %rax, (%rsp)\n    mov %rdx, 8(%rsp)\n    cmp $4, %al\n    je .Lwa_string{k}\n    cmp $2, %al\n    je .Lwa_string{k}\n"));
+            if id == "dbselectarea" {
+                out.push_str(&format!("    test %al, %al\n    je .Lwa_integer{k}\n    cmp $9, %al\n    je .Lwa_integer{k}\n    cmp $12, %al\n    jne .Lwa_bad{k}\n.Lwa_integer{k}:\n    call hbc_dyn_to_i64\n    mov %rax, %rdi\n    call hrdbf_app_select\n    jmp .Lwa_done{k}\n"));
+            }
+            out.push_str(&format!(".Lwa_bad{k}:\n"));
+            cg_dyn_stack_release::cg_dyn_stack_release(out,0,false);
+            out.push_str(&format!("    add $32, %rsp\n    jmp hbc_type_error\n.Lwa_string{k}:\n    test %rdx, %rdx\n    jz .Lwa_bad{k}\n    mov %rdx, %rdi\n    mov -8(%rdx), %rsi\n"));
+            match id.as_str() {
+                "dbselectarea" => out.push_str("    call hrdbf_app_select_alias\n"),
+                "dbselectfn" => out.push_str("    call hrdbf_app_alias_area\n"),
+                _ => out.push_str(&format!("    call hrdbf_app_fieldpos\n    test %rax, %rax\n    jns .Lwa_done{k}\n    xor %eax, %eax\n")),
+            }
+            out.push_str(&format!(".Lwa_done{k}:\n"));
+            if id != "dbselectarea" { out.push_str("    mov %rax, 16(%rsp)\n"); }
+            cg_dyn_stack_release::cg_dyn_stack_release(out,0,false);
+            if id == "dbselectarea" { out.push_str("    mov $1, %eax\n"); }
+            else { out.push_str("    mov 16(%rsp), %rax\n"); }
+            out.push_str("    add $32, %rsp\n    xor %edx, %edx\n");
+        },
+        "fieldpos" => {
+            cg_value::cg_value(&args[0],env,sigs,strs,out,target);
+            let k=DBF_FIELD_SITE.with(|c|{let k=c.get();c.set(k+1);k});
+            out.push_str(&format!("    sub $16, %rsp\n    mov %rax, (%rsp)\n    mov %rax, %rdi\n    mov %rdx, %rsi\n    call hrdbf_app_fieldpos\n    test %rax, %rax\n    jns .Lfieldpos_ok{}\n    xor %eax, %eax\n.Lfieldpos_ok{}:\n    mov %rax, 8(%rsp)\n",k,k));
+            if expr_ty::expr_ty(&args[0],env,sigs)==Ty::StrOwn && !matches!(&args[0],Expr::Var(_)) {
+                out.push_str("    mov (%rsp), %rdi\n    call hbc_freestr\n");
+            }
+            out.push_str("    mov 8(%rsp), %rax\n    add $16, %rsp\n    xor %edx, %edx\n");
         },
         "fieldget" | "dbskip" => {
             if args.is_empty(){out.push_str("    mov $1, %eax\n");}else{
@@ -149,15 +567,85 @@ pub(crate) fn cg_dbf_result_builtin(id: &String, args: &Vec<Expr>, env: &[CgLoca
             if id=="fieldget"{out.push_str("    lea hbc_strcpy(%rip), %rsi\n    call hrdbf_app_get\n");}
             else{out.push_str("    call hrdbf_app_skip\n    mov $1, %eax\n    xor %edx, %edx\n");}
         },
-        "dbusearea" if hb_rdd() => {
-            let flag=|e: &Expr| matches!(e, Expr::Log(true)) as u64;
-            let flags = flag(&args[0]) | ((matches!(&args[1],Expr::Str(v) if v.eq_ignore_ascii_case("DBFCDX")) as u64)<<1) | (flag(&args[4])<<2) | (flag(&args[5])<<3);
-            let alias=match &args[3] {Expr::Str(a)=>a.clone(),_=>unreachable!("checked")};
-            let ia=strs.len();strs.push(alias.clone());
-            cg_value::cg_value(&args[2],env,sigs,strs,out,target);
-            out.push_str(&format!("    sub $16, %rsp\n    mov %rax, (%rsp)\n    mov %rax, %rdi\n    mov %rdx, %rsi\n    mov ${}, %edx\n    lea .Lstr{}(%rip), %rcx\n    mov ${}, %r8d\n    call hrdbf_app_open6\n", flags, ia, alias.len()));
-            if expr_ty::expr_ty(&args[2],env,sigs)==Ty::StrOwn && !matches!(&args[2],Expr::Var(_)) {out.push_str("    mov (%rsp), %rdi\n    call hbc_freestr\n");}
-            out.push_str("    add $16, %rsp\n    mov $1, %eax\n    xor %edx, %edx\n");
+        "ordcondset" => {
+            out.push_str("    sub $48, %rsp\n");
+            if let Some(a)=args.first().filter(|a|!matches!(a,Expr::Nil)){
+                cg_value::cg_value(a,env,sigs,strs,out,target);
+            }else{out.push_str("    xor %eax, %eax\n    xor %edx, %edx\n");}
+            out.push_str("    mov %rax, (%rsp)\n    mov %rdx, 8(%rsp)\n");
+            for (i,slot) in [(10,16),(13,24)]{
+                if let Some(a)=args.get(i).filter(|a|!matches!(a,Expr::Nil)){cg_value::cg_value(a,env,sigs,strs,out,target);}
+                else{out.push_str("    xor %eax, %eax\n");}
+                out.push_str(&format!("    mov %rax, {}(%rsp)\n",slot));
+            }
+            out.push_str("    mov (%rsp), %rdi\n    mov 8(%rsp), %rsi\n    mov 16(%rsp), %rdx\n    mov 24(%rsp), %rcx\n    call hrdbf_app_ordcondset\n    mov %rax, 32(%rsp)\n");
+            if let Some(a)=args.first(){if expr_ty::expr_ty(a,env,sigs)==Ty::StrOwn&&!matches!(a,Expr::Var(_)){out.push_str("    mov (%rsp), %rdi\n    call hbc_freestr\n");}}
+            out.push_str("    mov 32(%rsp), %rax\n    add $48, %rsp\n    xor %edx, %edx\n");
+        },
+        "ordkeyadd"|"ordkeydel" => {
+            out.push_str("    sub $32, %rsp\n");
+            if let Some(a)=args.first(){cg_data_value(a,env,sigs,strs,out,target);}
+            else{out.push_str("    mov $1, %eax\n    xor %edx, %edx\n");}
+            out.push_str("    mov %rax, (%rsp)\n    mov %rdx, 8(%rsp)\n    mov %rax, %rdi\n    mov %rdx, %rsi\n");
+            out.push_str(if id=="ordkeyadd"{"    mov $1, %edx\n"}else{"    xor %edx, %edx\n"});
+            out.push_str("    call hrdbf_app_ordkeychange\n    mov %rax, 16(%rsp)\n");
+            cg_dyn_stack_release::cg_dyn_stack_release(out,0,false);
+            out.push_str("    mov 16(%rsp), %rax\n    add $32, %rsp\n    xor %edx, %edx\n");
+        },
+        "orddestroy" => {
+            out.push_str("    sub $48, %rsp\n");
+            for (i,a) in args.iter().take(2).enumerate(){
+                cg_value::cg_value(a,env,sigs,strs,out,target);
+                out.push_str(&format!("    mov %rax, {}(%rsp)\n    mov %rdx, {}(%rsp)\n",i*16,i*16+8));
+            }
+            if args.len()==1 {out.push_str("    movq $0, 16(%rsp)\n    movq $0, 24(%rsp)\n");}
+            out.push_str("    mov (%rsp), %rdi\n    mov 8(%rsp), %rsi\n    mov 16(%rsp), %rdx\n    mov 24(%rsp), %rcx\n    ");
+            out.push_str(if args.len()==3 {"    call hrdbf_app_orddestroy_last\n"}else{"    call hrdbf_app_orddestroy\n"});
+            out.push_str("    mov %rax, 32(%rsp)\n");
+            for (i,a) in args.iter().take(2).enumerate(){
+                if expr_ty::expr_ty(a,env,sigs)==Ty::StrOwn&&!matches!(a,Expr::Var(_)){out.push_str(&format!("    mov {}(%rsp), %rdi\n    call hbc_freestr\n",i*16));}
+            }
+            out.push_str("    mov 32(%rsp), %rax\n    add $48, %rsp\n    xor %edx, %edx\n");
+        },
+        "ordskipunique" => {
+            if args.is_empty(){out.push_str("    mov $1, %rax\n");}
+            else {cg_value::cg_value(&args[0],env,sigs,strs,out,target);}
+            out.push_str("    mov %rax, %rdi\n    call hrdbf_app_ordskipunique\n    xor %edx, %edx\n");
+        },
+        "ordkeygoto" => {
+            cg_value::cg_value(&args[0],env,sigs,strs,out,target);
+            out.push_str("    mov %rax, %rdi\n    call hrdbf_app_ordkeygoto\n    xor %edx, %edx\n");
+        },
+        "ordname" => {
+            if args.is_empty() {out.push_str("    xor %edi, %edi\n");}
+            else {cg_value::cg_value(&args[0],env,sigs,strs,out,target);out.push_str("    mov %rax, %rdi\n");}
+            out.push_str("    lea hbc_strcpy(%rip), %rsi\n    call hrdbf_app_ordname\n    mov %rdx, %rax\n    mov -8(%rax), %rdx\n");
+        },
+        "ordnumber" | "indexord" => {
+            if args.is_empty(){out.push_str("    xor %edi, %edi\n    xor %esi, %esi\n    call hrdbf_app_ordnumber\n    xor %edx, %edx\n");}
+            else {
+                cg_value::cg_value(&args[0],env,sigs,strs,out,target);
+                out.push_str("    sub $16, %rsp\n    mov %rax, (%rsp)\n    mov %rax, %rdi\n    mov %rdx, %rsi\n    call hrdbf_app_ordnumber\n    mov %rax, 8(%rsp)\n");
+                if expr_ty::expr_ty(&args[0],env,sigs)==Ty::StrOwn && !matches!(&args[0],Expr::Var(_)){out.push_str("    mov (%rsp), %rdi\n    call hbc_freestr\n");}
+                out.push_str("    mov 8(%rsp), %rax\n    add $16, %rsp\n    xor %edx, %edx\n");
+            }
+        },
+        "ordscope" => {
+            out.push_str("    sub $48, %rsp\n");
+            cg_value::cg_value(&args[0],env,sigs,strs,out,target);
+            out.push_str("    mov %rax, 16(%rsp)\n");
+            if let Some(a)=args.get(1){cg_data_value(a,env,sigs,strs,out,target);}
+            else {out.push_str("    mov $1, %eax\n    xor %edx, %edx\n");}
+            out.push_str(&format!("    mov %rax, (%rsp)\n    mov %rdx, 8(%rsp)\n    mov 16(%rsp), %rdi\n    mov ${}, %esi\n    mov %rax, %rdx\n    mov 8(%rsp), %rcx\n    lea hbc_strcpy(%rip), %r8\n    call hrdbf_app_ordscope\n    mov %rax, 24(%rsp)\n    mov %rdx, 32(%rsp)\n",if args.len()==2{1}else{0}));
+            cg_dyn_stack_release::cg_dyn_stack_release(out,0,false);
+            out.push_str("    mov 24(%rsp), %rax\n    mov 32(%rsp), %rdx\n    add $48, %rsp\n");
+        },
+        "dbpack" | "__dbpack" | "dbzap" | "__dbzap" | "ordlistrebuild" | "dbreindex" => {
+            let op=match id.as_str() {"dbpack" | "__dbpack"=>"pack","dbzap" | "__dbzap"=>"zap",_=>"reindex"};
+            out.push_str(&format!("    call hrdbf_app_{}\n    mov $1, %eax\n    xor %edx, %edx\n",op));
+        },
+        "dbcommitall" => {
+            out.push_str("    call hrdbf_app_commit_all\n    mov $1, %eax\n    xor %edx, %edx\n");
         },
         "dbappend" | "dbcommit" | "dbdelete" | "dbrecall" => {
             out.push_str(&format!("    call hrdbf_app_{}\n    mov $1, %eax\n    xor %edx, %edx\n", match id.as_str() {"dbappend"=>"append","dbcommit"=>"commit","dbdelete"=>"delete",_=>"recall"}));
@@ -174,7 +662,24 @@ pub(crate) fn cg_dbf_result_builtin(id: &String, args: &Vec<Expr>, env: &[CgLoca
             let k=DBF_FIELD_SITE.with(|c|{let k=c.get();c.set(k+1);k});
             out.push_str(&format!("    sub $32, %rsp\n    lea .Lstr{}(%rip), %rdi\n    mov ${}, %esi\n    call hrdbf_app_alias_enter\n    test %rax, %rax\n    jnz .Ldbfaexpr_in{}\n    lea .Lstr{}(%rip), %rdi\n    mov ${}, %esi\n    call hrm_fail\n.Ldbfaexpr_in{}:\n    mov %rax, (%rsp)\n",ial,alias.len(),k,ia,alias_msg.len(),k));
             cg_data_value(&args[1],env,sigs,strs,out,target);
-            out.push_str("    mov %rax, 8(%rsp)\n    mov %rdx, 16(%rsp)\n    mov (%rsp), %rdi\n    call hrdbf_app_select\n    mov 8(%rsp), %rax\n    mov 16(%rsp), %rdx\n    add $32, %rsp\n");
+            out.push_str("    mov %rax, 8(%rsp)\n    mov %rdx, 16(%rsp)\n    mov (%rsp), %rdi\n");
+            // The external RDD seam restores the saved Harbour workarea.
+            out.push_str(if hb_rdd() { "    call hrdbf_app_area_restore\n" } else { "    call hrdbf_app_select\n" });
+            out.push_str("    mov 8(%rsp), %rax\n    mov 16(%rsp), %rdx\n    add $32, %rsp\n");
+        },
+        "dbselectarea" => {
+            let ty=expr_ty::expr_ty(&args[0],env,sigs);
+            cg_value::cg_value(&args[0],env,sigs,strs,out,target);
+            if ty==Ty::I64 {
+                out.push_str("    mov %rax, %rdi\n    call hrdbf_app_select\n");
+            } else {
+                out.push_str("    sub $16, %rsp\n    mov %rax, (%rsp)\n    mov %rax, %rdi\n    mov %rdx, %rsi\n    call hrdbf_app_select_alias\n");
+                if ty==Ty::StrOwn && !matches!(&args[0],Expr::Var(_)) {
+                    out.push_str("    mov (%rsp), %rdi\n    call hbc_freestr\n");
+                }
+                out.push_str("    add $16, %rsp\n");
+            }
+            out.push_str("    mov $1, %eax\n    xor %edx, %edx\n");
         },
         "dbselect" => {
             cg_value::cg_value(&args[0],env,sigs,strs,out,target);
@@ -201,6 +706,71 @@ pub(crate) fn cg_dbf_result_builtin(id: &String, args: &Vec<Expr>, env: &[CgLoca
             else { cg_value::cg_value(&args[0],env,sigs,strs,out,target); out.push_str("    mov %rax, %rdi\n"); }
             out.push_str("    lea hbc_strcpy(%rip), %rsi\n    call hrdbf_app_alias\n");
         },
+        "dbsetfilter" if matches!(args.first(),Some(Expr::BlockLit(..))) => {
+            let Expr::BlockLit(bid,..)=&args[0] else {unreachable!()};
+            if let Some(Expr::Str(text))=args.get(1){
+                let k=strs.len();strs.push(text.clone());
+                out.push_str(&format!("    lea hbc_blk_{}(%rip), %rdi\n    lea .Lstr{}(%rip), %rsi\n    mov ${}, %edx\n    call hrdbf_app_filter_block_text\n    xor %edx, %edx\n",bid,k,text.len()));
+            }else{
+                out.push_str(&format!("    lea hbc_blk_{}(%rip), %rdi\n    call hrdbf_app_filter_block\n    xor %edx, %edx\n",bid));
+            }
+        },
+        "dbeval" => {
+            out.push_str("    sub $48, %rsp\n");
+            for i in 0..6 {
+                match args.get(i) {
+                    Some(Expr::BlockLit(bid,..)) => out.push_str(&format!("    lea hbc_blk_{}(%rip), %rax\n",bid)),
+                    None | Some(Expr::Nil) => out.push_str(if i==3 || i==4 {"    mov $-1, %rax\n"}else{"    xor %eax, %eax\n"}),
+                    Some(a) => cg_value::cg_value(a,env,sigs,strs,out,target),
+                }
+                out.push_str(&format!("    mov %rax, {}(%rsp)\n",i*8));
+            }
+            out.push_str("    mov (%rsp), %rdi\n    mov 8(%rsp), %rsi\n    mov 16(%rsp), %rdx\n    mov 24(%rsp), %rcx\n    mov 32(%rsp), %r8\n    mov 40(%rsp), %r9\n    call hrdbf_app_eval\n    add $48, %rsp\n    mov $1, %eax\n    xor %edx, %edx\n");
+        },
+        "dbsetfilter" | "dbsetrelation" | "dbaddrelation" => {
+            let relation=id!="dbsetfilter";
+            out.push_str("    sub $32, %rsp\n");
+            for (i,a) in args.iter().enumerate(){
+                cg_value::cg_value(a,env,sigs,strs,out,target);
+                out.push_str(&format!("    mov %rax, {}(%rsp)\n    mov %rdx, {}(%rsp)\n",i*16,i*16+8));
+            }
+            if relation{
+                out.push_str("    mov 16(%rsp), %rdi\n    mov 24(%rsp), %rsi\n    mov (%rsp), %rdx\n    mov 8(%rsp), %rcx\n");
+                out.push_str(if id=="dbaddrelation" {"    call hrdbf_app_relation_add\n"}else{"    call hrdbf_app_relation\n"});
+            }else{out.push_str("    mov (%rsp), %rdi\n    mov 8(%rsp), %rsi\n    call hrdbf_app_filter\n");}
+            for (i,a) in args.iter().enumerate(){
+                if expr_ty::expr_ty(a,env,sigs)==Ty::StrOwn && !matches!(a,Expr::Var(_)){
+                    out.push_str(&format!("    mov {}(%rsp), %rdi\n    call hbc_freestr\n",i*16));
+                }
+            }
+            out.push_str("    add $32, %rsp\n    mov $1, %eax\n    xor %edx, %edx\n");
+        },
+        "dbclearfilter" | "dbclearrelation" => {
+            out.push_str("    xor %edi, %edi\n    xor %esi, %esi\n");
+            if id=="dbclearrelation"{out.push_str("    xor %edx, %edx\n    xor %ecx, %ecx\n    call hrdbf_app_relation\n");}
+            else{out.push_str("    call hrdbf_app_filter\n");}
+            out.push_str("    xor %edx, %edx\n");
+        },
+        "dbrefresh" => {
+            out.push_str("    call hrdbf_app_refresh\n    xor %edx, %edx\n");
+        },
+        "dbrlock" | "dbrunlock" => {
+            cg_value::cg_value(&args[0],env,sigs,strs,out,target);
+            out.push_str("    mov %rax, %rdi\n");
+            if id=="dbrlock" {out.push_str("    call hrdbf_app_rlock_at\n    xor %edx, %edx\n");}
+            else {out.push_str("    call hrdbf_app_runlock_at\n    mov $1, %eax\n    xor %edx, %edx\n");}
+        },
+        "dbrlocklist" => {
+            out.push_str("    lea hbc_alloc(%rip), %rdi\n    call hrdbf_app_rlock_list\n    mov -8(%rax), %rdx\n");
+        },
+        "rlock" | "flock" => {
+            out.push_str(if id=="rlock" {"    call hrdbf_app_rlock\n"}else{"    call hrdbf_app_flock\n"});
+            out.push_str("    xor %edx, %edx\n");
+        },
+        "dbunlock" | "dbunlockall" => {
+            out.push_str(if id=="dbunlock" {"    call hrdbf_app_unlock\n"}else{"    call hrdbf_app_unlock_all\n"});
+            out.push_str("    mov $1, %eax\n    xor %edx, %edx\n");
+        },
         "dbgoto" => {
             cg_value::cg_value(&args[0],env,sigs,strs,out,target);
             out.push_str("    mov %rax, %rdi\n    call hrdbf_app_goto\n    mov $1, %eax\n    xor %edx, %edx\n");
@@ -218,14 +788,25 @@ pub(crate) fn cg_dbf_result_builtin(id: &String, args: &Vec<Expr>, env: &[CgLoca
             out.push_str("    add $32, %rsp\n    mov $1, %eax\n    xor %edx, %edx\n");
         },
         "ordcreate" => {
-            let mut ix=Vec::new();
-            for a in args.iter() { let v=match a {Expr::Str(v)=>v.clone(),_=>unreachable!("checked")}; ix.push((strs.len(),v.len())); strs.push(v); }
-            out.push_str(&format!("    lea .Lstr{}(%rip), %rdi\n    mov ${}, %esi\n    lea .Lstr{}(%rip), %rdx\n    mov ${}, %ecx\n    lea .Lstr{}(%rip), %r8\n    mov ${}, %r9d\n    call hrdbf_app_ordcreate\n    mov $1, %eax\n    xor %edx, %edx\n", ix[0].0, ix[0].1, ix[1].0, ix[1].1, ix[2].0, ix[2].1));
+            out.push_str("    sub $48, %rsp\n");
+            for (i,a) in args.iter().take(3).enumerate() {
+                cg_value::cg_value(a,env,sigs,strs,out,target);
+                out.push_str(&format!("    mov %rax, {}(%rsp)\n    mov %rdx, {}(%rsp)\n",i*16,i*16+8));
+            }
+            out.push_str("    mov (%rsp), %rdi\n    mov 8(%rsp), %rsi\n    mov 16(%rsp), %rdx\n    mov 24(%rsp), %rcx\n    mov 32(%rsp), %r8\n    mov 40(%rsp), %r9\n    ");
+            out.push_str(if args.len()==4 {"    call hrdbf_app_ordcreate_replace\n"}else{"    call hrdbf_app_ordcreate\n"});
+            for (i,a) in args.iter().take(3).enumerate() {
+                if expr_ty::expr_ty(a,env,sigs)==Ty::StrOwn && !matches!(a,Expr::Var(_)) {
+                    out.push_str(&format!("    mov {}(%rsp), %rdi\n    call hbc_freestr\n",i*16));
+                }
+            }
+            out.push_str("    add $48, %rsp\n    mov $1, %eax\n    xor %edx, %edx\n");
         },
         "ordsetfocus" => {
-            let v=match &args[0] {Expr::Str(v)=>v.clone(),_=>unreachable!("checked")};
-            let it=strs.len();strs.push(v.clone());
-            out.push_str(&format!("    lea .Lstr{}(%rip), %rdi\n    mov ${}, %esi\n    lea hbc_strcpy(%rip), %rdx\n    call hrdbf_app_ordsetfocus\n", it, v.len()));
+            cg_value::cg_value(&args[0],env,sigs,strs,out,target);
+            out.push_str("    sub $32, %rsp\n    mov %rax, (%rsp)\n    mov %rax, %rdi\n    mov %rdx, %rsi\n    lea hbc_strcpy(%rip), %rdx\n    call hrdbf_app_ordsetfocus\n    mov %rax, 8(%rsp)\n    mov %rdx, 16(%rsp)\n");
+            if expr_ty::expr_ty(&args[0],env,sigs)==Ty::StrOwn && !matches!(&args[0],Expr::Var(_)) {out.push_str("    mov (%rsp), %rdi\n    call hbc_freestr\n");}
+            out.push_str("    mov 8(%rsp), %rax\n    mov 16(%rsp), %rdx\n    add $32, %rsp\n");
         },
         "dbffieldput" if hb_rdd() => {
             // ALIAS->NAME := e / FIELD->NAME := e (flag only): the value as an
@@ -324,10 +905,17 @@ pub(crate) fn cg_dbf_result_builtin(id: &String, args: &Vec<Expr>, env: &[CgLoca
                 if enter { out.push_str("    mov %rax, 8(%rsp)\n    mov %rdx, 16(%rsp)\n    mov (%rsp), %rdi\n    call hrdbf_app_select\n    mov 8(%rsp), %rax\n    mov 16(%rsp), %rdx\n    add $32, %rsp\n"); }
             }
         },
+        "reccount" if matches!(target, Target::Windows) && !hb_rdd() => {
+            // The shipped PE DBF blob predates the RecCount export.
+            // Used() is safe with no open area. LastRec() has the same
+            // physical count when the current area is open.
+            let k=DBF_FIELD_SITE.with(|c|{let k=c.get();c.set(k+1);k});
+            out.push_str(&format!("    call hrdbf_app_used\n    test %rax, %rax\n    jz .Ldbfrec_count_done{}\n    call hrdbf_app_lastrec\n.Ldbfrec_count_done{}:\n", k,k));
+        },
         _ => {
-            let helper=match id.as_str(){"dbclosearea"=>"close","dbgotop"=>"top","dbgobottom"=>"bottom","ordlistclear"=>"order_clear","found"=>"found","recno"=>"recno","lastrec"=>"lastrec","reccount"=>"reccount","fcount"=>"fcount","bof"=>"bof","eof"=>"eof","deleted"=>"deleted",_=>unreachable!()};
+            let helper=match id.as_str(){"dbclosearea"=>"close","dbgotop"=>"top","dbgobottom"=>"bottom","ordlistclear"|"dbclearindex"=>"order_clear","found"=>"found","recno"=>"recno","lastrec"=>"lastrec","reccount"=>"reccount","fcount"=>"fcount","bof"=>"bof","eof"=>"eof","deleted"=>"deleted",_=>unreachable!()};
             out.push_str(&format!("    call hrdbf_app_{}\n",helper));
-            if matches!(id.as_str(),"dbclosearea"|"dbgotop"|"dbgobottom"|"ordlistclear"){out.push_str("    mov $1, %eax\n    xor %edx, %edx\n");}
+            if matches!(id.as_str(),"dbclosearea"|"dbgotop"|"dbgobottom"|"ordlistclear"|"dbclearindex"){out.push_str("    mov $1, %eax\n    xor %edx, %edx\n");}
         }
     }
 }

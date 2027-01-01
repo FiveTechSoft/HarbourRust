@@ -34,12 +34,21 @@ PY
     )
     echo "PASS $item matches oracle stdout and DBF bytes (live header date checked)"
 done
-for item in number call rows; do
+for item in number call; do
     if timeout 20 "$H" "$D/$item.prg" "$T/run-$item" </dev/null >"$T/$item.log" 2>&1; then
         echo "FAIL $item compiled"; exit 1
     fi
 done
 grep -Fq 'hb_FNameExtSetDef requires typed strings' "$T/number.log"
 grep -Fq 'dbCreate file name requires a literal, a string variable or their concatenation' "$T/call.log"
-grep -Fq 'dbCreate takes a file name and a literal array' "$T/rows.log"
+(
+    cd "$T"
+    "$H" "$D/rows.prg" runrows
+    ./runrows
+    python3 - <<'PY'
+from pathlib import Path
+b=Path("sample.dbf").read_bytes()
+assert len(b)==67 and b[32:36]==b"NAME" and b[43]==67 and b[48]==6 and b[-3:]==bytes([13,0,26])
+PY
+)
 echo 'ALL GREEN'

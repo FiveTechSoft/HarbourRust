@@ -46,7 +46,7 @@ pub(super) fn classify(fs: &[Func], sigs: &[Sig], bp: &std::collections::HashMap
             Ty::DArrS=>Some("string-array"), Ty::DArrDyn=>Some("mixed-array"),
             Ty::Hash=>Some("hash"),Ty::AView=>Some("aview"),
             Ty::Dyn|Ty::RefDyn=>Some("unproven-dyn"),
-            Ty::Obj(_)=>Some("object"), Ty::RefI64|Ty::RefStrOwn=>Some("unproven-reference"),
+            Ty::Obj(_)|Ty::DArrObj(_)=>Some("object"), Ty::RefI64|Ty::RefStrOwn=>Some("unproven-reference"),
         };
         if let Some(r)=reason { if !reasons.contains(&r) { reasons.push(r); } }
     }

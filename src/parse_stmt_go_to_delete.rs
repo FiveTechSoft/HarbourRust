@@ -95,8 +95,219 @@ use super::{
     Stmt, Tok, DYN_SEND_LINUX,
 };
 
+// V0057: parse top-level options in native text transfer commands. Nested
+// expressions are never split on clause words; preserve plain DBF APPEND.
+fn native_transfer(toks:&[Tok],n:usize,import:bool)->Result<Expr,String>{
+    fn clause(t:&Tok)->Option<usize>{
+        match t {
+            Tok::KwFor=>Some(2), Tok::KwWhile=>Some(3), Tok::KwNext=>Some(4),
+            Tok::Ident(w)=>match w.to_ascii_lowercase().as_str(){
+                "delimited"|"sdf"=>Some(0),"fields"=>Some(1),"record"=>Some(5),"rest"=>Some(6),_=>None},
+            _=>None
+        }
+    }
+    let err=|msg:&str|format!("line {}: {} {}",n,if import{"APPEND FROM"}else{"COPY TO"},msg);
+    let mut d=0i32; let mut path=Vec::new();
+    let mut parts:[Option<Vec<Tok>>;7]=Default::default();
+    let mut active=None;
+    // Path must be a literal, identifier, or parenthesized expression. Take
+    // its first token before recognizing clause words (bare 'fields' etc.).
+    for (i,t) in toks.iter().enumerate(){
+        if i>0&&d==0 {
+            if let Some(k)=clause(t){
+                if parts[k].is_some(){return Err(err("duplicate transfer clause"));}
+                parts[k]=Some(if k==0{vec![t.clone()]}else{vec![]}); active=Some(k); continue;
+            }
+        }
+        match t{Tok::LParen|Tok::LBrace|Tok::LBracket=>d+=1,Tok::RParen|Tok::RBrace|Tok::RBracket=>d-=1,_=>{}}
+        if d<0{return Err(err("unbalanced transfer expression"));}
+        if let Some(k)=active {parts[k].as_mut().unwrap().push(t.clone());}else{path.push(t.clone());}
+    }
+    if d!=0{return Err(err("unbalanced transfer expression"));}
+    let path=match path.as_slice(){
+        [Tok::Str(v)]|[Tok::Ident(v)]=>Expr::Str(v.clone()),
+        rest if matches!(rest.first(),Some(Tok::LParen))&&matches!(rest.last(),Some(Tok::RParen))=>parse_expr_tokens(rest.to_vec(),n)?,
+        _=>return Err(err("requires quoted path, bare stem or parenthesized expression"))
+    };
+    let Some(fmt)=parts[0].as_ref() else {
+        if import&&parts[1..].iter().all(Option::is_none){return Ok(Expr::Call("__hrdbappendfrom".into(),vec![path]));}
+        return Err(err("V0057 clauses require DELIMITED or SDF"));
+    };
+    let [Tok::Ident(format)]=fmt.as_slice() else{return Err(err("DELIMITED/SDF options unsupported"));};
+    let sdf=format.eq_ignore_ascii_case("sdf");
+    if parts[1..].iter().all(Option::is_none){
+        return Ok(Expr::Call(match (import,sdf){(false,false)=>"__hrdbexportcsv",(false,true)=>"__hrdbexportsdf",(true,false)=>"__hrdbimportcsv",(true,true)=>"__hrdbimportsdf"}.into(),vec![path]));
+    }
+    let mut fields=Vec::new();
+    if let Some(xs)=parts[1].as_ref(){
+        if xs.is_empty()||xs.len()%2==0{return Err(err("FIELDS expects comma-separated identifiers"));}
+        for (i,t) in xs.iter().enumerate(){
+            match (i%2,t){
+                (0,Tok::Ident(w))=>{let w=w.to_ascii_uppercase();if fields.contains(&w){return Err(err("duplicate FIELDS name"));}fields.push(w);},
+                (1,Tok::Comma)=>{},
+                _=>return Err(err("FIELDS expects comma-separated identifiers"))
+            }
+        }
+    }
+    let predicate=|k:usize|->Result<Expr,String>{
+        let Some(x)=parts[k].as_ref() else{return Ok(Expr::Nil);};
+        if x.is_empty(){return Err(err("predicate is empty"));}
+        let mut block=vec![Tok::LBrace,Tok::Pipe,Tok::Pipe];block.extend_from_slice(x);block.push(Tok::RBrace);
+        parse_expr_tokens(block,n)
+    };
+    if parts[4..].iter().filter(|p|p.is_some()).count()>1{return Err(err("NEXT, RECORD and REST are mutually exclusive"));}
+    if parts[5].is_some()&&parts[3].is_some(){return Err(err("RECORD with WHILE is unsupported"));}
+    let (scope,count)=if let Some(x)=parts[4].as_ref(){(1,parse_expr_tokens(x.clone(),n)?)}else if let Some(x)=parts[5].as_ref(){(2,parse_expr_tokens(x.clone(),n)?)}else if let Some(x)=parts[6].as_ref(){if !x.is_empty(){return Err(err("REST takes no argument"));}(3,Expr::Int("0".into()))}else{(0,Expr::Int("0".into()))};
+    Ok(Expr::Call(if import{"__hrdbimporttextscope"}else{"__hrdbexporttextscope"}.into(),vec![path,Expr::Str(fields.join(",")),predicate(2)?,predicate(3)?,Expr::Int(scope.to_string()),count,Expr::Int((sdf as u8).to_string())]))
+}
+
+// Serialize the explicitly bounded fixed-width expression for the native index codec.
+// Runtime validates field types, function arity, and final key width.
+fn native_index_key(toks:&[Tok],n:usize)->Result<String,String>{
+    let mut key=String::new();
+    let mut word=false;
+    for t in toks {
+        let next_word=matches!(t,Tok::Ident(_)|Tok::Int(_));
+        if word&&next_word{return Err(format!("line {}: adjacent index key operands",n));}
+        word=next_word;
+        let part=match t {
+            Tok::Ident(w)=>w.to_ascii_uppercase(), Tok::Int(w)=>w.clone(),
+            Tok::Plus=>"+".into(), Tok::LParen=>"(".into(), Tok::RParen=>")".into(),
+            Tok::Comma=>",".into(),
+            _=>return Err(format!("line {}: unsupported native index key token",n)),
+        };
+        key.push_str(&part);
+    }
+    if key.is_empty()||key.len()>200{return Err(format!("line {}: invalid native index key length",n));}
+    Ok(key)
+}
+
+// Shared grammar for native INDEX ON TAG and TO clauses.
+fn native_index_options(toks:&[Tok],n:usize,mut k:usize)->Result<(bool,bool,String),String>{
+    let (mut desc,mut unique,mut filter)=(false,false,String::new());
+    while k<toks.len() {
+        match &toks[k] {
+            Tok::Ident(w) if w.eq_ignore_ascii_case("descending") && !desc => {desc=true;k+=1;}
+            Tok::Ident(w) if w.eq_ignore_ascii_case("unique") && !unique => {unique=true;k+=1;}
+            Tok::KwFor if filter.is_empty() => {
+                k+=1;
+                let (mut depth,mut operand)=(0usize,true);
+                while k<toks.len() {
+                    if depth==0&&!operand&&matches!(&toks[k],Tok::Ident(w) if w.eq_ignore_ascii_case("descending")||w.eq_ignore_ascii_case("unique")) {break;}
+                    let piece=match &toks[k] {
+                        Tok::Ident(w) => w.to_ascii_uppercase(),
+                        Tok::LogT => ".T.".into(), Tok::LogF => ".F.".into(),
+                        Tok::LogAnd => ".AND.".into(), Tok::LogOr => ".OR.".into(),
+                        Tok::LogNot => ".NOT.".into(),
+                        Tok::Int(v)|Tok::Float(v,_)=>v.clone(),
+                        Tok::Eq=>"=".into(),Tok::EqEq=>"==".into(),Tok::Ne=>"<>".into(),
+                        Tok::Lt=>"<".into(),Tok::Le=>"<=".into(),Tok::Gt=>">".into(),Tok::Ge=>">=".into(),
+                        Tok::Minus=>"-".into(),Tok::Plus=>"+".into(),
+                        Tok::Str(v) if v.bytes().all(|b|(32..=126).contains(&b))&&!v.contains('"')=>format!("\"{}\"",v),
+                        Tok::LParen => "(".into(), Tok::RParen => ")".into(),
+                        _ => return Err(format!("line {}: unsupported INDEX FOR token",n)),
+                    };
+                    match &toks[k] {
+                        Tok::LParen => {depth+=1;operand=true;}
+                        Tok::RParen => {if depth==0{return Err(format!("line {}: unmatched INDEX FOR parenthesis",n));}depth-=1;operand=false;}
+                        Tok::LogAnd|Tok::LogOr|Tok::LogNot|Tok::Eq|Tok::EqEq|Tok::Ne|Tok::Lt|Tok::Le|Tok::Gt|Tok::Ge|Tok::Minus|Tok::Plus => operand=true,
+                        _=>operand=false,
+                    }
+                    if !filter.is_empty(){filter.push(' ');}
+                    filter.push_str(&piece);k+=1;
+                }
+                if filter.is_empty()||filter.len()>200||depth!=0||operand{return Err(format!("line {}: INDEX FOR requires a bounded boolean expression",n));}
+            }
+            _ => return Err(format!("line {}: unsupported or repeated INDEX clause",n)),
+        }
+    }
+    Ok((desc,unique,filter))
+}
+
+// B12C: split command operands at top-level commas only. Nested function,
+// array and parenthesized expressions are parsed by the normal expression parser.
+fn dbf_command_operands(toks: &[Tok], n: usize) -> Result<Vec<&[Tok]>, String> {
+    let mut stack = Vec::new();
+    let mut operands = Vec::new();
+    let mut start = 0;
+    for (i, tok) in toks.iter().enumerate() {
+        match tok {
+            Tok::LParen => stack.push(Tok::RParen),
+            Tok::LBracket => stack.push(Tok::RBracket),
+            Tok::LBrace => stack.push(Tok::RBrace),
+            Tok::RParen | Tok::RBracket | Tok::RBrace => {
+                if stack.pop().as_ref() != Some(tok) {
+                    return Err(format!("line {}: mismatched DBF command delimiter", n));
+                }
+            }
+            Tok::Comma if stack.is_empty() => {
+                operands.push(&toks[start..i]);
+                start = i + 1;
+            }
+            _ => {}
+        }
+    }
+    if !stack.is_empty() {
+        return Err(format!("line {}: unclosed DBF command delimiter", n));
+    }
+    operands.push(&toks[start..]);
+    Ok(operands)
+}
+
+// Harbour's command-name operand: a single bare name denotes text;
+// a parenthesized operand is evaluated at runtime.
+fn dbf_command_name(toks: &[Tok], n: usize) -> Result<Expr, String> {
+    match toks {
+        [Tok::Ident(s)] | [Tok::Str(s)] => Ok(Expr::Str(s.clone())),
+        [Tok::LParen, inner @ .., Tok::RParen] if !inner.is_empty() =>
+            parse_expr_tokens(toks.to_vec(), n),
+        _ => Err(format!("line {}: expected literal name or parenthesized string expression", n)),
+    }
+}
+
+fn dbf_scope_command(kind: &str, toks: &[Tok], n: usize) -> Result<Vec<Stmt>, String> {
+    let bound = |t: &[Tok]| if t.is_empty() { Ok(Expr::Nil) } else { parse_expr_tokens(t.to_vec(), n) };
+    let edge = |side: &str, e: Expr| Stmt::CallStmt(n,
+        Expr::Call("ordscope".into(), vec![Expr::Int(side.into()), e]));
+    let operands = dbf_command_operands(toks, n)?;
+    match (kind, operands.as_slice()) {
+        ("scopetop", [x]) => Ok(vec![edge("0", bound(x)?)]),
+        ("scopebottom", [x]) => Ok(vec![edge("1", bound(x)?)]),
+        ("scope", [x]) => {
+            // std.ch expands a single expression into two evaluations.
+            // Parse each separately, just as the equivalent two statements.
+            Ok(vec![edge("0", bound(x)?), edge("1", bound(x)?)])
+        }
+        ("scope", [x, y]) if !y.is_empty() => {
+            if x.is_empty() { Ok(vec![edge("1", bound(y)?)]) }
+            else { Ok(vec![edge("0", bound(x)?), edge("1", bound(y)?)]) }
+        }
+        _ => Err(format!("line {}: invalid SET SCOPE bounds", n)),
+    }
+}
+
 pub(crate) fn parse_stmt_go_to_delete(_lines: &[(usize, Vec<Tok>)], i: &mut usize, out: &mut Vec<Stmt>, depth: usize, n: usize, toks: &Vec<Tok>) -> Result<(), String> {
     match toks[0].clone() {
+        Tok::Ident(id) if id.eq_ignore_ascii_case("set") && matches!(toks.get(1),Some(Tok::Ident(w)) if w.eq_ignore_ascii_case("filter")) => {
+            let call=if toks.len()==3 {Expr::Call("dbclearfilter".into(),vec![])}else{
+                let mut pred=vec![Tok::KwFor];pred.extend_from_slice(&toks[3..]);
+                let (desc,unique,text)=native_index_options(&pred,n,0)?;
+                if desc||unique{return Err(format!("line {}: invalid SET FILTER option",n));}
+                Expr::Call("dbsetfilter".into(),vec![Expr::Str(text)])
+            };
+            out.push(Stmt::CallStmt(n,call));*i+=1;return Ok(());
+        }
+        Tok::Ident(id) if id.eq_ignore_ascii_case("set") && matches!(toks.get(1),Some(Tok::Ident(w)) if w.eq_ignore_ascii_case("relation")) => {
+            let call=match &toks[3..] {
+                []=>Expr::Call("dbclearrelation".into(),vec![]),
+                [Tok::Ident(field),Tok::Ident(into),Tok::Ident(alias)] if into.eq_ignore_ascii_case("into") =>
+                    Expr::Call("dbsetrelation".into(),vec![Expr::Str(alias.to_ascii_uppercase()),Expr::Str(field.to_ascii_uppercase())]),
+                [Tok::Ident(field),Tok::Ident(into),Tok::Ident(alias),Tok::Ident(additive)] if into.eq_ignore_ascii_case("into") && additive.eq_ignore_ascii_case("additive") =>
+                    Expr::Call("dbaddrelation".into(),vec![Expr::Str(alias.to_ascii_uppercase()),Expr::Str(field.to_ascii_uppercase())]),
+                _=>return Err(format!("line {}: SET RELATION TO requires a direct field INTO alias [ADDITIVE]",n)),
+            };
+            out.push(Stmt::CallStmt(n,call));*i+=1;return Ok(());
+        }
         Tok::Ident(id) if (id.eq_ignore_ascii_case("go") || id.eq_ignore_ascii_case("goto"))
             && matches!(toks.get(1), Some(Tok::Ident(_)) | Some(Tok::Int(_)) | Some(Tok::Minus) | Some(Tok::KwTo)) => {
             // GO / GOTO command (D4), desugared onto dbGoTop/dbGoBottom/dbGoto.
@@ -150,24 +361,48 @@ pub(crate) fn parse_stmt_go_to_delete(_lines: &[(usize, Vec<Tok>)], i: &mut usiz
             return Ok(());
         }
         Tok::Ident(id) if id.eq_ignore_ascii_case("set") && toks.len() >= 3 && toks[2] == Tok::KwTo
+            && matches!(toks.get(1), Some(Tok::Ident(w)) if ["scope","scopetop","scopebottom"].iter().any(|k|w.eq_ignore_ascii_case(k))) => {
+            let Tok::Ident(kind) = &toks[1] else { unreachable!() };
+            out.extend(dbf_scope_command(&kind.to_ascii_lowercase(), &toks[3..], n)?);
+            *i += 1;
+            return Ok(());
+        }
+        Tok::Ident(id) if id.eq_ignore_ascii_case("set") && toks.len() >= 3 && toks[2] == Tok::KwTo
             && matches!(toks.get(1), Some(Tok::Ident(w)) if w.eq_ignore_ascii_case("index")) => {
-            // SET INDEX TO [file]: closes the open indexes, then opens the one file (oracle probes s_setidx2, s_useidx; one file only).
-            if toks.len() > 4 || matches!(toks.get(3), Some(Tok::Comma)) { return Err(format!("line {}: SET INDEX TO takes at most one index file name in this increment", n)); }
-            out.push(Stmt::CallStmt(n, Expr::Call("ordlistclear".to_string(), vec![])));
-            match toks.get(3) {
-                None => {}
-                Some(Tok::Ident(f)) | Some(Tok::Str(f)) => out.push(Stmt::CallStmt(n, Expr::Call("ordlistadd".to_string(), vec![Expr::Str(f.clone())]))),
-                _ => return Err(format!("line {}: SET INDEX TO takes an identifier or a string file name in this increment", n)),
+            // B12C: the whole list is checked before emitting calls. Without
+            // ADDITIVE, closing the current bags also clears their scopes.
+            let mut rest = &toks[3..];
+            let additive = matches!(rest.last(), Some(Tok::Ident(w)) if w.eq_ignore_ascii_case("additive"));
+            if additive { rest = &rest[..rest.len()-1]; }
+            let mut names = Vec::new();
+            if !rest.is_empty() {
+                for operand in dbf_command_operands(rest, n)? {
+                    names.push(dbf_command_name(operand, n)?);
+                }
+            } else if additive {
+                return Err(format!("line {}: SET INDEX ADDITIVE requires an index name", n));
+            }
+            if !additive {
+                out.push(Stmt::CallStmt(n, Expr::Call("ordlistclear".into(), vec![])));
+            }
+            for name in names {
+                out.push(Stmt::CallStmt(n, Expr::Call("ordlistadd".into(), vec![name])));
             }
             *i += 1;
             return Ok(());
         }
-        Tok::Ident(id) if id.eq_ignore_ascii_case("set") && toks.len() >= 4 && toks[2] == Tok::KwTo
+        Tok::Ident(id) if id.eq_ignore_ascii_case("set") && toks.len() >= 3 && toks[2] == Tok::KwTo
             && matches!(toks.get(1), Some(Tok::Ident(w)) if w.eq_ignore_ascii_case("order")) => {
-            // SET ORDER TO <expr>: dbSetOrder(<expr>) (oracle probe s_setord).
-            if matches!(toks.get(3), Some(Tok::Ident(w)) if w.eq_ignore_ascii_case("tag")) { return Err(format!("line {}: SET ORDER TO TAG is outside this increment (numeric order only)", n)); }
-            let e = parse_expr_tokens(toks[3..].to_vec(), n)?;
-            out.push(Stmt::CallStmt(n, Expr::Call("dbsetorder".to_string(), vec![e])));
+            // Preserve numeric expressions. TAG uses the existing order-name
+            // selector, and omitted operand restores natural order.
+            let call = match &toks[3..] {
+                [] => Expr::Call("dbsetorder".into(), vec![Expr::Int("0".into())]),
+                [Tok::Ident(w), rest @ ..] if w.eq_ignore_ascii_case("tag") =>
+                    Expr::Call("ordsetfocus".into(), vec![dbf_command_name(rest, n)?]),
+                [Tok::Str(s)] => Expr::Call("ordsetfocus".into(), vec![Expr::Str(s.clone())]),
+                rest => Expr::Call("dbsetorder".into(), vec![parse_expr_tokens(rest.to_vec(), n)?]),
+            };
+            out.push(Stmt::CallStmt(n, call));
             *i += 1;
             return Ok(());
         }
@@ -177,39 +412,52 @@ pub(crate) fn parse_stmt_go_to_delete(_lines: &[(usize, Vec<Tok>)], i: &mut usiz
             // Measured on the pinned oracle (probes t10 c1/c2/e1/o1/o2/st2/k5/mp1): the
             // file is created or silently overwritten (open or not), any open order is
             // closed, the new order becomes the active one and the pointer moves to its
-            // top. Subset: the key is one bare field identifier; a computed key
-            // expression (UPPER(f), f+f, ...) is a named rejection here. The
-            // native Linux keeps the written expression for the NTX header;
-            // the unchanged runtime resolves the field case-insensitively.
-            if let [_, _, Tok::Ident(field), Tok::Ident(keyword), Tok::Ident(tag)] = toks.as_slice() {
-                if keyword.eq_ignore_ascii_case("tag") {
-                    out.push(Stmt::CallStmt(n, Expr::Call("dbfindextag".to_string(), vec![Expr::Str(field.to_ascii_uppercase()), Expr::Str(tag.to_ascii_uppercase()), Expr::Log(false)])));
-                    *i += 1;
-                    return Ok(()); // the selected workarea supplies the driver and file path
-                } // one literal structural tag; TO and other clauses stay separate
-            } // finished testing the TAG-only shape
+            // top. Computed keys are validated by the shared fixed-width codec.
+            // Locate TAG only at expression depth zero, after a complete operand.
+            let mut depth=0usize;
+            let mut tag_pos=None;
+            for (pos,tok) in toks.iter().enumerate().skip(2) {
+                if depth==0 {
+                    if matches!(tok,Tok::KwTo){break;}
+                    if pos>=3 && matches!(tok,Tok::Ident(w) if w.eq_ignore_ascii_case("tag"))
+                        && matches!(&toks[pos-1],Tok::Ident(_)|Tok::RParen) {
+                        tag_pos=Some(pos);break;
+                    }
+                }
+                match tok {Tok::LParen=>depth+=1,Tok::RParen=>depth=depth.saturating_sub(1),_=>{}}
+            }
+            if let Some(t)=tag_pos {
+                let key=native_index_key(&toks[2..t],n)?;
+                let tag = match toks.get(t+1) {
+                    Some(Tok::Ident(w)) => w.to_ascii_uppercase(),
+                    _ => return Err(format!("line {}: INDEX ON TAG requires a tag name",n)),
+                };
+                let (desc,unique,filter)=native_index_options(toks,n,t+2)?;
+                let call=if unique||!filter.is_empty(){
+                    Expr::Call("dbfindextagopts".into(),vec![Expr::Str(key),Expr::Str(tag),Expr::Str(format!("{}{}",(desc as u8)+2*(unique as u8),filter))])
+                }else{Expr::Call("dbfindextag".into(),vec![Expr::Str(key),Expr::Str(tag),Expr::Log(desc)])};
+                out.push(Stmt::CallStmt(n,call));*i+=1;return Ok(());
+            }
             let to = match toks.iter().position(|t| matches!(t, Tok::KwTo)) {
                 Some(p) => p,
                 None => return Err(format!("line {}: INDEX ON expects TO <file>", n)),
             }; // TO separates the key from the target file
-            let field = match &toks[2..to] {
-                [Tok::Ident(f)] => f.clone(),
-                _ => return Err(format!("line {}: INDEX ON with a computed key expression is outside this increment (single field name)", n)),
-            }; // the key of this increment is one bare field name
+            let field=match &toks[2..to] {
+                [Tok::Ident(f)]=>f.clone(),
+                other=>native_index_key(other,n)?,
+            };
             let file = match toks.get(to + 1) {
                 Some(Tok::Ident(f)) | Some(Tok::Str(f)) => f.clone(),
                 _ => return Err(format!("line {}: INDEX ON TO takes one index file name (identifier or string)", n)),
             }; // the target file follows the TO word
-            let (mut desc, mut k) = (false, to + 2);
-            while k < toks.len() {
-                match &toks[k] {
-                    Tok::Ident(w) if w.eq_ignore_ascii_case("descending") && !desc => { desc = true; k += 1; }
-                    _ => return Err(format!("line {}: INDEX ON clause outside this increment (only DESCENDING)", n)),
-                } // one clause at a time
-            } // DESCENDING is the only admitted clause
+            let (desc,unique,filter)=native_index_options(toks,n,to+2)?;
             let base = file.rsplit(|c| c == '/' || c == '\\').next().unwrap_or("");
             let path = if base.contains('.') { file.clone() } else { format!("{}.ntx", file) };
-            out.push(Stmt::CallStmt(n, Expr::Call("dbfindexon".to_string(), vec![Expr::Str(if DYN_SEND_LINUX.with(|native| native.get()) { field } else { field.to_ascii_uppercase() }), Expr::Str(path), Expr::Log(desc)])));
+            let key=if DYN_SEND_LINUX.with(|native| native.get()) {field}else{field.to_ascii_uppercase()};
+            let call=if unique||!filter.is_empty(){
+                Expr::Call("dbfindexonopts".into(),vec![Expr::Str(key),Expr::Str(path),Expr::Str(format!("{}{}",(desc as u8)+2*(unique as u8),filter))])
+            }else{Expr::Call("dbfindexon".into(),vec![Expr::Str(key),Expr::Str(path),Expr::Log(desc)])};
+            out.push(Stmt::CallStmt(n,call));
             *i += 1;
             return Ok(()); // the desugared call replaces the command line
         } // end of the INDEX ON command arm
@@ -276,11 +524,83 @@ pub(crate) fn parse_stmt_go_to_delete(_lines: &[(usize, Vec<Tok>)], i: &mut usiz
             *i += 1;
             return Ok(());
         }
+        Tok::Ident(id) if ["pack","zap","reindex","commit"].iter().any(|w| id.eq_ignore_ascii_case(w)) && toks.len() == 1 => {
+            let call=match id.to_ascii_lowercase().as_str() {"pack"=>"__dbpack","zap"=>"__dbzap","reindex"=>"ordlistrebuild",_=>"dbcommitall"};
+            out.push(Stmt::CallStmt(n, Expr::Call(call.into(), vec![])));
+            *i += 1;
+            return Ok(());
+        }
+        Tok::Ident(id) if (id.eq_ignore_ascii_case("sort") || id.eq_ignore_ascii_case("total")) && matches!(toks.get(1),Some(Tok::KwTo)) => {
+            // V0059: literal field keys; sort accepts /A, /D and /C.
+            // TOTAL uses one literal field key and explicit numeric FIELDS.
+            let total=id.eq_ignore_ascii_case("total");
+            let invalid=||format!("line {}: expected SORT TO <path> ON <field>[/A|/D][/C][,...] or TOTAL TO <path> ON <field> FIELDS <numeric-field>[,...]; extra clauses unsupported",n);
+            let on=toks.iter().enumerate().skip(2).scan(0isize,|d,(j,t)| {
+                let at=*d==0 && matches!(t,Tok::Ident(w) if w.eq_ignore_ascii_case("on"));
+                if matches!(t,Tok::LParen){*d+=1;}else if matches!(t,Tok::RParen){*d-=1;}
+                Some((j,at))
+            }).find_map(|(j,at)|at.then_some(j)).ok_or_else(invalid)?;
+            let path=match &toks[2..on] {
+                [Tok::Str(v)] | [Tok::Ident(v)]=>Expr::Str(v.clone()),
+                rest if matches!(rest.first(),Some(Tok::LParen))&&matches!(rest.last(),Some(Tok::RParen))=>parse_expr_tokens(rest.to_vec(),n)?,
+                _=>return Err(invalid()),
+            };
+            let ident=|t:&Tok|match t {Tok::Ident(w) if w.len()<=10 && !w.is_empty()=>Some(w.to_ascii_uppercase()),_=>None};
+            let mut p=on+1;
+            let mut spec=ident(toks.get(p).ok_or_else(invalid)?).ok_or_else(invalid)?;p+=1;
+            if total {
+                if !matches!(toks.get(p),Some(Tok::Ident(w)) if w.eq_ignore_ascii_case("fields")){return Err(invalid());}
+                p+=1;spec.push('|');
+                loop {
+                    spec.push_str(&ident(toks.get(p).ok_or_else(invalid)?).ok_or_else(invalid)?);p+=1;
+                    if p==toks.len(){break;}
+                    if !matches!(toks.get(p),Some(Tok::Comma)){return Err(invalid());}
+                    spec.push(',');p+=1;
+                }
+            }else{
+                loop {
+                    let mut dir=false;let mut fold=false;
+                    while matches!(toks.get(p),Some(Tok::Slash)){
+                        p+=1;let modifier=ident(toks.get(p).ok_or_else(invalid)?).ok_or_else(invalid)?;
+                        match modifier.as_str(){"A"|"D" if !dir=>dir=true,"C" if !fold=>fold=true,_=>return Err(invalid())}
+                        spec.push('/');spec.push_str(&modifier);p+=1;
+                    }
+                    if p==toks.len(){break;}
+                    if !matches!(toks.get(p),Some(Tok::Comma)){return Err(invalid());}
+                    spec.push(',');p+=1;
+                    spec.push_str(&ident(toks.get(p).ok_or_else(invalid)?).ok_or_else(invalid)?);p+=1;
+                }
+            }
+            out.push(Stmt::CallStmt(n,Expr::Call(if total{"__hrdbtotalto"}else{"__hrdbsortto"}.into(),vec![path,Expr::Str(spec)])));
+            *i+=1;
+            return Ok(());
+        }
+        Tok::Ident(id) if id.eq_ignore_ascii_case("copy") && matches!(toks.get(1),Some(Tok::KwTo)) => {
+            out.push(Stmt::CallStmt(n,native_transfer(&toks[2..],n,false)?));
+            *i+=1; return Ok(());
+        }
+        Tok::Ident(id) if id.eq_ignore_ascii_case("append")
+            && matches!(toks.get(1),Some(Tok::Ident(w)) if w.eq_ignore_ascii_case("from")) => {
+            out.push(Stmt::CallStmt(n,native_transfer(&toks[2..],n,true)?));
+            *i+=1; return Ok(());
+        }
         Tok::Ident(id) if id.eq_ignore_ascii_case("append")
             && matches!(toks.get(1), Some(Tok::Ident(w)) if w.eq_ignore_ascii_case("blank")) && toks.len() == 2 => {
             // APPEND BLANK (D5) over dbAppend (measured: probes d5_append_blank, d5_append_empty).
             out.push(Stmt::CallStmt(n, Expr::Call("dbappend".to_string(), vec![])));
             *i += 1;
+            return Ok(());
+        }
+        Tok::Ident(id) if id.eq_ignore_ascii_case("delete")
+            && matches!(toks.get(1),Some(Tok::Ident(w)) if w.eq_ignore_ascii_case("tag")) => {
+            let literal=|t:&Tok| match t {Tok::Ident(w)|Tok::Str(w)=>Some(Expr::Str(w.clone())),_=>None};
+            let tag=toks.get(2).and_then(literal).ok_or_else(||format!("line {}: DELETE TAG expects literal tag",n))?;
+            let mut args=vec![tag];
+            if toks.len()==5&&(matches!(&toks[3],Tok::KwIn)||matches!(&toks[3],Tok::Ident(w) if w.eq_ignore_ascii_case("in"))){
+                args.push(literal(&toks[4]).ok_or_else(||format!("line {}: DELETE TAG IN expects literal bag",n))?);
+            }else if toks.len()!=3{return Err(format!("line {}: DELETE TAG <tag> [IN <bag>]",n));}
+            out.push(Stmt::CallStmt(n,Expr::Call("orddestroy".into(),args)));
+            *i+=1;
             return Ok(());
         }
         Tok::Ident(id) if (id.eq_ignore_ascii_case("delete") || id.eq_ignore_ascii_case("recall"))
@@ -301,5 +621,89 @@ pub(crate) fn parse_stmt_go_to_delete(_lines: &[(usize, Vec<Tok>)], i: &mut usiz
             return Ok(());
         }
         _ => unreachable!("parse_stmt_go_to_delete: only go/skip/request/set/index/seek/close/count/select/append/delete reach here"),
+    }
+}
+
+#[cfg(test)]
+mod b12c_commands_tests {
+    use super::*;
+
+    fn parse(line: &str) -> Result<Vec<Stmt>, String> {
+        let lines = vec![(17, crate::tokenizer::tokenize(line, 17)?)];
+        let mut out = Vec::new();
+        let mut i = 0;
+        parse_stmts(&lines, &mut i, &mut out, 0)?;
+        assert_eq!(i, 1);
+        Ok(out)
+    }
+
+    fn calls(stmts: &[Stmt]) -> Vec<(&str, &[Expr])> {
+        stmts.iter().map(|st| match st {
+            Stmt::CallStmt(17, Expr::Call(id, args)) => (id.as_str(), args.as_slice()),
+            _ => panic!("expected DBF call at original source line"),
+        }).collect()
+    }
+
+    #[test]
+    fn b12c_commands_scope() {
+        let s = parse("SET SCOPE TO SubStr(\"AB\", 1, 1), \"C\"").unwrap();
+        let c = calls(&s);
+        assert!(matches!(c.as_slice(), [
+            ("ordscope", [Expr::Int(a), Expr::Call(_, args)]),
+            ("ordscope", [Expr::Int(b), Expr::Str(v)])
+        ] if a=="0" && b=="1" && args.len()==3 && v=="C"));
+
+        let s = parse("SET SCOPE TO").unwrap();
+        let c = calls(&s);
+        assert!(matches!(c.as_slice(), [
+            ("ordscope", [Expr::Int(a), Expr::Nil]),
+            ("ordscope", [Expr::Int(b), Expr::Nil])
+        ] if a=="0" && b=="1"));
+
+        let s = parse("SET SCOPE TO , \"B\"").unwrap();
+        assert!(matches!(calls(&s).as_slice(),[("ordscope", [Expr::Int(a), Expr::Str(v)])] if a=="1" && v=="B"));
+        let s = parse("SET SCOPE TO \"A\"").unwrap();
+        assert!(matches!(calls(&s).as_slice(),[
+            ("ordscope", [Expr::Int(a), Expr::Str(x)]),
+            ("ordscope", [Expr::Int(b), Expr::Str(y)])
+        ] if a=="0" && b=="1" && x=="A" && y=="A"));
+        let s = parse("SET SCOPETOP TO").unwrap();
+        assert!(matches!(calls(&s).as_slice(),[("ordscope", [Expr::Int(a), Expr::Nil])] if a=="0"));
+        let s = parse("SET SCOPEBOTTOM TO 3").unwrap();
+        assert!(matches!(calls(&s).as_slice(),[("ordscope", [Expr::Int(a), Expr::Int(x)])] if a=="1" && x=="3"));
+    }
+
+    #[test]
+    fn b12c_commands_index_and_order() {
+        let s = parse("SET INDEX TO main, (cPath)").unwrap();
+        assert!(matches!(calls(&s).as_slice(),[
+            ("ordlistclear", []),
+            ("ordlistadd", [Expr::Str(a)]),
+            ("ordlistadd", [Expr::Var(b)])
+        ] if a=="main" && b=="cpath"));
+        let s = parse("SET INDEX TO \"second.ntx\" ADDITIVE").unwrap();
+        assert!(matches!(calls(&s).as_slice(),[("ordlistadd", [Expr::Str(a)])] if a=="second.ntx"));
+        let s = parse("SET INDEX TO").unwrap();
+        assert!(matches!(calls(&s).as_slice(),[("ordlistclear", [])]));
+        let s = parse("SET ORDER TO TAG (cTag)").unwrap();
+        assert!(matches!(calls(&s).as_slice(),[("ordsetfocus", [Expr::Var(a)])] if a=="ctag"));
+        let s = parse("SET ORDER TO TAG MAIN").unwrap();
+        assert!(matches!(calls(&s).as_slice(),[("ordsetfocus", [Expr::Str(a)])] if a.eq_ignore_ascii_case("MAIN")));
+        let s = parse("SET ORDER TO").unwrap();
+        assert!(matches!(calls(&s).as_slice(),[("dbsetorder", [Expr::Int(a)])] if a=="0"));
+        let s = parse("SET ORDER TO 2").unwrap();
+        assert!(matches!(calls(&s).as_slice(),[("dbsetorder", [Expr::Int(a)])] if a=="2"));
+    }
+
+    #[test]
+    fn b12c_commands_rejections() {
+        for line in [
+            "SET SCOPE TO 1,", "SET SCOPE TO ,", "SET SCOPE TO 1,2,3",
+            "SET SCOPETOP TO 1,2", "SET SCOPEBOTTOM TO (1,2",
+            "SET INDEX TO ,main", "SET INDEX TO main,", "SET INDEX TO ADDITIVE",
+            "SET ORDER TO TAG", "SET ORDER TO TAG MAIN IN main"
+        ] {
+            assert!(parse(line).is_err(), "accepted {line}");
+        }
     }
 }

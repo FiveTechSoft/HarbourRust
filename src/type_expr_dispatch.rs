@@ -137,7 +137,7 @@ match e {
             }
             return Err(format!("line {}: nested cell increment requires local shared identity",n));
         }
-        if method_results::active() && !USER_FUNC_NAMES.with(|v|v.borrow().contains(id)) && !is_output_call(id) && !is_builtin(id,"valtype") && !(method_arrays::active() && is_builtin(id,"len")) {
+        if method_results::active() && id!="@dbcreate_rows" && !USER_FUNC_NAMES.with(|v|v.borrow().contains(id)) && !is_output_call(id) && !is_builtin(id,"valtype") && !(method_arrays::active() && is_builtin(id,"len")) {
             for a in args {if type_expr(a,env,sigs,n)?==Ty::Dyn{return Err(format!("line {}: B1 Dyn builtin consumer `{}` is not covered; use ValType, output, or a direct function",n,id));}}
         }
         if let Some(ty) = dbf_result(id) {
@@ -157,7 +157,7 @@ match e {
             return type_expr_call_defaultgtinfo::type_expr_call_defaultgtinfo(id, args, env, sigs, n);
         }
         if is_builtin(id,"dispbox") || is_builtin(id,"hb_memoread")
-            || ["fcreate","fopen","fwrite","fclose","freadstr"].iter().any(|b|is_builtin(id,b)) || is_builtin(id,"hb_hextonum")
+            || ["fcreate","fopen","fwrite","fclose","freadstr","hb_flock","hb_funlock","fseek","fcommit","ferase","frename","dirremove","dirchange"].iter().any(|b|is_builtin(id,b)) || is_builtin(id,"hb_hextonum")
             || is_builtin(id,"hb_base64decode") || is_builtin(id,"hb_strformat") || is_builtin(id,"hb_base64encode") || is_builtin(id,"asciisum")
             || is_builtin(id,"charnolist") || is_builtin(id,"charslist") || is_builtin(id,"charlist") || is_builtin(id,"charnot")
             || is_builtin(id,"hb_asciiupper") || is_builtin(id,"hb_asciilower") || is_builtin(id,"hb_strtohex") || is_builtin(id,"hb_numtohex")

@@ -1,0 +1,27 @@
+FUNCTION Main()
+   dbCreate("v0008_deleted", {{"CODE","C",8,0}})
+   dbUseArea(.T., "DBFNTX", "v0008_deleted.dbf", "TMPDEL", .F., .F.)
+   dbAppend()
+   dbAppend()
+   dbDelete()
+   dbAppend()
+   SET DELETED OFF
+   ? Set(11)
+   ? Set(11)
+   SET DELETED ON
+   ? Set(11)
+   dbGoTop()
+   dbSkip()
+   ? RecNo()
+   dbSkip(-1)
+   ? RecNo()
+   dbGoTo(2)
+   ? Deleted()
+   SET DELETED OFF
+   dbGoTop()
+   dbSkip()
+   ? RecNo()
+   dbRecall()
+   ? Deleted()
+   dbCloseArea()
+RETURN NIL

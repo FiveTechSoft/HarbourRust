@@ -119,5 +119,6 @@ match t {
     Ty::Dyn => "a dynamic value",
     Ty::Hash => "a hash",
     Ty::Obj(_) => "an object",
+    Ty::DArrObj(_) => "a local array of objects",
 }
 }

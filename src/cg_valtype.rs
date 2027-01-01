@@ -213,6 +213,12 @@ pub(crate) fn cg_valtype_builtin(_id: &String, args: &Vec<Expr>, e: &Expr, env: 
                         _=>unreachable!(),
                     }
                 }
+                Expr::Call(id,_) if matches!(dbf_result(id),Some(Ty::DArr2)|Some(Ty::DArrS)) => {
+                    cg_value::cg_value(&args[0],env,sigs,strs,out,target);
+                    let helper=if dbf_result(id)==Some(Ty::DArr2){"hbc_free2"}else{"hbc_sfree"};
+                    out.push_str(&format!("    mov %rax, %rdi\n    mov %rdx, %rsi\n    call {}\n",helper));
+                    vt_letter(strs,out,"A");
+                }
                 Expr::Call(id,_) if dbf_result(id)==Some(Ty::StrOwn) => {
                     cg_value::cg_value(&args[0],env,sigs,strs,out,target);
                     out.push_str("    mov %rax, %rdi\n    call hbc_freestr\n");

@@ -1,0 +1,22 @@
+FUNCTION Main()
+   dbUseArea(.T., "DBFCDX", "products.dbf", "MULTI", .F., .F.)
+   INDEX ON PRECIO TAG PRICE
+   INDEX ON CLAVE TAG CODE
+   dbCreateIndex("other.cdx", "PRODUCTO")
+   OrdSetFocus("CODE")
+   ? dbSeek("002"), RecNo()
+   OrdSetFocus("PRICE")
+   ? dbSeek("25.00"), RecNo()
+   dbAppend()
+   FieldPut(1, "777")
+   OrdSetFocus("CODE")
+   ? dbSeek("777"), RecNo()
+   dbCloseArea()
+   dbUseArea(.T., "DBFCDX", "products.dbf", "MULTI", .F., .T.)
+   OrdListAdd("other.cdx")
+   OrdSetFocus("PRICE")
+   ? dbSeek("25.00"), RecNo()
+   OrdSetFocus("CODE")
+   ? dbSeek("777"), RecNo()
+   dbCloseArea()
+RETURN NIL

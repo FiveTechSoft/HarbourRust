@@ -1,0 +1,27 @@
+REQUEST DBFNTX
+FUNCTION Main()
+   dbCommitAll()
+   dbUseArea(.T., "DBFNTX", "ntx.dbf", "FIRST", .F., .F.)
+   dbGoto(2)
+   FieldPut(2, 22)
+   dbUseArea(.T., "DBFNTX", "cdx.dbf", "SECOND", .F., .F.)
+   dbGoto(3)
+   FieldPut(2, 33)
+   COMMIT
+   ? Select()
+   ? RecNo()
+   SELECT FIRST
+   ? RecNo()
+   dbCommitAll()
+   ? Select()
+   ? RecNo()
+   dbCloseAll()
+   dbUseArea(.T., "DBFNTX", "ntx.dbf", "FIRST", .F., .T.)
+   dbGoto(2)
+   ? FieldGet(2)
+   dbUseArea(.T., "DBFNTX", "cdx.dbf", "SECOND", .F., .T.)
+   dbGoto(3)
+   ? FieldGet(2)
+   dbCommitAll()
+   dbCloseAll()
+RETURN NIL
