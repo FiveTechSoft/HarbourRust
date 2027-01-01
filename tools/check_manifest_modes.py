@@ -132,9 +132,7 @@ def run_gate(args):
     results = {}
     for mode, proc in procs.items():
         stdout, stderr = proc.communicate()
-        run = parse_run(mode, stdout, proc.returncode)
-        run["stderr"] = stderr.strip()
-        results[mode] = run
+        results[mode] = parse_run(mode, stdout, proc.returncode, stderr.strip())
 
     problems = problems_with(results, DECLARED_NORMAL_FAILURES)
     for mode in ("instrumented", "normal"):

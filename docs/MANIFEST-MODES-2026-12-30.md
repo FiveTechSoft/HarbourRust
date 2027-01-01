@@ -1,9 +1,9 @@
 # Manifest in both compiler modes
 
 30 de diciembre de 2026. Este documento entró con la puerta en `679adb81` y se
-actualizó con el endurecimiento en la rama `tools/manifest-modes-hardening`,
-sobre `6a99582c`; el SHA exacto está en el mensaje de su commit. Los resultados
-de la sección final son de esa revisión.
+actualizó con el endurecimiento en `524a061f` (rama `tools/manifest-modes-hardening`,
+sobre `6a99582c`), más un commit de limpieza posterior que sólo toca comentarios y
+estilo. Los resultados de la sección final son de ese endurecimiento.
 
 `tests/manifest.txt` se ejecuta con `tools/run_native_manifest.rs`. Hasta hoy la
 puerta se corría en un solo modo (el runner instrumenta por defecto con
@@ -82,5 +82,7 @@ están capturadas todavía.
 Ni esta puerta ni `tools/run_native_manifest.rs` fijan **cuántas filas** debe
 tener el manifiesto: un `tests/manifest.txt` truncado pasaría, porque la
 aritmética cierra contra el total que el propio runner imprime. El arreglo es un
-número esperado de filas (el que ya vive en `tests/run_macho_arm64.py`) que las
-dos partes comparen. Es un incremento propio, no de este paquete.
+número esperado de filas que las dos partes comparen. El mecanismo ya vive en
+`tests/run_macho_arm64.py`, que fija el inventario de esa batería (no las filas de
+este manifiesto): es de ahí de donde hay que sacar la forma, no el número. Es un
+incremento propio, no de este paquete.
